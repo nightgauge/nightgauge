@@ -16,6 +16,37 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A reused or capped pipeline review now restores the discovered work its own
+  round recorded, so reviewing trees A, B, then A again no longer leaves B's
+  follow-ups under A's verdict (#2872).
+- `followup materialize` folds a follow-up into an existing issue only on real
+  evidence: a file named as a path (never a lockfile or changelog mentioned in
+  prose), an open sibling under the same epic, a shared `program:*` label, or
+  two shared component labels that are not carried by most open issues. Ready
+  issues win over Backlog ones, a more urgent follow-up is filed on its own,
+  a folded part's criteria restate the follow-up instead of "resolved, or
+  recorded as not needed", a marker on a closed issue or in the parent's own
+  body counts as already filed, and any stage's follow-up that restates one
+  of the parent's open criteria is reported as tracked by the parent (#2872).
+- `followup materialize` no longer drops a specific follow-up because a short,
+  generic line in the parent's body (such as "Unit tests cover the new code
+  paths") appears inside its summary. A parent-body criterion now counts as
+  restated only when it matches the summary or covers most of it, including
+  the `Resolved:` lines of folded parts. The command also reads each issue and
+  board placement once per run instead of once per follow-up (#2872).
+- `followup materialize --dry-run` and report-only runs, including the
+  pr-merge gate's, now read the parent issue's body, so a follow-up that
+  restates one of its open criteria is reported as tracked by the parent
+  there too. They still write nothing to GitHub (#2872).
+- A pull request that edits a workflow (such as a Dependabot action bump) now
+  runs the Go tests that read the workflows before it reaches the merge queue,
+  and those tests follow the workflows' pinned action refs instead of
+  hard-coding them, so a `setup-go` bump no longer fails only in the queue
+  (#3483).
+- pr-merge now re-checks the pipeline review while a PR waits in the merge
+  queue. A review posted after the enqueue with findings that hold the merge
+  dequeues the PR and stops the run as the enqueue gate would, instead of
+  merging past them (#2834).
 - A partial-delivery re-run now honours a remainder the supervisor revised:
   when the issue body was edited after the partial PR merged, its unticked
   criteria are the remainder, and a ticked criterion is never in the re-run's
