@@ -9,12 +9,16 @@
 //  2. resolves the newest build AGAIN, so a build published during the drain
 //     is the one installed and the machine installs once, not twice;
 //  3. installs the CLI and the editor extension (an install that fails
-//     changes nothing on disk, and admission resumes);
+//     changes nothing on disk, and the drain's hold is lifted);
 //  4. writes a pending-verify marker and restarts into the new binary.
 //
 // The restarted process reads the marker and verifies that what runs is what
 // was installed before it admits anything. A mismatch raises a card and keeps
 // admission stopped; only a verified build resumes.
+//
+// Admission has two holds with separate owners. The drain's belongs to the
+// Check that placed it and ends with that Check. The standing hold belongs to
+// the mismatch card: a failed install of a later build never lifts it.
 //
 // Every effect goes through an injected seam, so the state machine is tested
 // without a network, an installer or a restart.
@@ -275,16 +279,21 @@ func (m Marker) Clear() error {
 	return nil
 }
 
-// Admission is the scheduler's admission control.
+// Admission is the scheduler's admission control. It keeps two holds, each
+// with one owner and its own release; admission is stopped while either is
+// set, and neither release touches the other hold.
 type Admission interface {
-	// HoldAdmission stops new work from being admitted. Work in flight runs
-	// on. The operator's Resume lifts it.
+	// HoldAdmission places the standing hold of a build that did not verify,
+	// could not be restarted into or half installed: the hold the mismatch
+	// card reports. Work in flight runs on. The operator's Resume lifts it.
 	HoldAdmission(reason string)
-	// DrainAdmission is HoldAdmission for a drain: Resume does not lift it,
-	// so nothing is admitted between the drain ending and the restart.
+	// ReleaseHold lifts the standing hold, and only it.
+	ReleaseHold()
+	// DrainAdmission places the hold of one Check's drain. Resume does not
+	// lift it, so nothing is admitted between the drain ending and the restart.
 	DrainAdmission(reason string)
-	// ReleaseAdmission lifts either hold.
-	ReleaseAdmission()
+	// ReleaseDrain lifts the drain's hold, and only it.
+	ReleaseDrain()
 	// InFlight counts what a restart would cut off: runs and tracked
 	// background work that have not finished.
 	InFlight() int
@@ -313,6 +322,9 @@ var ErrPartialInstall = errors.New("partial install")
 // defaultInstallRetry is how long a build whose install failed is left alone
 // before it is tried again. A newer build is tried at once.
 const defaultInstallRetry = 6 * time.Hour
+
+// defaultDrainPoll is how often a drain re-counts what is in flight.
+const defaultDrainPoll = 15 * time.Second
 
 // Verifier checks that what runs is what was installed.
 type Verifier interface {
@@ -357,6 +369,8 @@ type Controller struct {
 	// defaultInstallRetry.
 	InstallRetry time.Duration
 	Logf         func(format string, args ...any)
+	// Note appends one line to the supervisor log; nil drops it.
+	Note func(line string)
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 
@@ -417,6 +431,12 @@ func (c *Controller) installSucceeded(tag string) {
 func (c *Controller) logf(format string, args ...any) {
 	if c.Logf != nil {
 		c.Logf(format, args...)
+	}
+}
+
+func (c *Controller) note(line string) {
+	if c.Note != nil {
+		c.Note(line)
 	}
 }
 
@@ -482,9 +502,11 @@ func (c *Controller) Check(ctx context.Context) (Outcome, error) {
 	}
 	if err != nil {
 		// The installer changes nothing until every part is in place, so the
-		// running build is still the installed one: resume and back off.
+		// running build is still the installed one: end this drain and back
+		// off. A hold an earlier mismatch or failed restart left is not this
+		// drain's to lift: it stays until that card's condition clears.
 		c.installFailed(target.Tag, err)
-		c.Admission.ReleaseAdmission()
+		c.Admission.ReleaseDrain()
 		return OutcomeInstallFailed, err
 	}
 	c.installSucceeded(target.Tag)
@@ -502,6 +524,7 @@ func (c *Controller) Check(ctx context.Context) (Outcome, error) {
 		return OutcomeCurrent, err
 	}
 	c.logf("self-update: %s installed at %s — restarting", target.Tag, cliPath)
+	c.note(fmt.Sprintf("installed %s; restarting", target.Tag))
 	if err := c.Restart(ctx, cliPath); err != nil {
 		c.stuckTag = target.Tag
 		c.hold(target.Tag, fmt.Sprintf("%s is installed at %s but the daemon could not restart into it: %v", target.Tag, cliPath, err))
@@ -510,10 +533,12 @@ func (c *Controller) Check(ctx context.Context) (Outcome, error) {
 	return OutcomeRestarting, nil
 }
 
-// hold turns the drain's hold into one the operator's Resume lifts, and
-// raises the mismatch card: what is installed is not what runs.
+// hold places the standing hold, ends the drain and raises the mismatch
+// card: what is installed is not what runs. The standing hold is placed
+// first, so admission is never open between the two.
 func (c *Controller) hold(want, detail string) {
 	c.Admission.HoldAdmission("self-update: " + detail)
+	c.Admission.ReleaseDrain()
 	c.raise(want, detail)
 }
 
@@ -521,7 +546,7 @@ func (c *Controller) hold(want, detail string) {
 func (c *Controller) drain(ctx context.Context) error {
 	poll := c.DrainPoll
 	if poll <= 0 {
-		poll = 15 * time.Second
+		poll = defaultDrainPoll
 	}
 	for {
 		n := c.Admission.InFlight()
@@ -569,11 +594,12 @@ func (c *Controller) VerifyPending(ctx context.Context, v Verifier) (verified bo
 	if err := c.Marker.Clear(); err != nil {
 		c.logf("self-update: could not clear the marker (it will be re-verified next start): %v", err)
 	}
-	c.Admission.ReleaseAdmission()
+	c.Admission.ReleaseHold()
 	if c.ResolveMismatch != nil {
 		c.ResolveMismatch(fmt.Sprintf("the daemon restarted into %s and it verified", p.Tag))
 	}
 	c.logf("self-update: %s verified", p.Tag)
+	c.note(fmt.Sprintf("restarted into %s and verified", p.Tag))
 	if p.ResumeAutonomous && c.StartAutonomous != nil {
 		if err := c.StartAutonomous(ctx); err != nil {
 			c.logf("self-update: %s verified but the autonomous loop did not start: %v", p.Tag, err)

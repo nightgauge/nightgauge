@@ -8,6 +8,7 @@ package config
 //	self_update:
 //	  channel: rc            # "" (off) | stable | rc
 //	  poll_interval: 15m
+//	  source: nightgauge/nightgauge
 //	supervisor:
 //	  dependabot:
 //	    enabled: true

@@ -781,15 +781,23 @@ loop reached, so its observed set is complete.
   the operator's Resume; this notices that Resume happened. Quota cooldowns
   raise no card: they clear themselves at the bucket's reset.
 - **`dependabot-red`** (`dependabot-red:<owner/repo>#<N>`) is standing, with
-  the failing check names as its fingerprint. The Dependabot supervisor raises
-  it for a PR whose failures are not all green on its base. It is retracted
+  the failing check names, or the foreign commit, as its fingerprint. The
+  Dependabot supervisor raises it for a PR whose failures are not all green on
+  its base, and for one with a commit that is not Dependabot's. A remembered
+  red verdict counts as observed. It is retracted
   with `AutoResolveUnobserved` only after a pass that read every repository and
   every Dependabot PR without an error.
 - **`self-update-mismatch`** (`self-update-mismatch:fleet`) is a standing
-  `blocking_fleet` card: an installed build did not verify after the restart,
-  or the daemon could not restart into it. Admission stays held. Its Resume
-  option binds `autonomous.resume`, which lifts the hold. A restart into a build
-  that verifies retracts it.
+  `blocking_fleet` card: an installed build did not verify after the restart
+  (the CLI, the extension's bundled binary or the skills; no `code` on `PATH`
+  counts), or the daemon could not restart into it. The card owns the standing
+  admission hold, so a later build's failed install lifts neither. Its Resume
+  option binds `autonomous.resume`, which lifts that hold and never a drain. A
+  restart into a build that verifies retracts it.
+- **`self-update-install-failed`** (`self-update-install-failed:fleet`) is a
+  standing `fyi` card, fingerprinted by the tag: a published build this machine
+  could not install. It places no hold and lifts only its own check's drain.
+  An install that succeeds retracts it.
 - **`judgment-owner`** (`judgment-owner:<event key>`) is event-shaped. The
   judgment stage raises it for a `leave_for_owner` decision, an answer that
   did not validate, or an action that failed.

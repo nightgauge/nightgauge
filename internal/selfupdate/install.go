@@ -72,7 +72,8 @@ const ExtensionID = "nightgauge.nightgauge"
 type ReleaseInstaller struct {
 	// CLIPath is the CLI binary to replace.
 	CLIPath string
-	// EditorCLI is the editor's command (`code`); empty skips the extension.
+	// EditorCLI is the editor's command (`code`). Empty installs the CLI only;
+	// RunningVerifier then fails, so the update ends in the mismatch card.
 	EditorCLI string
 	GOOS      string
 	GOARCH    string
@@ -385,39 +386,4 @@ func binaryVersion(ctx context.Context, run CommandRunner, path string) (string,
 		return "", fmt.Errorf("unexpected version output %q", first)
 	}
 	return strings.TrimPrefix(f[1], "v"), nil
-}
-
-// RunningVerifier checks the restarted process against the marker: the
-// running binary's own version, and — when an editor CLI is configured — the
-// installed extension's version. The extension bundles the skills, so its
-// version is theirs too.
-type RunningVerifier struct {
-	Running   string
-	EditorCLI string
-	Run       CommandRunner
-}
-
-// Verify implements Verifier.
-func (v RunningVerifier) Verify(ctx context.Context, p Pending) error {
-	if strings.TrimPrefix(v.Running, "v") != p.Version {
-		return fmt.Errorf("the running binary is %s, want %s", v.Running, p.Version)
-	}
-	if v.EditorCLI == "" {
-		return nil
-	}
-	run := v.Run
-	if run == nil {
-		run = ExecRunner
-	}
-	out, err := run(ctx, v.EditorCLI, "--list-extensions", "--show-versions")
-	if err != nil {
-		return fmt.Errorf("list editor extensions: %w", err)
-	}
-	want := ExtensionID + "@" + p.Version
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.EqualFold(strings.TrimSpace(line), want) {
-			return nil
-		}
-	}
-	return fmt.Errorf("the editor extension is not %s", want)
 }

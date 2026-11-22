@@ -477,6 +477,9 @@ type MergePullRequestInput struct {
 	// so a WIP-preservation commit never becomes the subject on the base.
 	CommitHeadline *graphql.String `json:"commitHeadline,omitempty"`
 	CommitBody     *graphql.String `json:"commitBody,omitempty"`
+	// ExpectedHeadOID pins the merge to the head that was read (#3477):
+	// GitHub refuses the merge when the PR's head is any other commit.
+	ExpectedHeadOID *graphql.String `json:"expectedHeadOid,omitempty"`
 }
 
 type DeleteRefInput struct {

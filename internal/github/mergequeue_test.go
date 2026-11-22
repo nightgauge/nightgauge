@@ -792,3 +792,24 @@ func TestOnPoll_DequeueFailureKeepsPolling(t *testing.T) {
 		t.Errorf("dequeued = %d, want a retry on each queued poll (2)", qs.dequeued)
 	}
 }
+
+// A pinned wait never rewords: moving the head is what the pin forbids (#3477).
+func TestPinnedWaitOptionsDropTheRewordAndCheckTheHeadFirst(t *testing.T) {
+	asked := 0
+	opts := MergeQueueWaitOptions{
+		ExpectedHeadOID: "read",
+		CreateCommit: func(context.Context, string, string, string, string, []string) (string, error) {
+			return "reworded", nil
+		},
+		OnPoll: func(context.Context, MergeQueueStatus) error { asked++; return nil },
+	}.pinned()
+	if opts.CreateCommit != nil {
+		t.Error("a pinned wait kept a commit writer")
+	}
+	if err := opts.OnPoll(context.Background(), MergeQueueStatus{HeadOID: "pushed"}); !errors.Is(err, ErrHeadMoved) || asked != 0 {
+		t.Errorf("moved head: err = %v, caller asked %d times", err, asked)
+	}
+	if err := opts.OnPoll(context.Background(), MergeQueueStatus{HeadOID: "read"}); err != nil || asked != 1 {
+		t.Errorf("same head: err = %v, caller asked %d times", err, asked)
+	}
+}

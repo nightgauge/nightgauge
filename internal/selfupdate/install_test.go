@@ -226,30 +226,6 @@ func TestReleaseInstallerPreflightNamesAMissingPlatformAsset(t *testing.T) {
 	}
 }
 
-func TestRunningVerifier(t *testing.T) {
-	list := func(out string) CommandRunner {
-		return func(context.Context, string, ...string) ([]byte, error) { return []byte(out), nil }
-	}
-	p := Pending{Tag: "v0.8.7-rc.21", Version: "0.8.7-rc.21"}
-	cases := []struct {
-		name string
-		v    RunningVerifier
-		ok   bool
-	}{
-		{"match, no editor", RunningVerifier{Running: "0.8.7-rc.21"}, true},
-		{"old binary running", RunningVerifier{Running: "0.8.7-rc.20"}, false},
-		{"extension matches", RunningVerifier{Running: "v0.8.7-rc.21", EditorCLI: "code",
-			Run: list("ms-python.python@1.0.0\nnightgauge.nightgauge@0.8.7-rc.21\n")}, true},
-		{"extension stale", RunningVerifier{Running: "0.8.7-rc.21", EditorCLI: "code",
-			Run: list("nightgauge.nightgauge@0.8.7-rc.20\n")}, false},
-	}
-	for _, c := range cases {
-		if err := c.v.Verify(context.Background(), p); (err == nil) != c.ok {
-			t.Errorf("%s: err = %v, want ok=%v", c.name, err, c.ok)
-		}
-	}
-}
-
 func TestAssetNames(t *testing.T) {
 	if got := ArchiveName("0.8.7", "linux", "amd64"); got != "nightgauge_0.8.7_linux_amd64.tar.gz" {
 		t.Errorf("ArchiveName = %s", got)

@@ -31,6 +31,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 )
 
 // producerCascadeBreaker and keyCascadePause are the cascade card's sticky
@@ -108,5 +110,6 @@ func (as *AutonomousScheduler) autoResolveFleetCards() {
 	as.cascadeCardSettled.Store(true)
 	if resolved {
 		log.Printf("attention: retracted the cascade-breaker card — %s", evidence)
+		as.NoteSupervisor(supervisorlog.KindCard, producerCascadeBreaker+" auto-resolved: "+evidence)
 	}
 }

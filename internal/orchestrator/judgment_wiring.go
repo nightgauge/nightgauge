@@ -21,6 +21,7 @@ import (
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/judgment"
 	"github.com/nightgauge/nightgauge/internal/layout"
+	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
@@ -28,8 +29,7 @@ import (
 const producerJudgmentOwner = "judgment-owner"
 
 // JudgmentRecordDir is the decision records' directory under the workspace's
-// pipeline state directory. The binary's provider writes its answer files
-// there too.
+// pipeline state directory.
 const JudgmentRecordDir = "judgment"
 
 // Judgment action bounds.
@@ -70,15 +70,20 @@ func (as *AutonomousScheduler) SetJudgment(p judgment.Provider) {
 
 // dispatchJudgmentLocked hands e to the judgment stage on a tracked goroutine.
 // The caller holds as.mu: this reads only the stage pointer, and the
-// goroutine takes nothing the caller holds.
-func (as *AutonomousScheduler) dispatchJudgmentLocked(e judgment.Event) {
+// goroutine takes nothing the caller holds. src says where e's records are.
+func (as *AutonomousScheduler) dispatchJudgmentLocked(e judgment.Event, src judgmentSource) {
 	stage := as.judgment
 	if stage == nil {
 		return
 	}
 	as.goTracked(func(ctx context.Context) {
+		// Handle checks this again under its own lock; asking first saves the
+		// forge and history reads of an event that was already decided.
+		if decided, err := stage.Store.Exists(e); err == nil && decided {
+			return
+		}
 		issue := as.judgmentIssue(ctx, e.Repo, e.Issue)
-		records := []judgment.Record{{Name: "Run record: failure detail", Text: e.Detail}}
+		records := as.judgmentRecords(ctx, e, src)
 		rec, err := stage.Handle(ctx, e, records, issue)
 		switch {
 		case errors.Is(err, judgment.ErrAlreadyDecided):
@@ -86,26 +91,62 @@ func (as *AutonomousScheduler) dispatchJudgmentLocked(e judgment.Event) {
 			log.Printf("judgment: %s: %v", e.Key(), err)
 		default:
 			log.Printf("judgment: %s → %s (%d context bytes)", e.Key(), rec.Outcome, rec.ContextBytes)
+			as.NoteSupervisor(supervisorlog.KindJudgment, judgmentNote(rec))
 		}
 	})
 }
 
-// judgmentIssue reads the issue's title and body. A read failure yields an
-// empty issue: the event and records still go to the model.
+// judgmentNote is a decision's log line. It holds no model text: the decision
+// is named only once it validated as one of the closed set.
+func judgmentNote(rec judgment.DecisionRecord) string {
+	decision := "none"
+	if rec.Answer != nil && rec.Outcome != judgment.OutcomeInvalid {
+		decision = rec.Answer.Decision
+	}
+	return fmt.Sprintf("%s on %s#%d: %s (%s)", rec.Event.Kind, rec.Event.Repo, rec.Event.Issue, decision, rec.Outcome)
+}
+
+// judgmentIssue reads the issue's title and body, then asks the eligibility
+// gate about the issue as it is now: the body may have been edited since the
+// run was admitted, and issue text nobody vouches for never reaches a model
+// (standards/security.md). The gate is asked after the read, so an edit
+// between the two voids the approval it would need. A failed read or a refusal
+// yields an unread issue: the event and records still go to the model.
 func (as *AutonomousScheduler) judgmentIssue(ctx context.Context, repo string, issue int) judgment.Issue {
+	iss, err := as.readJudgmentIssue(ctx, repo, issue)
+	if err != nil {
+		log.Printf("judgment: %s#%d: issue not read, deciding without it: %v", repo, issue, err)
+		return judgment.Issue{Title: fmt.Sprintf("(issue not read: %v)", err)}
+	}
+	owner, name := splitRepo(repo)
+	if d := as.eligibility().Eligibility(ctx, owner, name, issue); !d.Eligible {
+		log.Printf("judgment: %s#%d: issue text withheld, deciding without it: %s", repo, issue, d.Reason)
+		return judgment.Issue{Title: "(issue not read: nobody with write access vouches for its current text)"}
+	}
+	return judgment.Issue{Title: iss.Title, Body: iss.Body}
+}
+
+// readJudgmentIssue reads repo#issue from the forge.
+func (as *AutonomousScheduler) readJudgmentIssue(ctx context.Context, repo string, issue int) (*types.Issue, error) {
+	if as.judgmentIssueRead != nil {
+		return as.judgmentIssueRead(ctx, repo, issue)
+	}
 	if as.scheduler == nil {
-		return judgment.Issue{Title: "(issue not read: no scheduler)"}
+		return nil, errors.New("no scheduler")
 	}
 	owner, name := splitRepo(repo)
 	client, err := as.scheduler.repoClient(ctx, owner, name)
-	if err == nil {
-		var iss *types.Issue
-		if iss, err = gh.NewIssueService(client).GetIssue(ctx, owner, name, issue); err == nil && iss != nil {
-			return judgment.Issue{Title: iss.Title, Body: iss.Body}
-		}
+	if err != nil {
+		return nil, err
 	}
-	log.Printf("judgment: %s#%d: issue not read, deciding without it: %v", repo, issue, err)
-	return judgment.Issue{Title: fmt.Sprintf("(issue not read: %v)", err)}
+	iss, err := gh.NewIssueService(client).GetIssue(ctx, owner, name, issue)
+	if err != nil {
+		return nil, err
+	}
+	if iss == nil {
+		return nil, errors.New("no such issue")
+	}
+	return iss, nil
 }
 
 // notePartialDelivery counts a partial delivery of repo#issue through pr and
@@ -141,7 +182,7 @@ func (as *AutonomousScheduler) notePartialDelivery(repo string, issue, pr int) {
 			Kind: judgment.EventPartialDeliveryStreak, Repo: repo, Issue: issue,
 			Instance: fmt.Sprintf("pr%d", pr),
 			Detail:   fmt.Sprintf("%d consecutive partial deliveries; the latest is PR #%d and its remainder is still open", st.Count, pr),
-		})
+		}, judgmentSource{})
 	}
 }
 
@@ -219,6 +260,10 @@ func (a judgmentActions) FoldDefect(ctx context.Context, e judgment.Event, targe
 			return fmt.Errorf("fold target %s#%d is not an open issue", e.Repo, target)
 		}
 	}
+	// The note is model text posted as a trusted author. The records it read
+	// carry machine markers (nightgauge:partial-delivery), so it may not open
+	// an HTML comment: a copied marker would read as the real record.
+	note = strings.ReplaceAll(note, "<!--", "&lt;!--")
 	body := fmt.Sprintf("%s\n\n<!-- nightgauge:judgment event=%s -->", note, e.Key())
 	return s.postIssueComment(ctx, e.Repo, target, body)
 }

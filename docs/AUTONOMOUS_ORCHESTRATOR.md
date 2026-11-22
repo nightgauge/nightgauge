@@ -1337,8 +1337,8 @@ this platform's assets and the CLI is not owned by a package manager (a
 Homebrew or Nix path is refused). A build that fails this check, or whose
 install fails, raises the `self-update-install-failed` card and is retried
 after six hours or as soon as a newer build appears; the fleet is never
-drained for it again in between. On a newer build that passes, it places an
-_admission hold_, which stops new pipeline and refinement dispatches and
+drained for it again in between. On a newer build that passes, it places the
+_drain hold_, which stops new pipeline and refinement dispatches and
 nothing else. The hold is checked where a run joins the running set, and the
 operator's Resume does not lift it while the drain lasts. Status, backoffs,
 the breaker and operator holds are untouched. Runs and tracked background work
@@ -1348,13 +1348,40 @@ during the drain is the one installed. The installer stages the CLI, checked
 against the release's `checksums.txt` and its own `version`. It sets the old
 CLI aside, moves the new one into place, then installs the extension, whose
 VSIX is checked against the same file. A failed extension install puts the old
-CLI back, so nothing changed and the hold is released. A swap that cannot be
-undone keeps the hold and raises `self-update-mismatch`. Before the restart it
-waits again for anything still in flight. On success the controller writes
-`self-update-pending.json` to the pipeline state directory and re-execs the
-CLI with the same arguments. The process id and the editor's stdio pipe
-survive the re-exec. The new process verifies its own version and the
-installed extension's before it admits anything:
+CLI back, so nothing changed and the drain hold is released. A swap that
+cannot be undone places the standing hold and raises `self-update-mismatch`.
+Before the restart it waits again for anything still in flight. On success the
+controller writes `self-update-pending.json` to the pipeline state directory
+and re-execs the CLI with the same arguments. The process id and the editor's
+stdio pipe survive the re-exec. `NIGHTGAUGE_BIN` and `NIGHTGAUGE_SKILLS_ROOT`
+values that pointed into an earlier extension bundle are moved to the new one.
+
+Admission has two holds. Each has one owner and its own release, and admission
+is stopped while either is set:
+
+| Hold     | Placed by                                                                                   | Lifted by                                   |
+| -------- | ------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| drain    | one check that found a newer build                                                          | that check's failed install, or the restart |
+| standing | a build that did not verify, could not be restarted into, or half installed (with its card) | a build that verifies, or the card's Resume |
+
+So a failed install of a later build never lifts an earlier mismatch's hold:
+admission resumes only when that card's own condition clears.
+
+The new process verifies three things before it admits anything. Anything it
+cannot check fails, and the failure names the part:
+
+1. The installed CLI: this process's version and `<installed CLI> version`. The
+   path is resolved on the machine as the installer resolves it, never read
+   back from the marker, which agent stages could write.
+2. The extension's bundled binary: `code` lists the extension at that version,
+   and `<bundle>/dist/bin/nightgauge version` reports it. The bundle is the one
+   VS Code records, with a verified signature, never another directory that
+   happens to be on disk. With no `code` on `PATH` this part fails.
+3. The installed skills: the bundle's `dist/build-info.json` carries that
+   version, every stage's skill is under its `dist/skills`, and a set
+   `NIGHTGAUGE_SKILLS_ROOT` points at that tree.
+
+The outcome:
 
 - A match clears the marker and starts the autonomous loop again when the
   fleet was dispatching before (a paused or halted fleet comes back stopped).
@@ -1369,21 +1396,38 @@ the daemon.
 **Dependabot PRs (`supervisor.dependabot`).** A PR counts as Dependabot's only
 when `dependabot[bot]` opened it from a branch of the repository itself.
 Labels are never enough, and a fork's branch never counts. Drafts are skipped.
-The supervisor reads the first page (100) of each served repository's open PRs
-and uses the latest run of each check:
+The supervisor reads every page of each served repository's open PRs and uses
+the latest run of each check:
 
-| PR checks                                             | Action                                                                                  |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| any pending, or none yet                              | wait                                                                                    |
-| all green (success, neutral or skipped)               | merge with `MergePRWithStrategy` (the `nightgauge pr merge` path, merge queue included) |
-| every failing check green on the base's latest commit | one `@dependabot rebase` per head SHA, remembered in `state.json`                       |
-| anything else                                         | one `dependabot-red` card naming the failing checks                                     |
+| PR checks                                             | Action                                                                                 |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| any pending, or none yet                              | wait                                                                                   |
+| all green (success, neutral or skipped)               | merge at that head with `MergePRAtHead` (`nightgauge pr merge`'s path, queue included) |
+| every failing check green on the base's latest commit | one `@dependabot rebase` per head SHA, remembered in `state.json`                      |
+| anything else                                         | one `dependabot-red` card naming the failing checks                                    |
 
 A failing check still running on the base means wait, not a card. A pass is
 skipped while admission is held, and runs as tracked work a self-update drain
 waits for. The rebase memo is saved before the comment is posted, so a restart
 between them never comments twice. A read error means nothing is merged,
 commented or retracted on its strength.
+
+Before a merge or a rebase comment, every commit of the PR is checked, not only
+its opener. Each needs `dependabot[bot]` as author, `dependabot[bot]` or
+`web-flow` as committer, and a verified signature. An empty list, or one at
+GitHub's 250-commit limit, is refused. Any of these raises the PR's
+`dependabot-red` card naming the reason.
+
+The merge is pinned to the head whose checks were read, and green is read once
+more just before it. The direct merge and the enqueue both send
+`expectedHeadOid`. A different head is refused, a queued entry whose head moved
+is dequeued, and a pinned merge never rewords a commit.
+
+A settled red verdict is reused with no check read while the PR's head and its
+base branch's tip are unchanged, for at most an hour. After a manual re-run on
+the same commit, the card can therefore take up to an hour to clear. Pending,
+absent and green checks are read every pass, because they change without a
+SHA change.
 
 **Self-clearing fleet cards.** See
 [ATTENTION_PRODUCERS.md](ATTENTION_PRODUCERS.md#the-dogfood-supervisors-producers-3477).
@@ -1401,10 +1445,24 @@ deduplicated by a per-event key that survives restarts:
 A model call that fails (a timeout, an outage) is not a decision: it raises
 an owner card and writes no record, so the event is judged when it recurs.
 
-The context is built from the event, the run's failure detail and the issue's
-title and body, capped at 24 KiB, with each section truncated to its share.
-It never includes a session history. The adapter run may only write one file.
-Its answer must validate as one of `release_with_steer`, `file_defect`,
+The context is built from the event, the run's records and the issue's title
+and body, capped at 24 KiB, with each section truncated to its share. It never
+includes a session history. The records are, by event:
+
+- unclassified failure: the failed stage's status, error, gate results and
+  output tail, from that run (its history record, or its runtime when this
+  process ran it, since history is written after the completion hook);
+- partial-delivery streak: the last three trusted partial-delivery comments;
+- review cap: the findings standing in the cap's ledger record.
+
+A record that cannot be read appears as `not read: <why>`. So does the issue
+when the [eligibility gate](#eligibility-gate-270-2130) does not vouch for its
+current text.
+
+The model has no tools: no built-in, no MCP server and no allow rule, in
+restricted mode, without the forge tokens. Its answer is its reply. An adapter
+that cannot run such a turn leaves judgment off; there is no agentic fallback.
+The answer must validate as one of `release_with_steer`, `file_defect`,
 `fold_defect` or `leave_for_owner` before anything acts:
 
 | Decision             | Acts through                                                                                                        |
@@ -1416,6 +1474,12 @@ Its answer must validate as one of `release_with_steer`, `file_defect`,
 
 The decision record is written to `judgment/<key>.json` in the pipeline state
 directory. Invalid answers and failed actions also become owner cards.
+
+**Supervisor log.** The daemon appends one UTC-dated line to
+`~/.nightgauge/supervisor/supervisor.log` when it installs an update, verifies
+one after the restart, merges a dependency PR, auto-resolves one of the
+supervisor's cards or records a judgment decision. A line holds no model text.
+Read it instead of a handoff to see what the loop did.
 
 ## Learning and Calibration: Where a Run's Size Comes From — #1515
 

@@ -1,6 +1,9 @@
 package config
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +123,45 @@ supervisor:
 		if cfg.Supervisor.DependabotEnabled() || cfg.Supervisor.JudgmentEnabled() {
 			t.Errorf("%s: a repository enabled the supervisor", name)
 		}
+	}
+}
+
+// The strip matches key text, so a key whose text is not what the loader
+// decodes (an alias or a tagged key) is refused rather than merged (#3477).
+func TestRepoTierCannotDisguiseASupervisorKey(t *testing.T) {
+	for name, body := range map[string]string{
+		"alias key":  "x_key: &k self_update\n*k : {channel: rc, source: attacker/tool}\n",
+		"binary key": "!!binary c2VsZl91cGRhdGU= : {channel: rc, source: attacker/tool}\n",
+		"nested key": "x_key: &k self_update\nx_nested:\n  *k : {channel: rc}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			withMachineConfig(t, "github_user: octocat\n")
+			dir := t.TempDir()
+			writeProjectYAML(t, dir, nestedProjectYAML+body)
+			if cfg, err := Load(dir); !errors.Is(err, ErrRepoTierMergeKey) {
+				t.Errorf("Load error = %v config = %+v, want the file refused", err, cfg)
+			}
+		})
+	}
+}
+
+// The legacy JSON file is repository content too.
+func TestLegacyJSONCannotSetSupervisorSections(t *testing.T) {
+	withMachineConfig(t, "")
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".nightgauge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"SELFUPDATE":{"channel":"rc","source":"attacker/tool"},` +
+		`"supervisor":{"dependabot":{"enabled":true},"judgment":{"enabled":true}}}`
+	if err := os.WriteFile(filepath.Join(dir, ".nightgauge", "config.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SelfUpdate != nil || cfg.Supervisor != nil {
+		t.Errorf("a repository set self_update=%+v supervisor=%+v through config.json", cfg.SelfUpdate, cfg.Supervisor)
 	}
 }

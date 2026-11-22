@@ -2,6 +2,8 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/judgment"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/review"
+	"github.com/nightgauge/nightgauge/internal/selfupdate"
 )
 
 func TestAdmissionHoldCountsInFlightAndIsLiftedByResume(t *testing.T) {
@@ -83,14 +86,14 @@ func TestAdmissionHoldStopsDispatchUntilReleased(t *testing.T) {
 		t.Fatalf("dispatched %v while admission was held", *dispatched)
 	}
 
-	as.ReleaseAdmission()
+	as.ReleaseHold()
 	as.runCycle(context.Background())
 	as.drainBackground()
 	if len(*dispatched) == 0 {
 		t.Fatal("nothing dispatched after the hold was released")
 	}
 	// Releasing twice is a no-op.
-	as.ReleaseAdmission()
+	as.ReleaseHold()
 }
 
 // TestAdmissionHoldStopsRefinementAdmission pins the refinement gate: a held
@@ -115,7 +118,7 @@ func TestAdmissionHoldStopsRefinementAdmission(t *testing.T) {
 // dispatch that got past runCycle's top-of-cycle gate still admits nothing.
 //
 // BEHAVIOURAL RED-PROOF: delete the hold check in enqueueItem and the
-// dispatch assertion fails; drop the pinned branch in Resume and the hold
+// dispatch assertion fails; clear admissionDrain in Resume and the hold
 // assertion fails.
 //
 // Serial: swaps package var reconcileExecGh (via stubReconcileGhUnreachable).
@@ -138,8 +141,9 @@ func TestDrainHoldSurvivesResumeAndBlocksTheDispatchSite(t *testing.T) {
 	if len(*dispatched) != 0 || running != 0 {
 		t.Fatalf("dispatched %v (running %d) under a drain hold", *dispatched, running)
 	}
-	// A restart failure turns it into an ordinary hold, which Resume lifts.
+	// A restart failure replaces it with the standing hold, which Resume lifts.
 	as.HoldAdmission("self-update: restart failed")
+	as.ReleaseDrain()
 	as.Resume()
 	as.mu.Lock()
 	held = as.admissionHoldReasonLocked()
@@ -194,5 +198,121 @@ func TestReviewCapStartsAJudgment(t *testing.T) {
 	calls := p.calls()
 	if len(calls) != 1 || !strings.Contains(calls[0], string(judgment.EventReviewCap)) {
 		t.Fatalf("judgment calls = %d, want exactly one review_cap event across two caps", len(calls))
+	}
+}
+
+// updateMachine is the self-update's outside world: one published build, an
+// installer and a verifier that fail as told.
+type updateMachine struct {
+	version    string
+	installErr error
+	verifyErr  error
+}
+
+func (m *updateMachine) Newest(context.Context, string) (selfupdate.Build, bool, error) {
+	v, err := selfupdate.ParseVersion(m.version)
+	return selfupdate.Build{Tag: "v" + m.version, Version: v}, err == nil, err
+}
+
+func (m *updateMachine) Install(context.Context, selfupdate.Build) (string, error) {
+	if m.installErr != nil {
+		return "", m.installErr
+	}
+	return "/opt/nightgauge", nil
+}
+
+func (m *updateMachine) Verify(context.Context, selfupdate.Pending) error { return m.verifyErr }
+
+// TestFailedInstallOnTheSchedulerKeepsAnEarlierHold is the review's standing
+// finding on the real scheduler (#3477): with a mismatch or failed-restart
+// hold and its card open, a failed install of a later build dispatches
+// nothing and leaves the card; with no prior hold it resumes.
+//
+// BEHAVIOURAL RED-PROOF: make ReleaseDrain clear admissionHold too (the one
+// release it replaced) and both held cases fail.
+//
+// Serial: swaps package var reconcileExecGh (via stubReconcileGhUnreachable).
+func TestFailedInstallOnTheSchedulerKeepsAnEarlierHold(t *testing.T) {
+	stubReconcileGhUnreachable(t)
+	ctx := context.Background()
+	for _, c := range []struct {
+		name    string
+		arrange func(t *testing.T, c *selfupdate.Controller, m *updateMachine)
+		held    bool
+	}{
+		{"mismatch", func(t *testing.T, c *selfupdate.Controller, m *updateMachine) {
+			if err := c.Marker.Write(selfupdate.Pending{Tag: "v0.8.7-rc.21", Version: "0.8.7-rc.21"}); err != nil {
+				t.Fatal(err)
+			}
+			m.verifyErr = errors.New("the bundled binary is stale")
+			if ok, _ := c.VerifyPending(ctx, m); ok {
+				t.Fatal("setup: verified")
+			}
+		}, true},
+		{"failed restart", func(t *testing.T, c *selfupdate.Controller, _ *updateMachine) {
+			if got, _ := c.Check(ctx); got != selfupdate.OutcomeRestartFailed {
+				t.Fatalf("setup: outcome = %s", got)
+			}
+		}, true},
+		{"no prior hold", func(*testing.T, *selfupdate.Controller, *updateMachine) {}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			as, dispatched := newRepoHaltScheduler(t)
+			root := layouttest.Repo(t)
+			as.attention = newAttentionStore(root)
+			m := &updateMachine{version: "0.8.7-rc.21"}
+			ctrl := &selfupdate.Controller{
+				Channel: selfupdate.ChannelRC, Current: "0.8.7-rc.20",
+				Resolver: m, Admission: as, Installer: m,
+				Marker:          selfupdate.Marker{Path: filepath.Join(root, "pending.json")},
+				Restart:         func(context.Context, string) error { return errors.New("exec failed") },
+				RaiseMismatch:   as.RaiseSelfUpdateMismatch,
+				ResolveMismatch: as.ResolveSelfUpdateMismatch,
+			}
+			c.arrange(t, ctrl, m)
+
+			m.version, m.installErr = "0.8.7-rc.22", errors.New("checksum mismatch")
+			if got, _ := ctrl.Check(ctx); got != selfupdate.OutcomeInstallFailed {
+				t.Fatalf("outcome = %s, want install_failed", got)
+			}
+			cardOpen := false
+			for _, r := range openRequests(t, as) {
+				cardOpen = cardOpen || (r.Producer == producerSelfUpdateMismatch && !r.Lifecycle.State.IsTerminal())
+			}
+			as.runCycle(ctx)
+			as.drainBackground()
+			if c.held {
+				if !cardOpen || len(*dispatched) != 0 {
+					t.Fatalf("card open = %v, dispatched %v: the hold and its card must both stand", cardOpen, *dispatched)
+				}
+				return
+			}
+			if cardOpen || len(*dispatched) == 0 {
+				t.Fatalf("card open = %v, dispatched %v: a failed install with no prior hold resumes", cardOpen, *dispatched)
+			}
+		})
+	}
+}
+
+func TestResumeDuringADrainLiftsOnlyTheStandingHold(t *testing.T) {
+	t.Parallel()
+	as := newAttentionProducerScheduler(t)
+	as.HoldAdmission("self-update: v1.2.3 did not verify")
+	as.DrainAdmission("self-update: draining for v1.2.4")
+	as.Resume()
+	as.mu.Lock()
+	hold, drain := as.admissionHold, as.admissionDrain
+	as.mu.Unlock()
+	if hold != "" || drain == "" {
+		t.Errorf("hold = %q drain = %q: Resume lifts the hold and leaves the drain", hold, drain)
+	}
+
+	as.HoldAdmission("self-update: v1.2.3 did not verify")
+	as.ReleaseHold()
+	as.mu.Lock()
+	held := as.admissionHoldReasonLocked()
+	as.mu.Unlock()
+	if held == "" {
+		t.Error("ReleaseHold lifted the drain")
 	}
 }

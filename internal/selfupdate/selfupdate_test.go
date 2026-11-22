@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -77,15 +78,19 @@ func (r *fakeResolver) Newest(context.Context, string) (Build, bool, error) {
 }
 
 type fakeAdmission struct {
-	mu       sync.Mutex
-	held     bool
+	mu sync.Mutex
+	// hold and drain are the two holds, as the scheduler keeps them.
+	hold     bool
+	drain    bool
 	inFlight int
 	running  bool
 	holds    int
 	drains   int
-	releases int
-	// pinned is true while a drain's hold is in force.
-	pinned bool
+	// holdReleases and drainReleases count each release by its owner.
+	holdReleases  int
+	drainReleases int
+	// opened is true once a drain's release left admission open.
+	opened bool
 	// onPoll runs each time InFlight is read, letting a test publish a build
 	// or finish a run mid-drain.
 	onPoll func(n int)
@@ -95,23 +100,33 @@ type fakeAdmission struct {
 func (a *fakeAdmission) HoldAdmission(string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.held, a.pinned = true, false
+	a.hold = true
 	a.holds++
+}
+
+func (a *fakeAdmission) ReleaseHold() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.hold = false
+	a.holdReleases++
 }
 
 func (a *fakeAdmission) DrainAdmission(string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.held, a.pinned = true, true
+	a.drain = true
 	a.drains++
 }
 
-func (a *fakeAdmission) ReleaseAdmission() {
+func (a *fakeAdmission) ReleaseDrain() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.held, a.pinned = false, false
-	a.releases++
+	a.drain = false
+	a.opened = a.opened || !a.hold
+	a.drainReleases++
 }
+
+func (a *fakeAdmission) held() bool { return a.hold || a.drain }
 
 func (a *fakeAdmission) InFlight() int {
 	a.mu.Lock()
@@ -184,8 +199,8 @@ func TestControllerDrainsBeforeInstalling(t *testing.T) {
 	if err != nil || outcome != OutcomeRestarting {
 		t.Fatalf("Check = %s, %v; want restarting", outcome, err)
 	}
-	if a.drains != 1 || !a.held || !a.pinned {
-		t.Error("admission must be held, pinned, through the restart")
+	if a.drains != 1 || !a.drain {
+		t.Error("the drain's hold must last through the restart")
 	}
 	if len(in.installed) != 1 || len(*restarts) != 1 {
 		t.Errorf("installs %v restarts %v, want one of each", in.installed, *restarts)
@@ -247,8 +262,8 @@ func TestControllerInstallFailureResumesAndChangesNothing(t *testing.T) {
 	if outcome, _ := c.Check(context.Background()); outcome != OutcomeInstallFailed {
 		t.Fatalf("outcome = %s, want install_failed", outcome)
 	}
-	if a.held || a.releases != 1 || len(*restarts) != 0 || len(*cards) != 0 {
-		t.Errorf("held=%v releases=%d restarts=%v cards=%v: a failed install resumes the running build", a.held, a.releases, *restarts, *cards)
+	if a.held() || a.drainReleases != 1 || len(*restarts) != 0 || len(*cards) != 0 {
+		t.Errorf("held=%v releases=%d restarts=%v cards=%v: a failed install resumes the running build", a.held(), a.drainReleases, *restarts, *cards)
 	}
 	if _, ok, _ := c.Marker.Read(); ok {
 		t.Error("no marker may be written for a build that was not installed")
@@ -268,8 +283,8 @@ func TestVerifyPendingMismatchRaisesACardAndHoldsAdmission(t *testing.T) {
 	if ok || err == nil {
 		t.Fatal("a mismatch must not verify")
 	}
-	if !a.held || a.releases != 0 || started != 0 || len(*cards) != 1 {
-		t.Errorf("held=%v releases=%d started=%d cards=%v: a mismatch raises one card and never resumes", a.held, a.releases, started, *cards)
+	if !a.hold || a.holdReleases != 0 || started != 0 || len(*cards) != 1 {
+		t.Errorf("held=%v releases=%d started=%d cards=%v: a mismatch raises one card and never resumes", a.hold, a.holdReleases, started, *cards)
 	}
 	if _, ok, _ := c.Marker.Read(); !ok {
 		t.Error("the marker must stay so the next start re-verifies")
@@ -289,8 +304,8 @@ func TestVerifyPendingMatchResumesAndClears(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatalf("VerifyPending = %v, %v", ok, err)
 	}
-	if a.held || started != 1 || len(*cards) != 0 || resolved == "" {
-		t.Errorf("held=%v started=%d cards=%v resolved=%q", a.held, started, *cards, resolved)
+	if a.held() || started != 1 || len(*cards) != 0 || resolved == "" {
+		t.Errorf("held=%v started=%d cards=%v resolved=%q", a.held(), started, *cards, resolved)
 	}
 	if _, ok, _ := c.Marker.Read(); ok {
 		t.Error("a verified marker must be cleared")
@@ -299,8 +314,8 @@ func TestVerifyPendingMatchResumesAndClears(t *testing.T) {
 	// No marker: nothing happens at all.
 	a2 := &fakeAdmission{}
 	c2, _, _ := newController(t, nil, a2, nil)
-	if ok, err := c2.VerifyPending(context.Background(), fakeVerifier{err: errors.New("unused")}); ok || err != nil || a2.holds+a2.releases != 0 {
-		t.Errorf("no marker: ok=%v err=%v holds=%d releases=%d", ok, err, a2.holds, a2.releases)
+	if ok, err := c2.VerifyPending(context.Background(), fakeVerifier{err: errors.New("unused")}); ok || err != nil || a2.holds+a2.holdReleases != 0 {
+		t.Errorf("no marker: ok=%v err=%v holds=%d releases=%d", ok, err, a2.holds, a2.holdReleases)
 	}
 }
 
@@ -313,14 +328,17 @@ func TestControllerRestartFailureHoldsRaisesOnceAndDoesNotReinstall(t *testing.T
 	if outcome, err := c.Check(context.Background()); outcome != OutcomeRestartFailed || err == nil {
 		t.Fatalf("Check = %s, %v; want restart_failed", outcome, err)
 	}
-	if !a.held || a.pinned || a.releases != 0 || len(*cards) != 1 {
-		t.Fatalf("held=%v pinned=%v releases=%d cards=%v: an installed build the daemon cannot run must hold admission (Resume-able) and raise one card", a.held, a.pinned, a.releases, *cards)
+	if !a.hold || a.drain || a.holdReleases != 0 || len(*cards) != 1 {
+		t.Fatalf("hold=%v drain=%v releases=%d cards=%v: an installed build the daemon cannot run must hold admission (Resume-able) and raise one card", a.hold, a.drain, a.holdReleases, *cards)
+	}
+	if a.opened {
+		t.Error("admission opened between the drain and the standing hold")
 	}
 	// The next poll sees the same build: no second drain, install or card.
 	if outcome, _ := c.Check(context.Background()); outcome != OutcomeRestartFailed {
 		t.Errorf("second Check = %s, want restart_failed", outcome)
 	}
-	if len(in.installed) != 1 || a.drains != 1 || a.pinned || len(*cards) != 1 {
+	if len(in.installed) != 1 || a.drains != 1 || a.drain || len(*cards) != 1 {
 		t.Errorf("installs %v holds %d cards %v: a stuck build is installed once", in.installed, a.holds, *cards)
 	}
 }
@@ -424,7 +442,114 @@ func TestControllerPartialInstallHoldsAndRaisesMismatch(t *testing.T) {
 	if outcome, _ := c.Check(context.Background()); outcome != OutcomeRestartFailed {
 		t.Fatalf("outcome = %s", outcome)
 	}
-	if !a.held || a.releases != 0 || len(*cards) != 1 || len(*restarts) != 0 {
-		t.Errorf("held=%v releases=%d cards=%v restarts=%v: a partial install holds and raises the mismatch card", a.held, a.releases, *cards, *restarts)
+	if !a.hold || a.drain || a.holdReleases != 0 || len(*cards) != 1 || len(*restarts) != 0 {
+		t.Errorf("hold=%v releases=%d cards=%v restarts=%v: a partial install holds and raises the mismatch card", a.hold, a.holdReleases, *cards, *restarts)
+	}
+}
+
+// A failed install lifts only the drain its own Check placed (#3477 Part E).
+// Each way a standing hold arises is followed by a later build whose install
+// fails: admission stays held, the mismatch card stays open, and only a build
+// that verifies clears both.
+//
+// BEHAVIOURAL RED-PROOF: call ReleaseHold beside ReleaseDrain in Check's
+// install-failure branch (the single release this replaced) and every case
+// fails.
+func TestControllerFailedInstallKeepsAnEarlierHold(t *testing.T) {
+	for name, arrange := range map[string]func(t *testing.T, c *Controller, in *fakeInstaller){
+		"mismatch after a restart": func(t *testing.T, c *Controller, _ *fakeInstaller) {
+			if err := c.Marker.Write(Pending{Tag: "v0.8.7-rc.21", Version: "0.8.7-rc.21"}); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := c.VerifyPending(context.Background(), fakeVerifier{err: errors.New("stale")}); ok {
+				t.Fatal("setup: the mismatch verified")
+			}
+		},
+		"unreadable marker": func(t *testing.T, c *Controller, _ *fakeInstaller) {
+			if err := os.WriteFile(c.Marker.Path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := c.VerifyPending(context.Background(), fakeVerifier{}); ok {
+				t.Fatal("setup: an unreadable marker verified")
+			}
+		},
+		"failed restart": func(t *testing.T, c *Controller, _ *fakeInstaller) {
+			c.Restart = func(context.Context, string) error { return errors.New("exec failed") }
+			if got, _ := c.Check(context.Background()); got != OutcomeRestartFailed {
+				t.Fatalf("setup: outcome = %s", got)
+			}
+		},
+		"partial install": func(t *testing.T, c *Controller, in *fakeInstaller) {
+			in.err = fmt.Errorf("%w: rename failed", ErrPartialInstall)
+			if got, _ := c.Check(context.Background()); got != OutcomeRestartFailed {
+				t.Fatalf("setup: outcome = %s", got)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &fakeAdmission{}
+			in := &fakeInstaller{}
+			c, _, cards := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+			resolved := 0
+			c.ResolveMismatch = func(string) { resolved++ }
+			arrange(t, c, in)
+			if !a.hold || len(*cards) != 1 {
+				t.Fatalf("setup: hold=%v cards=%v", a.hold, *cards)
+			}
+
+			c.Resolver = &fakeResolver{builds: []string{"0.8.7-rc.22"}}
+			in.err = errors.New("checksum mismatch")
+			if got, _ := c.Check(context.Background()); got != OutcomeInstallFailed {
+				t.Fatalf("outcome = %s, want install_failed", got)
+			}
+			if !a.held() || !a.hold || resolved != 0 {
+				t.Fatalf("held=%v resolved=%d: a failed install of a later build lifted a hold whose card is open", a.held(), resolved)
+			}
+			if a.drain {
+				t.Error("the failed install left its own drain in place")
+			}
+
+			if err := c.Marker.Write(Pending{Tag: "v0.8.7-rc.23", Version: "0.8.7-rc.23"}); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := c.VerifyPending(context.Background(), fakeVerifier{}); !ok || err != nil {
+				t.Fatalf("VerifyPending = %v, %v", ok, err)
+			}
+			if a.held() || resolved != 1 {
+				t.Errorf("held=%v resolved=%d: a verified build clears the hold and its card", a.held(), resolved)
+			}
+		})
+	}
+}
+
+// The log gets one line for an install and one for its verification, and
+// nothing for a check that did nothing (#3477 Part E).
+func TestControllerNotesInstallAndVerification(t *testing.T) {
+	a := &fakeAdmission{}
+	c, _, _ := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.20"}}, a, &fakeInstaller{})
+	var notes []string
+	c.Note = func(line string) { notes = append(notes, line) }
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.VerifyPending(context.Background(), fakeVerifier{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 0 {
+		t.Fatalf("notes = %v for a no-op, want none", notes)
+	}
+
+	c.Resolver = &fakeResolver{builds: []string{"0.8.7-rc.21"}}
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0] != "installed v0.8.7-rc.21; restarting" {
+		t.Fatalf("notes = %v, want the install", notes)
+	}
+	if ok, err := c.VerifyPending(context.Background(), fakeVerifier{}); !ok || err != nil {
+		t.Fatalf("VerifyPending = %v, %v", ok, err)
+	}
+	if len(notes) != 2 || notes[1] != "restarted into v0.8.7-rc.21 and verified" {
+		t.Fatalf("notes = %v, want the verification", notes)
 	}
 }

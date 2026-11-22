@@ -45,7 +45,7 @@ var openPR = MergeQueueStatus{PRID: "PR_1", Number: 42, State: "OPEN"}
 
 func TestEnqueueRetrying_TransientOnceThenSuccess(t *testing.T) {
 	f := &enqueueFake{enqueueErrs: []error{errors.New("HTTP 502 Bad Gateway"), nil}}
-	if err := f.queue().enqueueRetrying(context.Background(), openPR); err != nil {
+	if err := f.queue().enqueueRetrying(context.Background(), openPR, ""); err != nil {
 		t.Fatalf("enqueueRetrying: %v", err)
 	}
 	if f.enqueues != 2 || len(f.sleeps) != 1 || f.sleeps[0] != enqueueRetryBase {
@@ -55,7 +55,7 @@ func TestEnqueueRetrying_TransientOnceThenSuccess(t *testing.T) {
 
 func TestEnqueueRetrying_LandedBehindDroppedResponse_NoSecondMutation(t *testing.T) {
 	f := &enqueueFake{enqueueErrs: []error{errors.New("read: connection reset by peer")}, inQueue: true}
-	if err := f.queue().enqueueRetrying(context.Background(), openPR); err != nil {
+	if err := f.queue().enqueueRetrying(context.Background(), openPR, ""); err != nil {
 		t.Fatalf("enqueueRetrying: %v", err)
 	}
 	if f.enqueues != 1 || f.reads != 1 {
@@ -66,7 +66,7 @@ func TestEnqueueRetrying_LandedBehindDroppedResponse_NoSecondMutation(t *testing
 func TestEnqueueRetrying_NonTransientNotRetried(t *testing.T) {
 	cause := errors.New("Pull request is in clean status")
 	f := &enqueueFake{enqueueErrs: []error{cause}}
-	err := f.queue().enqueueRetrying(context.Background(), openPR)
+	err := f.queue().enqueueRetrying(context.Background(), openPR, "")
 	if err == nil || !strings.Contains(err.Error(), cause.Error()) || f.enqueues != 1 {
 		t.Fatalf("err=%v enqueues=%d, want the cause after 1 attempt", err, f.enqueues)
 	}
@@ -74,14 +74,14 @@ func TestEnqueueRetrying_NonTransientNotRetried(t *testing.T) {
 
 func TestEnqueueRetrying_RateLimitNotRetried(t *testing.T) {
 	f := &enqueueFake{enqueueErrs: []error{errors.New("API rate limit exceeded (503)")}}
-	if err := f.queue().enqueueRetrying(context.Background(), openPR); err == nil || f.enqueues != 1 {
+	if err := f.queue().enqueueRetrying(context.Background(), openPR, ""); err == nil || f.enqueues != 1 {
 		t.Fatalf("err=%v enqueues=%d, want rate limit returned after 1 attempt", err, f.enqueues)
 	}
 }
 
 func TestEnqueueRetrying_PersistentTransientExhausts(t *testing.T) {
 	f := &enqueueFake{enqueueErrs: []error{errors.New("Something went wrong while executing your query")}}
-	err := f.queue().enqueueRetrying(context.Background(), openPR)
+	err := f.queue().enqueueRetrying(context.Background(), openPR, "")
 	if err == nil || !strings.Contains(err.Error(), "failed after 4 attempts") ||
 		!strings.Contains(err.Error(), "enqueue pull request:") {
 		t.Fatalf("err = %v, want exhausted-retries error", err)

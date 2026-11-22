@@ -135,6 +135,47 @@ type MergeQueueWaitOptions struct {
 	// PR head branch by compare-and-swap. It writes the PR branch only, never
 	// repository settings. Nil keeps the refusal.
 	CreateCommit func(ctx context.Context, owner, repo, message, tree string, parents []string) (oid string, err error)
+	// ExpectedHeadOID, when set, pins the merge to that PR head (#3477): the
+	// enqueue carries it, a different head is never enqueued, a queued entry
+	// whose head differs is held and dequeued, and no reword moves the head.
+	ExpectedHeadOID string
+}
+
+// pinned returns o as a pinned wait runs it: the head check ahead of the
+// caller's OnPoll, and no commit writer, because a reword moves the head.
+func (o MergeQueueWaitOptions) pinned() MergeQueueWaitOptions {
+	if o.ExpectedHeadOID == "" {
+		return o
+	}
+	o.CreateCommit = nil
+	inner := o.OnPoll
+	o.OnPoll = func(ctx context.Context, st MergeQueueStatus) error {
+		if err := o.checkHead(st); err != nil {
+			return err
+		}
+		if inner != nil {
+			return inner(ctx, st)
+		}
+		return nil
+	}
+	return o
+}
+
+// ErrHeadMoved marks a pinned merge refused because the PR's head is not the
+// commit that was read (#3477).
+var ErrHeadMoved = errors.New("the PR head is not the commit that was read")
+
+// checkHead fails a pinned wait whose observation has another head. An
+// observation with no head is another head: not looking is not a match.
+func (o MergeQueueWaitOptions) checkHead(st MergeQueueStatus) error {
+	if o.ExpectedHeadOID == "" || st.HeadOID == o.ExpectedHeadOID {
+		return nil
+	}
+	return headMovedError(o.ExpectedHeadOID, st.HeadOID)
+}
+
+func headMovedError(want, got string) error {
+	return fmt.Errorf("%w: read %s, the head is %q", ErrHeadMoved, shortOID(want), shortOID(got))
 }
 
 // onQueuedOnce wraps o.OnQueued so it fires at most once.
@@ -335,6 +376,8 @@ const dequeuePullRequestMutation = `mutation($id: ID!) { dequeuePullRequest(inpu
 
 const enqueuePullRequestMutation = `mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { state position } } }`
 
+const enqueuePinnedMutation = `mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { state position } } }`
+
 const mergeGroupChecksQuery = `query($id: ID!, $oid: GitObjectID!) { node(id: $id) { ... on PullRequest { baseRepository { object(oid: $oid) { ... on Commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion databaseId checkSuite { workflowRun { databaseId } } } ... on StatusContext { context state } } } } } } } } } }`
 
 type mqPRNode struct {
@@ -467,7 +510,16 @@ func (q *MergeQueue) StatusByNumber(ctx context.Context, owner, repo string, num
 
 // Enqueue adds the PR to its base branch's merge queue.
 func (q *MergeQueue) Enqueue(ctx context.Context, prID string) error {
-	body, err := q.do(ctx, enqueuePullRequestMutation, map[string]any{"id": prID})
+	return q.enqueueAt(ctx, prID, "")
+}
+
+// enqueueAt is Enqueue pinned to head; an empty head pins nothing.
+func (q *MergeQueue) enqueueAt(ctx context.Context, prID, head string) error {
+	query, vars := enqueuePullRequestMutation, map[string]any{"id": prID}
+	if head != "" {
+		query, vars["head"] = enqueuePinnedMutation, head
+	}
+	body, err := q.do(ctx, query, vars)
 	if err != nil {
 		return fmt.Errorf("enqueue pull request: %w", err)
 	}
@@ -534,8 +586,8 @@ func isTransientForgeErr(err error) bool {
 // exponential backoff (#2729). Before each retry it re-reads the PR: a write
 // can land behind a dropped response, so a PR already queued or merged counts
 // as enqueued and no second mutation is sent.
-func (q *MergeQueue) enqueueRetrying(ctx context.Context, st MergeQueueStatus) error {
-	err := q.Enqueue(ctx, st.PRID)
+func (q *MergeQueue) enqueueRetrying(ctx context.Context, st MergeQueueStatus, head string) error {
+	err := q.enqueueAt(ctx, st.PRID, head)
 	delay := enqueueRetryBase
 	for attempt := 1; err != nil && isTransientForgeErr(err) && attempt <= maxEnqueueRetries; attempt++ {
 		log.Printf("merge queue: transient enqueue failure for PR #%d (attempt %d/%d), retrying in %s: %v",
@@ -547,7 +599,7 @@ func (q *MergeQueue) enqueueRetrying(ctx context.Context, st MergeQueueStatus) e
 		if cur, serr := q.StatusByID(ctx, st.PRID); serr == nil && (cur.InQueue || cur.State == "MERGED") {
 			return nil
 		}
-		err = q.Enqueue(ctx, st.PRID)
+		err = q.enqueueAt(ctx, st.PRID, head)
 		if err != nil && attempt == maxEnqueueRetries && isTransientForgeErr(err) {
 			return fmt.Errorf("enqueue pull request: failed after %d attempts: %w: %w", maxEnqueueRetries+1, ErrEnqueueRetriesExhausted, err)
 		}
@@ -765,7 +817,7 @@ func ClassifyMergeQueue(st MergeQueueStatus, seenEntry bool, absentPolls, grace 
 // MergeQueueUnmergeable, a MERGEABLE PR is re-enqueued, and an UNKNOWN one
 // stays pending. The deadline bounds the whole wait.
 func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueStatus, opts MergeQueueWaitOptions) (MergeQueueStatus, error) {
-	opts = opts.withDefaults().onQueuedOnce()
+	opts = opts.withDefaults().onQueuedOnce().pinned()
 	deadline := q.now().Add(opts.Timeout)
 	last := initial
 	seenEntry := initial.InQueue
@@ -789,12 +841,20 @@ func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueSt
 			if st.EntryHeadOID != "" {
 				headOID = st.EntryHeadOID
 			}
+			// A queued entry on another head is dequeued by OnPoll below. Out
+			// of the queue there is nothing to undo, only a merge not to claim
+			// and an enqueue not to repeat.
+			if !st.InQueue {
+				if err := opts.checkHead(st); err != nil {
+					return st, err
+				}
+			}
 			if !st.InQueue && st.State == "OPEN" && blockedUnmergeable {
 				switch st.Mergeable {
 				case "CONFLICTING":
 					return st, q.failure(ctx, prID, st.Number, MergeQueueUnmergeable, headOID, nil)
 				case "MERGEABLE":
-					if err := q.Enqueue(ctx, prID); err != nil {
+					if err := q.enqueueAt(ctx, prID, opts.ExpectedHeadOID); err != nil {
 						if isRateLimited(err) {
 							return st, err
 						}
@@ -920,16 +980,26 @@ func (q *MergeQueue) rewordedReady(ctx context.Context, status MergeQueueStatus,
 // enqueue issued before mergeability is computed, and a PR whose checks are
 // still running would only be enqueued to fail.
 func (q *MergeQueue) EnqueueAndWait(ctx context.Context, status MergeQueueStatus, opts MergeQueueWaitOptions) (MergeQueueStatus, error) {
+	if err := opts.checkHead(status); err != nil {
+		return status, err
+	}
 	if status.State == "MERGED" {
 		return status, nil
 	}
 	opts = opts.onQueuedOnce()
+	if opts.ExpectedHeadOID != "" {
+		opts.CreateCommit = nil // a reword moves the head the caller pinned
+	}
 	if !status.InQueue {
 		ready, err := q.WaitReady(ctx, status, opts)
 		if err != nil {
 			return ready, err
 		}
 		status = ready
+		// The checks WaitReady waited for may be a newer head's.
+		if err := opts.checkHead(status); err != nil {
+			return status, err
+		}
 		if status.State == "MERGED" {
 			return status, nil
 		}
@@ -950,7 +1020,7 @@ func (q *MergeQueue) EnqueueAndWait(ctx context.Context, status MergeQueueStatus
 				return q.Wait(ctx, status.PRID, status, opts)
 			}
 		}
-		if err := q.enqueueRetrying(ctx, status); err != nil {
+		if err := q.enqueueRetrying(ctx, status, opts.ExpectedHeadOID); err != nil {
 			if strings.Contains(err.Error(), enqueueNotReadyMessage) {
 				return status, &MergeQueueError{PRNumber: status.Number, Kind: MergeQueueNotReady, Detail: "mergeability not yet computed", Cause: err}
 			}

@@ -385,16 +385,43 @@ func (s *PRService) MergePR(ctx context.Context, prID string) error {
 // applies and strategy is ignored. A failed or expired queue attempt returns a
 // *MergeQueueError naming the failing merge-group checks.
 func (s *PRService) MergePRWithStrategy(ctx context.Context, prID string, strategy string) (string, error) {
+	return s.mergePR(ctx, prID, strategy, "")
+}
+
+// MergePRAtHead is MergePRWithStrategy pinned to expectedHead, the commit
+// whose checks the caller read (#3477). A commit pushed after that read is
+// never merged: both the direct merge and the enqueue carry expectedHeadOid,
+// and any other observed head is refused with ErrHeadMoved. A head that
+// cannot be read refuses too.
+func (s *PRService) MergePRAtHead(ctx context.Context, prID, strategy, expectedHead string) (string, error) {
+	if expectedHead == "" {
+		return "", fmt.Errorf("merge PR %s: no head commit to pin the merge to", prID)
+	}
+	return s.mergePR(ctx, prID, strategy, expectedHead)
+}
+
+// mergePR is the one merge body; an empty expectedHead pins nothing.
+func (s *PRService) mergePR(ctx context.Context, prID, strategy, expectedHead string) (string, error) {
 	mq := NewMergeQueue(s.client.queryRaw)
-	if st, err := mq.StatusByID(ctx, prID); err != nil {
+	st, statusErr := mq.StatusByID(ctx, prID)
+	if expectedHead != "" {
+		if statusErr != nil {
+			return "", fmt.Errorf("merge PR %s: read the head to pin: %w", prID, statusErr)
+		}
+		if st.HeadOID != expectedHead {
+			return "", fmt.Errorf("merge PR #%d: %w", st.Number, headMovedError(expectedHead, st.HeadOID))
+		}
+	}
+	if statusErr != nil {
 		// Detection is best-effort: a failed read must not change the merge
 		// behaviour of a branch without a queue.
-		log.Printf("merge PR: merge-queue detection failed for %s, merging directly: %v", prID, err)
+		log.Printf("merge PR: merge-queue detection failed for %s, merging directly: %v", prID, statusErr)
 	} else if st.QueueRequired && st.State == "OPEN" {
 		if strategy != "" && strategy != "SQUASH" {
 			log.Printf("merge PR #%d: base %s requires a merge queue; the queue's merge method applies instead of %s", st.Number, st.BaseRef, strategy)
 		}
 		opts := s.QueueWait
+		opts.ExpectedHeadOID = expectedHead
 		if opts.CheckSquashDefaults == nil {
 			opts.CheckSquashDefaults = func(ctx context.Context) (bool, error) {
 				src, err := mq.SquashSource(ctx, prID)
@@ -404,7 +431,7 @@ func (s *PRService) MergePRWithStrategy(ctx context.Context, prID string, strate
 				return NewSettingsService(s.client).SquashDefaultsPRTitled(ctx, src.Owner, src.Repo)
 			}
 		}
-		if opts.CreateCommit == nil {
+		if opts.CreateCommit == nil && expectedHead == "" {
 			opts.CreateCommit = s.createCommit
 		}
 		final, err := mq.EnqueueAndWait(ctx, st, opts)
@@ -418,6 +445,10 @@ func (s *PRService) MergePRWithStrategy(ctx context.Context, prID string, strate
 		PullRequestID: graphql.ID(prID),
 		MergeMethod:   graphql.String(strategy),
 	}
+	if expectedHead != "" {
+		head := graphql.String(expectedHead)
+		in.ExpectedHeadOID = &head
+	}
 	if strategy == "" || strategy == "SQUASH" {
 		// Supply the squash commit explicitly (#2728): left to the repository
 		// defaults, a sole WIP-preservation commit becomes the subject. The
@@ -425,6 +456,9 @@ func (s *PRService) MergePRWithStrategy(ctx context.Context, prID string, strate
 		src, err := mq.SquashSource(ctx, prID)
 		if err != nil {
 			return "", fmt.Errorf("merge PR (%s): %w", strategy, err)
+		}
+		if expectedHead != "" && src.HeadRefOid != expectedHead {
+			return "", fmt.Errorf("merge PR #%d: %w", src.Number, headMovedError(expectedHead, src.HeadRefOid))
 		}
 		h, b := src.SquashMessage()
 		hs, bs := graphql.String(h), graphql.String(b)
@@ -630,52 +664,59 @@ type openPullEntry struct {
 	Draft    bool     `json:"draft,omitempty"`
 }
 
+// openPullsSchema tags the stored shape of one open-PR page. v3 (#3477)
+// added author, labels, head SHA, base, node id and draft; a stored v2 digest
+// lacks them and must not be read as if it had them.
+const openPullsSchema = "open-pulls/v3"
+
+// reduceOpenPulls is the one decoder of an open-PR page: openPulls and
+// ListOpenPRDetails store the same shape under the same key.
+func reduceOpenPulls(body []byte) (any, error) {
+	var raw []struct {
+		Number  int    `json:"number"`
+		NodeID  string `json:"node_id"`
+		Body    string `json:"body"`
+		HTMLURL string `json:"html_url"`
+		Draft   bool   `json:"draft"`
+		User    struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+		Head struct {
+			Ref  string `json:"ref"`
+			SHA  string `json:"sha"`
+			Repo *struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	d := openPullsDigest{Count: len(raw), PRs: make([]openPullEntry, 0, len(raw))}
+	for _, pr := range raw {
+		e := openPullEntry{Number: pr.Number, HeadRef: pr.Head.Ref, Body: pr.Body, URL: pr.HTMLURL,
+			NodeID: pr.NodeID, Author: pr.User.Login, HeadSHA: pr.Head.SHA, BaseRef: pr.Base.Ref, Draft: pr.Draft}
+		for _, l := range pr.Labels {
+			e.Labels = append(e.Labels, l.Name)
+		}
+		if pr.Head.Repo != nil { // nil when the fork was deleted
+			e.HeadRepo = pr.Head.Repo.FullName
+		}
+		d.PRs = append(d.PRs, e)
+	}
+	return d, nil
+}
+
 // openPulls reads the first page of the repository's open PRs conditionally
 // and returns its digest and the ETag it is current under.
 func (c *Client) openPulls(ctx context.Context, owner, repo string) (openPullsDigest, string, error) {
-	// v3 (#3477) added author, labels, head SHA, base, node id and draft; a
-	// stored v2 digest lacks them and must not be read as if it had them.
-	resp, err := c.condGet(ctx, openPullsPath(owner, repo), "open-pulls/v3", func(body []byte) (any, error) {
-		var raw []struct {
-			Number  int    `json:"number"`
-			NodeID  string `json:"node_id"`
-			Body    string `json:"body"`
-			HTMLURL string `json:"html_url"`
-			Draft   bool   `json:"draft"`
-			User    struct {
-				Login string `json:"login"`
-			} `json:"user"`
-			Labels []struct {
-				Name string `json:"name"`
-			} `json:"labels"`
-			Head struct {
-				Ref  string `json:"ref"`
-				SHA  string `json:"sha"`
-				Repo *struct {
-					FullName string `json:"full_name"`
-				} `json:"repo"`
-			} `json:"head"`
-			Base struct {
-				Ref string `json:"ref"`
-			} `json:"base"`
-		}
-		if err := json.Unmarshal(body, &raw); err != nil {
-			return nil, err
-		}
-		d := openPullsDigest{Count: len(raw), PRs: make([]openPullEntry, 0, len(raw))}
-		for _, pr := range raw {
-			e := openPullEntry{Number: pr.Number, HeadRef: pr.Head.Ref, Body: pr.Body, URL: pr.HTMLURL,
-				NodeID: pr.NodeID, Author: pr.User.Login, HeadSHA: pr.Head.SHA, BaseRef: pr.Base.Ref, Draft: pr.Draft}
-			for _, l := range pr.Labels {
-				e.Labels = append(e.Labels, l.Name)
-			}
-			if pr.Head.Repo != nil { // nil when the fork was deleted
-				e.HeadRepo = pr.Head.Repo.FullName
-			}
-			d.PRs = append(d.PRs, e)
-		}
-		return d, nil
-	})
+	resp, err := c.condGet(ctx, openPullsPath(owner, repo), openPullsSchema, reduceOpenPulls)
 	if err != nil {
 		return openPullsDigest{}, "", fmt.Errorf("list open PRs for %s/%s: %w", owner, repo, err)
 	}
@@ -733,20 +774,138 @@ type OpenPRDetail struct {
 	URL      string
 }
 
-// ListOpenPRDetails returns the first page (100) of open PRs with their
-// author, labels, head commit and base branch, from the same conditional REST
-// read HasOpenPRs makes: free while the open-PR list is unchanged.
+// ListOpenPRDetails returns every open PR with its author, labels, head
+// commit and base branch. It walks every page conditionally, so it is free
+// while the list is unchanged; its first page is the read HasOpenPRs makes.
+// A page that cannot be read fails the whole list.
 func (s *PRService) ListOpenPRDetails(ctx context.Context, owner, repo string) ([]OpenPRDetail, error) {
-	d, _, err := s.client.openPulls(ctx, owner, repo)
+	pages, _, err := s.client.condGetAll(ctx, openPullsPath(owner, repo), openPullsSchema, reduceOpenPulls)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list open PRs %s/%s: %w", owner, repo, err)
 	}
-	out := make([]OpenPRDetail, 0, len(d.PRs))
-	for _, pr := range d.PRs {
-		out = append(out, OpenPRDetail{Number: pr.Number, HeadRepo: pr.HeadRepo, NodeID: pr.NodeID, Author: pr.Author,
-			HeadSHA: pr.HeadSHA, BaseRef: pr.BaseRef, Labels: pr.Labels, Draft: pr.Draft, URL: pr.URL})
+	var out []OpenPRDetail
+	seen := map[int]bool{}
+	for _, page := range pages {
+		var d openPullsDigest
+		if err := json.Unmarshal(page, &d); err != nil {
+			return nil, fmt.Errorf("decode open PRs %s/%s: %w", owner, repo, err)
+		}
+		for _, pr := range d.PRs {
+			if seen[pr.Number] { // the list shifted between two pages
+				continue
+			}
+			seen[pr.Number] = true
+			out = append(out, OpenPRDetail{Number: pr.Number, HeadRepo: pr.HeadRepo, NodeID: pr.NodeID, Author: pr.Author,
+				HeadSHA: pr.HeadSHA, BaseRef: pr.BaseRef, Labels: pr.Labels, Draft: pr.Draft, URL: pr.URL})
+		}
 	}
 	return out, nil
+}
+
+// MaxListedPRCommits is the most commits GitHub lists for one PR. A list that
+// long may be cut short, so it is not evidence for every commit.
+const MaxListedPRCommits = 250
+
+// PRCommit is who made one commit of a PR, as GitHub attributes it. The
+// logins come from GitHub's own matching; Verified is its signature verdict.
+// The names and emails inside the commit are forgeable and are not kept.
+type PRCommit struct {
+	SHA       string `json:"sha"`
+	Author    string `json:"author,omitempty"`
+	Committer string `json:"committer,omitempty"`
+	Verified  bool   `json:"verified,omitempty"`
+}
+
+// prCommitsSchema tags the stored shape of one PR-commits page.
+const prCommitsSchema = "pr-commits/v1"
+
+func reducePRCommits(body []byte) (any, error) {
+	type account struct {
+		Login string `json:"login"`
+	}
+	var raw []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Verification struct {
+				Verified bool `json:"verified"`
+			} `json:"verification"`
+		} `json:"commit"`
+		Author    *account `json:"author"`
+		Committer *account `json:"committer"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]PRCommit, 0, len(raw))
+	for _, r := range raw {
+		c := PRCommit{SHA: r.SHA, Verified: r.Commit.Verification.Verified}
+		if r.Author != nil { // nil when no account matches
+			c.Author = r.Author.Login
+		}
+		if r.Committer != nil {
+			c.Committer = r.Committer.Login
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// ListPRCommits returns every listed commit of a PR, oldest first, at most
+// MaxListedPRCommits. A page that cannot be read fails the whole list.
+func (s *PRService) ListPRCommits(ctx context.Context, owner, repo string, number int) ([]PRCommit, error) {
+	target := fmt.Sprintf("/repos/%s/%s/pulls/%d/commits?per_page=100", url.PathEscape(owner), url.PathEscape(repo), number)
+	pages, _, err := s.client.condGetAll(ctx, target, prCommitsSchema, reducePRCommits)
+	if err != nil {
+		return nil, fmt.Errorf("list commits of %s/%s#%d: %w", owner, repo, number, err)
+	}
+	var out []PRCommit
+	for _, page := range pages {
+		var commits []PRCommit
+		if err := json.Unmarshal(page, &commits); err != nil {
+			return nil, fmt.Errorf("decode commits of %s/%s#%d: %w", owner, repo, number, err)
+		}
+		out = append(out, commits...)
+	}
+	return out, nil
+}
+
+// branchTipSchema tags the stored shape of a branch's tip.
+const branchTipSchema = "branch-tip/v1"
+
+// BranchTip returns the commit branch points at now. A PR's recorded base SHA
+// is not that: it does not follow the branch.
+func (s *PRService) BranchTip(ctx context.Context, owner, repo, branch string) (string, error) {
+	parts := strings.Split(branch, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	target := fmt.Sprintf("/repos/%s/%s/git/ref/heads/%s", url.PathEscape(owner), url.PathEscape(repo), strings.Join(parts, "/"))
+	resp, err := s.client.condGet(ctx, target, branchTipSchema, func(body []byte) (any, error) {
+		var ref struct {
+			Object struct {
+				SHA string `json:"sha"`
+			} `json:"object"`
+		}
+		if err := json.Unmarshal(body, &ref); err != nil {
+			return nil, err
+		}
+		return ref.Object.SHA, nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("read the tip of %s/%s@%s: %w", owner, repo, branch, err)
+	}
+	if resp.Status != http.StatusOK && resp.Status != http.StatusNotModified {
+		return "", fmt.Errorf("read the tip of %s/%s@%s: %w", owner, repo, branch,
+			&restStatusError{Target: target, Status: resp.Status, Body: resp.Body})
+	}
+	var sha string
+	if err := json.Unmarshal(resp.Payload, &sha); err != nil {
+		return "", fmt.Errorf("decode the tip of %s/%s@%s: %w", owner, repo, branch, err)
+	}
+	if sha == "" {
+		return "", fmt.Errorf("read the tip of %s/%s@%s: no commit", owner, repo, branch)
+	}
+	return sha, nil
 }
 
 // createCommit implements MergeQueueWaitOptions.CreateCommit over the REST

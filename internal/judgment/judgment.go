@@ -130,9 +130,10 @@ func truncate(s string, n int) string {
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
 // Prompt is the full prompt for one event: the embedded instructions, then
-// the bounded context, then where to write the answer.
-func Prompt(context, outputPath string) string {
-	return promptText + "\n# Context\n\n" + context + "\n# Output\n\nWrite the JSON object to " + outputPath + "\n"
+// the bounded context. The answer is the reply itself: the run has no tool to
+// write it anywhere with.
+func Prompt(context string) string {
+	return promptText + "\n# Context\n\n" + context
 }
 
 // Decision kinds.
@@ -251,8 +252,7 @@ type DecisionRecord struct {
 }
 
 // Provider makes the one model call. It is given the bounded context, builds
-// the prompt with Prompt (it owns where the answer is written) and returns the
-// raw answer. This package makes no model call itself: the provider is
+// the prompt with Prompt, gives the model no tool, and returns its reply. This package makes no model call itself: the provider is
 // injected by the binary, so internal/ stays deterministic.
 type Provider interface {
 	Decide(ctx context.Context, key, boundedContext string) ([]byte, error)

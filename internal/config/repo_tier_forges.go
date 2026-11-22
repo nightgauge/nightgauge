@@ -220,9 +220,10 @@ func hasYAMLMergeKey(n *yaml.Node) bool {
 
 // repoTierUnsafeStructure reports whether a parsed repository-tier document
 // can reintroduce a key the loader strips by name: a merge key anywhere, a
-// root that is an alias, or a top-level value that is an alias. The strips read literal keys, and the final parse
-// resolves both forms, so a protected block such as forges or platform could
-// come back through either.
+// root that is an alias, a top-level value that is an alias, or a key whose
+// text is not what it decodes to. The strips read literal keys, and the final
+// parse resolves every form, so a protected block such as forges or platform
+// could come back through any of them.
 func repoTierUnsafeStructure(doc *yaml.Node) bool {
 	if doc == nil {
 		return false
@@ -243,14 +244,33 @@ func repoTierUnsafeStructure(doc *yaml.Node) bool {
 			}
 		}
 	}
-	return hasYAMLMergeKey(doc)
+	return hasYAMLMergeKey(doc) || hasDisguisedYAMLKey(doc)
+}
+
+// hasDisguisedYAMLKey reports whether any mapping under n has a key whose
+// decoded text can differ from its literal text: an alias, a non-scalar, or a
+// !!binary scalar. A strip by name does not see such a key (#3477).
+func hasDisguisedYAMLKey(n *yaml.Node) bool {
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := n.Content[i]; k.Kind != yaml.ScalarNode || k.ShortTag() == "!!binary" {
+				return true
+			}
+		}
+	}
+	for _, c := range n.Content {
+		if hasDisguisedYAMLKey(c) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateRepoTierStructure refuses a repository-controlled config file (the
-// project or local tier) that uses a YAML merge key (`<<`) anywhere, or an
-// alias as the document or as a top-level value. Protected blocks are stripped from those tiers by key,
-// and a merge key could bring one back after the strip, so the rule is: no
-// merge keys in a repository config file. Anchors and aliases nested below
+// project or local tier) that uses a YAML merge key (`<<`) or an aliased or
+// binary key anywhere, or an alias as the document or as a top-level value.
+// Protected blocks are stripped from those tiers by key text, and any of these
+// could bring one back after the strip. Anchors and aliased values nested below
 // the top level are still accepted. The machine-tier file is not a repository tier
 // and may use merge keys. A file that is not YAML is left for the parser.
 func ValidateRepoTierStructure(data []byte, path string) error {
@@ -264,7 +284,7 @@ func ValidateRepoTierStructure(data []byte, path string) error {
 	if !repoTierUnsafeStructure(&doc) {
 		return nil
 	}
-	return fmt.Errorf("%w: %s uses a YAML merge key (<<) or a top-level alias. "+
+	return fmt.Errorf("%w: %s uses a YAML merge key (<<), a top-level alias, or an aliased or binary key. "+
 		"A repository config file may not use merge keys: write the keys out in full. "+
 		"See docs/SETTINGS_ARCHITECTURE.md", ErrRepoTierMergeKey, path)
 }

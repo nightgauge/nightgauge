@@ -5131,8 +5131,8 @@ performance:
 
 Machine-tier only (`~/.nightgauge/config.yaml`). Following a release channel,
 merging dependency PRs and spending model calls on judgment are decisions about
-the box. Both blocks are stripped from project and local files, so a
-repository can neither enable them nor choose the release a machine installs.
+the box. Both blocks are stripped from project, local and legacy JSON files, so
+a repository can neither enable them nor choose the release a machine installs.
 All three duties are off by default.
 
 ```yaml
@@ -5151,16 +5151,28 @@ supervisor:
 | Key                              | Default                 | Meaning                                                                                                                                 |
 | -------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `self_update.channel`            | `""`                    | `stable` follows the newest release. `rc` also follows `-rc.N` prereleases. Any other value fails config load.                          |
-| `self_update.poll_interval`      | `15m`                   | How often the channel is checked.                                                                                                       |
+| `self_update.poll_interval`      | `15m`                   | How often the channel is checked (at least `1m`).                                                                                       |
 | `self_update.source`             | `nightgauge/nightgauge` | The repository whose releases are read. A value that is not `owner/repo` fails config load.                                             |
 | `supervisor.dependabot.enabled`  | `false`                 | Merge green Dependabot PRs and ask for rebases (see [AUTONOMOUS_ORCHESTRATOR.md](AUTONOMOUS_ORCHESTRATOR.md#dogfood-supervisor--3477)). |
 | `supervisor.dependabot.interval` | `10m`                   | How often open Dependabot PRs are evaluated.                                                                                            |
-| `supervisor.judgment.enabled`    | `false`                 | One bounded model call per judgment event. The adapter is `pipeline.stage_adapters.judgment`, else the global default.                  |
+| `supervisor.judgment.enabled`    | `false`                 | One bounded, no-tool model call per judgment event. Runs only on `claude-headless`; see below.                                          |
 
 A build without a release version (a local `dev` build) never self-updates.
 The self-update installs to the `nightgauge` on `PATH`, else the running
-executable. It installs the editor extension with `code --install-extension`
-when `code` is on `PATH`.
+executable. It installs the editor extension with `code --install-extension`,
+so `code` must be on `PATH`: without it an update does not verify, raises
+`self-update-mismatch` and holds admission.
+
+Releases are read with the daemon's `GH_TOKEN` when it has one, else
+anonymously. Windows cannot restart in place: an update there ends in the
+`self-update-mismatch` card and a manual restart of the daemon.
+
+Judgment resolves its adapter from `pipeline.stage_adapters.judgment`, else the
+global default. An adapter that cannot run a turn with no tools leaves
+judgment off, with the reason in the daemon log.
+
+The daemon notes what these duties did, one dated line each, in
+`~/.nightgauge/supervisor/supervisor.log` on the machine.
 
 ---
 

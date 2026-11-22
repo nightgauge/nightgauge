@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 	"github.com/nightgauge/nightgauge/internal/trust"
 	"log"
 	"os"
@@ -1002,17 +1003,33 @@ type AutonomousScheduler struct {
 	// while a merge-queue wait is in flight. Both under mu.
 	dependabotForge   DependabotForge
 	dependabotMerging map[string]bool
+	// dependabotReadings and dependabotVetted are the supervisor's in-memory
+	// sweep memos, keyed "owner/repo#N": the last settled red verdict and the
+	// last commit-author check. Under mu.
+	dependabotReadings map[string]dependabotReading
+	dependabotVetted   map[string]dependabotVetting
 
 	// judgment is the bounded judgment stage (#3477 Part D); nil disables it.
 	// Under mu.
 	judgment *judgment.Stage
+	// completingRuns holds, keyed "owner/repo#N", the runtime of a run whose
+	// completion hook is executing in this process (#3477): that run's history
+	// record is not written until the hook returns. Under mu.
+	completingRuns map[string]*state.RuntimeState
+	// judgmentComments replaces the trust-gated comment read in tests.
+	judgmentComments func(ctx context.Context, repo string, issue int) ([]trust.Comment, error)
+	// judgmentIssueRead replaces the judgment's issue read in tests.
+	judgmentIssueRead func(ctx context.Context, repo string, issue int) (*types.Issue, error)
 
-	// admissionHold, when non-empty, stops new dispatches (the self-update
-	// drain, #3477). In memory only; see admission_hold.go. Under mu.
-	admissionHold string
-	// admissionHoldPinned marks a hold set by a self-update drain: Resume does
-	// not lift it, only ReleaseAdmission or another HoldAdmission does.
-	admissionHoldPinned bool
+	// supervisorLog is the machine's supervisor log (#3477); nil drops lines.
+	supervisorLog atomic.Pointer[supervisorlog.Log]
+
+	// admissionHold and admissionDrain are the self-update's two holds
+	// (#3477); either, when non-empty, stops new dispatches. admissionHold is
+	// the mismatch card's and Resume lifts it; admissionDrain is the drain's
+	// and Resume does not. In memory only; see admission_hold.go. Under mu.
+	admissionHold  string
+	admissionDrain string
 
 	// cascadeCardSettled is true once a cycle has confirmed no cascade card
 	// is open (#3477), so autoResolveFleetCards stops scanning the store
@@ -1808,7 +1825,7 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 		// failure accounting, the cascade feed, and its OWN board revert to
 		// a run whose merge already landed — #1650's exact repro.
 		terminalKind, failureDetail, merged := completionTerminalKind(runtime, success)
-		as.onPipelineComplete(repo, issue, success, false, terminalKind, failureDetail, merged)
+		as.completeDispatchedRun(repo, issue, runtime, success, terminalKind, failureDetail, merged)
 		if !success && !merged {
 			as.recordTransientRunPR(repo, issue, runtime, terminalKind)
 		}
@@ -2158,6 +2175,27 @@ func (as *AutonomousScheduler) NotifyComplete(repo string, issueNumber int, succ
 	// board-status-failure-sync note for the fuller "no extension change
 	// owed" analysis this mirrors.
 	as.onPipelineComplete(repo, issueNumber, success, conflictRestart, terminalFailureKind, failureDetail, false)
+}
+
+// completeDispatchedRun is onPipelineComplete for a run this process
+// dispatched. While the hook runs, the run's runtime is what a judgment reads
+// as its record: history is written only after the hook returns (#3477).
+func (as *AutonomousScheduler) completeDispatchedRun(repo string, issue int, rt *state.RuntimeState, success bool, terminalKind, failureDetail string, merged bool) {
+	key := fmt.Sprintf("%s#%d", repo, issue)
+	if rt != nil {
+		as.mu.Lock()
+		if as.completingRuns == nil {
+			as.completingRuns = map[string]*state.RuntimeState{}
+		}
+		as.completingRuns[key] = rt
+		as.mu.Unlock()
+		defer func() {
+			as.mu.Lock()
+			delete(as.completingRuns, key)
+			as.mu.Unlock()
+		}()
+	}
+	as.onPipelineComplete(repo, issue, success, false, terminalKind, failureDetail, merged)
 }
 
 // gateNotifyTerminalKind applies the host-sleep verdict gate to a kind that
@@ -3296,14 +3334,13 @@ func anyRepoHaltedOnSlotFailure(st *AutonomousState) bool {
 func (as *AutonomousScheduler) Resume() {
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	// The operator's "go again" also lifts a self-update hold (#3477): it is
-	// the option the self-update-mismatch card binds. A hold pinned by a
-	// drain in progress is not lifted: the drain is about to restart the
-	// process, and a run admitted now would be cut off by that restart.
-	if as.admissionHoldPinned {
-		log.Printf("autonomous: resume leaves the self-update drain hold in place — %s", as.admissionHold)
-	} else {
-		as.admissionHold = ""
+	// The operator's "go again" also lifts the standing self-update hold
+	// (#3477): it is the option the self-update-mismatch card binds. A drain
+	// in progress is not lifted: the drain is about to restart the process,
+	// and a run admitted now would be cut off by that restart.
+	as.admissionHold = ""
+	if as.admissionDrain != "" {
+		log.Printf("autonomous: resume leaves the self-update drain hold in place — %s", as.admissionDrain)
 	}
 	// A repo-scoped halt (#1148) leaves Status "running", so a status-keyed
 	// guard would make the fleet-wide Resume a silent no-op over it — the
@@ -5740,10 +5777,10 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 
 	// Remove from running
 	filtered := as.state.Running[:0]
-	var title string
+	var title, startedAt string
 	for _, r := range as.state.Running {
 		if r.Number == issue && r.Repo == repo {
-			title = r.Title
+			title, startedAt = r.Title, r.StartedAt
 			continue
 		}
 		filtered = append(filtered, r)
@@ -6604,7 +6641,7 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 				as.dispatchJudgmentLocked(judgment.Event{
 					Kind: judgment.EventReviewCap, Repo: repo, Issue: issue,
 					Detail: detail,
-				})
+				}, judgmentSource{})
 			}
 			if terminalFailureKind == TerminalKindResumeNoOp {
 				as.dispatchAttention(func() { as.raiseResumeNoOp(repo, issue, title) })
@@ -6903,7 +6940,7 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 			as.dispatchJudgmentLocked(judgment.Event{
 				Kind: judgment.EventUnclassifiedFailure, Repo: repo, Issue: issue,
 				Detail: failureDetail,
-			})
+			}, judgmentSource{run: as.completingRuns[fmt.Sprintf("%s#%d", repo, issue)], startedAt: startedAt})
 		}
 		if as.cascadeTracker != nil {
 			cascadeReason := terminalFailureKind
@@ -9856,4 +9893,21 @@ func removeRefinementItem(items []RefinementItem, repo string, number int) []Ref
 		filtered = append(filtered, r)
 	}
 	return filtered
+}
+
+// SetSupervisorLog installs the machine's supervisor log (#3477). nil drops
+// every line, which is what a scheduler outside serve does.
+func (as *AutonomousScheduler) SetSupervisorLog(l *supervisorlog.Log) {
+	as.supervisorLog.Store(l)
+}
+
+// NoteSupervisor appends one line to the supervisor log. It fails open: the
+// log is a note about work already done, never a condition of it.
+func (as *AutonomousScheduler) NoteSupervisor(kind supervisorlog.Kind, text string) {
+	if as == nil {
+		return
+	}
+	if err := as.supervisorLog.Load().Append(kind, text); err != nil {
+		log.Printf("autonomous: %v (fail-open)", err)
+	}
 }

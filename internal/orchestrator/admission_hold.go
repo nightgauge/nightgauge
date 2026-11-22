@@ -1,64 +1,98 @@
 package orchestrator
 
-// Admission hold (#3477 Part A): the self-update drain.
+// Admission holds (#3477 Part A): the self-update's two.
 //
 // A hold stops new pipeline and refinement dispatches and nothing else. Runs
 // already in flight finish; the fleet's Status, its backoffs, the breaker and
 // every operator hold are untouched — which is why the drain does not reuse
-// Pause, whose Resume resets all of them. The hold lives in memory only: the
-// process that set it either restarts (and the new process decides afresh
-// from the pending-verify marker) or releases it.
+// Pause, whose Resume resets all of them.
 //
-// Resume releases a hold too. It is the operator's explicit "go again", and
-// it is the option the self-update-mismatch card binds. It does not release a
-// drain's hold (DrainAdmission): that one ends in a restart or a release.
+// There are two holds, each with one owner and its own release, and admission
+// is stopped while either is set:
+//
+//   - the standing hold (HoldAdmission): a build that did not verify, could
+//     not be restarted into or half installed. It belongs to the
+//     self-update-mismatch card: a verified build (ReleaseHold) or the card's
+//     Resume lifts it.
+//   - the drain (DrainAdmission): one self-update check waiting to install.
+//     It ends with that check (ReleaseDrain) or with the restart. Resume does
+//     not lift it.
+//
+// Both live in memory only: the process that set one either restarts (and the
+// new process decides afresh from the pending-verify marker) or releases it.
 
 import (
 	"fmt"
 	"log"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
+	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 )
 
-// HoldAdmission stops new dispatches until ReleaseAdmission or Resume.
+// HoldAdmission places the standing hold: no new dispatches until ReleaseHold
+// or Resume. A drain in progress is untouched.
 func (as *AutonomousScheduler) HoldAdmission(reason string) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	as.admissionHold = reason
-	as.admissionHoldPinned = false
 	log.Printf("autonomous: admission held — %s", reason)
 }
 
-// DrainAdmission stops new dispatches for a self-update drain. Unlike
-// HoldAdmission, Resume does not lift it: only ReleaseAdmission (the install
-// failed) or HoldAdmission (the restart failed, and the operator now decides)
-// does, so nothing is admitted between the drain ending and the restart.
-func (as *AutonomousScheduler) DrainAdmission(reason string) {
+// ReleaseHold lifts the standing hold. A drain in progress keeps admission
+// stopped.
+func (as *AutonomousScheduler) ReleaseHold() {
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	as.admissionHold = reason
-	as.admissionHoldPinned = true
-	log.Printf("autonomous: admission held for a drain — %s", reason)
-}
-
-// ReleaseAdmission lifts either hold and rescans.
-func (as *AutonomousScheduler) ReleaseAdmission() {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	as.admissionHoldPinned = false
 	if as.admissionHold == "" {
 		return
 	}
 	as.admissionHold = ""
 	log.Printf("autonomous: admission hold released")
+	as.rescanIfAdmittingLocked()
+}
+
+// DrainAdmission places a self-update drain's hold. Resume does not lift it,
+// so nothing is admitted between the drain ending and the restart.
+func (as *AutonomousScheduler) DrainAdmission(reason string) {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	as.admissionDrain = reason
+	log.Printf("autonomous: admission held for a drain — %s", reason)
+}
+
+// ReleaseDrain lifts the drain's hold. A standing hold keeps admission
+// stopped: a failed install of a later build says nothing about the build
+// whose mismatch card is open.
+func (as *AutonomousScheduler) ReleaseDrain() {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	if as.admissionDrain == "" {
+		return
+	}
+	as.admissionDrain = ""
+	log.Printf("autonomous: drain hold released")
+	as.rescanIfAdmittingLocked()
+}
+
+// rescanIfAdmittingLocked rescans once no hold is left. Caller holds mu.
+func (as *AutonomousScheduler) rescanIfAdmittingLocked() {
+	if as.admissionHoldReasonLocked() != "" {
+		return
+	}
 	select {
 	case as.rescanCh <- struct{}{}:
 	default:
 	}
 }
 
-// admissionHoldReasonLocked returns the hold reason, "" when none. Caller holds mu.
-func (as *AutonomousScheduler) admissionHoldReasonLocked() string { return as.admissionHold }
+// admissionHoldReasonLocked returns why admission is stopped, "" when it is
+// not. Caller holds mu.
+func (as *AutonomousScheduler) admissionHoldReasonLocked() string {
+	if as.admissionHold != "" {
+		return as.admissionHold
+	}
+	return as.admissionDrain
+}
 
 // InFlight counts what a restart would cut off: pipeline and refinement runs
 // that have not finished, and tracked background work (board writes, a
@@ -108,8 +142,9 @@ func (as *AutonomousScheduler) RaiseSelfUpdateMismatch(want, detail string) {
 		Kind:           attention.KindResume,
 		Severity:       attention.SeverityBlockingFleet,
 		Title:          fmt.Sprintf("Self-update to %s did not verify — admission held", want),
-		Body: detail + "\n\nNo new work is admitted. Reinstall the build (or roll back), then restart the daemon: " +
-			"a build that verifies resumes on its own. Resume admits work on whatever is installed now.",
+		Body: detail + "\n\nNo new work is admitted. Install the CLI and the editor extension of that build " +
+			"(or roll back), then restart the daemon: a build that verifies resumes on its own. " +
+			"Resume admits work on whatever is installed now.",
 		Producer:      producerSelfUpdateMismatch,
 		Standing:      true,
 		Fingerprint:   "want:" + want,
@@ -125,8 +160,12 @@ func (as *AutonomousScheduler) ResolveSelfUpdateMismatch(evidence string) {
 	if as == nil || as.attention == nil {
 		return
 	}
-	if _, err := as.attention.AutoResolveKey(producerSelfUpdateMismatch, keySelfUpdateMismatch, evidence); err != nil {
+	resolved, err := as.attention.AutoResolveKey(producerSelfUpdateMismatch, keySelfUpdateMismatch, evidence)
+	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", keySelfUpdateMismatch, err)
+	}
+	if resolved {
+		as.NoteSupervisor(supervisorlog.KindCard, producerSelfUpdateMismatch+" auto-resolved: "+evidence)
 	}
 }
 
@@ -148,7 +187,8 @@ func (as *AutonomousScheduler) RaiseSelfUpdateInstallFailed(tag, detail string) 
 		Kind:           attention.KindHandoff,
 		Severity:       attention.SeverityFYI,
 		Title:          fmt.Sprintf("Self-update to %s could not be installed", tag),
-		Body: detail + "\n\nNothing changed: the daemon keeps running the installed build and admits work as before. " +
+		Body: detail + "\n\nNothing changed: the daemon keeps running the installed build, and a self-update-mismatch " +
+			"hold, if one is open, still stands. " +
 			"It retries this build later and any newer build at once; the card clears when an install succeeds.",
 		Producer:      producerSelfUpdateInstallFailed,
 		Standing:      true,
@@ -165,7 +205,11 @@ func (as *AutonomousScheduler) ResolveSelfUpdateInstallFailed(evidence string) {
 	if as == nil || as.attention == nil {
 		return
 	}
-	if _, err := as.attention.AutoResolveKey(producerSelfUpdateInstallFailed, keySelfUpdateInstallFailed, evidence); err != nil {
+	resolved, err := as.attention.AutoResolveKey(producerSelfUpdateInstallFailed, keySelfUpdateInstallFailed, evidence)
+	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", keySelfUpdateInstallFailed, err)
+	}
+	if resolved {
+		as.NoteSupervisor(supervisorlog.KindCard, producerSelfUpdateInstallFailed+" auto-resolved: "+evidence)
 	}
 }

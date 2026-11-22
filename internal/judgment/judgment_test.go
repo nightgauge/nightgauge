@@ -148,12 +148,15 @@ func TestOneDecisionPerEvent(t *testing.T) {
 	}
 }
 
-func TestPromptCarriesTheSchemaAndOutputPath(t *testing.T) {
-	got := Prompt("## Event\n\n{}", "/tmp/judgment/out.json")
-	for _, want := range []string{"release_with_steer", "leave_for_owner", "/tmp/judgment/out.json", "## Event"} {
+func TestPromptCarriesTheSchemaAndAsksForTheReplyOnly(t *testing.T) {
+	got := Prompt("## Event\n\n{}")
+	for _, want := range []string{"release_with_steer", "leave_for_owner", "Reply with only", "## Event"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
+	}
+	if strings.Contains(got, "output file") {
+		t.Error("the prompt names an output file to a run with no tool to write one")
 	}
 }
 
