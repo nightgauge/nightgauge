@@ -329,7 +329,7 @@ func TestAutoResolveUnobservedRetractsOnlyTheProducersOwnUnseenConditions(t *tes
 	otherProducer := mk("q:a", "owner-action-handoff", true)
 	event := mk("p:event", "watchdog-stuck-epic", false)
 
-	n, err := s.AutoResolveUnobserved("watchdog-stuck-epic", []string{"p:a"})
+	n, err := s.AutoResolveUnobserved("watchdog-stuck-epic", []string{"p:a"}, "the watchdog re-evaluated")
 	if err != nil {
 		t.Fatalf("AutoResolveUnobserved: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestAutoResolveUnobservedRetractsOnlyTheProducersOwnUnseenConditions(t *tes
 		}
 	}
 
-	if _, err := s.AutoResolveUnobserved("", nil); err == nil {
+	if _, err := s.AutoResolveUnobserved("", nil, "x"); err == nil {
 		t.Error("auto-resolve without a producer scope must be rejected — it would retract the whole inbox")
 	}
 }
@@ -381,7 +381,7 @@ func TestAutoResolveKeyRetractsOnlyTheTargetedKey(t *testing.T) {
 	otherKey := mk("unverified-deliverable-streak:octocat/acme:e2e", "unverified-deliverable-streak", true)
 	otherProducer := mk("watchdog-stuck-epic:octocat/acme#1", "watchdog-stuck-epic", true)
 
-	resolved, err := s.AutoResolveKey("unverified-deliverable-streak", "unverified-deliverable-streak:octocat/acme:unit")
+	resolved, err := s.AutoResolveKey("unverified-deliverable-streak", "unverified-deliverable-streak:octocat/acme:unit", "a validate run verified the unit tier")
 	if err != nil {
 		t.Fatalf("AutoResolveKey: %v", err)
 	}
@@ -396,6 +396,25 @@ func TestAutoResolveKeyRetractsOnlyTheTargetedKey(t *testing.T) {
 	if got.Lifecycle.AutoResolved == nil || got.Lifecycle.AutoResolved.Reason != ReasonConditionCleared {
 		t.Error("a retraction must be auditable as a system withdrawal, not a human decision")
 	}
+	// #3477: the audit names what the producer observed, on the card and in
+	// the journal entry for the retraction.
+	const wantEvidence = "a validate run verified the unit tier"
+	if got.Lifecycle.AutoResolved == nil || got.Lifecycle.AutoResolved.Evidence != wantEvidence {
+		t.Errorf("auto-resolved record = %+v, want evidence %q", got.Lifecycle.AutoResolved, wantEvidence)
+	}
+	entries, err := s.ReadJournal()
+	if err != nil {
+		t.Fatalf("ReadJournal: %v", err)
+	}
+	journaled := false
+	for _, e := range entries {
+		if e.Action == ActionAutoResolved && e.ID == target {
+			journaled = e.Evidence == wantEvidence
+		}
+	}
+	if !journaled {
+		t.Errorf("no auto_resolved journal entry for %s carries evidence %q", target, wantEvidence)
+	}
 	for _, survivor := range []string{otherKey, otherProducer} {
 		r, _, _ := s.Get(survivor)
 		if r.Lifecycle.State.IsTerminal() {
@@ -406,7 +425,7 @@ func TestAutoResolveKeyRetractsOnlyTheTargetedKey(t *testing.T) {
 	// Resolving again (or resolving a key that never existed) is a no-op, not
 	// an error — the caller cannot distinguish "already clear" from "never
 	// raised" and should not need to.
-	resolved, err = s.AutoResolveKey("unverified-deliverable-streak", "unverified-deliverable-streak:octocat/acme:unit")
+	resolved, err = s.AutoResolveKey("unverified-deliverable-streak", "unverified-deliverable-streak:octocat/acme:unit", "a validate run verified the unit tier")
 	if err != nil {
 		t.Fatalf("AutoResolveKey (already resolved): %v", err)
 	}
@@ -414,11 +433,17 @@ func TestAutoResolveKeyRetractsOnlyTheTargetedKey(t *testing.T) {
 		t.Error("AutoResolveKey reported resolving an already-terminal card")
 	}
 
-	if _, err := s.AutoResolveKey("", "some-key"); err == nil {
+	if _, err := s.AutoResolveKey("", "some-key", "x"); err == nil {
 		t.Error("auto-resolve without a producer scope must be rejected")
 	}
-	if _, err := s.AutoResolveKey("unverified-deliverable-streak", ""); err == nil {
+	if _, err := s.AutoResolveKey("unverified-deliverable-streak", "", "x"); err == nil {
 		t.Error("auto-resolve without an idempotency_key must be rejected")
+	}
+	if _, err := s.AutoResolveKey("unverified-deliverable-streak", "unverified-deliverable-streak:octocat/acme:e2e", " "); err == nil {
+		t.Error("auto-resolve without evidence must be rejected")
+	}
+	if r, _, _ := s.Get(otherKey); r.Lifecycle.State.IsTerminal() {
+		t.Error("a refused evidence-less auto-resolve must leave the card open")
 	}
 }
 
@@ -951,5 +976,31 @@ func TestQueuedVerbThenRecordVerbFailure(t *testing.T) {
 	}
 	if got, _, _ := s.Get(id); got.Context.Blocker == "x: late" {
 		t.Fatal("RecordVerbFailure rewrote a terminal card")
+	}
+}
+
+// AutoResolveUnobserved records its evidence on every retraction and refuses
+// none (#3477).
+func TestAutoResolveUnobservedRecordsEvidence(t *testing.T) {
+	s := newTestStore(t)
+	r := standingRaise(mustID(t), "p:a", "fp")
+	r.Producer = "p"
+	_, id, err := s.Raise(r)
+	if err != nil {
+		t.Fatalf("Raise: %v", err)
+	}
+	if _, err := s.AutoResolveUnobserved("p", nil, "  "); err == nil {
+		t.Fatal("an evidence-less retraction must be refused")
+	}
+	if got, _, _ := s.Get(id); got.Lifecycle.State.IsTerminal() {
+		t.Fatal("a refused retraction changed the card")
+	}
+	n, err := s.AutoResolveUnobserved("p", nil, "the sweep read everything and saw nothing")
+	if err != nil || n != 1 {
+		t.Fatalf("AutoResolveUnobserved = %d, %v", n, err)
+	}
+	got, _, _ := s.Get(id)
+	if got.Lifecycle.AutoResolved == nil || got.Lifecycle.AutoResolved.Evidence != "the sweep read everything and saw nothing" {
+		t.Errorf("record = %+v", got.Lifecycle.AutoResolved)
 	}
 }

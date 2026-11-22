@@ -253,7 +253,8 @@ func (s *Sweeper) SweepWorkspace(ctx context.Context, configuredRepos []string) 
 		// this producer-scoped pass is what closes it. Safe precisely because
 		// a workspace producer re-answers its entire condition set every
 		// sweep, which is AutoResolveUnobserved's documented precondition.
-		n, arErr := s.Store.AutoResolveUnobserved(p.Name(), observed)
+		n, arErr := s.Store.AutoResolveUnobserved(p.Name(), observed,
+			fmt.Sprintf("the %s workspace sweep evaluated successfully and did not observe the condition", p.Name()))
 		if arErr != nil {
 			s.logf("attention sweep: workspace auto-resolve %q failed (fail-open): %v", p.Name(), arErr)
 		} else {

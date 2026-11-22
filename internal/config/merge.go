@@ -73,6 +73,11 @@ var MachineTierKeys = []string{
 	// from this tier alone.
 	"pipeline.logs.max_size_mb",
 	"pipeline.logs.max_age_days",
+	// The dogfood supervisor (#3477): following a release channel, merging
+	// dependency PRs and spending model calls on judgment are decisions
+	// about this box.
+	"self_update",
+	"supervisor",
 }
 
 // machineConfigPathHook lets tests override the resolved machine-tier path;

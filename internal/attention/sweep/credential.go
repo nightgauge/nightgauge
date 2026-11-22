@@ -155,7 +155,8 @@ func ReconcileCredentialCards(store *attention.Store, obs []CredentialObservatio
 				res.Updated++
 			}
 		case st.allEvaluated:
-			ok, rErr := store.AutoResolveKey(ProducerForgeCredential, CredentialCardKey(owner))
+			ok, rErr := store.AutoResolveKey(ProducerForgeCredential, CredentialCardKey(owner),
+				fmt.Sprintf("a credential probe for %s succeeded", owner))
 			if rErr != nil {
 				errs = append(errs, fmt.Sprintf("%s: retract: %v", owner, rErr))
 				continue

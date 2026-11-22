@@ -217,7 +217,8 @@ func (as *AutonomousScheduler) autoResolveAttention(producer string, observed []
 	if as == nil || as.attention == nil {
 		return
 	}
-	n, err := as.attention.AutoResolveUnobserved(producer, observed)
+	n, err := as.attention.AutoResolveUnobserved(producer, observed,
+		fmt.Sprintf("the scheduler re-evaluated %s and the condition was not among the %d still observed", producer, len(observed)))
 	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producer, err)
 		return
@@ -414,14 +415,25 @@ func (as *AutonomousScheduler) dispatchAttention(fn func()) {
 
 // raiseCascadePause surfaces the cascading-failure circuit-breaker trip. The
 // fleet is stopped → blocking_fleet.
-func (as *AutonomousScheduler) raiseCascadePause(repo string, issue int, reason string) {
+//
+// Standing (#3477): autoResolveFleetCards retracts it once the fleet runs
+// again with the breaker clear. The fingerprint is the trip instant, so each
+// trip is its own condition: a human who resolved the last trip's card does
+// not suppress the next trip's.
+func (as *AutonomousScheduler) raiseCascadePause(repo string, issue int, reason, trippedAt string) {
+	if as == nil {
+		return
+	}
+	as.cascadeCardSettled.Store(false)
 	as.raiseAttention(attention.DecisionRequest{
-		IdempotencyKey: "cascade-pause:fleet",
+		IdempotencyKey: keyCascadePause,
 		Kind:           attention.KindResume,
 		Severity:       attention.SeverityBlockingFleet,
 		Title:          "Fleet stopped — cascade circuit breaker tripped",
 		Body:           "Multiple pipeline failures in a short window tripped the safety breaker. Resume the fleet, or keep it paused for manual triage.",
-		Producer:       "cascade-breaker",
+		Producer:       producerCascadeBreaker,
+		Standing:       true,
+		Fingerprint:    "cascade-trip:" + trippedAt,
 		Context:        attention.Context{Repo: repo, Issue: issue, Blocker: reason},
 		Options: []attention.Option{
 			{ID: "resume", Label: "Resume fleet", Verb: attention.VerbAutonomousResume, Style: attention.StylePrimary},
@@ -922,7 +934,7 @@ func (as *AutonomousScheduler) resolveSafetyRailTrip() {
 	if as == nil || as.attention == nil {
 		return
 	}
-	if _, err := as.attention.AutoResolveKey(producerSafetyRailTrip, keySafetyRailTrip); err != nil {
+	if _, err := as.attention.AutoResolveKey(producerSafetyRailTrip, keySafetyRailTrip, "the operator resumed the fleet"); err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producerSafetyRailTrip, err)
 	}
 }
@@ -952,7 +964,8 @@ func (as *AutonomousScheduler) resolveRefinementLabels(fullRepo string) {
 	delete(as.refinementWarned, "labelcheck:"+fullRepo)
 	as.mu.Unlock()
 
-	resolved, err := as.attention.AutoResolveKey(producerRefinementLabels, keyRefinementLabels(fullRepo))
+	resolved, err := as.attention.AutoResolveKey(producerRefinementLabels, keyRefinementLabels(fullRepo),
+		fmt.Sprintf("the refinement label preflight passed for %s", fullRepo))
 	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producerRefinementLabels, err)
 		return
@@ -973,7 +986,8 @@ func (as *AutonomousScheduler) resolveRefinementExhausted(fullRepo string, issue
 	delete(as.refinementWarned, fmt.Sprintf("gaveup:%s#%d", fullRepo, issue))
 	as.mu.Unlock()
 
-	if _, err := as.attention.AutoResolveKey(producerRefinementExhausted, keyRefinementExhausted(fullRepo, issue)); err != nil {
+	if _, err := as.attention.AutoResolveKey(producerRefinementExhausted, keyRefinementExhausted(fullRepo, issue),
+		fmt.Sprintf("refinement of %s#%d succeeded", fullRepo, issue)); err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producerRefinementExhausted, err)
 	}
 }
@@ -1402,7 +1416,8 @@ func (as *AutonomousScheduler) retractPrMergeParked(repo string, issue int) {
 	if as == nil || as.attention == nil {
 		return
 	}
-	if _, err := as.attention.AutoResolveKey(ProducerPrMergeParked, keyPrMergeParked(repo, issue)); err != nil {
+	if _, err := as.attention.AutoResolveKey(ProducerPrMergeParked, keyPrMergeParked(repo, issue),
+		fmt.Sprintf("%s#%d is no longer parked at pr-merge", repo, issue)); err != nil {
 		log.Printf("attention: retract %q failed (fail-open): %v", keyPrMergeParked(repo, issue), err)
 	}
 }
@@ -1888,7 +1903,8 @@ func (s *Scheduler) resolveUnverifiedDeliverableStreak(repo string, tier deliver
 		log.Printf("attention: reset streak %q failed (fail-open): %v", key, err)
 	}
 
-	resolved, err := s.attention.AutoResolveKey(producerUnverifiedDeliverableStreak, key)
+	resolved, err := s.attention.AutoResolveKey(producerUnverifiedDeliverableStreak, key,
+		"a validate run verified this tier's deliverable")
 	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producerUnverifiedDeliverableStreak, err)
 		return
@@ -2496,7 +2512,8 @@ func (s *Scheduler) resolveEpicIntegration(repo string, epic int) {
 	if s == nil || s.attention == nil || repo == "" || epic <= 0 {
 		return
 	}
-	if _, err := s.attention.AutoResolveKey(producerEpicIntegration, keyEpicIntegration(repo, epic)); err != nil {
+	if _, err := s.attention.AutoResolveKey(producerEpicIntegration, keyEpicIntegration(repo, epic),
+		fmt.Sprintf("epic %s#%d integrated into main", repo, epic)); err != nil {
 		log.Printf("attention: resolve %s failed (fail-open): %v", keyEpicIntegration(repo, epic), err)
 	}
 }

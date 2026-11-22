@@ -1325,6 +1325,98 @@ next kind cannot slip through the same gap.
 scoped, so it falls back to the fleet-wide halt. Guessing a scope for an
 unattributable failure would let a real defect keep dispatching.
 
+## Dogfood Supervisor — #3477
+
+The daemon does the routine work a long-running supervisor session used to do.
+Each duty is a machine-tier opt-in ([CONFIGURATION.md](CONFIGURATION.md#self_update-and-supervisor-issue-3477)).
+Three of them call no model.
+
+**Release channel (`self_update`).** `internal/selfupdate` polls the channel.
+It first checks what it can without stopping anything: the release has
+this platform's assets and the CLI is not owned by a package manager (a
+Homebrew or Nix path is refused). A build that fails this check, or whose
+install fails, raises the `self-update-install-failed` card and is retried
+after six hours or as soon as a newer build appears; the fleet is never
+drained for it again in between. On a newer build that passes, it places an
+_admission hold_, which stops new pipeline and refinement dispatches and
+nothing else. The hold is checked where a run joins the running set, and the
+operator's Resume does not lift it while the drain lasts. Status, backoffs,
+the breaker and operator holds are untouched. Runs and tracked background work
+(board writes, a Dependabot merge, a judgment call) finish; none is killed.
+When none remain, it resolves the newest build again, so a build published
+during the drain is the one installed. The installer stages the CLI, checked
+against the release's `checksums.txt` and its own `version`. It sets the old
+CLI aside, moves the new one into place, then installs the extension, whose
+VSIX is checked against the same file. A failed extension install puts the old
+CLI back, so nothing changed and the hold is released. A swap that cannot be
+undone keeps the hold and raises `self-update-mismatch`. Before the restart it
+waits again for anything still in flight. On success the controller writes
+`self-update-pending.json` to the pipeline state directory and re-execs the
+CLI with the same arguments. The process id and the editor's stdio pipe
+survive the re-exec. The new process verifies its own version and the
+installed extension's before it admits anything:
+
+- A match clears the marker and starts the autonomous loop again when the
+  fleet was dispatching before (a paused or halted fleet comes back stopped).
+  It calls only Start, never Resume, so the breaker and failure counters stay.
+- A mismatch keeps the hold and raises `self-update-mismatch`. The marker stays,
+  so every later start re-verifies.
+
+Restarting in place is not available on Windows, so there it raises the card.
+That process does not install the same build again. The operator restarts
+the daemon.
+
+**Dependabot PRs (`supervisor.dependabot`).** A PR counts as Dependabot's only
+when `dependabot[bot]` opened it from a branch of the repository itself.
+Labels are never enough, and a fork's branch never counts. Drafts are skipped.
+The supervisor reads the first page (100) of each served repository's open PRs
+and uses the latest run of each check:
+
+| PR checks                                             | Action                                                                                  |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| any pending, or none yet                              | wait                                                                                    |
+| all green (success, neutral or skipped)               | merge with `MergePRWithStrategy` (the `nightgauge pr merge` path, merge queue included) |
+| every failing check green on the base's latest commit | one `@dependabot rebase` per head SHA, remembered in `state.json`                       |
+| anything else                                         | one `dependabot-red` card naming the failing checks                                     |
+
+A failing check still running on the base means wait, not a card. A pass is
+skipped while admission is held, and runs as tracked work a self-update drain
+waits for. The rebase memo is saved before the comment is posted, so a restart
+between them never comments twice. A read error means nothing is merged,
+commented or retracted on its strength.
+
+**Self-clearing fleet cards.** See
+[ATTENTION_PRODUCERS.md](ATTENTION_PRODUCERS.md#the-dogfood-supervisors-producers-3477).
+
+**Judgment (`supervisor.judgment`).** Three events start one model call each,
+deduplicated by a per-event key that survives restarts:
+
+- a run that failed with no terminal kind (once per issue, so a failing issue
+  cannot loop model calls and releases);
+- a third consecutive partial delivery of one issue (counted once per partial
+  PR at re-admission, and reset by a re-admission with no pending remainder);
+- a run parked at the review's round cap (once per issue; a later cap stays
+  with the review-cap card).
+
+A model call that fails (a timeout, an outage) is not a decision: it raises
+an owner card and writes no record, so the event is judged when it recurs.
+
+The context is built from the event, the run's failure detail and the issue's
+title and body, capped at 24 KiB, with each section truncated to its share.
+It never includes a session history. The adapter run may only write one file.
+Its answer must validate as one of `release_with_steer`, `file_defect`,
+`fold_defect` or `leave_for_owner` before anything acts:
+
+| Decision             | Acts through                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `release_with_steer` | an operator steer, then `ClearIssueFailures` for that issue and a rescan (a repository halt stays for the operator) |
+| `file_defect`        | a `producer:judgment` discovered-work record                                                                        |
+| `fold_defect`        | a comment on the named issue                                                                                        |
+| `leave_for_owner`    | a `judgment-owner` card                                                                                             |
+
+The decision record is written to `judgment/<key>.json` in the pipeline state
+directory. Invalid answers and failed actions also become owner cards.
+
 ## Learning and Calibration: Where a Run's Size Comes From — #1515
 
 Every terminal run writes two things the self-improvement loop reads: the V2

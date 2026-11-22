@@ -658,7 +658,8 @@ func ReportMainChecks(store *attention.Store, owner, repo, branch string, issue,
 		}
 		return fmt.Sprintf("%s card %s", ProducerMergeCommitChecks, outcome)
 	case MainChecksGreen:
-		retracted, err := store.AutoResolveKey(ProducerMergeCommitChecks, MergeCommitChecksKey(owner, repo, branch))
+		retracted, err := store.AutoResolveKey(ProducerMergeCommitChecks, MergeCommitChecksKey(owner, repo, branch),
+			fmt.Sprintf("the merge commit checks on %s/%s@%s passed", owner, repo, branch))
 		if err != nil {
 			return fmt.Sprintf("could not retract the %s card: %v", ProducerMergeCommitChecks, err)
 		}

@@ -5127,6 +5127,43 @@ performance:
 
 ---
 
+### self_update and supervisor (Issue #3477)
+
+Machine-tier only (`~/.nightgauge/config.yaml`). Following a release channel,
+merging dependency PRs and spending model calls on judgment are decisions about
+the box. Both blocks are stripped from project and local files, so a
+repository can neither enable them nor choose the release a machine installs.
+All three duties are off by default.
+
+```yaml
+self_update:
+  channel: rc # "" (off) | stable | rc
+  poll_interval: 15m # default 15m, floor 1m
+  source: nightgauge/nightgauge # owner/repo whose releases are followed
+supervisor:
+  dependabot:
+    enabled: true
+    interval: 10m # default 10m
+  judgment:
+    enabled: true
+```
+
+| Key                              | Default                 | Meaning                                                                                                                                 |
+| -------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `self_update.channel`            | `""`                    | `stable` follows the newest release. `rc` also follows `-rc.N` prereleases. Any other value fails config load.                          |
+| `self_update.poll_interval`      | `15m`                   | How often the channel is checked.                                                                                                       |
+| `self_update.source`             | `nightgauge/nightgauge` | The repository whose releases are read. A value that is not `owner/repo` fails config load.                                             |
+| `supervisor.dependabot.enabled`  | `false`                 | Merge green Dependabot PRs and ask for rebases (see [AUTONOMOUS_ORCHESTRATOR.md](AUTONOMOUS_ORCHESTRATOR.md#dogfood-supervisor--3477)). |
+| `supervisor.dependabot.interval` | `10m`                   | How often open Dependabot PRs are evaluated.                                                                                            |
+| `supervisor.judgment.enabled`    | `false`                 | One bounded model call per judgment event. The adapter is `pipeline.stage_adapters.judgment`, else the global default.                  |
+
+A build without a release version (a local `dev` build) never self-updates.
+The self-update installs to the `nightgauge` on `PATH`, else the running
+executable. It installs the editor extension with `code --install-extension`
+when `code` is on `PATH`.
+
+---
+
 ### preflight.environment
 
 Project-declared environment checks (Issue #101). Every pipeline stage runs

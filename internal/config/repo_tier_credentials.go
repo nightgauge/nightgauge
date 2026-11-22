@@ -41,6 +41,11 @@ var repoTierProtectedKeys = []repoTierProtectedKey{
 	{root: "platform", hardStrip: true, secrets: []string{"license_key"}},
 	// users maps chat identities to forge logins for inbound auth (#2510).
 	{root: "users", hardStrip: true},
+	// The dogfood supervisor (#3477) installs and executes release builds,
+	// merges PRs and spends model calls. A repository must never turn any of
+	// that on, or point self_update.source at a release of its choosing.
+	{root: "self_update", hardStrip: true},
+	{root: "supervisor", hardStrip: true},
 	{root: "github_auth", secrets: []string{"token", "tokens.*", "app.private_key", "app.private_key_path"}},
 }
 

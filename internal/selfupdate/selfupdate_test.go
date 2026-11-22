@@ -1,0 +1,430 @@
+package selfupdate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func mustVersion(t *testing.T, s string) Version {
+	t.Helper()
+	v, err := ParseVersion(s)
+	if err != nil {
+		t.Fatalf("ParseVersion(%q): %v", s, err)
+	}
+	return v
+}
+
+func TestVersionOrdering(t *testing.T) {
+	order := []string{"0.8.6", "v0.8.7-rc.2", "0.8.7-rc.10", "0.8.7", "0.8.8-rc.1", "0.9.0", "1.0.0"}
+	for i := 1; i < len(order); i++ {
+		a, b := mustVersion(t, order[i-1]), mustVersion(t, order[i])
+		if a.Compare(b) >= 0 || b.Compare(a) <= 0 {
+			t.Errorf("%s must order before %s", order[i-1], order[i])
+		}
+	}
+	for _, bad := range []string{"dev", "1.2", "1.2.3-beta.1", "1.2.3-rc.0", "1.2.x"} {
+		if _, err := ParseVersion(bad); err == nil {
+			t.Errorf("ParseVersion(%q) parsed; want an error", bad)
+		}
+	}
+}
+
+func TestGitHubResolverFollowsTheChannel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[
+		  {"tag_name":"v0.9.0-rc.3","prerelease":true},
+		  {"tag_name":"v0.9.0-rc.9","draft":true},
+		  {"tag_name":"v0.8.7","prerelease":false},
+		  {"tag_name":"rust-v9.9.9-alpha.1","prerelease":true},
+		  {"tag_name":"v0.8.7-rc.21","prerelease":true}
+		]`)
+	}))
+	defer srv.Close()
+	r := GitHubResolver{Source: "acme/tool", BaseURL: srv.URL}
+	for channel, want := range map[string]string{ChannelStable: "v0.8.7", ChannelRC: "v0.9.0-rc.3"} {
+		b, found, err := r.Newest(context.Background(), channel)
+		if err != nil || !found || b.Tag != want {
+			t.Errorf("%s: got %q found=%v err=%v, want %s", channel, b.Tag, found, err, want)
+		}
+	}
+}
+
+// --- controller fakes -------------------------------------------------------
+
+type fakeResolver struct {
+	mu     sync.Mutex
+	builds []string // returned in turn; the last repeats
+	calls  int
+}
+
+func (r *fakeResolver) Newest(context.Context, string) (Build, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := r.calls
+	if i >= len(r.builds) {
+		i = len(r.builds) - 1
+	}
+	r.calls++
+	v, err := ParseVersion(r.builds[i])
+	return Build{Tag: "v" + v.String(), Version: v}, err == nil, err
+}
+
+type fakeAdmission struct {
+	mu       sync.Mutex
+	held     bool
+	inFlight int
+	running  bool
+	holds    int
+	drains   int
+	releases int
+	// pinned is true while a drain's hold is in force.
+	pinned bool
+	// onPoll runs each time InFlight is read, letting a test publish a build
+	// or finish a run mid-drain.
+	onPoll func(n int)
+	polls  int
+}
+
+func (a *fakeAdmission) HoldAdmission(string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.held, a.pinned = true, false
+	a.holds++
+}
+
+func (a *fakeAdmission) DrainAdmission(string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.held, a.pinned = true, true
+	a.drains++
+}
+
+func (a *fakeAdmission) ReleaseAdmission() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.held, a.pinned = false, false
+	a.releases++
+}
+
+func (a *fakeAdmission) InFlight() int {
+	a.mu.Lock()
+	a.polls++
+	n, hook := a.polls, a.onPoll
+	a.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inFlight
+}
+
+func (a *fakeAdmission) ResumeAfterRestart() bool { return a.running }
+
+type fakeInstaller struct {
+	installed []string
+	err       error
+	attempts  int
+	// onInstall runs inside Install, letting a test start work mid-install.
+	onInstall func()
+}
+
+func (in *fakeInstaller) Install(_ context.Context, b Build) (string, error) {
+	in.attempts++
+	if in.onInstall != nil {
+		in.onInstall()
+	}
+	if in.err != nil {
+		return "", in.err
+	}
+	in.installed = append(in.installed, b.Tag)
+	return "/usr/local/bin/nightgauge", nil
+}
+
+type fakeVerifier struct{ err error }
+
+func (v fakeVerifier) Verify(context.Context, Pending) error { return v.err }
+
+func newController(t *testing.T, r Resolver, a *fakeAdmission, in *fakeInstaller) (*Controller, *[]string, *[]string) {
+	t.Helper()
+	var restarts, cards []string
+	c := &Controller{
+		Channel: ChannelRC, Current: "0.8.7-rc.20", Resolver: r, Admission: a, Installer: in,
+		Marker:        Marker{Path: filepath.Join(t.TempDir(), "self-update-pending.json")},
+		Restart:       func(_ context.Context, p string) error { restarts = append(restarts, p); return nil },
+		RaiseMismatch: func(want, detail string) { cards = append(cards, want+": "+detail) },
+		DrainPoll:     time.Millisecond,
+	}
+	return c, &restarts, &cards
+}
+
+func TestControllerDrainsBeforeInstalling(t *testing.T) {
+	a := &fakeAdmission{inFlight: 2, running: true}
+	in := &fakeInstaller{}
+	a.onPoll = func(n int) {
+		if len(in.installed) > 0 && n <= 3 {
+			t.Error("installed while runs were still in flight")
+		}
+		if n == 3 { // the runs finish on their own; nothing kills them
+			a.mu.Lock()
+			a.inFlight = 0
+			a.mu.Unlock()
+		}
+	}
+	c, restarts, _ := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+
+	outcome, err := c.Check(context.Background())
+	if err != nil || outcome != OutcomeRestarting {
+		t.Fatalf("Check = %s, %v; want restarting", outcome, err)
+	}
+	if a.drains != 1 || !a.held || !a.pinned {
+		t.Error("admission must be held, pinned, through the restart")
+	}
+	if len(in.installed) != 1 || len(*restarts) != 1 {
+		t.Errorf("installs %v restarts %v, want one of each", in.installed, *restarts)
+	}
+	p, ok, err := c.Marker.Read()
+	if err != nil || !ok || p.Version != "0.8.7-rc.21" || !p.ResumeAutonomous {
+		t.Errorf("marker = %+v ok=%v err=%v, want 0.8.7-rc.21 with resume", p, ok, err)
+	}
+}
+
+func TestControllerInstallsAMidDrainBuildOnce(t *testing.T) {
+	// rc.21 is detected; rc.22 is published while a run drains.
+	r := &fakeResolver{builds: []string{"0.8.7-rc.21", "0.8.7-rc.22"}}
+	a := &fakeAdmission{inFlight: 1}
+	a.onPoll = func(int) { a.mu.Lock(); a.inFlight = 0; a.mu.Unlock() }
+	in := &fakeInstaller{}
+	c, restarts, _ := newController(t, r, a, in)
+
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(in.installed) != 1 || in.installed[0] != "v0.8.7-rc.22" {
+		t.Fatalf("installed %v, want exactly [v0.8.7-rc.22]", in.installed)
+	}
+	if len(*restarts) != 1 {
+		t.Errorf("restarts = %d, want 1", len(*restarts))
+	}
+}
+
+func TestControllerCurrentOrOffDoesNothing(t *testing.T) {
+	for name, c := range map[string]*Controller{
+		"current": {Channel: ChannelRC, Current: "0.8.7-rc.21"},
+		"off":     {Channel: "", Current: "0.8.7-rc.1"},
+	} {
+		a := &fakeAdmission{}
+		in := &fakeInstaller{}
+		c.Resolver, c.Admission, c.Installer = &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in
+		c.Restart = func(context.Context, string) error { t.Error("restarted"); return nil }
+		if _, err := c.Check(context.Background()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if a.holds+a.drains != 0 || len(in.installed) != 0 {
+			t.Errorf("%s: held %d installed %v, want neither", name, a.holds, in.installed)
+		}
+	}
+}
+
+func TestControllerRefusesADevBuild(t *testing.T) {
+	c := &Controller{Channel: ChannelRC, Current: "dev", Resolver: &fakeResolver{builds: []string{"1.0.0"}}, Admission: &fakeAdmission{}}
+	if _, err := c.Check(context.Background()); err == nil {
+		t.Error("a build with no release version must not self-update")
+	}
+}
+
+func TestControllerInstallFailureResumesAndChangesNothing(t *testing.T) {
+	a := &fakeAdmission{}
+	in := &fakeInstaller{err: errors.New("checksum mismatch")}
+	c, restarts, cards := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+	if outcome, _ := c.Check(context.Background()); outcome != OutcomeInstallFailed {
+		t.Fatalf("outcome = %s, want install_failed", outcome)
+	}
+	if a.held || a.releases != 1 || len(*restarts) != 0 || len(*cards) != 0 {
+		t.Errorf("held=%v releases=%d restarts=%v cards=%v: a failed install resumes the running build", a.held, a.releases, *restarts, *cards)
+	}
+	if _, ok, _ := c.Marker.Read(); ok {
+		t.Error("no marker may be written for a build that was not installed")
+	}
+}
+
+func TestVerifyPendingMismatchRaisesACardAndHoldsAdmission(t *testing.T) {
+	a := &fakeAdmission{}
+	c, _, cards := newController(t, nil, a, nil)
+	started := 0
+	c.StartAutonomous = func(context.Context) error { started++; return nil }
+	if err := c.Marker.Write(Pending{Tag: "v0.8.7-rc.21", Version: "0.8.7-rc.21", ResumeAutonomous: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := c.VerifyPending(context.Background(), fakeVerifier{err: errors.New("running 0.8.7-rc.20")})
+	if ok || err == nil {
+		t.Fatal("a mismatch must not verify")
+	}
+	if !a.held || a.releases != 0 || started != 0 || len(*cards) != 1 {
+		t.Errorf("held=%v releases=%d started=%d cards=%v: a mismatch raises one card and never resumes", a.held, a.releases, started, *cards)
+	}
+	if _, ok, _ := c.Marker.Read(); !ok {
+		t.Error("the marker must stay so the next start re-verifies")
+	}
+}
+
+func TestVerifyPendingMatchResumesAndClears(t *testing.T) {
+	a := &fakeAdmission{}
+	c, _, cards := newController(t, nil, a, nil)
+	started, resolved := 0, ""
+	c.StartAutonomous = func(context.Context) error { started++; return nil }
+	c.ResolveMismatch = func(ev string) { resolved = ev }
+	if err := c.Marker.Write(Pending{Tag: "v0.8.7-rc.21", Version: "0.8.7-rc.21", ResumeAutonomous: true}); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := c.VerifyPending(context.Background(), fakeVerifier{})
+	if !ok || err != nil {
+		t.Fatalf("VerifyPending = %v, %v", ok, err)
+	}
+	if a.held || started != 1 || len(*cards) != 0 || resolved == "" {
+		t.Errorf("held=%v started=%d cards=%v resolved=%q", a.held, started, *cards, resolved)
+	}
+	if _, ok, _ := c.Marker.Read(); ok {
+		t.Error("a verified marker must be cleared")
+	}
+
+	// No marker: nothing happens at all.
+	a2 := &fakeAdmission{}
+	c2, _, _ := newController(t, nil, a2, nil)
+	if ok, err := c2.VerifyPending(context.Background(), fakeVerifier{err: errors.New("unused")}); ok || err != nil || a2.holds+a2.releases != 0 {
+		t.Errorf("no marker: ok=%v err=%v holds=%d releases=%d", ok, err, a2.holds, a2.releases)
+	}
+}
+
+func TestControllerRestartFailureHoldsRaisesOnceAndDoesNotReinstall(t *testing.T) {
+	a := &fakeAdmission{}
+	in := &fakeInstaller{}
+	c, _, cards := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+	c.Restart = func(context.Context, string) error { return errors.New("not supported on windows") }
+
+	if outcome, err := c.Check(context.Background()); outcome != OutcomeRestartFailed || err == nil {
+		t.Fatalf("Check = %s, %v; want restart_failed", outcome, err)
+	}
+	if !a.held || a.pinned || a.releases != 0 || len(*cards) != 1 {
+		t.Fatalf("held=%v pinned=%v releases=%d cards=%v: an installed build the daemon cannot run must hold admission (Resume-able) and raise one card", a.held, a.pinned, a.releases, *cards)
+	}
+	// The next poll sees the same build: no second drain, install or card.
+	if outcome, _ := c.Check(context.Background()); outcome != OutcomeRestartFailed {
+		t.Errorf("second Check = %s, want restart_failed", outcome)
+	}
+	if len(in.installed) != 1 || a.drains != 1 || a.pinned || len(*cards) != 1 {
+		t.Errorf("installs %v holds %d cards %v: a stuck build is installed once", in.installed, a.holds, *cards)
+	}
+}
+
+func TestControllerReDrainsWorkStartedDuringInstall(t *testing.T) {
+	a := &fakeAdmission{}
+	in := &fakeInstaller{}
+	// Background work started before the hold is still running when the
+	// install finishes: the restart must wait for it.
+	in.onInstall = func() { a.mu.Lock(); a.inFlight = 1; a.mu.Unlock() }
+	c, restarts, _ := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+	c.Restart = func(_ context.Context, p string) error {
+		if a.InFlight() != 0 {
+			t.Error("restarted over work in flight")
+		}
+		*restarts = append(*restarts, p)
+		return nil
+	}
+	a.onPoll = func(n int) {
+		if len(in.installed) > 0 && n > 2 {
+			a.mu.Lock()
+			a.inFlight = 0
+			a.mu.Unlock()
+		}
+	}
+	if outcome, err := c.Check(context.Background()); err != nil || outcome != OutcomeRestarting {
+		t.Fatalf("Check = %s, %v", outcome, err)
+	}
+	if len(*restarts) != 1 {
+		t.Errorf("restarts = %v", *restarts)
+	}
+}
+
+func TestControllerPausedFleetIsNotResumedAfterRestart(t *testing.T) {
+	a := &fakeAdmission{running: false}
+	c, _, _ := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, &fakeInstaller{})
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p, ok, _ := c.Marker.Read()
+	if !ok || p.ResumeAutonomous {
+		t.Errorf("marker = %+v: a fleet that was not dispatching must not be resumed", p)
+	}
+}
+
+type preflightInstaller struct {
+	fakeInstaller
+	preErr error
+}
+
+func (p *preflightInstaller) Preflight(Build) error { return p.preErr }
+
+func TestControllerInstallFailureBacksOffAndRaisesOneCard(t *testing.T) {
+	a := &fakeAdmission{}
+	in := &fakeInstaller{err: errors.New("unwritable")}
+	c, _, _ := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+	now := time.Unix(1000, 0)
+	c.Now = func() time.Time { return now }
+	var raised []string
+	resolved := 0
+	c.RaiseInstallFailed = func(tag, d string) { raised = append(raised, tag) }
+	c.ResolveInstallFailed = func(string) { resolved++ }
+	for i := 0; i < 3; i++ {
+		if outcome, _ := c.Check(context.Background()); outcome != OutcomeInstallFailed {
+			t.Fatalf("poll %d: outcome = %s", i, outcome)
+		}
+	}
+	if in.attempts != 1 || a.drains != 1 || len(raised) != 1 {
+		t.Fatalf("attempts=%d drains=%d cards=%v: a failed build is drained and carded once, then backed off", in.attempts, a.drains, raised)
+	}
+	// After the backoff it is tried again; a success retracts the card.
+	now = now.Add(defaultInstallRetry + time.Second)
+	in.err = nil
+	if outcome, err := c.Check(context.Background()); outcome != OutcomeRestarting || err != nil {
+		t.Fatalf("after backoff: %s, %v", outcome, err)
+	}
+	if resolved != 1 || len(raised) != 1 {
+		t.Errorf("resolved=%d raised=%v", resolved, raised)
+	}
+}
+
+func TestControllerPreflightFailureNeverDrains(t *testing.T) {
+	a := &fakeAdmission{inFlight: 3}
+	in := &preflightInstaller{preErr: errors.New("no asset for linux/arm64")}
+	c, _, _ := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, nil)
+	c.Installer = in
+	var raised []string
+	c.RaiseInstallFailed = func(tag, d string) { raised = append(raised, d) }
+	if outcome, _ := c.Check(context.Background()); outcome != OutcomeInstallFailed {
+		t.Fatalf("outcome = %s", outcome)
+	}
+	if a.drains+a.holds != 0 || in.attempts != 0 || len(raised) != 1 {
+		t.Errorf("drains=%d holds=%d attempts=%d cards=%v: a build that cannot install here must not stop the fleet", a.drains, a.holds, in.attempts, raised)
+	}
+}
+
+func TestControllerPartialInstallHoldsAndRaisesMismatch(t *testing.T) {
+	a := &fakeAdmission{}
+	in := &fakeInstaller{err: fmt.Errorf("%w: rename failed", ErrPartialInstall)}
+	c, restarts, cards := newController(t, &fakeResolver{builds: []string{"0.8.7-rc.21"}}, a, in)
+	if outcome, _ := c.Check(context.Background()); outcome != OutcomeRestartFailed {
+		t.Fatalf("outcome = %s", outcome)
+	}
+	if !a.held || a.releases != 0 || len(*cards) != 1 || len(*restarts) != 0 {
+		t.Errorf("held=%v releases=%d cards=%v restarts=%v: a partial install holds and raises the mismatch card", a.held, a.releases, *cards, *restarts)
+	}
+}

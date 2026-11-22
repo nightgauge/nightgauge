@@ -5,6 +5,11 @@
 > configurable window. NOT in any auto-resume / self-clear path — clearing
 > requires explicit operator triage. Companion to the existing rate-limit
 > circuit breaker; both now fan out to Discord. (Issue #3605 bullet C)
+>
+> The breaker's Action Center card is standing. Once the operator's Resume has
+> cleared the breaker and the fleet is running, the next cycle retracts the
+> card and records the evidence it read (#3477). See
+> [ATTENTION_PRODUCERS.md](ATTENTION_PRODUCERS.md#the-dogfood-supervisors-producers-3477).
 
 ---
 

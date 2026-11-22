@@ -36,6 +36,9 @@ type partialReadmitVerdict struct {
 	// AllMet is true only when there is a listed remainder and every one of
 	// its criteria verified met on main.
 	AllMet bool
+	// Read is true when the remainder was read; a read error leaves it false,
+	// and then PR == 0 says nothing about the issue (#3477).
+	Read bool
 }
 
 // vetPartialReadmit re-checks repo#issue's pending remainder on the repo's
@@ -48,9 +51,13 @@ func (s *Scheduler) vetPartialReadmit(ctx context.Context, repo string, issue in
 		return partialReadmitVerdict{}
 	}
 	if !status.Pending || status.Unlisted || len(status.Criteria) == 0 {
-		return partialReadmitVerdict{}
+		v := partialReadmitVerdict{Read: true}
+		if status.Pending {
+			v.PR = status.PR // still a partial delivery, just not vettable
+		}
+		return v
 	}
-	v := partialReadmitVerdict{PR: status.PR}
+	v := partialReadmitVerdict{PR: status.PR, Read: true}
 	if s.execMgr == nil {
 		log.Printf("autonomous: %s#%d re-admit not vetted — no checkout to verify on", repo, issue)
 		return v
@@ -177,6 +184,11 @@ func (as *AutonomousScheduler) vetPartialReadmits(ctx context.Context, items []C
 	}
 	for _, c := range items {
 		v := as.scheduler.vetPartialReadmit(ctx, c.Repo, c.Number)
+		// #3477 Part D: each re-admitted partial delivery extends the issue's
+		// streak; one with no pending remainder ends it.
+		if v.Read {
+			as.notePartialDelivery(c.Repo, c.Number, v.PR)
+		}
 		if !v.AllMet {
 			continue
 		}

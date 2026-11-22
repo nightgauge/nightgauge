@@ -179,7 +179,7 @@ func TestProducerCascadePauseEmitsBlockingFleet(t *testing.T) {
 	t.Parallel()
 
 	as := newAttentionProducerScheduler(t)
-	as.raiseCascadePause("octocat/acme", 12, "safety:cascading-failures — 3 failures in 10m")
+	as.raiseCascadePause("octocat/acme", 12, "safety:cascading-failures — 3 failures in 10m", "2026-01-01T00:00:00Z")
 
 	reqs := openRequests(t, as)
 	if len(reqs) != 1 {

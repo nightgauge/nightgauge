@@ -275,6 +275,13 @@ type AutoResolvedRecord struct {
 	Producer string `json:"producer,omitempty"`
 	// Reason is a short machine-stable explanation, e.g. ReasonConditionCleared.
 	Reason string `json:"reason"`
+	// Evidence is what the producer observed that made it conclude the
+	// condition had cleared, in the producer's own words (#3477): the
+	// scheduler status and breaker window for a cascade card, the sweep that
+	// looked for a standing condition and did not find it. An audit that says
+	// only "condition_cleared" cannot be checked; one that names what was
+	// read can.
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // ResolvedRecord audits a resolution.

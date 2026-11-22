@@ -375,6 +375,9 @@ type JournalEntry struct {
 	// expiry transition it belongs to (Action == ActionExpired, a separate
 	// entry) had already been committed (#1450).
 	Error string `json:"error,omitempty"`
+	// Evidence mirrors AutoResolvedRecord.Evidence on an ActionAutoResolved
+	// entry, so the journal alone answers why a card was retracted (#3477).
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // Journal action constants.

@@ -1053,6 +1053,14 @@ type Config struct {
 	// checks run as Layer 3 of every stage's Phase 0 (#101). Nil means none.
 	Preflight *PreflightConfig `json:"preflight,omitempty" yaml:"preflight,omitempty"`
 
+	// SelfUpdate is the machine-tier self_update: section (#3477): the release
+	// channel the daemon follows with a drained install and restart.
+	SelfUpdate *SelfUpdateConfig `json:"selfUpdate,omitempty" yaml:"self_update,omitempty"`
+
+	// Supervisor is the machine-tier supervisor: section (#3477): the
+	// Dependabot supervisor and the bounded judgment stage.
+	Supervisor *SupervisorConfig `json:"supervisor,omitempty" yaml:"supervisor,omitempty"`
+
 	// SchemaVersion is the config file format version ("1" or "2"). Missing or
 	// empty version is treated as v1 and triggers automatic in-memory v1→v2
 	// migration (inserting a default forges.github block). The file on disk is
@@ -2280,6 +2288,8 @@ type yamlConfigNested struct {
 	UI               *UIConfig                    `yaml:"ui,omitempty"`
 	Attention        *AttentionConfig             `yaml:"attention,omitempty"`
 	Preflight        *PreflightConfig             `yaml:"preflight,omitempty"`
+	SelfUpdate       *SelfUpdateConfig            `yaml:"self_update,omitempty"`
+	Supervisor       *SupervisorConfig            `yaml:"supervisor,omitempty"`
 	Commands         *CommandsConfig              `yaml:"commands,omitempty"`
 	Forges           map[string]*ForgeConfigEntry `yaml:"forges,omitempty"`
 	Notifications    *NotificationsConfig         `yaml:"notifications,omitempty"`
@@ -2323,6 +2333,8 @@ type yamlConfigFlat struct {
 	UI               *UIConfig                    `yaml:"ui,omitempty"`
 	Attention        *AttentionConfig             `yaml:"attention,omitempty"`
 	Preflight        *PreflightConfig             `yaml:"preflight,omitempty"`
+	SelfUpdate       *SelfUpdateConfig            `yaml:"self_update,omitempty"`
+	Supervisor       *SupervisorConfig            `yaml:"supervisor,omitempty"`
 	Commands         *CommandsConfig              `yaml:"commands,omitempty"`
 	Forges           map[string]*ForgeConfigEntry `yaml:"forges,omitempty"`
 	Notifications    *NotificationsConfig         `yaml:"notifications,omitempty"`
@@ -2371,6 +2383,9 @@ func Load(workspaceRoot string) (*Config, error) {
 			if rerr := ValidateEnvironmentChecks(cfg.Preflight.Environment); rerr != nil {
 				return nil, rerr
 			}
+		}
+		if rerr := cfg.SelfUpdate.Validate(); rerr != nil {
+			return nil, rerr
 		}
 	}
 	// The GitHub request ledger is a process-wide instrument switched on
@@ -2554,6 +2569,8 @@ func parseYAMLNested(data []byte) (*Config, error) {
 	cfg.Cadence = nested.Cadence
 	cfg.Attention = nested.Attention
 	cfg.Preflight = nested.Preflight
+	cfg.SelfUpdate = nested.SelfUpdate
+	cfg.Supervisor = nested.Supervisor
 	cfg.Commands = nested.Commands
 	if len(nested.Project.SizeToEstimate) > 0 {
 		cfg.SizeToEstimate = nested.Project.SizeToEstimate
@@ -2667,6 +2684,8 @@ func parseYAMLFlat(data []byte) (*Config, error) {
 	cfg.Cadence = flat.Cadence
 	cfg.Attention = flat.Attention
 	cfg.Preflight = flat.Preflight
+	cfg.SelfUpdate = flat.SelfUpdate
+	cfg.Supervisor = flat.Supervisor
 	cfg.Commands = flat.Commands
 	if len(flat.SizeToEstimate) > 0 {
 		cfg.SizeToEstimate = flat.SizeToEstimate

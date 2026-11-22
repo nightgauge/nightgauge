@@ -675,9 +675,20 @@ looked and it is fine now" — exactly what Invariant 1 exists to prevent.
 
 `unverified-deliverable-streak` (#177, per `(repo, tier)`) is this shape: one
 issue's validate run only ever resets the tiers it observed executing, never
-every repo's streaks. Use `Store.AutoResolveKey(producer, idempotencyKey)`
-instead — it retracts exactly the one targeted key, leaving every other open
-card from the same producer untouched.
+every repo's streaks. Use `Store.AutoResolveKey(producer, idempotencyKey,
+evidence)` instead — it retracts exactly the one targeted key, leaving every
+other open card from the same producer untouched.
+
+### Every retraction names its evidence (#3477)
+
+`AutoResolveKey` and `AutoResolveUnobserved` take an `evidence` string and
+refuse an empty one. The store writes it to the card's
+`lifecycle.auto_resolved.evidence` and to the `auto_resolved` journal entry, so
+the audit says what the producer read, for example "scheduler status=running,
+no machine halt latched, cascade breaker not tripped (0/3 failures in the last
+30m0s)". `ReconcileStanding` supplies its own: the sweep that looked and did not
+see the condition. A caller that cannot say what it observed has not shown the
+condition cleared.
 
 ## See also
 
@@ -759,3 +770,26 @@ loop reached, so its observed set is complete.
   named there must be in the configured set. The pass that no longer sees the
   cycle retracts the card. The scheduler also records the cycles for doctor
   ([NGD114](DOCTOR.md#ngd114)).
+
+## The dogfood supervisor's producers (#3477)
+
+- **`cascade-breaker`** (`cascade-pause:fleet`) is standing. Its fingerprint is
+  the trip instant, so a card a human resolved never suppresses the next trip's.
+  `autoResolveFleetCards` runs at the top of each scheduler cycle. It retracts
+  the card only when one read shows the fleet `running`, no machine halt
+  latched, and the breaker not tripped. The breaker is still cleared only by
+  the operator's Resume; this notices that Resume happened. Quota cooldowns
+  raise no card: they clear themselves at the bucket's reset.
+- **`dependabot-red`** (`dependabot-red:<owner/repo>#<N>`) is standing, with
+  the failing check names as its fingerprint. The Dependabot supervisor raises
+  it for a PR whose failures are not all green on its base. It is retracted
+  with `AutoResolveUnobserved` only after a pass that read every repository and
+  every Dependabot PR without an error.
+- **`self-update-mismatch`** (`self-update-mismatch:fleet`) is a standing
+  `blocking_fleet` card: an installed build did not verify after the restart,
+  or the daemon could not restart into it. Admission stays held. Its Resume
+  option binds `autonomous.resume`, which lifts the hold. A restart into a build
+  that verifies retracts it.
+- **`judgment-owner`** (`judgment-owner:<event key>`) is event-shaped. The
+  judgment stage raises it for a `leave_for_owner` decision, an answer that
+  did not validate, or an action that failed.

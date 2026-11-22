@@ -613,36 +613,62 @@ type openPullsDigest struct {
 }
 
 // openPullEntry is what the digest keeps of one open PR: enough for the
-// stranded-follow-up sweep to read its head branch and closing keywords.
+// stranded-follow-up sweep to read its head branch and closing keywords, and
+// for the Dependabot supervisor (#3477) to read its author, labels, head
+// commit, base branch and node id.
 type openPullEntry struct {
-	Number   int    `json:"number"`
-	HeadRef  string `json:"headRef"`
-	HeadRepo string `json:"headRepo"`
-	Body     string `json:"body"`
-	URL      string `json:"url"`
+	Number   int      `json:"number"`
+	HeadRef  string   `json:"headRef"`
+	HeadRepo string   `json:"headRepo"`
+	Body     string   `json:"body"`
+	URL      string   `json:"url"`
+	NodeID   string   `json:"nodeId"`
+	Author   string   `json:"author"`
+	HeadSHA  string   `json:"headSha"`
+	BaseRef  string   `json:"baseRef"`
+	Labels   []string `json:"labels,omitempty"`
+	Draft    bool     `json:"draft,omitempty"`
 }
 
 // openPulls reads the first page of the repository's open PRs conditionally
 // and returns its digest and the ETag it is current under.
 func (c *Client) openPulls(ctx context.Context, owner, repo string) (openPullsDigest, string, error) {
-	resp, err := c.condGet(ctx, openPullsPath(owner, repo), "open-pulls/v2", func(body []byte) (any, error) {
+	// v3 (#3477) added author, labels, head SHA, base, node id and draft; a
+	// stored v2 digest lacks them and must not be read as if it had them.
+	resp, err := c.condGet(ctx, openPullsPath(owner, repo), "open-pulls/v3", func(body []byte) (any, error) {
 		var raw []struct {
 			Number  int    `json:"number"`
+			NodeID  string `json:"node_id"`
 			Body    string `json:"body"`
 			HTMLURL string `json:"html_url"`
-			Head    struct {
+			Draft   bool   `json:"draft"`
+			User    struct {
+				Login string `json:"login"`
+			} `json:"user"`
+			Labels []struct {
+				Name string `json:"name"`
+			} `json:"labels"`
+			Head struct {
 				Ref  string `json:"ref"`
+				SHA  string `json:"sha"`
 				Repo *struct {
 					FullName string `json:"full_name"`
 				} `json:"repo"`
 			} `json:"head"`
+			Base struct {
+				Ref string `json:"ref"`
+			} `json:"base"`
 		}
 		if err := json.Unmarshal(body, &raw); err != nil {
 			return nil, err
 		}
 		d := openPullsDigest{Count: len(raw), PRs: make([]openPullEntry, 0, len(raw))}
 		for _, pr := range raw {
-			e := openPullEntry{Number: pr.Number, HeadRef: pr.Head.Ref, Body: pr.Body, URL: pr.HTMLURL}
+			e := openPullEntry{Number: pr.Number, HeadRef: pr.Head.Ref, Body: pr.Body, URL: pr.HTMLURL,
+				NodeID: pr.NodeID, Author: pr.User.Login, HeadSHA: pr.Head.SHA, BaseRef: pr.Base.Ref, Draft: pr.Draft}
+			for _, l := range pr.Labels {
+				e.Labels = append(e.Labels, l.Name)
+			}
 			if pr.Head.Repo != nil { // nil when the fork was deleted
 				e.HeadRepo = pr.Head.Repo.FullName
 			}
@@ -687,6 +713,38 @@ func (s *PRService) ListOpenPRSummaries(ctx context.Context, owner, repo string)
 	out := make([]forge.OpenPRSummary, 0, len(d.PRs))
 	for _, pr := range d.PRs {
 		out = append(out, forge.OpenPRSummary{Number: pr.Number, HeadRef: pr.HeadRef, HeadRepo: pr.HeadRepo, Body: pr.Body, URL: pr.URL})
+	}
+	return out, nil
+}
+
+// OpenPRDetail is one open PR's identity, author, labels and head commit —
+// what the Dependabot supervisor (#3477) classifies a PR by.
+type OpenPRDetail struct {
+	Number int
+	// HeadRepo is the "owner/name" of the head branch's repository; empty
+	// when the fork was deleted.
+	HeadRepo string
+	NodeID   string
+	Author   string
+	HeadSHA  string
+	BaseRef  string
+	Labels   []string
+	Draft    bool
+	URL      string
+}
+
+// ListOpenPRDetails returns the first page (100) of open PRs with their
+// author, labels, head commit and base branch, from the same conditional REST
+// read HasOpenPRs makes: free while the open-PR list is unchanged.
+func (s *PRService) ListOpenPRDetails(ctx context.Context, owner, repo string) ([]OpenPRDetail, error) {
+	d, _, err := s.client.openPulls(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OpenPRDetail, 0, len(d.PRs))
+	for _, pr := range d.PRs {
+		out = append(out, OpenPRDetail{Number: pr.Number, HeadRepo: pr.HeadRepo, NodeID: pr.NodeID, Author: pr.Author,
+			HeadSHA: pr.HeadSHA, BaseRef: pr.BaseRef, Labels: pr.Labels, Draft: pr.Draft, URL: pr.URL})
 	}
 	return out, nil
 }

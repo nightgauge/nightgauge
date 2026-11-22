@@ -222,7 +222,9 @@ func (s *Store) ReconcileStanding(sw StandingSweep) (StandingResult, error) {
 		if _, stillTrue := byKey[req.IdempotencyKey]; stillTrue {
 			continue
 		}
-		if !s.autoResolveLocked(rec) {
+		evidence := fmt.Sprintf("the %s sweep of %s evaluated successfully and did not observe %s",
+			req.Producer, sw.Repo, req.IdempotencyKey)
+		if !s.autoResolveLocked(rec, evidence) {
 			continue
 		}
 		res.AutoResolved++
@@ -250,12 +252,18 @@ func (s *Store) ReconcileStanding(sw StandingSweep) (StandingResult, error) {
 // a way to say "I could not look" (docs/ATTENTION_PRODUCERS.md invariant 1).
 // Retracting a real card because a scan failed is the exact failure mode that
 // makes an inbox untrustworthy.
-func (s *Store) AutoResolveUnobserved(producer string, observed []string) (int, error) {
+//
+// evidence is recorded on every retraction this call makes (#3477): what the
+// producer read that showed the condition gone. Empty is a caller mistake.
+func (s *Store) AutoResolveUnobserved(producer string, observed []string, evidence string) (int, error) {
 	if s.err != nil {
 		return 0, s.err
 	}
 	if strings.TrimSpace(producer) == "" {
 		return 0, fmt.Errorf("attention: auto-resolve requires a producer")
+	}
+	if strings.TrimSpace(evidence) == "" {
+		return 0, fmt.Errorf("attention: auto-resolve requires evidence")
 	}
 	stillTrue := make(map[string]bool, len(observed))
 	for _, k := range observed {
@@ -281,7 +289,7 @@ func (s *Store) AutoResolveUnobserved(producer string, observed []string) (int, 
 		if req.Producer != producer || stillTrue[req.IdempotencyKey] {
 			continue
 		}
-		if s.autoResolveLocked(rec) {
+		if s.autoResolveLocked(rec, evidence) {
 			retracted++
 		}
 	}
@@ -301,7 +309,12 @@ func (s *Store) AutoResolveUnobserved(producer string, observed []string) (int, 
 // "I did not look at it this time" for "I looked and it is fine now" —
 // exactly the failure invariant 1 exists to prevent. This is the scoped
 // counterpart for that shape of producer.
-func (s *Store) AutoResolveKey(producer, idempotencyKey string) (bool, error) {
+//
+// evidence names what the caller observed that shows the condition cleared;
+// it is written to the card's AutoResolvedRecord and to the journal (#3477).
+// A caller that cannot say what it saw has not established that the
+// condition cleared, so an empty evidence string is refused.
+func (s *Store) AutoResolveKey(producer, idempotencyKey, evidence string) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
@@ -310,6 +323,9 @@ func (s *Store) AutoResolveKey(producer, idempotencyKey string) (bool, error) {
 	}
 	if strings.TrimSpace(idempotencyKey) == "" {
 		return false, fmt.Errorf("attention: auto-resolve requires an idempotency_key")
+	}
+	if strings.TrimSpace(evidence) == "" {
+		return false, fmt.Errorf("attention: auto-resolve requires evidence")
 	}
 
 	release, err := s.acquireSection()
@@ -330,7 +346,7 @@ func (s *Store) AutoResolveKey(producer, idempotencyKey string) (bool, error) {
 		if req.Producer != producer || req.IdempotencyKey != idempotencyKey {
 			continue
 		}
-		return s.autoResolveLocked(rec), nil
+		return s.autoResolveLocked(rec, evidence), nil
 	}
 	return false, nil
 }
@@ -338,8 +354,9 @@ func (s *Store) AutoResolveKey(producer, idempotencyKey string) (bool, error) {
 // autoResolveLocked retracts one open standing request because its condition
 // was no longer observed. Reports whether the transition was persisted — a
 // per-file write failure leaves the card exactly as it was rather than aborting
-// the caller's whole reconciliation.
-func (s *Store) autoResolveLocked(rec storedRequest) bool {
+// the caller's whole reconciliation. evidence is recorded on the card and in
+// the journal entry.
+func (s *Store) autoResolveLocked(rec storedRequest, evidence string) bool {
 	req := rec.req
 	at := s.nowUTC().Format(tsLayout)
 	req.Lifecycle.State = StateAutoResolved
@@ -347,6 +364,7 @@ func (s *Store) autoResolveLocked(rec storedRequest) bool {
 		At:       at,
 		Producer: req.Producer,
 		Reason:   ReasonConditionCleared,
+		Evidence: evidence,
 	}
 	if err := s.writeMaterializedLocked(rec.path, req); err != nil {
 		return false
@@ -359,6 +377,7 @@ func (s *Store) autoResolveLocked(rec storedRequest) bool {
 		State:          req.Lifecycle.State,
 		Fingerprint:    req.Fingerprint,
 		At:             at,
+		Evidence:       evidence,
 	}, req)
 	return true
 }

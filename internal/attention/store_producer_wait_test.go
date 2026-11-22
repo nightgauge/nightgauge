@@ -49,11 +49,11 @@ func TestProducersGiveUpOnAWedgedStore(t *testing.T) {
 			return err
 		}},
 		{"AutoResolveUnobserved", func() error {
-			_, err := s.AutoResolveUnobserved("test", nil)
+			_, err := s.AutoResolveUnobserved("test", nil, "test evidence")
 			return err
 		}},
 		{"AutoResolveKey", func() error {
-			_, err := s.AutoResolveKey("test", "wedged:producer")
+			_, err := s.AutoResolveKey("test", "wedged:producer", "test evidence")
 			return err
 		}},
 		{"IncrementStreak", func() error {

@@ -36,6 +36,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/intelligence/baselineGate"
 	"github.com/nightgauge/nightgauge/internal/intelligence/routing"
+	"github.com/nightgauge/nightgauge/internal/judgment"
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/runstate"
 	"github.com/nightgauge/nightgauge/internal/skillrender"
@@ -513,6 +514,16 @@ type AutonomousState struct {
 	QuotaCooldownUntil  string `json:"quotaCooldownUntil,omitempty"`
 	QuotaCooldownReason string `json:"quotaCooldownReason,omitempty"`
 
+	// DependabotRebaseHeads maps "owner/repo#N" to the head SHA the
+	// Dependabot supervisor last asked to rebase (#3477). Persisted so a
+	// restart never posts a second `@dependabot rebase` on the same head.
+	DependabotRebaseHeads map[string]string `json:"dependabotRebaseHeads,omitempty"`
+
+	// PartialDeliveryStreaks counts each issue's consecutive partial
+	// deliveries, keyed "owner/repo#N" (#3477 Part D). The judgment stage is
+	// started when one reaches judgment.PartialDeliveryStreak.
+	PartialDeliveryStreaks map[string]PartialStreak `json:"partialDeliveryStreaks,omitempty"`
+
 	// PendingRetries lists issues that failed and are waiting out a backoff
 	// before re-dispatch, newest deadline last. Projected from the scheduler's
 	// in-memory retryBackoff on every persist.
@@ -986,6 +997,27 @@ type AutonomousScheduler struct {
 	// is detected as a single cascade rather than three independent
 	// per-repo failures.
 	cascadeTracker *CascadeTracker
+	// dependabotForge is the Dependabot supervisor's forge (#3477 Part B);
+	// nil disables it. dependabotMerging guards against merging one PR twice
+	// while a merge-queue wait is in flight. Both under mu.
+	dependabotForge   DependabotForge
+	dependabotMerging map[string]bool
+
+	// judgment is the bounded judgment stage (#3477 Part D); nil disables it.
+	// Under mu.
+	judgment *judgment.Stage
+
+	// admissionHold, when non-empty, stops new dispatches (the self-update
+	// drain, #3477). In memory only; see admission_hold.go. Under mu.
+	admissionHold string
+	// admissionHoldPinned marks a hold set by a self-update drain: Resume does
+	// not lift it, only ReleaseAdmission or another HoldAdmission does.
+	admissionHoldPinned bool
+
+	// cascadeCardSettled is true once a cycle has confirmed no cascade card
+	// is open (#3477), so autoResolveFleetCards stops scanning the store
+	// until the next trip. Zero value: unknown, look once.
+	cascadeCardSettled atomic.Bool
 
 	workspaceRoot string
 
@@ -1113,6 +1145,12 @@ type AutonomousScheduler struct {
 	// run and the status-change emit. Shutdown has to join all of those, and
 	// none of them is a board mutation — see bgBoardOps.
 	bgInFlight atomic.Int64
+
+	// bgResident counts the subset of bgInFlight that lives as long as the
+	// scheduler (the refinement loop). A self-update drain waits for every
+	// other tracked goroutine and not these, which never end on their own
+	// (#3477).
+	bgResident atomic.Int64
 
 	// bgBoardOps counts the subset of bgInFlight that is detached board
 	// recovery: the goTrackedBoardOp population (revert-to-Ready,
@@ -1805,7 +1843,9 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 	// handed the loop an already-closed channel (born-dead, refinement silently
 	// off) while goTracked armed a fresh generation.
 	if as.config.RefinementEnabled {
+		as.bgResident.Add(1)
 		as.goTracked(func(genCtx context.Context) {
+			defer as.bgResident.Add(-1)
 			refinementTicker := time.NewTicker(as.config.RefinementInterval)
 			defer refinementTicker.Stop()
 			for {
@@ -3256,6 +3296,15 @@ func anyRepoHaltedOnSlotFailure(st *AutonomousState) bool {
 func (as *AutonomousScheduler) Resume() {
 	as.mu.Lock()
 	defer as.mu.Unlock()
+	// The operator's "go again" also lifts a self-update hold (#3477): it is
+	// the option the self-update-mismatch card binds. A hold pinned by a
+	// drain in progress is not lifted: the drain is about to restart the
+	// process, and a run admitted now would be cut off by that restart.
+	if as.admissionHoldPinned {
+		log.Printf("autonomous: resume leaves the self-update drain hold in place — %s", as.admissionHold)
+	} else {
+		as.admissionHold = ""
+	}
 	// A repo-scoped halt (#1148) leaves Status "running", so a status-keyed
 	// guard would make the fleet-wide Resume a silent no-op over it — the
 	// operator clicks Resume, the badge already says running, and acme/web
@@ -3862,10 +3911,19 @@ func (as *AutonomousScheduler) updateRateLimitPressure() {
 
 // runCycle performs one scan-prioritize-dispatch cycle.
 func (as *AutonomousScheduler) runCycle(ctx context.Context) {
+	// Retract fleet-halt cards whose condition cleared (#3477 Part C). Before
+	// as.mu: it takes the attention store lock.
+	as.autoResolveFleetCards()
 	as.mu.Lock()
 	if as.state.Status != "running" {
 		as.mu.Unlock()
 		return // paused or terminal state
+	}
+	// #3477: a self-update drain admits nothing; runs in flight finish.
+	if hold := as.admissionHoldReasonLocked(); hold != "" {
+		as.mu.Unlock()
+		log.Printf("autonomous: skipping dispatch — %s", hold)
+		return
 	}
 	// #3431: global Anthropic-quota cooldown gate. When the upstream
 	// 5-hour rate-limit bucket is known-exhausted, suspend ALL dispatches
@@ -5567,6 +5625,15 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 
 	// Add to running set
 	as.mu.Lock()
+	// #3477: the admission hold is authoritative here, where a run joins the
+	// running set, not only at the top of runCycle: a cycle already past that
+	// gate when a self-update drain began must not start a run the restart
+	// would then cut off.
+	if hold := as.admissionHoldReasonLocked(); hold != "" {
+		as.mu.Unlock()
+		log.Printf("autonomous: not dispatching %s#%d — %s", item.Repo, item.Number, hold)
+		return
+	}
 	as.state.Running = append(as.state.Running, RunningItem{
 		Repo:      item.Repo,
 		Number:    item.Number,
@@ -6529,6 +6596,15 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 				repo, issue, terminalFailureKind, ParkedRemediation(terminalFailureKind, detail))
 			if terminalFailureKind == TerminalKindReviewCapReached {
 				as.dispatchAttention(func() { as.raiseReviewCapReached(repo, issue, title, detail) })
+				// #3477 Part D: the review cap is a judgment event too. Once
+				// per issue, like an unclassified failure: a release clears
+				// the cap's hold, so a per-park key would let every new cap
+				// buy another model call and another release. A second cap
+				// is left with the owner's review-cap card.
+				as.dispatchJudgmentLocked(judgment.Event{
+					Kind: judgment.EventReviewCap, Repo: repo, Issue: issue,
+					Detail: detail,
+				})
 			}
 			if terminalFailureKind == TerminalKindResumeNoOp {
 				as.dispatchAttention(func() { as.raiseResumeNoOp(repo, issue, title) })
@@ -6817,6 +6893,18 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 		// triggeredBy=safety:cascading-failures so the existing IPC status
 		// emitter (autonomous.statusChanged) lights up VSCode + Discord and
 		// the queue stops dispatching until explicit operator Resume.
+		// #3477 Part D: a failure nothing classified is a judgment event.
+		// Once per issue: the event carries no per-attempt Instance, so its
+		// decision record dedupes every later attempt, and a release_with_steer
+		// can clear the issue's failure counter at most once. A second
+		// unclassified failure after that release runs into the ordinary
+		// failure path and its cards, never another model call.
+		if terminalFailureKind == "" {
+			as.dispatchJudgmentLocked(judgment.Event{
+				Kind: judgment.EventUnclassifiedFailure, Repo: repo, Issue: issue,
+				Detail: failureDetail,
+			})
+		}
 		if as.cascadeTracker != nil {
 			cascadeReason := terminalFailureKind
 			if cascadeReason == "" {
@@ -6858,8 +6946,8 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 				// two-way replacement for the one-way Discord embed — surface a
 				// resume/keep-paused/triage card the operator can answer from any
 				// surface.
-				reason := cascadeTripReason
-				as.dispatchAttention(func() { as.raiseCascadePause(repo, issue, reason) })
+				reason, trippedAt := cascadeTripReason, as.state.PausedAt
+				as.dispatchAttention(func() { as.raiseCascadePause(repo, issue, reason, trippedAt) })
 				// Fall through to persist + revert path so the cascade pause
 				// is durable and the failing issue's board status is reset.
 			}
@@ -8932,7 +9020,7 @@ func (as *AutonomousScheduler) runRefinementCycle(ctx context.Context) {
 	// after an approval must void it.
 	as.eligibility().resetTrustCycle()
 	as.mu.Lock()
-	if as.state.Status != "running" {
+	if as.state.Status != "running" || as.admissionHoldReasonLocked() != "" {
 		as.mu.Unlock()
 		return
 	}
@@ -9457,6 +9545,13 @@ func (as *AutonomousScheduler) refineIssue(ctx context.Context, owner, repo stri
 
 	// Mark as running + set cooldown
 	as.mu.Lock()
+	// #3477: the admission hold is authoritative where a refinement joins the
+	// running set (see enqueueItem).
+	if hold := as.admissionHoldReasonLocked(); hold != "" {
+		as.mu.Unlock()
+		log.Printf("autonomous: not refining %s — %s", key, hold)
+		return
+	}
 	as.state.RefinementRunning = append(as.state.RefinementRunning, RefinementItem{
 		Repo:      fullRepo,
 		Number:    issue.Number,
