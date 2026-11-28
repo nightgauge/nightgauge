@@ -181,13 +181,13 @@ design defect, not a configuration choice.
 
 #### Who can file today
 
-| Filer                  | Trigger                                                                           | Gate                                                | Dedup key                  |
-| ---------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------- |
-| Spike materialization  | `spike-materialize` stage, post-merge, `type:spike`                               | `follow_up_filing` (mode, kill switch, cap)         | Recommendation `id` marker |
-| Follow-up materialize  | `followup-materialize` stage, post-merge, every run; unsuccessful run end (#3685) | `follow_up_filing` + author trust gate              | Record `id` marker, title  |
-| Release-watch          | `release-watchdog.yml`, daily                                                     | `autonomous_discovery` + `kill_switch` + threshold  | Per-provider `last-seen`   |
-| Continuous improvement | `continuous-improvement.yml`, weekly                                              | Same gate, plus `--create-issues` (default `false`) | Label + title prefix       |
-| Skill drift synthesis  | Retro synthesis                                                                   | `--create-issues` + threshold config                | `skill-drift` label        |
+| Filer                  | Trigger                                                                           | Gate                                                | Dedup key                                                |
+| ---------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------- |
+| Spike materialization  | `spike-materialize` stage, post-merge, `type:spike`                               | `follow_up_filing` (mode, kill switch, cap)         | Recommendation `id` marker                               |
+| Follow-up materialize  | `followup-materialize` stage, post-merge, every run; unsuccessful run end (#3685) | `follow_up_filing` + author trust gate              | Record `id` marker, similar title + first file (14 days) |
+| Release-watch          | `release-watchdog.yml`, daily                                                     | `autonomous_discovery` + `kill_switch` + threshold  | Per-provider `last-seen`                                 |
+| Continuous improvement | `continuous-improvement.yml`, weekly                                              | Same gate, plus `--create-issues` (default `false`) | Label + title prefix                                     |
+| Skill drift synthesis  | Retro synthesis                                                                   | `--create-issues` + threshold config                | `skill-drift` label                                      |
 
 `nightgauge spike materialize` and `nightgauge followup materialize` are also
 runnable by hand; a hand-run is a human in the loop and is not governed by this

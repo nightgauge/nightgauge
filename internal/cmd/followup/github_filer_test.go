@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/cmd/discoveredwork"
 	"github.com/nightgauge/nightgauge/internal/config"
@@ -429,5 +430,25 @@ func TestReviewFiling_SecondaryRepoResolvesItsOwnClient(t *testing.T) {
 	}
 	if got := outcomes(res); got[0] != OutcomeTrackedByParent {
 		t.Fatalf("outcomes = %v, want the resolved client's parent read", got)
+	}
+}
+
+func TestGitHubFiler_OpenDiscoveredWork(t *testing.T) {
+	c := newCountingFiler(nil)
+	since := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
+	marked := "<!-- discovered-work: id=a issue=#1 -->\n\n## Candidate files\n\n```text\ninternal/x.go\n```\n"
+	c.search[`"discovered-work" in:body created:>=2026-11-14`] = []types.Issue{
+		{Number: 1, Title: "open marked", State: "OPEN", Body: marked},
+		{Number: 2, Title: "closed marked", State: "CLOSED", Body: marked},
+		{Number: 3, Title: "open unmarked", State: "OPEN", Body: "mentions discovered-work"},
+		{Number: 4, Title: "untrusted author", State: "OPEN", Body: marked},
+	}
+	c.untrusted[4] = true
+	got, err := c.OpenDiscoveredWork(context.Background(), since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Number != 1 || got[0].FirstPath != "internal/x.go" {
+		t.Fatalf("got %+v", got)
 	}
 }

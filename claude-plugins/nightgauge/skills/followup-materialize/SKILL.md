@@ -6,7 +6,7 @@ description: File the run's discovered-work records as follow-up GitHub issues
 license: Apache-2.0
 metadata:
   author: nightgauge
-  version: "1.0.0"
+  version: "1.0.1"
   source: https://github.com/nightgauge/nightgauge
 allowed-tools: Bash Read Write
 context: fork
@@ -22,8 +22,9 @@ disable-model-invocation: true
 A thin wrapper around `nightgauge followup materialize <N>`. The binary reads
 `discovered-work-<N>.json` (ADR 027), applies the `follow_up_filing` gate
 (fail closed to report-only, per-run cap, untrusted-author check), skips
-records already filed, comments on an open issue with the same title instead
-of duplicating it, files the rest with `type:*`, Priority, Size,
+records already filed, comments on an open discovered-work issue from the
+last 14 days with a similar title and the same first candidate file instead of
+duplicating it (and collapses duplicates within the batch), files the rest with `type:*`, Priority, Size,
 Status=Backlog and a `Discovered in #N (run R, stage S)` line, and removes
 handled records from the capture. See
 [docs/SELF_IMPROVEMENT_BOUNDARIES.md](https://github.com/nightgauge/nightgauge/blob/main/docs/SELF_IMPROVEMENT_BOUNDARIES.md)
@@ -94,7 +95,8 @@ exit "$STATUS"
 `followup-materialize-{N}.json` in the pipeline state directory: the gate,
 `report_only`, `reason`, `refused`, and one item per record with `outcome`
 (`filed`, `folded`, `already-exists`, `deduped`, `would-file`,
-`tracked-by-parent`, `duplicate`, `refused`, `invalid`).
+`tracked-by-parent`, `duplicate`, `refused`, `invalid`) and `status`
+(`filed`, `duplicate-of #N`, `skipped`).
 Report mode and `--dry-run` still read the parent issue's body through the
 filer, so a record whose marker is in that body, or which restates one of its
 unchecked criteria, is reported `tracked-by-parent` in report-only results

@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/cmd/discoveredwork"
 	"github.com/nightgauge/nightgauge/internal/filing"
@@ -41,9 +42,10 @@ type Filer interface {
 	// record's marker and the unchecked "- [ ]" criteria from it, and treats an
 	// error as an empty body, so the record is filed.
 	ParentBody(ctx context.Context, number int) (string, error)
-	// FindOpenByTitle returns an open issue whose normalized title equals
-	// title's, or 0.
-	FindOpenByTitle(ctx context.Context, title string) (int, string, error)
+	// OpenDiscoveredWork returns the open issues filed from discovered work
+	// (their body carries a Marker) created at or after since: the backlog a
+	// record is deduplicated against (#3686).
+	OpenDiscoveredWork(ctx context.Context, since time.Time) ([]DedupCandidate, error)
 	// HasComment reports whether issue number already carries a comment
 	// containing marker.
 	HasComment(ctx context.Context, number int, marker string) (bool, error)
@@ -383,6 +385,11 @@ type Item struct {
 	IssueNumber int    `json:"issue_number,omitempty"`
 	URL         string `json:"url,omitempty"`
 	Detail      string `json:"detail,omitempty"`
+	// Status summarizes Outcome (#3686): StatusFiled for filed or folded,
+	// "duplicate-of #N" for deduped (onto open discovered work or another
+	// record of this batch), and StatusSkipped for every other outcome,
+	// including would-file in report mode.
+	Status string `json:"status"`
 }
 
 // Result is the structured output of one run.
@@ -419,10 +426,21 @@ func (r *Result) Consumed(id string) bool {
 
 // Marker is the idempotency marker for a record.
 func Marker(rec discoveredwork.Record) string {
-	return fmt.Sprintf("<!-- discovered-work: id=%s issue=#%d -->", rec.ID, rec.IssueNumber)
+	return fmt.Sprintf(markerPrefix+"%s issue=#%d -->", rec.ID, rec.IssueNumber)
 }
 
-// NormalizeTitle is the dedup key: case-folded with whitespace collapsed.
+// markerName and markerPrefix are Marker's fixed parts: what an issue filed
+// from discovered work carries.
+const (
+	markerName   = "discovered-work"
+	markerPrefix = "<!-- " + markerName + ": id="
+)
+
+// candidateFilesHeading is the section Body lists candidate files under.
+const candidateFilesHeading = "\n## Candidate files\n"
+
+// NormalizeTitle is the criterion-matching key: case-folded with whitespace
+// collapsed.
 func NormalizeTitle(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
@@ -439,7 +457,7 @@ func Body(rec discoveredwork.Record) string {
 	b.WriteString("## Summary\n\n" + filing.RenderUntrusted(rec.Summary, 0) + "\n\n")
 	b.WriteString("## Evidence\n\n" + filing.RenderUntrusted(strings.Join(rec.Evidence, "\n\n"), maxEvidenceRender) + "\n")
 	if len(rec.CandidateTargetFiles) > 0 {
-		b.WriteString("\n## Candidate files\n\n" +
+		b.WriteString(candidateFilesHeading + "\n" +
 			filing.RenderUntrusted(strings.Join(rec.CandidateTargetFiles, "\n"), maxFilesRender) + "\n")
 	}
 	return b.String()
@@ -461,9 +479,11 @@ func CommentBody(rec discoveredwork.Record) string {
 // a duplicate is would-file, and the Filer is only read for the parent's body
 // (ParentBody), so tracked-by-parent holds there too; a nil Filer skips that
 // check. In file mode records already filed (marker) are skipped,
-// records matching an open issue's title become a provenance
-// comment, records with an open issue in the same subsystem are appended to
-// it as a new part (folded), and at most gate.Cap issues are created: the rest
+// records duplicating open discovered work from the last 14 days (similar
+// title, same first file) become a provenance comment, records duplicating an
+// earlier record of the same batch become one comment on the issue it files,
+// records with an open issue in the same subsystem are appended to it as a new
+// part (folded), and at most gate.Cap issues are created: the rest
 // are refused and a *filing.CapError is returned with the result.
 //
 // Before any of that, in either mode, a record from any producer is not filed
@@ -476,6 +496,34 @@ func CommentBody(rec discoveredwork.Record) string {
 // or closed, is already-exists; a record more urgent than the subsystem pick's
 // board Priority is filed instead of folded.
 func Materialize(ctx context.Context, capture *discoveredwork.Capture, gate filing.Gate, authorTrusted bool, track Tracking, f Filer) (*Result, error) {
+	res, err := materialize(ctx, capture, gate, authorTrusted, track, f)
+	for i := range res.Items {
+		res.Items[i].Status = statusOf(res.Items[i])
+	}
+	return res, err
+}
+
+// Item.Status values; a deduped item's is StatusDuplicateOf(n).
+const (
+	StatusFiled   = "filed"
+	StatusSkipped = "skipped"
+)
+
+// StatusDuplicateOf is the Status of a record deduped onto issue n.
+func StatusDuplicateOf(n int) string { return fmt.Sprintf("duplicate-of #%d", n) }
+
+// statusOf is an item's Status.
+func statusOf(it Item) string {
+	switch it.Outcome {
+	case OutcomeFiled, OutcomeFolded:
+		return StatusFiled
+	case OutcomeDeduped:
+		return StatusDuplicateOf(it.IssueNumber)
+	}
+	return StatusSkipped
+}
+
+func materialize(ctx context.Context, capture *discoveredwork.Capture, gate filing.Gate, authorTrusted bool, track Tracking, f Filer) (*Result, error) {
 	res := &Result{Gate: gate, Items: []Item{}}
 	if capture == nil || len(capture.Records) == 0 {
 		return res, nil
@@ -521,6 +569,9 @@ func Materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 
 	var toCreate []int // indexes into res.Items
 	recs := map[int]discoveredwork.Record{}
+	batchDup := map[int]int{} // item index -> index of the earlier batch record it duplicates
+	var backlog []DedupCandidate
+	backlogLoaded := false
 	for _, rec := range capture.Records {
 		it := Item{ID: rec.ID, Title: rec.Summary, Type: rec.SuggestedType, Priority: rec.SuggestedPriority,
 			Size: rec.SuggestedSize, SourceStage: rec.SourceStage}
@@ -572,27 +623,24 @@ func Materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			res.Items = append(res.Items, it)
 			continue
 		}
-		num, url, err := f.FindOpenByTitle(ctx, rec.Summary)
-		if err != nil {
-			return res, fmt.Errorf("dedup lookup for %s: %w", rec.ID, err)
-		}
-		if num != 0 {
-			it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, num, url
-			has, err := f.HasComment(ctx, num, marker)
+		if !backlogLoaded {
+			backlog, err = f.OpenDiscoveredWork(ctx, now().Add(-dedupWindow))
 			if err != nil {
-				return res, fmt.Errorf("comment lookup on #%d for %s: %w", num, rec.ID, err)
+				return res, fmt.Errorf("dedup lookup for %s: %w", rec.ID, err)
 			}
-			if !has {
-				if err := f.AddComment(ctx, num, CommentBody(rec)); err != nil {
-					return res, fmt.Errorf("comment on #%d for %s: %w", num, rec.ID, err)
-				}
+			backlogLoaded = true
+		}
+		if c, ok := bestDuplicate(rec, backlog); ok {
+			it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, c.Number, c.URL
+			if err := commentOnce(ctx, f, c.Number, rec); err != nil {
+				return res, err
 			}
 			res.Items = append(res.Items, it)
 			continue
 		}
 		// Fold into an open issue in the same subsystem before filing a new
 		// one (#3278). Folding creates no issue, so the cap does not count it.
-		num, url, err = f.FindOpenInSubsystem(ctx, rec.IssueNumber, rec.CandidateTargetFiles, rec.SuggestedPriority)
+		num, url, err := f.FindOpenInSubsystem(ctx, rec.IssueNumber, rec.CandidateTargetFiles, rec.SuggestedPriority)
 		if err != nil {
 			return res, fmt.Errorf("subsystem lookup for %s: %w", rec.ID, err)
 		}
@@ -610,8 +658,22 @@ func Materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			continue
 		}
 		res.Items = append(res.Items, it)
-		toCreate = append(toCreate, len(res.Items)-1)
-		recs[len(res.Items)-1] = rec
+		idx := len(res.Items) - 1
+		recs[idx] = rec
+		// Collapse a duplicate of an earlier record of this batch: it is not
+		// queued, and is settled against its original after the create loop.
+		dupOf := -1
+		for _, o := range toCreate {
+			if isDuplicate(rec, firstPath(recs[o].CandidateTargetFiles), recs[o].Summary) {
+				dupOf = o
+				break
+			}
+		}
+		if dupOf >= 0 {
+			batchDup[idx] = dupOf
+			continue
+		}
+		toCreate = append(toCreate, idx)
 	}
 
 	accepted, capErr := filing.ApplyCap(len(toCreate), gate.Cap)
@@ -629,10 +691,158 @@ func Materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 		}
 		it.Outcome, it.IssueNumber, it.URL = OutcomeFiled, num, url
 	}
+	for idx := range res.Items {
+		o, ok := batchDup[idx]
+		if !ok {
+			continue
+		}
+		it, orig := &res.Items[idx], res.Items[o]
+		if orig.Outcome != OutcomeFiled {
+			// The original was refused by the cap: the duplicate stays in the
+			// capture with it, and is not counted against the cap again.
+			it.Outcome = OutcomeRefused
+			continue
+		}
+		it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, orig.IssueNumber, orig.URL
+		it.Detail = "duplicates " + orig.ID + " in this batch"
+		if err := commentOnce(ctx, f, orig.IssueNumber, recs[idx]); err != nil {
+			return res, err
+		}
+	}
 	if capErr != nil {
 		return res, capErr
 	}
 	return res, nil
+}
+
+// Deduplication against open discovered work (#3686).
+
+// DedupCandidate is an open issue filed from discovered work.
+type DedupCandidate struct {
+	Number    int
+	URL       string
+	Title     string
+	FirstPath string // the first line of its "## Candidate files", "" for none
+}
+
+const (
+	// dedupThreshold is the title similarity at or above which two records
+	// with the same first file path are one piece of work.
+	dedupThreshold = 0.7
+	// dedupWindow bounds how far back open discovered work is searched.
+	dedupWindow = 14 * 24 * time.Hour
+)
+
+// now is the clock; tests replace it.
+var now = time.Now
+
+var (
+	dedupRefs  = regexp.MustCompile(`https?://[^\s/]+/\S+/(?:issues|pull)/\d+|(?:[\w.-]+/[\w.-]+)?#\d+`)
+	dedupPunct = regexp.MustCompile(`[^\p{L}\p{N}\s]+`)
+)
+
+// DedupTokens is title's token set: lower-cased, with issue and PR
+// references, backticks and punctuation removed.
+func DedupTokens(title string) map[string]bool {
+	s := dedupRefs.ReplaceAllString(strings.ToLower(title), " ")
+	s = dedupPunct.ReplaceAllString(s, " ")
+	set := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		set[w] = true
+	}
+	return set
+}
+
+// TitleSimilarity is the Jaccard similarity of a's and b's DedupTokens; two
+// empty sets score 0, so they never match.
+func TitleSimilarity(a, b string) float64 {
+	ta, tb := DedupTokens(a), DedupTokens(b)
+	inter := 0
+	for w := range ta {
+		if tb[w] {
+			inter++
+		}
+	}
+	union := len(ta) + len(tb) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+// firstPath is the normalized first candidate file, "" for none.
+func firstPath(files []string) string {
+	for _, f := range files {
+		if p := filepath.ToSlash(strings.TrimSpace(f)); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// isDuplicate reports whether rec is the work titled title whose first file
+// is file: similar titles, and the same first path or neither naming one.
+func isDuplicate(rec discoveredwork.Record, file, title string) bool {
+	return firstPath(rec.CandidateTargetFiles) == filepath.ToSlash(strings.TrimSpace(file)) &&
+		TitleSimilarity(rec.Summary, title) >= dedupThreshold
+}
+
+// bestDuplicate is the most similar candidate rec duplicates, ties going to
+// the lower issue number.
+func bestDuplicate(rec discoveredwork.Record, cands []DedupCandidate) (DedupCandidate, bool) {
+	var best DedupCandidate
+	bestScore := -1.0
+	for _, c := range cands {
+		if !isDuplicate(rec, c.FirstPath, c.Title) {
+			continue
+		}
+		s := TitleSimilarity(rec.Summary, c.Title)
+		if s > bestScore || (s == bestScore && c.Number < best.Number) {
+			best, bestScore = c, s
+		}
+	}
+	return best, bestScore >= 0
+}
+
+// commentOnce leaves rec's provenance comment on issue number unless one is
+// already there.
+func commentOnce(ctx context.Context, f Filer, number int, rec discoveredwork.Record) error {
+	marker := Marker(rec)
+	has, err := f.HasComment(ctx, number, marker)
+	if err != nil {
+		return fmt.Errorf("comment lookup on #%d for %s: %w", number, rec.ID, err)
+	}
+	if has {
+		return nil
+	}
+	if err := f.AddComment(ctx, number, CommentBody(rec)); err != nil {
+		return fmt.Errorf("comment on #%d for %s: %w", number, rec.ID, err)
+	}
+	return nil
+}
+
+// CandidateFilesFirstPath is the first line of body's "## Candidate files"
+// section as Body renders it, "" when it has none.
+func CandidateFilesFirstPath(body string) string {
+	body = strings.ReplaceAll(body, "\r\n", "\n") // web-UI edits come back CRLF
+	// The heading followed by a text fence is only ever written by Body:
+	// RenderUntrusted strips backticks, so Evidence cannot forge it.
+	head := candidateFilesHeading + "\n```text\n"
+	i := strings.Index(body, head)
+	if i < 0 {
+		return ""
+	}
+	for _, line := range strings.Split(body[i+len(head):], "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "":
+			continue
+		case strings.HasPrefix(line, "```"), strings.HasPrefix(line, "#"):
+			return ""
+		}
+		return filepath.ToSlash(line)
+	}
+	return ""
 }
 
 // IsCapRefusal reports whether err is a per-run cap refusal.

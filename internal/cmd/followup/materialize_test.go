@@ -2,7 +2,9 @@ package followup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +37,11 @@ type fakeFiler struct {
 	criteria map[int][]string
 	// bodyErr, when set, fails ParentBody.
 	bodyErr error
+	// dedup are extra open discovered-work issues; dedupCalls and since record
+	// OpenDiscoveredWork's calls.
+	dedup      []DedupCandidate
+	dedupCalls int
+	since      time.Time
 }
 
 func newFake() *fakeFiler {
@@ -63,9 +70,17 @@ func (f *fakeFiler) ParentBody(_ context.Context, n int) (string, error) {
 	return body, nil
 }
 
-func (f *fakeFiler) FindOpenByTitle(_ context.Context, title string) (int, string, error) {
+// OpenDiscoveredWork is every title in f.titles, naming capture's x.go, then
+// f.dedup.
+func (f *fakeFiler) OpenDiscoveredWork(_ context.Context, since time.Time) ([]DedupCandidate, error) {
 	f.calls++
-	return f.titles[NormalizeTitle(title)], "", nil
+	f.dedupCalls++
+	f.since = since
+	var out []DedupCandidate
+	for t, n := range f.titles {
+		out = append(out, DedupCandidate{Number: n, Title: t, FirstPath: "x.go"})
+	}
+	return append(out, f.dedup...), nil
 }
 
 func (f *fakeFiler) HasComment(_ context.Context, n int, marker string) (bool, error) {
@@ -322,4 +337,157 @@ func writeFile(dir, body string) error {
 		return err
 	}
 	return os.WriteFile(filing.ConfigPath(dir), []byte(body), 0o644)
+}
+
+func TestMaterialize_DedupAgainstOpenBacklog_SimilarTitle(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cand  DedupCandidate
+		dedup bool
+	}{
+		"near-identical, same path":  {DedupCandidate{Number: 9, Title: "Fix the `thing` in parser (#3629)", FirstPath: "x.go"}, true},
+		"near-miss below threshold":  {DedupCandidate{Number: 9, Title: "Fix the other parser thing now", FirstPath: "x.go"}, false},
+		"same title, different path": {DedupCandidate{Number: 9, Title: "Fix the thing in parser", FirstPath: "y.go"}, false},
+		"same title, no path":        {DedupCandidate{Number: 9, Title: "Fix the thing in parser"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			f.dedup = []DedupCandidate{tc.cand}
+			res, err := Materialize(context.Background(), capture(t, "Fix the thing in parser."), fileGate, true, Tracking{}, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := res.Items[0]
+			if tc.dedup {
+				if it.Outcome != OutcomeDeduped || it.Status != "duplicate-of #9" || len(f.comments[9]) != 1 || len(f.created) != 0 {
+					t.Fatalf("want dedup: items=%+v comments=%v created=%d", res.Items, f.comments, len(f.created))
+				}
+				return
+			}
+			if it.Outcome != OutcomeFiled || it.Status != "filed" || len(f.comments[9]) != 0 {
+				t.Fatalf("want filed: items=%+v comments=%v", res.Items, f.comments)
+			}
+		})
+	}
+}
+
+func TestMaterialize_CollapsesDuplicatesInBatch(t *testing.T) {
+	f := newFake()
+	res, err := Materialize(context.Background(), capture(t, "Fix the thing in parser", "fix the thing in the parser", "Unrelated work"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 2 {
+		t.Fatalf("created = %d, want 2", len(f.created))
+	}
+	orig, dup := res.Items[0], res.Items[1]
+	if orig.Status != "filed" || dup.Outcome != OutcomeDeduped || dup.IssueNumber != orig.IssueNumber ||
+		dup.Status != fmt.Sprintf("duplicate-of #%d", orig.IssueNumber) || len(f.comments[orig.IssueNumber]) != 1 {
+		t.Fatalf("items=%+v comments=%v", res.Items, f.comments)
+	}
+	if !res.Consumed(dup.ID) {
+		t.Fatal("batch duplicate not consumed")
+	}
+	b, _ := json.Marshal(res)
+	if !strings.Contains(string(b), `"status":"duplicate-of #`) || !strings.Contains(string(b), `"status":"filed"`) {
+		t.Fatalf("json = %s", b)
+	}
+}
+
+func TestMaterialize_CapRefusedOriginalRefusesBatchDuplicate(t *testing.T) {
+	f := newFake()
+	gate := fileGate
+	gate.Cap = 1
+	res, err := Materialize(context.Background(), capture(t, "Unrelated work", "Fix the thing in parser", "fix the thing in the parser"), gate, true, Tracking{}, f)
+	if !IsCapRefusal(err) {
+		t.Fatalf("err = %v, want cap refusal", err)
+	}
+	if res.Items[1].Outcome != OutcomeRefused || res.Items[2].Outcome != OutcomeRefused || res.Refused != 1 ||
+		res.Items[2].Status != "skipped" || res.Consumed(res.Items[2].ID) {
+		t.Fatalf("items=%+v refused=%d", res.Items, res.Refused)
+	}
+}
+
+func TestDedupTokensAndSimilarity(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want float64
+	}{
+		{"Fix `foo` (#12)", "fix foo", 1},
+		{"Fix foo in o/r#3 https://github.com/o/r/pull/4", "fix: foo, in!", 1},
+		{"a b c d", "a b c e", 0.6},
+		{"#1", "#2", 0},
+	} {
+		if got := TitleSimilarity(tc.a, tc.b); got != tc.want {
+			t.Errorf("TitleSimilarity(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestCandidateFilesFirstPath(t *testing.T) {
+	rec := discoveredwork.Record{ID: "a", Summary: "s", CandidateTargetFiles: []string{" internal/x.go ", "y.go"}}
+	if got := CandidateFilesFirstPath(Body(rec)); got != "internal/x.go" {
+		t.Fatalf("got %q", got)
+	}
+	rec.CandidateTargetFiles = nil
+	if got := CandidateFilesFirstPath(Body(rec)); got != "" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMaterialize_DedupWindowAndSingleLoad(t *testing.T) {
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	old := now
+	now = func() time.Time { return at }
+	t.Cleanup(func() { now = old })
+	f := newFake()
+	if _, err := Materialize(context.Background(), capture(t, "One thing", "Another job", "Third item"), fileGate, true, Tracking{}, f); err != nil {
+		t.Fatal(err)
+	}
+	if f.dedupCalls != 1 || !f.since.Equal(at.Add(-14*24*time.Hour)) {
+		t.Fatalf("calls=%d since=%v", f.dedupCalls, f.since)
+	}
+}
+
+func TestMaterialize_BestDuplicateAndNoPath(t *testing.T) {
+	f := newFake()
+	f.dedup = []DedupCandidate{
+		{Number: 30, Title: "a b c d e f g x y", FirstPath: "x.go"}, // 0.7
+		{Number: 20, Title: "a b c d e f g k x", FirstPath: "x.go"}, // 0.89
+		{Number: 10, Title: "a b c d e f g k x", FirstPath: "x.go"}, // 0.89, lower number
+	}
+	res, err := Materialize(context.Background(), capture(t, "a b c d e f g k"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].IssueNumber != 10 {
+		t.Fatalf("items = %+v", res.Items)
+	}
+	// Exactly at the threshold still deduplicates, and two records naming no
+	// path match each other.
+	f = newFake()
+	f.dedup = []DedupCandidate{{Number: 30, Title: "a b c d e f g x y"}}
+	c := capture(t, "a b c d e f g k")
+	c.Records[0].CandidateTargetFiles = []string{}
+	if res, err = Materialize(context.Background(), c, fileGate, true, Tracking{}, f); err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].Status != StatusDuplicateOf(30) {
+		t.Fatalf("items = %+v", res.Items)
+	}
+}
+
+func TestCandidateFilesFirstPath_RawBodies(t *testing.T) {
+	for body, want := range map[string]string{
+		"x\n## Candidate files\n\n```text\n\n a/b.go \n```\n":                                                 "a/b.go",
+		"x\n## Candidate files\n\n```text\n```\n":                                                             "",
+		"x\n## Candidate files\n\n## Next\nfoo.go\n":                                                          "",
+		"x\r\n## Candidate files\r\n\r\n```text\r\na/b.go\r\n```\r\n":                                         "a/b.go",
+		"## Evidence\n\nquoted\n## Candidate files\nevil.go\n":                                                "",
+		"## Evidence\n\nquoted\n## Candidate files\nevil.go\n\n## Candidate files\n\n```text\nreal.go\n```\n": "real.go",
+		"no section": "",
+	} {
+		if got := CandidateFilesFirstPath(body); got != want {
+			t.Errorf("CandidateFilesFirstPath(%q) = %q, want %q", body, got, want)
+		}
+	}
 }
