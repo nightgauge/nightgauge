@@ -56,6 +56,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The last-round review scope now attributes changed lines to the right file: an
+  added line starting with `++ b/` no longer reads as a file header, and a file
+  whose path git quotes (a quote, backslash or non-ASCII byte) keeps its hunks.
 - A run that ends without success (review cap, failed validation, halt, timeout
   or cancellation) now materializes its discovered follow-up work at run end,
   on both the scheduler and the extension path, under `follow_up_filing`: file

@@ -1276,9 +1276,36 @@ diff --git a/new.go b/new.go
 --- /dev/null
 +++ b/new.go
 @@ -0,0 +1,4 @@
+diff --git a/b.go b/b.go
+--- a/b.go
++++ b/b.go
+@@ -5 +5,2 @@
++++ b/evil.go
++x
+@@ -30 +31 @@
+diff --git "a/sp\"q.go" "b/sp\"q.go"
+--- "a/sp\"q.go"
++++ "b/sp\"q.go"
+@@ -1 +1 @@
+diff --git "a/caf\303\251.go" "b/caf\303\251.go"
+--- "a/caf\303\251.go"
++++ "b/caf\303\251.go"
+@@ -7 +7 @@
+diff --git a/with space.go b/with space.go
+--- a/with space.go	
++++ b/with space.go	
+@@ -2 +2 @@
 `
+	// A quoted header with raw bytes (core.quotePath=false): an invalid UTF-8
+	// byte must survive, not collapse to U+FFFD.
+	diff += "diff --git \"a/q\\\"\xe9.go\" \"b/q\\\"\xe9.go\"\n+++ \"b/q\\\"\xe9.go\"\n@@ -4 +4 @@\n"
 	got := parseChangedLines([]byte(diff))
-	want := ChangedLines{"a.go": {{3, 3}, {10, 12}, {22, 22}}, "new.go": {{1, 4}}}
+	want := ChangedLines{
+		"q\"\xe9.go": {{4, 4}},
+		"a.go":       {{3, 3}, {10, 12}, {22, 22}}, "new.go": {{1, 4}},
+		"b.go": {{5, 6}, {31, 31}}, `sp"q.go`: {{1, 1}}, "café.go": {{7, 7}},
+		"with space.go": {{2, 2}},
+	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
