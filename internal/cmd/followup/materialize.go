@@ -737,7 +737,7 @@ const (
 var now = time.Now
 
 var (
-	dedupRefs  = regexp.MustCompile(`https?://github\.com/\S+/(?:issues|pull)/\d+|(?:[\w.-]+/[\w.-]+)?#\d+`)
+	dedupRefs  = regexp.MustCompile(`https?://[^\s/]+/\S+/(?:issues|pull)/\d+|(?:[\w.-]+/[\w.-]+)?#\d+`)
 	dedupPunct = regexp.MustCompile(`[^\p{L}\p{N}\s]+`)
 )
 
