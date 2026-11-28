@@ -4293,6 +4293,13 @@ func (s *Server) registerMethods() {
 			recordRepo = p.Repo
 		}
 		if root := s.repoRoot(recordRepo); root != "" {
+			// A failed run never reached the pr-create seam that measures its
+			// diff; measure the snapshot's worktree before the record is built
+			// so the record and the outcome row carry one size (#3687). The run
+			// is sealed, so the measurement lives on this copy only.
+			if !p.Success {
+				orchestrator.MeasureUnsuccessfulActualSize(root, p.IssueNumber, snap, false, true)
+			}
 			errMsg := ""
 			// preStageFailure: the run failed and no stage ever recorded an
 			// error — nothing exited, so nothing wrote an exit record and the
@@ -4527,6 +4534,7 @@ func (s *Server) registerMethods() {
 			// Derived here rather than rebuilt: an independently-built mirror
 			// record is exactly what drifted in #261.
 			outcome, outcomeVerdict := learningOutcomeFor(record, cls, sizeRes, snap, p.Repo, now)
+			orchestrator.OutcomeApplyMeasuredSize(&outcome, root, record.ActualLinesChanged)
 			if outcomeVerdict == outcomeRecord {
 				// Parity with the Go path, where recordOutcome's return value
 				// is threaded into recordV2History: the predicted-vs-actual

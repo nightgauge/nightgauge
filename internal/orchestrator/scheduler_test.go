@@ -261,7 +261,7 @@ func TestOutcomeRecording(t *testing.T) {
 	// Record a successful outcome. tmpDir stands in for the run's TARGET repo
 	// root — the corpus lands beside that repo's run records, not at the
 	// daemon's launch root (#304).
-	s.recordOutcome(item, snapshot, true, 5, tmpDir)
+	s.recordOutcome(item, snapshot, true, 5, tmpDir, "")
 
 	outcomesFile := filepath.Join(layouttest.PipelineDir(t, tmpDir), "history", "outcomes.jsonl")
 	data, err := os.ReadFile(outcomesFile)
@@ -308,7 +308,7 @@ func TestOutcomeRecording(t *testing.T) {
 	snap2.BeginStage(state.StageFeatureValidate)
 	snapshot2 := snap2.Snapshot()
 	writeDispatchPrediction(t, tmpDir, 42, "haiku")
-	s.recordOutcome(item, snapshot2, false, 2, tmpDir)
+	s.recordOutcome(item, snapshot2, false, 2, tmpDir, "")
 
 	data2, err := os.ReadFile(outcomesFile)
 	if err != nil {

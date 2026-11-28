@@ -120,6 +120,26 @@ concrete id for attribution.
 Attribution of what actually ran is kept where a concrete id belongs: the run
 record's per-stage `model_selection`.
 
+### Terminal kind, failed stage and five-bucket sizes (#3687)
+
+Both writers (`Scheduler.recordOutcome` and the IPC `notifyComplete` path)
+fill these row fields through the shared helpers in
+`internal/orchestrator/outcome_semantics.go`:
+
+| Field            | Value                                                                                    |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| `terminalKind`   | `success` on success; else the run's terminal-failure kind; else `subagent_crash`        |
+| `failedStage`    | Empty on success; the running stage on failure; `pre-dispatch` when no stage was running |
+| `predictedSize5` | The XS..XL bucket of the score `predictedSize` buckets, present exactly when it is       |
+| `actualSize5`    | The XS..XL bucket of the same line count `actualSize` is bucketed from                   |
+
+A failed run that never reached pr-create has its branch diffed against its
+base at the terminal boundary, while its worktree still exists; a run that
+failed before any stage ran is never measured. A non-zero diff
+fills `actualSize` and `actualSize5`; a zero or unmeasurable diff leaves both
+absent. The three-bucket fields keep their meaning. Rows written before #3687
+lack the new fields and load unchanged.
+
 ### A partial-delivery no-op writes no row (#3487)
 
 A partial-delivery re-run booked a no-op writes nothing to

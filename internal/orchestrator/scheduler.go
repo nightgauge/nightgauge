@@ -6040,6 +6040,12 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			}
 		}
 
+		// A failed run never reached the pr-create seam that measures its diff;
+		// measure it now, while the worktree exists, so the outcome row and the
+		// V2 record carry the same size (#3687). No-op when already measured.
+		if !pipelineSuccess {
+			MeasureUnsuccessfulActualSize(workspaceRoot, item.Number, runtime, true, false)
+		}
 		snap := runtime.Snapshot()
 		// A partial-delivery no-op (#3487) is not a failure. Read from the
 		// booking's flag: other not_pipeline_actionable endings are failures.
@@ -6193,7 +6199,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			// recordOutcome re-resolves the prediction from the run's worktree
 			// before writing the row (#994) — the values here were read at
 			// pickup, before the file existed.
-			outcomePrediction = s.recordOutcome(item, snap, pipelineSuccess, complexityScore, workspaceRoot)
+			outcomePrediction = s.recordOutcome(item, snap, pipelineSuccess, complexityScore, workspaceRoot, terminalFailureKind)
 		}
 
 		// Write V2/V3-format execution history to daily JSONL (dashboard reads
@@ -11327,14 +11333,11 @@ func loadDispatchDevModel(workspaceRoot, worktreeDir, repo string, issueNumber i
 	return ""
 }
 
-func (s *Scheduler) recordOutcome(item types.BoardItem, snap *state.RuntimeState, success bool, complexityScore int, runRoot string) *state.OutcomePrediction {
+func (s *Scheduler) recordOutcome(item types.BoardItem, snap *state.RuntimeState, success bool, complexityScore int, runRoot string, terminalFailureKind string) *state.OutcomePrediction {
 	if !s.recordOutcomes || runRoot == "" {
 		return nil
 	}
-	var failedStage string
-	if !success {
-		failedStage = string(snap.Stage)
-	}
+	failedStage := OutcomeFailedStage(success, string(snap.Stage))
 
 	// RE-RESOLVE THE PREDICTION HERE, not at pickup (#994).
 	//
@@ -11364,9 +11367,9 @@ func (s *Scheduler) recordOutcome(item types.BoardItem, snap *state.RuntimeState
 	// it never ran — an absent value is excluded from the accuracy denominator,
 	// a copied one is counted as a measurement of nothing.
 	//
-	// ActualSize is deliberately unset: no lines-changed measurement exists at
-	// this boundary, and the size:* label it used to be derived from is one of
-	// the same pre-run inputs the prediction came from.
+	// ActualSize comes only from a measured diff (the pr-create seam, or the
+	// failed-run measurement at the terminal boundary, #3687) — never from the
+	// size:* label, one of the same pre-run inputs the prediction came from.
 	//
 	// The three-source size precedence, shared with the extension writer
 	// (#1515). Until this, PredictedSize was keyed on the issue's `size:*`
@@ -11392,8 +11395,13 @@ func (s *Scheduler) recordOutcome(item types.BoardItem, snap *state.RuntimeState
 		CostUSD:             snap.TotalCostUSD,
 		ComplexityScore:     complexityScore,
 		FailedStage:         failedStage,
+		TerminalKind:        OutcomeTerminalKind(success, terminalFailureKind),
+		PredictedSize5:      OutcomePredictedSize5(sizeRes, complexityScore),
 		CompletedAt:         time.Now(),
 	}
+	// A measured diff (pr-create seam, or a failed run's late measurement)
+	// sizes the row directly in both vocabularies (#3687).
+	OutcomeApplyMeasuredSize(&outcome, runRoot, snap.ActualLinesChanged)
 	// Loud on every unattributed field, matching the extension writer
 	// (internal/ipc/server.go). An empty value is recoverable — every consumer
 	// excludes a pair with an empty half rather than booking it as a miss — but

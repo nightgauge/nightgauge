@@ -103,7 +103,7 @@ func TestRecordOutcomeDiagnosesAnUnregisteredServedModel(t *testing.T) {
 	snap.RecordStageModel(state.StageFeatureDev, "gemini-2.0-flash")
 
 	out := captureLog(t, func() {
-		s.recordOutcome(item, snap, true, 5, root)
+		s.recordOutcome(item, snap, true, 5, root, "")
 	})
 
 	if strings.Contains(out, "reported no served model") {
@@ -130,7 +130,7 @@ func TestRecordOutcomeDiagnosesAnUnregisteredPrediction(t *testing.T) {
 	writeDispatchPrediction(t, root, item.Number, "my-local-llama")
 
 	out := captureLog(t, func() {
-		s.recordOutcome(item, snap, true, 5, root)
+		s.recordOutcome(item, snap, true, 5, root, "")
 	})
 
 	if strings.Contains(out, "carried no routing.pickup_recommendation.dispatch_dev_model") {
@@ -152,7 +152,7 @@ func TestRecordOutcomeStillReportsGenuineAbsence(t *testing.T) {
 	snap := state.NewRuntimeState(item.Repo, item.Number, "item-id", testRunID())
 
 	out := captureLog(t, func() {
-		s.recordOutcome(item, snap, false, 5, root)
+		s.recordOutcome(item, snap, false, 5, root, "")
 	})
 
 	if !strings.Contains(out, "carried no routing.pickup_recommendation.dispatch_dev_model") {

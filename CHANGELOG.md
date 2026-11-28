@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- Outcome rows now say why a run ended (`terminalKind`), never leave `failedStage` empty on a
+  failure (`pre-dispatch` when no stage started), carry five-bucket `predictedSize5` and
+  `actualSize5` beside the three-bucket sizes, and size failed runs whose branch has a diff.
+
 - `followup materialize` no longer files near-duplicate discovered work: a record whose title
   is at least 70% similar (references, backticks and punctuation ignored) to an open
   discovered-work issue from the last 14 days, with the same first candidate file, becomes a

@@ -53,7 +53,7 @@ func corpusCalibrationFindings(workspaceRoot string) ([]Finding, string) {
 		if o.PredictedModel != "" && o.ActualModel != "" {
 			modelPairs++
 		}
-		if o.PredictedSize != "" && o.ActualSize != "" {
+		if o.Success && o.PredictedSize != "" && o.ActualSize != "" { // failed-run diffs are partial (#3687)
 			sizePairs++
 		}
 	}

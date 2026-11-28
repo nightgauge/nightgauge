@@ -78,6 +78,17 @@ type Outcome struct {
 	// same pre-run inputs PredictedSize is derived from, so the comparison would
 	// measure the scoring arithmetic rather than the run.
 	ActualSize string `json:"actualSize,omitempty"`
+	// PredictedSize5 is the same prediction as PredictedSize on the five-bucket
+	// scale (XS|S|M|L|XL), present under exactly the rule that makes
+	// PredictedSize non-empty (orchestrator.OutcomePredictedSize5, #3687).
+	PredictedSize5 string `json:"predictedSize5,omitempty"`
+	// ActualSize5 is the five-bucket form of the same line count ActualSize is
+	// bucketed from (actualsize.FiveBucketFor, #3687).
+	ActualSize5 string `json:"actualSize5,omitempty"`
+	// TerminalKind is why the run ended: "success" on success, else the run's
+	// terminal-failure kind (internal/terminalkind), else "subagent_crash"
+	// (orchestrator.OutcomeTerminalKind, #3687). Absent on older rows.
+	TerminalKind string `json:"terminalKind,omitempty"`
 	// PredictedModel is the router's pickup recommendation for the
 	// implementation stage, as a registry band (haiku|sonnet|opus|fable) — and
 	// NOTHING ELSE (orchestrator.OutcomeModelBand). A model reference the
@@ -159,7 +170,13 @@ func (r *Recorder) Record(outcome Outcome) error {
 	// ADR-017 permits concurrent runs of one issue, and cross-run attribution is
 	// worse than an absent measurement. Missing/ambiguous matches stay absent.
 	if outcome.ActualSize == "" && outcome.IssueNumber > 0 && r.workspaceRoot != "" {
-		outcome.ActualSize = r.actualSizeFromRuntime(outcome)
+		if lines, ok := r.actualLinesFromRuntime(outcome); ok {
+			three, five := actualsize.Buckets(r.workspaceRoot, lines)
+			outcome.ActualSize = three
+			if outcome.ActualSize5 == "" {
+				outcome.ActualSize5 = five
+			}
+		}
 	}
 
 	if r.filePath == "" {
@@ -188,22 +205,22 @@ func (r *Recorder) Record(outcome Outcome) error {
 	return nil
 }
 
-// actualSizeFromRuntime resolves the scheduler-owned run snapshot that
+// actualLinesFromRuntime resolves the scheduler-owned run snapshot that
 // produced outcome. Outcome predates run_id, so use the fields constructed from
 // that same snapshot: repo, token/cost totals and elapsed time. Refuse an
 // ambiguous tie. Five seconds tolerates the small gap between recordOutcome's
 // TotalDuration and CompletedAt calls without allowing an unrelated run.
-func (r *Recorder) actualSizeFromRuntime(outcome Outcome) string {
+func (r *Recorder) actualLinesFromRuntime(outcome Outcome) (int, bool) {
 	if outcome.CompletedAt.IsZero() {
-		return ""
+		return 0, false
 	}
 	stateDir := pipelineStateDir(r.workspaceRoot)
 	if stateDir == "" {
-		return ""
+		return 0, false
 	}
 	runtimes, err := state.FindPersistedStatesForIssue(stateDir, outcome.IssueNumber)
 	if err != nil {
-		return ""
+		return 0, false
 	}
 
 	const maxDurationDelta = 5 * time.Second
@@ -236,9 +253,9 @@ func (r *Recorder) actualSizeFromRuntime(outcome Outcome) string {
 		}
 	}
 	if best == nil || ambiguous {
-		return ""
+		return 0, false
 	}
-	return actualsize.LearningBucket(r.workspaceRoot, *best.ActualLinesChanged)
+	return *best.ActualLinesChanged, true
 }
 
 // LoadAll reads all recorded outcomes.

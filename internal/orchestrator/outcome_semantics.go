@@ -2,11 +2,16 @@ package orchestrator
 
 import (
 	"fmt"
+	"log"
+	"os"
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/execution"
+	"github.com/nightgauge/nightgauge/internal/intelligence/actualsize"
 	"github.com/nightgauge/nightgauge/internal/intelligence/complexity"
+	"github.com/nightgauge/nightgauge/internal/intelligence/learning"
 	"github.com/nightgauge/nightgauge/internal/intelligence/routing"
+	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/models"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
@@ -461,3 +466,142 @@ func OutcomePredictedSize(res SizeResolution, complexityScore int) string {
 // misses — size:M + priority:critical scores 5 → predicted "medium" against an
 // "actual" of "small", for a run the router sized exactly right. See
 // docs/SELF_IMPROVEMENT_LOOP.md § Outcome Recording.
+
+// TerminalKindSuccess is the outcome row's terminalKind for a successful run
+// (#3687). It is not a failure kind and is not in internal/terminalkind.
+const TerminalKindSuccess = "success"
+
+// FailedStagePreDispatch is the outcome row's failedStage for an unsuccessful
+// run that ended before any stage was running (#3687).
+const FailedStagePreDispatch = "pre-dispatch"
+
+// OutcomeTerminalKind is the outcome row's terminalKind: "success" on success,
+// else the run's terminal-failure kind, else subagent_crash — the generic
+// fallback terminalkind.Classify uses for an unclassified failure.
+func OutcomeTerminalKind(success bool, kind string) string {
+	if success {
+		return TerminalKindSuccess
+	}
+	if k := strings.TrimSpace(kind); k != "" {
+		return k
+	}
+	return TerminalKindSubagentCrash
+}
+
+// OutcomeFailedStage is the outcome row's failedStage: empty on success, the
+// stage that was running on failure, else FailedStagePreDispatch.
+func OutcomeFailedStage(success bool, stage string) string {
+	if success {
+		return ""
+	}
+	if s := strings.TrimSpace(stage); s != "" {
+		return s
+	}
+	return FailedStagePreDispatch
+}
+
+// OutcomePredictedSize5 is the five-bucket (XS..XL) form of the prediction.
+// It is present under exactly the rule that makes OutcomePredictedSize
+// non-empty and is derived from the same score, so the two fields always
+// describe the same prediction (#3687): a label row buckets the
+// priority-adjusted complexity score, a planner row its size's base score.
+func OutcomePredictedSize5(res SizeResolution, complexityScore int) string {
+	if OutcomePredictedSize(res, complexityScore) == "" {
+		return ""
+	}
+	score := complexityScore
+	if res.Source == SizeSourcePlanner {
+		score = routing.SizeBaseScore(res.Size)
+	}
+	return FiveBucketForScore(score)
+}
+
+// FiveBucketForScore maps a complexity score onto the XS..XL scale so that
+// the five-bucket value maps back to SizeBucketForScore's bucket through the
+// learning corpus's XS/S/M→small, L→medium, XL→large folding.
+func FiveBucketForScore(score int) string {
+	switch {
+	case score <= 1:
+		return "XS"
+	case score == 2:
+		return "S"
+	case score == 3:
+		return "M"
+	case score <= 6:
+		return "L"
+	default:
+		return "XL"
+	}
+}
+
+// MeasureUnsuccessfulActualSize measures an unsuccessful run's branch diff
+// when the pr-create seam never did (#3687), on the same root that seam uses:
+// the run's worktree, else workspaceRoot for an in-place run that began a
+// stage there. It returns the line count and
+// whether a measurement exists; an already-recorded count is returned as is.
+// It records nothing when the worktree is missing on disk, the diff cannot be
+// measured, or the branch has no diff against its base. With persist, a new
+// measurement is written to the runtime snapshot so Recorder.Record can match
+// it; a caller holding a sealed run's copy passes false. Best-effort.
+func MeasureUnsuccessfulActualSize(workspaceRoot string, issueNumber int, rs *state.RuntimeState, persist, inPlace bool) (int, bool) {
+	if rs == nil {
+		return 0, false
+	}
+	snap := rs.Snapshot()
+	if snap.ActualLinesChanged != nil {
+		return *snap.ActualLinesChanged, true
+	}
+	// The workspace root is this run's tree only for an in-place run (an
+	// extension run without a worktree) that began a stage there. A
+	// scheduler run always has its own worktree (#2258), so one without it
+	// was refused before dispatch and the root holds the operator's edits.
+	diffRoot := snap.WorktreeDir
+	if diffRoot == "" && inPlace && snap.Stage != "" {
+		diffRoot = workspaceRoot
+	}
+	if diffRoot == "" {
+		return 0, false
+	}
+	if info, err := os.Stat(diffRoot); err != nil || !info.IsDir() {
+		return 0, false
+	}
+	base := actualsize.ResolveBaseBranch(issueNumber, diffRoot, workspaceRoot)
+	lines, err := actualsize.MeasureLines(diffRoot, base)
+	if err != nil {
+		log.Printf("#%d: failed-run actual-size measurement unavailable: %v", issueNumber, err)
+		return 0, false
+	}
+	if lines <= 0 {
+		return 0, false
+	}
+	rs.SetActualLinesChanged(lines)
+	if !persist {
+		return lines, true
+	}
+	stateDir, err := layout.PipelineStateDir(workspaceRoot)
+	if err != nil {
+		log.Printf("#%d: failed-run actual-size captured (%d lines) but persistence skipped: %v",
+			issueNumber, lines, err)
+		return lines, true
+	}
+	if err := rs.Persist(stateDir); err != nil {
+		log.Printf("#%d: failed-run actual-size captured (%d lines) but persistence failed: %v",
+			issueNumber, lines, err)
+	}
+	return lines, true
+}
+
+// OutcomeApplyMeasuredSize sizes an outcome row from a measured line count in
+// both vocabularies with root's learned thresholds (#3687). An ActualSize
+// already set (from the run record) is kept; a nil count changes nothing.
+// Both writers call it so the pair cannot drift.
+func OutcomeApplyMeasuredSize(o *learning.Outcome, root string, lines *int) {
+	if o == nil || lines == nil {
+		return
+	}
+	three, five := actualsize.Buckets(root, *lines)
+	if o.ActualSize == "" {
+		o.ActualSize = three
+	}
+	o.ActualSize5 = five
+}

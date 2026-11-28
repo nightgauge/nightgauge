@@ -269,6 +269,12 @@ export interface LearningOutcomeEntry {
   predictedSize: string;
   /** `actualSize` — small|medium|large measured from lines changed, or "" */
   actualSize: string;
+  /** `terminalKind` — "success" or the run's terminal-failure kind; absent before #3687 */
+  terminalKind?: string;
+  /** `predictedSize5` — XS..XL form of `predictedSize`; absent before #3687 */
+  predictedSize5?: string;
+  /** `actualSize5` — XS..XL form of `actualSize`; absent before #3687 */
+  actualSize5?: string;
 }
 
 export interface LearningSignals {

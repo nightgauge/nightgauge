@@ -99,6 +99,31 @@ func TestRecorder_AttributesActualSizeToMatchingConcurrentRun(t *testing.T) {
 	if loaded[0].ActualSize != "medium" {
 		t.Errorf("ActualSize = %q, want medium from the matching run; latest issue snapshot belonged to another run", loaded[0].ActualSize)
 	}
+	if loaded[0].ActualSize5 != "L" {
+		t.Errorf("ActualSize5 = %q, want L from the same matched line count (#3687)", loaded[0].ActualSize5)
+	}
+}
+
+// #3687: rows written before terminalKind/predictedSize5/actualSize5 existed
+// load beside new rows, with the new fields absent.
+func TestRecorder_LoadAll_PreTerminalKindRows(t *testing.T) {
+	dir := t.TempDir()
+	r := &Recorder{filePath: filepath.Join(dir, "outcomes.jsonl")}
+	body := `{"issueNumber":1,"repo":"a/b","predictedSize":"small","actualSize":"small","success":true}` + "\n" +
+		`{"issueNumber":2,"repo":"a/b","predictedSize":"small","predictedSize5":"XS","actualSize5":"S","terminalKind":"review_cap_reached","failedStage":"pre-dispatch","success":false}` + "\n"
+	if err := os.WriteFile(r.filePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := r.LoadAll()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("LoadAll = %v, %v", rows, err)
+	}
+	if rows[0].TerminalKind != "" || rows[0].PredictedSize5 != "" || rows[0].ActualSize5 != "" {
+		t.Errorf("old row gained new fields: %+v", rows[0])
+	}
+	if rows[1].TerminalKind != "review_cap_reached" || rows[1].PredictedSize5 != "XS" || rows[1].ActualSize5 != "S" {
+		t.Errorf("new row lost fields: %+v", rows[1])
+	}
 }
 
 func TestRecorder_LoadAll_NoFile(t *testing.T) {
