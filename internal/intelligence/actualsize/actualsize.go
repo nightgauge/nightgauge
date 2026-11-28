@@ -176,7 +176,18 @@ func FiveBucket(lines int, thresholds map[string]int) string {
 // orchestrator.SizeBucketForScore to the canonical XS=1/S=2/M=3/L=5/XL=8
 // base scores.
 func LearningBucket(workspaceRoot string, lines int) string {
-	switch FiveBucket(lines, loadThresholds(workspaceRoot)) {
+	return learningBucketOf(FiveBucketFor(workspaceRoot, lines))
+}
+
+// Buckets returns the three-bucket and five-bucket sizes of one line count,
+// loading the checkout's thresholds once (#3687).
+func Buckets(workspaceRoot string, lines int) (three, five string) {
+	five = FiveBucket(lines, loadThresholds(workspaceRoot))
+	return learningBucketOf(five), five
+}
+
+func learningBucketOf(five string) string {
+	switch five {
 	case "XS", "S", "M":
 		return "small"
 	case "L":
@@ -184,6 +195,13 @@ func LearningBucket(workspaceRoot string, lines int) string {
 	default:
 		return "large"
 	}
+}
+
+// FiveBucketFor buckets lines on the XS..XL scale using the checkout's
+// learned thresholds, falling back to the defaults (#3687). It is the
+// five-bucket twin of LearningBucket over the same line count.
+func FiveBucketFor(workspaceRoot string, lines int) string {
+	return FiveBucket(lines, loadThresholds(workspaceRoot))
 }
 
 type modelThresholds struct {

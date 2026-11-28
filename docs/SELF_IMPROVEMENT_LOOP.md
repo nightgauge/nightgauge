@@ -103,9 +103,12 @@ mapping against the prediction instead. See
 | Field            | Meaning                                                                                                                                                     | Absent when                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `predictedSize`  | `SizeBucketForScore(routing.complexity_score)`                                                                                                              | the issue carried no size input (see below), or is unscored                    |
-| `actualSize`     | how big the change turned out to be, bucketed from lines **changed** captured at `pr-create` exit                                                           | the run never reached `pr-create`, or the pre-merge diff could not be measured |
+| `actualSize`     | how big the change turned out to be, bucketed from lines **changed** at `pr-create` exit, or at the terminal boundary for a failed run (#3687)              | no measurement, or a failed run whose branch has no diff against its base      |
 | `predictedModel` | `routing.pickup_recommendation.dispatch_dev_model` (the feature-dev dispatch selection, `PlannedStageModel`, #2537) as a registry band (`OutcomeModelBand`) | feature-dev was never dispatched, or the selection has no registry band        |
 | `actualModel`    | the band the **`feature-dev`** stage served — the adapter mapping inverted against the prediction (`OutcomeActualBand`), not a strongest-band collapse      | that stage never ran, reported no model, or served an id with no registry band |
+
+The row also carries `terminalKind`, `predictedSize5` and `actualSize5`; see
+[OUTCOME_RECORDING.md](OUTCOME_RECORDING.md#terminal-kind-failed-stage-and-five-bucket-sizes-3687).
 
 **What counts as a size input, and why it is one rule.** Presence follows the
 **router's own** resolution order — project board **Size** field, then a `size:*`

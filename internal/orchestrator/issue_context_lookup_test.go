@@ -266,7 +266,7 @@ func TestRecordOutcome_RecordsThePredictionFromTheWorktree(t *testing.T) {
 	// Pickup values are empty, exactly as runPipeline has them on a first run.
 	got := s.recordOutcome(
 		types.BoardItem{Repo: "acme/widget", Number: 42, Size: "M"},
-		snap, true, 0, root)
+		snap, true, 0, root, "")
 
 	if got == nil {
 		t.Fatal("recordOutcome returned nil")

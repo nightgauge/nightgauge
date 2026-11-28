@@ -270,3 +270,26 @@ func TestCalibration_MeasurableMissesStillCount(t *testing.T) {
 		t.Errorf("historicalAccuracy = %q, want 50.0%% (6 of 12 measurable pairs agree)", got.Evidence["historicalAccuracy"])
 	}
 }
+
+// A failed run's measured diff is partial work (#3687): the row keeps its
+// actualSize for failure analysis but never becomes a size pair.
+func TestCalibration_FailedSizedRowIsNotASizePair(t *testing.T) {
+	dir := layouttest.Repo(t)
+	path := filepath.Join(layouttest.PipelineDir(t, dir), "history", "outcomes.jsonl")
+	now := time.Now().UTC()
+
+	var records []interface{}
+	for i := 0; i < 12; i++ {
+		records = append(records, map[string]interface{}{
+			"predictedSize": "small", "actualSize": "small",
+			"predictedModel": "sonnet", "actualModel": "sonnet",
+			"success": i%2 == 0, "completedAt": now,
+		})
+	}
+	writeJSONL(t, path, records)
+
+	got := calibrationResult(t, dir)
+	if got.Evidence["sizePairsMeasured"] != "6" {
+		t.Errorf("sizePairsMeasured = %q, want 6 (failed rows excluded)", got.Evidence["sizePairsMeasured"])
+	}
+}

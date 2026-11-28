@@ -26,6 +26,14 @@ func TestFiveBucketMatchesOutcomeServiceBoundaries(t *testing.T) {
 	}
 }
 
+func TestFiveBucketForDefaultsWithoutModel(t *testing.T) {
+	for lines, want := range map[int]string{10: "XS", 100: "S", 500: "M", 1000: "L", 5000: "XL"} {
+		if got := FiveBucketFor(t.TempDir(), lines); got != want {
+			t.Errorf("FiveBucketFor(%d) = %q, want %q", lines, got, want)
+		}
+	}
+}
+
 func TestLearningBucketUsesLearnedThresholdsAndScoreVocabulary(t *testing.T) {
 	root := layouttest.Repo(t)
 	path := layouttest.CheckoutPath(t, root, layout.CheckoutComplexityModel)

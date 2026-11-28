@@ -319,6 +319,65 @@ func TestNotifyComplete_UsesPreMergeLinesCapturedAtPRCreate(t *testing.T) {
 	}
 }
 
+// TestNotifyComplete_MeasuresAFailedRunsDiff pins the extension writer's half
+// of #3687: a run that failed before pr-create is sized from its branch diff,
+// on both the outcome row and the run record; a zero-line diff stays absent.
+func TestNotifyComplete_MeasuresAFailedRunsDiff(t *testing.T) {
+	for _, withDiff := range []bool{true, false} {
+		dir := initTempGitRepo(t)
+		args := [][]string{
+			{"git", "-C", dir, "branch", "-M", "main"},
+			{"git", "-C", dir, "checkout", "-b", "feat/3687-measure"},
+		}
+		for _, a := range args {
+			if out, err := exec.Command(a[0], a[1:]...).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", a, err, out)
+			}
+		}
+		if withDiff {
+			if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# test\none\ntwo\nthree\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeCapturedIssueContext(t, dir, 369)
+
+		const runID = "01900130-0000-7000-8000-000000003687"
+		s := NewServer(nil, WithWorkspaceRoot(dir))
+		transition := s.methods["pipeline.notifyStageTransition"]
+		complete := s.methods["pipeline.notifyComplete"]
+		if _, err := transition(t.Context(), []byte(`{"repo":"nightgauge/acmeapp","issueNumber":369,"stage":"feature-dev","status":"running","model":"claude-sonnet-5","adapter":"claude","runId":"`+runID+`"}`)); err != nil {
+			t.Fatalf("notifyStageTransition(running): %v", err)
+		}
+		if _, err := complete(t.Context(), []byte(`{"repo":"nightgauge/acmeapp","issueNumber":369,"success":false,"error":"boom","totalDurationMs":1000,"runId":"`+runID+`"}`)); err != nil {
+			t.Fatalf("notifyComplete: %v", err)
+		}
+
+		outcomes, exists := readOutcomes(t, dir)
+		if !exists || len(outcomes) != 1 {
+			t.Fatalf("withDiff=%v: outcomes = %v, exists=%v; want exactly one", withDiff, outcomes, exists)
+		}
+		o := outcomes[0]
+		if o.TerminalKind == "" || o.FailedStage == "" {
+			t.Errorf("withDiff=%v: terminalKind=%q failedStage=%q, want both set", withDiff, o.TerminalKind, o.FailedStage)
+		}
+		records := readHistoryRecords(t, dir)
+		if len(records) != 1 {
+			t.Fatalf("withDiff=%v: want one run record, got %d", withDiff, len(records))
+		}
+		if withDiff {
+			if o.ActualSize != "small" || o.ActualSize5 != "XS" {
+				t.Errorf("sizes = %q / %q, want small / XS from the 3-line failed-run diff", o.ActualSize, o.ActualSize5)
+			}
+			if records[0].ActualLinesChanged == nil || records[0].OutcomePrediction == nil ||
+				records[0].OutcomePrediction.ActualSize != o.ActualSize {
+				t.Errorf("run record does not carry the failed-run measurement: %+v", records[0].OutcomePrediction)
+			}
+		} else if o.ActualSize != "" || o.ActualSize5 != "" || records[0].ActualLinesChanged != nil {
+			t.Errorf("zero-line diff sized the run: %q / %q", o.ActualSize, o.ActualSize5)
+		}
+	}
+}
+
 // THE FLAGSHIP MATCH/MISS PAIR (#304). The corpus's only measurable pair is
 // predicted-vs-actual MODEL, and the captured fixtures make both verdicts
 // reachable: a run routed to sonnet that ran feature-dev on sonnet is a HIT, and

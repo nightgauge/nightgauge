@@ -66,10 +66,20 @@ function pairStats(
   return { pairs, hits };
 }
 
+/**
+ * The row's measured size when it is a size outcome. A failed run's diff is
+ * partial work, not the size the change turned out to be (#3687), so a row
+ * with a non-success `terminalKind` yields no size pair.
+ */
+function measuredSize(r: LearningOutcomeEntry): string {
+  if (r.terminalKind && r.terminalKind !== "success") return "";
+  return r.actualSize;
+}
+
 /** Rows carrying at least one complete predicted/actual pair. */
 function pairedRows(rows: LearningOutcomeEntry[]): number {
   return rows.filter(
-    (r) => (r.predictedModel && r.actualModel) || (r.predictedSize && r.actualSize)
+    (r) => (r.predictedModel && r.actualModel) || (r.predictedSize && measuredSize(r))
   ).length;
 }
 
@@ -94,11 +104,7 @@ export function analyzeLearningEffectiveness(
     (r) => r.predictedModel,
     (r) => r.actualModel
   );
-  const size = pairStats(
-    rows,
-    (r) => r.predictedSize,
-    (r) => r.actualSize
-  );
+  const size = pairStats(rows, (r) => r.predictedSize, measuredSize);
   const sampleSize = pairedRows(rows);
   const predicted = rows.filter((r) => r.predictedModel || r.predictedSize).length;
   const predictionCoverage = rows.length > 0 ? predicted / rows.length : 0;
@@ -213,11 +219,7 @@ export function analyzeLearningEffectiveness(
           (r) => r.predictedModel,
           (r) => r.actualModel
         ),
-        pairStats(
-          baselineRows,
-          (r) => r.predictedSize,
-          (r) => r.actualSize
-        ),
+        pairStats(baselineRows, (r) => r.predictedSize, measuredSize),
       ],
       minimum
     );

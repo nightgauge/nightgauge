@@ -90,6 +90,20 @@ describe("learning-effectiveness — scored from prediction accuracy", () => {
     expect(r.metrics.routingAccuracy).toBe(1);
   });
 
+  it("a failed run's measured size is not a size pair (#3687)", () => {
+    const rows = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        outcome({ completedAt: day(i), terminalKind: "success" })
+      ),
+      ...Array.from({ length: 6 }, (_, i) =>
+        outcome({ completedAt: day(i), terminalKind: "review_cap_reached", actualSize: "small" })
+      ),
+    ];
+    const r = run(dataset(rows, day(6)));
+    expect(r.metrics.sizePairs).toBe(6);
+    expect(r.metrics.sizeAccuracy).toBe(1);
+  });
+
   it("misses lower the score", () => {
     const rows = Array.from({ length: 10 }, (_, i) =>
       outcome({ completedAt: day(i), actualSize: i < 5 ? "large" : "medium" })

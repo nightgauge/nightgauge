@@ -165,6 +165,8 @@ func learningOutcomeFor(
 		CostUSD:             record.Tokens.EstimatedCostUSD,
 		ComplexityScore:     record.Routing.ComplexityScore,
 		FailedStage:         failedStageFor(record, snap, success),
+		TerminalKind:        orchestrator.OutcomeTerminalKind(success, record.TerminalFailureKind),
+		PredictedSize5:      orchestrator.OutcomePredictedSize5(sizeRes, cls.ComplexityScore),
 		CompletedAt:         completedAtFor(record, now),
 	}, outcomeRecord
 }
@@ -268,7 +270,8 @@ func stageModel(record state.V2RunRecord, stage string) string {
 // failedStageFor names the stage a failed run died in — empty on success, as on
 // the Go path. Prefers the live runtime's terminal stage; falls back to the
 // record's own failed stage (sorted for determinism) so a captured record maps
-// identically with no runtime.
+// identically with no runtime, and to orchestrator.FailedStagePreDispatch when
+// no stage is known (#3687).
 func failedStageFor(record state.V2RunRecord, snap *state.RuntimeState, success bool) string {
 	if success {
 		return ""
@@ -281,7 +284,7 @@ func failedStageFor(record state.V2RunRecord, snap *state.RuntimeState, success 
 			return name
 		}
 	}
-	return ""
+	return orchestrator.FailedStagePreDispatch
 }
 
 // completedAtFor parses the record's completion timestamp so the corpus entry

@@ -252,7 +252,9 @@ const calibrationRecentWindow = 10
 // measured contribution of zero.
 func (o outcomeRecord) routingComparisons() []routingPair {
 	var out []routingPair
-	if o.PredictedSize != "" && o.ActualSize != "" {
+	// A failed run's diff is partial work, not the size the change turned out
+	// to be (#3687): it stays on the row for failure analysis, never a pair.
+	if o.Success && o.PredictedSize != "" && o.ActualSize != "" {
 		out = append(out, routingPair{kind: pairKindSize, hit: o.PredictedSize == o.ActualSize})
 	}
 	if o.PredictedModel != "" && o.ActualModel != "" {
