@@ -152,7 +152,9 @@ func renderFollowupHuman(w io.Writer, res *followup.Result) {
 			fmt.Fprintf(w, "  %-14s %s  folded into #%d (%s) %s\n", it.Outcome, it.ID, it.IssueNumber, it.Detail, it.Title)
 		case followup.OutcomeFiled:
 			fmt.Fprintf(w, "  %-14s %s  filed #%d %s\n", it.Outcome, it.ID, it.IssueNumber, it.Title)
-		case followup.OutcomeAlreadyExists, followup.OutcomeDeduped:
+		case followup.OutcomeDeduped:
+			fmt.Fprintf(w, "  %-14s %s  %s %s\n", it.Outcome, it.ID, it.Status, it.Title)
+		case followup.OutcomeAlreadyExists:
 			fmt.Fprintf(w, "  %-14s %s  #%d %s\n", it.Outcome, it.ID, it.IssueNumber, it.Title)
 		case followup.OutcomeInvalid, followup.OutcomeTrackedByParent, followup.OutcomeDuplicate:
 			fmt.Fprintf(w, "  %-14s %s  %s (%s)\n", it.Outcome, it.ID, it.Title, it.Detail)

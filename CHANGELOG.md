@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- `followup materialize` no longer files near-duplicate discovered work: a record whose title
+  is at least 70% similar (references, backticks and punctuation ignored) to an open
+  discovered-work issue from the last 14 days, with the same first candidate file, becomes a
+  provenance comment on it; duplicates within one batch file one issue. `--json` reports each
+  record's `status`: `filed` (filed or folded), `duplicate-of #N`, or `skipped` for every
+  other outcome. Only issues by a trusted author absorb a record (#3686).
 - An oversized plan now stops after feature-planning, before feature-dev and
   its review rounds are paid for. The run stops when the plan lists more files
   than `pipeline.size_gate.thresholds.max_planned_files` (default 25, `0`

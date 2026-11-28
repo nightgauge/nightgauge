@@ -5162,20 +5162,26 @@ only for records an error or the per-run cap left behind.
 nightgauge followup materialize <issue-number> [flags]
 ```
 
-| Flag        | Description                                                                 |
-| ----------- | --------------------------------------------------------------------------- |
-| `--repo`    | Repository (default: config). Never taken from a record                     |
-| `--project` | Project board number (default: config)                                      |
-| `--workdir` | Directory holding `.nightgauge/config.yaml` (default: cwd)                  |
-| `--run-dir` | Directory holding the capture (default: the pipeline state dir)             |
-| `--dry-run` | Report the would-file list; reads only the parent's body, keeps the capture |
-| `--json`    | Emit `{issue, gate, report_only, reason, items[], refused}`                 |
+| Flag        | Description                                                                    |
+| ----------- | ------------------------------------------------------------------------------ |
+| `--repo`    | Repository (default: config). Never taken from a record                        |
+| `--project` | Project board number (default: config)                                         |
+| `--workdir` | Directory holding `.nightgauge/config.yaml` (default: cwd)                     |
+| `--run-dir` | Directory holding the capture (default: the pipeline state dir)                |
+| `--dry-run` | Report the would-file list; reads only the parent's body, keeps the capture    |
+| `--json`    | Emit `{issue, gate, report_only, reason, items[], refused}`; per-item `status` |
 
 Per record: an issue other than the parent, open or closed, whose body already
 carries the `<!-- discovered-work: id=… issue=#N -->` marker is
 `already-exists` (detail `marker on closed #M` for a closed one). A marker in
 the parent #N's own body is `tracked-by-parent` (below). An
-open issue with the same normalized title gets a provenance comment (`deduped`).
+open issue filed from discovered work (it carries the marker) in the last 14
+days, by a trusted author, whose title is at least 0.7 similar (token Jaccard;
+issue references, backticks and punctuation ignored) and whose first candidate
+file is the record's (or neither names one), gets a provenance comment
+(`deduped`). A record duplicating an earlier record of the same batch by that
+rule is `deduped` onto the issue the first one files (detail
+`duplicates <id> in this batch`), or `refused` with it when the cap refused it.
 An open issue in the same subsystem gets the record appended as a new
 `## Part <letter>` section with the marker, the `Discovered in #N` back-link and
 its own criteria: `Resolved: <summary>` and one `No longer true: <evidence>` per

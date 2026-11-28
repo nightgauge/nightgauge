@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here.
 
+## [1.0.1]
+
+### Changed
+
+- Describe similarity dedup against open discovered work from the last 14
+  days, in-batch collapse, and the per-item `status` field (#3686).
+
 ## [1.0.0]
 
 ### Added

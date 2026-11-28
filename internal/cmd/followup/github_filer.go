@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/cmd/discoveredwork"
 	"github.com/nightgauge/nightgauge/internal/config"
@@ -86,7 +87,7 @@ type GitHubFiler struct {
 	fetchIssue     func(ctx context.Context, number int) (*types.Issue, error)
 	fetchPlacement func(ctx context.Context, number int) (gh.BoardPlacement, error)
 	editIssue      func(ctx context.Context, nodeID, body string) error
-	// searchIssues runs FindOpenInSubsystem's searches; candidateTrusted asks
+	// searchIssues runs FindOpenInSubsystem's and OpenDiscoveredWork's searches; candidateTrusted asks
 	// the trust gate whether issue number's author is eligible (#2872). Tests
 	// replace both. trusted memoizes candidateTrusted across the run, and
 	// trustedBots is the configured autonomous.trusted_bots the gate uses.
@@ -243,20 +244,28 @@ func (g *GitHubFiler) ParentBody(ctx context.Context, number int) (string, error
 	return is.Body, nil
 }
 
-// FindOpenByTitle matches the normalized title exactly; a search hit with a
-// merely similar title is not a duplicate.
-func (g *GitHubFiler) FindOpenByTitle(ctx context.Context, title string) (int, string, error) {
-	issues, err := g.issueSvc.SearchIssues(ctx, g.owner, g.repo, title, 20)
+// OpenDiscoveredWork runs one search for open issues created since since
+// whose body carries a discovered-work marker and whose author passes the
+// trust gate: an untrusted issue never absorbs a record (#2872). The search
+// returns at most dedupSearchLimit; more than that in the window is the flood
+// dedup exists to stop (#3686).
+func (g *GitHubFiler) OpenDiscoveredWork(ctx context.Context, since time.Time) ([]DedupCandidate, error) {
+	q := fmt.Sprintf(`"%s" in:body created:>=%s`, markerName,
+		since.UTC().Format("2006-01-02"))
+	issues, err := g.searchIssues(ctx, q, dedupSearchLimit)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	want := NormalizeTitle(title)
+	var out []DedupCandidate
 	for _, is := range issues {
-		if NormalizeTitle(is.Title) == want {
-			return is.Number, is.URL, nil
+		if !strings.EqualFold(is.State, issueOpen) || !strings.Contains(is.Body, markerPrefix) ||
+			!g.candidateAuthorTrusted(ctx, is.Number) {
+			continue
 		}
+		out = append(out, DedupCandidate{Number: is.Number, URL: is.URL, Title: is.Title,
+			FirstPath: CandidateFilesFirstPath(is.Body)})
 	}
-	return 0, "", nil
+	return out, nil
 }
 
 func (g *GitHubFiler) HasComment(ctx context.Context, number int, marker string) (bool, error) {
@@ -325,7 +334,10 @@ const (
 	maxSubsystemComponents = 3
 	maxSubsystemPrograms   = 3
 	subsystemSearchLimit   = 20
-	maxPlacementReads      = 10
+	// dedupSearchLimit bounds OpenDiscoveredWork's one search; GitHub pages
+	// search results at 100.
+	dedupSearchLimit  = 100
+	maxPlacementReads = 10
 )
 
 // broadLabelShare is the share of all open issues above which a component
