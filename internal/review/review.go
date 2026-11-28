@@ -264,16 +264,24 @@ func (c ChangedLines) Contains(f Finding) bool {
 
 var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
-// parseChangedLines reads `git diff -U0` output. `+++ b/<path>` names the file
-// (a deleted file, `/dev/null`, has no new side); each hunk adds its new-side
-// range, and a pure deletion adds the line it sits at, so a finding at the seam
-// counts as inside.
+// parseChangedLines reads `git diff -U0` output. A `diff --git` line opens a
+// file section; the `+++ b/<path>` before its first hunk names the file (a
+// deleted file, `/dev/null`, has no new side). Inside a hunk a `+++ ` line is
+// an added line, not a header. A header path git C-quoted, or tab-terminated,
+// is decoded first. Each hunk adds its new-side range, and a pure deletion adds
+// the line it sits at, so a finding at the seam counts as inside.
 func parseChangedLines(diff []byte) ChangedLines {
 	out := ChangedLines{}
 	file := ""
+	inHunk := false
 	for _, line := range strings.Split(string(diff), "\n") {
-		if rest, ok := strings.CutPrefix(line, "+++ "); ok {
+		if strings.HasPrefix(line, "diff --git ") {
+			file, inHunk = "", false
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "+++ "); ok && !inHunk {
 			file = ""
+			rest = unquoteGitPath(strings.TrimSuffix(rest, "\t"))
 			if p, ok := strings.CutPrefix(rest, "b/"); ok {
 				file = p
 				if _, seen := out[file]; !seen {
@@ -283,7 +291,11 @@ func parseChangedLines(diff []byte) ChangedLines {
 			continue
 		}
 		m := hunkHeader.FindStringSubmatch(line)
-		if m == nil || file == "" {
+		if m == nil {
+			continue
+		}
+		inHunk = true
+		if file == "" {
 			continue
 		}
 		start, _ := strconv.Atoi(m[1])
@@ -298,6 +310,30 @@ func parseChangedLines(diff []byte) ChangedLines {
 		out[file] = append(out[file], [2]int{start, end})
 	}
 	return out
+}
+
+// unquoteGitPath undoes the C quoting git gives a path that holds a quote, a
+// backslash, a control byte or (under the default core.quotePath) a non-ASCII
+// byte; a path it cannot decode is returned unchanged. It mirrors acUnquotePath in orchestrator/stages,
+// which this package must not import.
+func unquoteGitPath(p string) string {
+	if !strings.HasPrefix(p, `"`) {
+		return p
+	}
+	// strconv.Unquote turns a raw byte that is not UTF-8 into U+FFFD, which
+	// would give two files one path, so each high byte is escaped first.
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] >= utf8.RuneSelf {
+			fmt.Fprintf(&b, `\%03o`, p[i])
+		} else {
+			b.WriteByte(p[i])
+		}
+	}
+	if u, err := strconv.Unquote(b.String()); err == nil {
+		return u
+	}
+	return p
 }
 
 // lastRoundScope is the scope Route applies in this round: the lines changed
