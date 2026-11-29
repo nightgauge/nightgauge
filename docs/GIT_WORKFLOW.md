@@ -1546,7 +1546,9 @@ record` merges the plain events into `go-test.json` and checks that every
   shard also prints a `HARNESS ERROR` line, so the gate reports it as
   `! … (INFRASTRUCTURE ERROR …)`. The finalize step does the same only when every
   failed Go step died to a signal; a real failure or a missing exit code among
-  them stays an assertion failure (#3637).
+  them stays an assertion failure (#3637). The always-uncached run in the rest
+  step follows the same convention: a `go test` killed by a signal, with nothing
+  else failed, exits `128+N`, so finalize books it as a signal death (#3653).
 - **Adding a package.** Add a `shard <import path> <N>` line, slowest first,
   then refresh `scripts/ci-local-steps.txt` with `--list-steps`. Before you do,
   look for state that two processes of the package would share: a fixed port, a
