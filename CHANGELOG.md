@@ -59,6 +59,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Two near-duplicate follow-ups that fold into the same open subsystem issue now append one
+  part; the second is reported `deduped` against the first instead of adding a second part (#3713).
+
 - Follow-up dedup now checks the author's trust only for the backlog issue it would absorb a
   record into, trying the next-most-similar one if that author is untrusted. A run with nothing
   similar in its backlog no longer pays up to 100 trust lookups (#3712).

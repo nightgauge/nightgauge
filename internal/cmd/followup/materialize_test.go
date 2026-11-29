@@ -622,3 +622,38 @@ func TestCandidateFilesFirstPath_RawBodies(t *testing.T) {
 		}
 	}
 }
+
+// #3713: two near-duplicate records folding into the same subsystem issue
+// append one part; the second is reported deduped against the first.
+func TestMaterialize_CollapsesNearDuplicateFolds(t *testing.T) {
+	f := newFake()
+	f.bodies[60] = "## Summary\n\nWork on x.go\n"
+	f.open = []SubsystemCandidate{{Number: 60, Body: "Work on x.go"}}
+	c := capture(t, "Fix the thing in parser", "fix the thing in the parser")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(f.bodies[60], "## Part ") != 1 || len(f.created) != 0 {
+		t.Fatalf("want one part and no issue, created=%d:\n%s", len(f.created), f.bodies[60])
+	}
+	first, dup := res.Items[0], res.Items[1]
+	if first.Outcome != OutcomeFolded || dup.Outcome != OutcomeDeduped || dup.IssueNumber != 60 ||
+		dup.Detail != "duplicates "+first.ID+" in this batch" {
+		t.Fatalf("items = %+v", res.Items)
+	}
+	if len(f.comments[60]) != 1 || !res.Consumed(first.ID) || !res.Consumed(dup.ID) {
+		t.Fatalf("comments=%d, both records must be consumed", len(f.comments[60]))
+	}
+	again, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(f.bodies[60], "## Part ") != 1 || len(f.created) != 0 || len(f.comments[60]) != 1 {
+		t.Fatalf("re-run added work: items=%+v", again.Items)
+	}
+	if a, d := again.Items[0], again.Items[1]; a.Outcome != OutcomeAlreadyExists || d.Outcome != OutcomeDeduped ||
+		d.IssueNumber != 60 || d.Detail != "duplicates "+a.ID+" in this batch" {
+		t.Fatalf("re-run items = %+v", again.Items)
+	}
+}

@@ -5189,7 +5189,10 @@ An open issue in the same subsystem gets the record appended as a new
 `## Part <letter>` section with the marker, the `Discovered in #N` back-link and
 its own criteria: `Resolved: <summary>` and one `No longer true: <evidence>` per
 evidence line (`folded`, detail `appended as Part X of #M`, not counted by the
-cap, #3278). Otherwise the issue is created with `type:<t>`, Priority, Size,
+cap, #3278). A record duplicating, by the same rule, an earlier record of the batch
+that folded into (or already sits on) that issue adds no part: it is `deduped`
+onto the issue with a provenance comment (detail `duplicates <id> in this
+batch`, #3713). Otherwise the issue is created with `type:<t>`, Priority, Size,
 Status=Backlog and `Discovered in #N (run R, stage S)` (`filed`). Report mode,
 the kill switch or an untrusted issue author make every record `would-file`
 with no forge write, unless it is `tracked-by-parent` or `duplicate`. The

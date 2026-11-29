@@ -580,6 +580,7 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 	var toCreate []int // indexes into res.Items
 	recs := map[int]discoveredwork.Record{}
 	batchDup := map[int]int{} // item index -> index of the earlier batch record it duplicates
+	folded := map[int][]int{} // subsystem issue -> indexes of items folded into it (#3713)
 	var backlog []DedupCandidate
 	backlogLoaded := false
 	for _, rec := range capture.Records {
@@ -631,6 +632,9 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 				it.Detail = fmt.Sprintf("marker on closed #%d", found.Number)
 			}
 			res.Items = append(res.Items, it)
+			// A re-run's near-duplicate of this record folds against it too.
+			recs[len(res.Items)-1] = rec
+			folded[found.Number] = append(folded[found.Number], len(res.Items)-1)
 			continue
 		}
 		if !backlogLoaded {
@@ -667,6 +671,17 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			return res, fmt.Errorf("subsystem lookup for %s: %w", rec.ID, err)
 		}
 		if num != 0 {
+			// A near-duplicate of a record this batch already folded into the
+			// same issue adds no second part (#3713).
+			if o, ok := batchDuplicate(rec, folded[num], recs); ok {
+				it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, num, url
+				it.Detail = batchDupDetail(res.Items[o].ID)
+				if err := commentOnce(ctx, f, num, rec); err != nil {
+					return res, err
+				}
+				res.Items = append(res.Items, it)
+				continue
+			}
 			part, err := f.AppendPart(ctx, num, rec)
 			if err != nil {
 				return res, fmt.Errorf("append %s to #%d: %w", rec.ID, num, err)
@@ -677,6 +692,8 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 				it.Detail = fmt.Sprintf("already a part of #%d", num)
 			}
 			res.Items = append(res.Items, it)
+			recs[len(res.Items)-1] = rec
+			folded[num] = append(folded[num], len(res.Items)-1)
 			continue
 		}
 		res.Items = append(res.Items, it)
@@ -684,14 +701,7 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 		recs[idx] = rec
 		// Collapse a duplicate of an earlier record of this batch: it is not
 		// queued, and is settled against its original after the create loop.
-		dupOf := -1
-		for _, o := range toCreate {
-			if isDuplicate(rec, firstPath(recs[o].CandidateTargetFiles), recs[o].Summary) {
-				dupOf = o
-				break
-			}
-		}
-		if dupOf >= 0 {
+		if dupOf, ok := batchDuplicate(rec, toCreate, recs); ok {
 			batchDup[idx] = dupOf
 			continue
 		}
@@ -726,7 +736,7 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			continue
 		}
 		it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, orig.IssueNumber, orig.URL
-		it.Detail = "duplicates " + orig.ID + " in this batch"
+		it.Detail = batchDupDetail(orig.ID)
 		if err := commentOnce(ctx, f, orig.IssueNumber, recs[idx]); err != nil {
 			return res, err
 		}
@@ -790,6 +800,21 @@ func TitleSimilarity(a, b string) float64 {
 		return 0
 	}
 	return float64(inter) / float64(union)
+}
+
+// batchDupDetail is the detail of an item deduped onto an earlier record of
+// its batch.
+func batchDupDetail(id string) string { return "duplicates " + id + " in this batch" }
+
+// batchDuplicate reports the first of the earlier items idxs of this batch
+// that rec duplicates.
+func batchDuplicate(rec discoveredwork.Record, idxs []int, recs map[int]discoveredwork.Record) (int, bool) {
+	for _, o := range idxs {
+		if isDuplicate(rec, firstPath(recs[o].CandidateTargetFiles), recs[o].Summary) {
+			return o, true
+		}
+	}
+	return 0, false
 }
 
 // firstPath is the normalized first candidate file, "" for none.
