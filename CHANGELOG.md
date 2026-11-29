@@ -59,6 +59,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Follow-up dedup now checks the author's trust only for the backlog issue it would absorb a
+  record into, trying the next-most-similar one if that author is untrusted. A run with nothing
+  similar in its backlog no longer pays up to 100 trust lookups (#3712).
 - Follow-up materialize again dedups a record whose title exactly matches any open issue, even
   one without the discovered-work marker or older than 14 days, instead of filing a copy (#3711).
 

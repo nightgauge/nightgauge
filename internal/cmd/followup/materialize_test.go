@@ -48,10 +48,14 @@ type fakeFiler struct {
 	titleCalls int
 	titleErr   error
 	subCalls   int
+	// untrusted are issue numbers CandidateTrusted rejects; trustCalls
+	// counts its calls (#3712).
+	untrusted  map[int]bool
+	trustCalls int
 }
 
 func newFake() *fakeFiler {
-	return &fakeFiler{bodies: map[int]string{}, titles: map[string]int{}, openTitles: map[string]int{}, comments: map[int][]string{}, next: 100}
+	return &fakeFiler{bodies: map[int]string{}, titles: map[string]int{}, openTitles: map[string]int{}, comments: map[int][]string{}, untrusted: map[int]bool{}, next: 100}
 }
 
 func (f *fakeFiler) FindByMarker(_ context.Context, marker string) (Found, error) {
@@ -87,6 +91,11 @@ func (f *fakeFiler) OpenDiscoveredWork(_ context.Context, since time.Time) ([]De
 		out = append(out, DedupCandidate{Number: n, Title: t, FirstPath: "x.go"})
 	}
 	return append(out, f.dedup...), nil
+}
+
+func (f *fakeFiler) CandidateTrusted(_ context.Context, n int) bool {
+	f.trustCalls++
+	return !f.untrusted[n]
 }
 
 func (f *fakeFiler) FindOpenByTitle(_ context.Context, title string) (int, string, error) {
@@ -548,6 +557,53 @@ func TestMaterialize_BestDuplicateAndNoPath(t *testing.T) {
 	}
 	if res.Items[0].Status != StatusDuplicateOf(30) {
 		t.Fatalf("items = %+v", res.Items)
+	}
+}
+
+// A backlog with nothing similar costs no trust lookup (#3712).
+func TestMaterialize_NoSimilarBacklog_NoTrustCalls(t *testing.T) {
+	f := newFake()
+	for i := 0; i < 100; i++ {
+		f.dedup = append(f.dedup, DedupCandidate{Number: 1000 + i, Title: fmt.Sprintf("unrelated %d", i), FirstPath: "x.go"})
+	}
+	res, err := Materialize(context.Background(), capture(t, "a b c d e f g k"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.trustCalls != 0 || res.Items[0].Outcome != OutcomeFiled {
+		t.Fatalf("trustCalls=%d items=%+v", f.trustCalls, res.Items)
+	}
+}
+
+// An untrusted best duplicate falls through to the next trusted one (#2872).
+func TestMaterialize_UntrustedBestDuplicate_FallsThrough(t *testing.T) {
+	f := newFake()
+	f.dedup = []DedupCandidate{
+		{Number: 10, Title: "a b c d e f g k x", FirstPath: "x.go"}, // best
+		{Number: 30, Title: "a b c d e f g x y", FirstPath: "x.go"}, // next
+		{Number: 40, Title: "a b c d e f g y z", FirstPath: "x.go"}, // ranked behind #30
+	}
+	f.untrusted[10] = true
+	res, err := Materialize(context.Background(), capture(t, "a b c d e f g k"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].Status != StatusDuplicateOf(30) || len(f.comments[10]) != 0 || f.trustCalls != 2 {
+		t.Fatalf("trustCalls=%d items=%+v", f.trustCalls, res.Items)
+	}
+}
+
+// With every similar candidate untrusted the record is filed.
+func TestMaterialize_AllSimilarUntrusted_Files(t *testing.T) {
+	f := newFake()
+	f.dedup = []DedupCandidate{{Number: 10, Title: "a b c d e f g k x", FirstPath: "x.go"}}
+	f.untrusted[10] = true
+	res, err := Materialize(context.Background(), capture(t, "a b c d e f g k"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].Outcome != OutcomeFiled || len(f.comments[10]) != 0 || f.titleCalls != 1 {
+		t.Fatalf("titleCalls=%d items=%+v", f.titleCalls, res.Items)
 	}
 }
 
