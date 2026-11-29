@@ -131,7 +131,7 @@ the SHA-256 of the lines between the markers.
   a gate suite, distinguish "an arm asserted false" from "the arm could not
   run" and say which.
 - **Check Go formatting with `scripts/check-gofmt.sh`; fix it with
-  the `<GOROOT>/bin/gofmt -w` path that script prints.** Never use a bare
+  `"$(go env GOROOT)/bin/gofmt" -w <files>`, the path that script prints.** Never use a bare
   `gofmt` from `PATH` to report or fix drift: it may belong to a different Go
   release than `go.mod`'s, and releases format some files differently, so it
   flags a clean `main` or "fixes" files into a state the gate and CI reject.
