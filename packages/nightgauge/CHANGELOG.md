@@ -9,6 +9,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- Grok setup in the VS Code extension now removes a `nightgauge` marketplace whose local
+  directory an extension upgrade deleted, as the shell installer does, and reinstalls the
+  plugin from the stable copy. A live marketplace is never removed (#3050).
+
 ## [0.8.9] - 2026-11-29
 
 ### Fixed

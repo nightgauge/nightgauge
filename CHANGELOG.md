@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Grok setup in the VS Code extension now removes a `nightgauge` marketplace whose local
+  directory an extension upgrade deleted, as the shell installer does, and reinstalls the
+  plugin from the stable copy. A live marketplace is never removed (#3050).
 - The per-base `.removed-worktrees` ledger no longer grows without bound: the Go and
   extension writers compact it in place once an append would pass 64 KiB, dropping lines
   older than 7 days and then the oldest lines until it fits 32 KiB, so the newest lines
