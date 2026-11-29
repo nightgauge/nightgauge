@@ -109,6 +109,32 @@ describe("readLearningSignals", () => {
     expect(result.metrics.sizeAccuracy).toBe(1);
   });
 
+  it("keeps actualSize on a terminalKind success row so it contributes a size pair (#3716)", async () => {
+    fs.mkdirSync(path.join(pipeline, "history"), { recursive: true });
+    const row = {
+      completedAt: "2026-03-10T00:00:00Z",
+      predictedSize: "small",
+      actualSize: "large",
+      terminalKind: "success",
+    };
+    fs.writeFileSync(path.join(pipeline, "history", "outcomes.jsonl"), JSON.stringify(row) + "\n");
+
+    const signals = await readLearningSignals(root, filter);
+    expect(signals!.outcomes[0].actualSize).toBe("large");
+    expect(signals!.outcomes[0].terminalKind).toBe("success");
+
+    const result = analyzeLearningEffectiveness(
+      { learningSignals: signals! } as unknown as HealthAnalysisInput,
+      {
+        ...DEFAULT_HEALTH_CONFIG,
+        minimumSampleSizes: { ...DEFAULT_HEALTH_CONFIG.minimumSampleSizes, basic: 1 },
+      }
+    );
+    // A successful run's size is measured: one pair, scored as a miss.
+    expect(result.metrics.sizePairs).toBe(1);
+    expect(result.metrics.sizeAccuracy).toBe(0);
+  });
+
   it("reports calibration as null when calibration.json is absent", async () => {
     fs.mkdirSync(path.join(pipeline, "history"), { recursive: true });
     fs.writeFileSync(path.join(pipeline, "history", "outcomes.jsonl"), "");
