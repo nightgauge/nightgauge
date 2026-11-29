@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- A local gate whose rest step lost its always-uncached `go test` to a signal, with nothing
+  else failing, is now reported as an infrastructure error instead of an assertion failure:
+  the runner exits `128+N` like a killed shard (#3653).
+
 ## [0.8.9] - 2026-11-29
 
 ### Added

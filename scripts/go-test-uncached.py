@@ -18,8 +18,10 @@ deleted guards nothing, so it fails the gate and is named.
 A `go test` killed by a signal asserted nothing (#3646): its package is not
 listed as failed and its entries are not checked for staleness. The signal and
 the tests still running are named, and when nothing else failed the runner
-prints a HARNESS ERROR line and exits 2, the code it uses for "could not run".
-A kill beside a real failure or a stale entry stays exit 1 (#3637).
+prints a HARNESS ERROR line and exits 128+N, the shell convention
+go-test-shard.py uses, so `ci-local-go-test.sh --finalize` books the rest step
+as a signal death (#3653). A kill beside a real failure or a stale entry stays
+exit 1 (#3637). Exit 2 is reserved for a list that could not be read.
 
 Usage:
     python3 scripts/go-test-uncached.py [--race] [--timeout 20m]
@@ -171,11 +173,15 @@ def main():
             file=sys.stderr,
         )
     asserted = bool(failed_pkgs or stale)
-    for code, running in killed:
+    signal_codes = [
         SHARD.report_signal_kill(PROG, code, running, declare=not asserted)
+        for code, running in killed
+    ]
     if asserted:
         return 1
-    return 2 if killed else 0
+    # Every 128+N is in the signal range, so the first kill's code classifies
+    # the step the same as any other would (#3653).
+    return signal_codes[0] if signal_codes else 0
 
 
 if __name__ == "__main__":

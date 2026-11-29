@@ -133,13 +133,15 @@ check "a failing plan step clears the record" "no" "$(recorded)"
 printf 'shard example/sharded 2\n' > "$TMP/shards.txt"
 
 # Finalize over forged exit codes (#3637): only an all-signal failure is infra.
-# $1 = code for race shard 1, $2 = code for race shard 2 ("" removes the file).
+# $1 = code for race shard 1, $2 = code for race shard 2 ("" removes the file),
+# $3 = code for the plain rest step (#3653; omitted leaves the real code).
 finalize_forged() {
   gate_go_steps >/dev/null || { echo "HARNESS ERROR: fixture gate run failed"; return; }
   local d=.logs/go-test/race
   if [ -n "$1" ]; then echo "$1" > "$d/shard-example-sharded-1.exitcode"; else
     rm -f "$d/shard-example-sharded-1.exitcode"; fi
   echo "$2" > "$d/shard-example-sharded-2.exitcode"
+  [ -z "${3:-}" ] || echo "$3" > .logs/go-test/plain/rest.exitcode
   bash "$SCRIPT" --finalize .logs/go-test .logs/pass.tree > "$TMP/finalize.log" 2>&1
   local code=$?
   echo "$code $(classify_failure "$TMP/finalize.log" "$code")"
@@ -158,6 +160,13 @@ check "128 is not a signal code" "1 assert" "$(finalize_forged 0 128)"
 check "129 (SIGHUP) is a signal code" "1 infra" "$(finalize_forged 0 129)"
 check "192 (signal 64) is a signal code" "1 infra" "$(finalize_forged 0 192)"
 check "193 is not a signal code" "1 assert" "$(finalize_forged 0 193)"
+check "a rest step killed by SIGTERM makes finalize declare infrastructure" "1 infra" \
+  "$(finalize_forged 0 0 143)"
+check "a killed rest step beside a failed shard classifies as an assertion" "1 assert" \
+  "$(finalize_forged 0 1 143)"
+check "a rest step that failed (1) classifies as an assertion" "1 assert" \
+  "$(finalize_forged 0 0 1)"
+check "a rest step exit 2 is not a signal code" "1 assert" "$(finalize_forged 0 0 2)"
 
 echo tracked.txt >> .git/info/exclude
 echo ignored > tracked-twin.txt
