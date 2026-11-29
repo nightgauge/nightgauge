@@ -201,7 +201,8 @@ func (o *ghNeedsDecompositionOps) AddComment(ctx context.Context, owner, repo st
 }
 
 // AddLabel creates the label when the repository lacks it (LabelService.Create
-// is idempotent) and applies it.
+// is idempotent: one by-name read when it exists) and applies it with the name
+// Create returned, so no further label read is needed (#3697).
 func (o *ghNeedsDecompositionOps) AddLabel(ctx context.Context, owner, repo string, issue int, label string) error {
 	c, err := o.client(ctx, owner, repo)
 	if err != nil {
@@ -216,7 +217,7 @@ func (o *ghNeedsDecompositionOps) AddLabel(ctx context.Context, owner, repo stri
 	if err != nil {
 		return err
 	}
-	return gh.NewIssueService(c).AddLabels(ctx, id, []string{l.ID})
+	return gh.NewIssueService(c).AddKnownLabel(ctx, id, l)
 }
 
 // NeedsDecompositionTimeout bounds one label-and-comment action. It runs on a

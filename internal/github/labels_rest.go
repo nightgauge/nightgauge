@@ -79,3 +79,35 @@ func listRepoLabels(ctx context.Context, c *Client, owner, repo string) ([]restL
 	}
 	return labels, nil
 }
+
+// getRepoLabel reads one label by name over REST (#3697):
+// `GET /repos/{o}/{r}/labels/{name}`. It returns nil, nil when GitHub answers
+// 404 (the label does not exist). Any other non-2xx status is an error and never
+// "absent", so a bad token or an unreadable repository cannot trigger a create.
+// GitHub matches the name case-insensitively and returns the stored label.
+func getRepoLabel(ctx context.Context, c *Client, owner, repo, name string) (*restLabel, error) {
+	if owner == "" || repo == "" || name == "" {
+		return nil, fmt.Errorf("get label: owner, repo and name are required")
+	}
+	path := fmt.Sprintf("/repos/%s/%s/labels/%s",
+		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(name))
+	body, status, err := c.restDoStatus(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("get label %q for %s/%s: %w", name, owner, repo, err)
+	}
+	if status == http.StatusNotFound {
+		return nil, nil
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("get label %q for %s/%s: %w",
+			name, owner, repo, restStatusErr(status, body))
+	}
+	var l restLabel
+	if err := json.Unmarshal(body, &l); err != nil {
+		return nil, fmt.Errorf("get label %q for %s/%s: decode: %w", name, owner, repo, err)
+	}
+	if l.NodeID == "" {
+		return nil, fmt.Errorf("get label %q for %s/%s: label carried no node_id", name, owner, repo)
+	}
+	return &l, nil
+}

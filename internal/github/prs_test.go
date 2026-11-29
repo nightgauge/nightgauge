@@ -701,7 +701,7 @@ const stampedCreateResponse = `{"data":{"createPullRequest":{"pullRequest":{
 func TestPRService_CreatePR_StampedBodyGetsPipelineLabel(t *testing.T) {
 	body := "## Summary\n\nCloses #7\n\n" + forge.PipelineMarker("pr-create", 7, "run-1") + "\n"
 	rest := map[string]string{
-		"GET /repos/o/r/labels": `[{"node_id":"LA_PIPE","name":"pipeline:created","description":"d","color":"5319e7"}]`,
+		"GET /repos/o/r/labels/pipeline:created": `{"node_id":"LA_PIPE","name":"pipeline:created","description":"d","color":"5319e7"}`,
 	}
 	client, seen, cleanup := mockForgeServerRecording(t, rest,
 		stampedCreateResponse,
@@ -715,7 +715,7 @@ func TestPRService_CreatePR_StampedBodyGetsPipelineLabel(t *testing.T) {
 	if len(pr.Labels) != 1 || pr.Labels[0] != forge.PipelineCreatedLabel {
 		t.Errorf("Labels = %v, want [%s]", pr.Labels, forge.PipelineCreatedLabel)
 	}
-	want := []string{"POST /graphql", "GET /repos/o/r/labels", "POST /graphql"}
+	want := []string{"POST /graphql", "GET /repos/o/r/labels/pipeline:created", "POST /graphql"}
 	if strings.Join(*seen, ",") != strings.Join(want, ",") {
 		t.Errorf("calls = %v, want %v", *seen, want)
 	}
@@ -724,8 +724,8 @@ func TestPRService_CreatePR_StampedBodyGetsPipelineLabel(t *testing.T) {
 func TestPRService_CreatePR_CreatesMissingPipelineLabel(t *testing.T) {
 	body := forge.PipelineMarker("pr-create", 7, "") + "\n"
 	rest := map[string]string{
-		"GET /repos/o/r/labels": `[]`,
-		"GET /repos/o/r":        restRepoIDFixture,
+		"GET /repos/o/r/labels/pipeline:created": restNotFoundFixture,
+		"GET /repos/o/r":                         restRepoIDFixture,
 	}
 	client, seen, cleanup := mockForgeServerRecording(t, rest,
 		stampedCreateResponse,

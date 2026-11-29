@@ -78,7 +78,7 @@ func TestLabelList_Empty(t *testing.T) {
 }
 
 func TestLabelCreate_New(t *testing.T) {
-	// The chain is List() (REST, empty) → GetRepositoryID (REST) →
+	// The chain is Get() (REST, 404) → GetRepositoryID (REST) →
 	// createLabel mutation (GraphQL). Only the mutation is positional.
 	createResp := `{
 		"data": {
@@ -93,10 +93,7 @@ func TestLabelCreate_New(t *testing.T) {
 		}
 	}`
 
-	client, cleanup := mockForgeServer(t, map[string]string{
-		"GET /repos/nightgauge/nightgauge/labels": `[]`,
-		"GET /repos/nightgauge/nightgauge":        `{"node_id":"R_kgDOHNxxx"}`,
-	}, createResp)
+	client, _, cleanup := labelCreateServer(t, nil, createResp)
 	defer cleanup()
 
 	svc := NewLabelService(client, "nightgauge", "nightgauge")
@@ -117,14 +114,18 @@ func TestLabelCreate_New(t *testing.T) {
 
 func TestLabelCreate_Existing(t *testing.T) {
 	// Create() with an existing label returns it without calling createLabel mutation.
-	// Only one response needed: List() returns existing label.
-	listResp := `[
-		{"node_id": "MDU6TGFiZWwx", "name": "bug", "description": "A bug", "color": "d73a4a"}
-	]`
-
-	client, cleanup := mockForgeServer(t,
-		map[string]string{"GET /repos/nightgauge/nightgauge/labels": listResp})
+	// One by-name read and nothing else (#3697): no listing, no repository-ID
+	// read, no GraphQL POST.
+	client, seen, cleanup := labelCreateServer(t, map[string]string{
+		"bug": `{"node_id": "MDU6TGFiZWwx", "name": "bug", "description": "A bug", "color": "d73a4a"}`,
+	})
 	defer cleanup()
+	defer func() {
+		want := []string{"GET /repos/nightgauge/nightgauge/labels/bug"}
+		if strings.Join(*seen, ",") != strings.Join(want, ",") {
+			t.Errorf("requests = %v, want %v", *seen, want)
+		}
+	}()
 
 	svc := NewLabelService(client, "nightgauge", "nightgauge")
 	label, err := svc.Create(context.Background(), "bug", "A bug", "d73a4a")
@@ -154,10 +155,7 @@ func TestLabelCreate_DefaultColor(t *testing.T) {
 		}
 	}`
 
-	client, cleanup := mockForgeServer(t, map[string]string{
-		"GET /repos/nightgauge/nightgauge/labels": `[]`,
-		"GET /repos/nightgauge/nightgauge":        `{"node_id":"R_kgDOHNxxx"}`,
-	}, createResp)
+	client, _, cleanup := labelCreateServer(t, nil, createResp)
 	defer cleanup()
 
 	svc := NewLabelService(client, "nightgauge", "nightgauge")
@@ -569,4 +567,45 @@ func TestResolveNamesThenCreateIssue_UnknownNameCreatesNothing(t *testing.T) {
 			t.Fatalf("a mutation was issued despite the unresolvable label: %v", seen)
 		}
 	}
+}
+
+// labelCreateServer serves the by-name label route from existing (absent names
+// answer 404), the repository-ID route, and GraphQL from graphqlResponses in
+// order. It records every request as "METHOD path".
+func labelCreateServer(t *testing.T, existing map[string]string, graphqlResponses ...string) (*Client, *[]string, func()) {
+	t.Helper()
+	var mu sync.Mutex
+	seen := &[]string{}
+	gqlIdx := 0
+	const labelsPrefix = "/repos/nightgauge/nightgauge/labels/"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		*seen = append(*seen, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, labelsPrefix):
+			body, ok := existing[strings.TrimPrefix(r.URL.Path, labelsPrefix)]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"message":"Not Found"}`)
+				return
+			}
+			fmt.Fprint(w, body)
+		case r.URL.Path == "/repos/nightgauge/nightgauge":
+			fmt.Fprint(w, `{"node_id":"R_kgDOHNxxx"}`)
+		case strings.HasPrefix(r.URL.Path, "/repos/"):
+			t.Errorf("unexpected REST request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			if gqlIdx >= len(graphqlResponses) {
+				t.Errorf("unexpected GraphQL request #%d", gqlIdx+1)
+				fmt.Fprint(w, `{"data":{}}`)
+				return
+			}
+			fmt.Fprint(w, graphqlResponses[gqlIdx])
+			gqlIdx++
+		}
+	}))
+	return NewClientWithURL("test-token", srv.URL), seen, srv.Close
 }

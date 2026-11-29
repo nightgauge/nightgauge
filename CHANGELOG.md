@@ -16,6 +16,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Ensuring a label reads that one label by name instead of listing every label, and a
+  needs-decomposition park no longer re-reads the label it applies (#3697).
 - A local gate whose rest step lost its always-uncached `go test` to a signal, with nothing
   else failing, is now reported as an infrastructure error instead of an assertion failure:
   the runner exits `128+N` like a killed shard (#3653).

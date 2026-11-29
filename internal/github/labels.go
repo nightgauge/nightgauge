@@ -114,23 +114,36 @@ func (s *LabelService) ResolveNames(ctx context.Context, names []string) ([]*Lab
 	return resolved, nil
 }
 
+// Get returns the label with the given name, or nil when the repository has
+// no such label. It is a single REST read (see getRepoLabel); GitHub matches
+// the name case-insensitively and the returned Name is the stored spelling.
+func (s *LabelService) Get(ctx context.Context, name string) (*Label, error) {
+	n, err := getRepoLabel(ctx, s.client, s.owner, s.repo, name)
+	if err != nil || n == nil {
+		return nil, err
+	}
+	return &Label{ID: n.NodeID, Name: n.Name, Description: n.Description, Color: n.Color}, nil
+}
+
 // Create creates a label in the repository. Idempotent: if a label with the
-// same name already exists, it is returned without creating a duplicate.
+// same name already exists (one by-name lookup, matched case-insensitively as
+// GitHub does), the stored label, with the repository's spelling of the name,
+// is returned without fetching the repository ID or creating a duplicate.
 // color should be a hex string without the leading "#" (e.g., "d73a4a").
 func (s *LabelService) Create(ctx context.Context, name, description, color string) (*Label, error) {
 	if color == "" {
 		color = "cccccc"
 	}
 
-	// Idempotency check: return existing label if name matches.
-	existing, err := s.List(ctx)
+	// Idempotency check: one by-name lookup, not the full label listing
+	// (#3697). Only an absent label pays for the repository-ID read and the
+	// createLabel mutation.
+	existing, err := s.Get(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	for _, l := range existing {
-		if l.Name == name {
-			return l, nil
-		}
+	if existing != nil {
+		return existing, nil
 	}
 
 	// Fetch repository node ID required by the createLabel mutation.
