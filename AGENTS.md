@@ -130,6 +130,12 @@ the SHA-256 of the lines between the markers.
   issue. A suite declares this by printing a `HARNESS ERROR` line; if you write
   a gate suite, distinguish "an arm asserted false" from "the arm could not
   run" and say which.
+- **Check Go formatting with `scripts/check-gofmt.sh`; fix it with
+  the `<GOROOT>/bin/gofmt -w` path that script prints.** Never use a bare
+  `gofmt` from `PATH` to report or fix drift: it may belong to a different Go
+  release than `go.mod`'s, and releases format some files differently, so it
+  flags a clean `main` or "fixes" files into a state the gate and CI reject.
+  `go env GOROOT` never downgrades a newer Go: set `GOTOOLCHAIN` to `go.mod`'s.
 - The merge, post-merge and cleanup rules above are expanded in
   [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md#after-merge).
 - Ship the strongest in-scope solution. Do not create menus of inferior and
