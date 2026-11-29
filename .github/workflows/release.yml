@@ -128,10 +128,10 @@ jobs:
     # files (v0.8.0: 11 assets, 6 binaries, 7 JS bundles, 17 exec-bit scripts
     # inside the VSIXs and tarballs), roughly 3 requests each, at the free
     # key's 4 requests/min. That is about 130 of the 500 requests a day.
-    # Plus one 60-minute VT_ML_RECHECK_DELAY when a first-sight Microsoft !ml
-    # finding is re-checked (#3398), and the re-check batch's 60-minute
-    # VT_ML_RECHECK_TIMEOUT (#3519).
-    timeout-minutes: 240
+    # Plus the one sleep before a first-sight Microsoft !ml re-check (#3398),
+    # up to VT_ML_RECHECK_DELAY, 180 minutes from the file's first submission
+    # (#3541), and the re-check batch's 60-minute VT_ML_RECHECK_TIMEOUT (#3519).
+    timeout-minutes: 360
     environment: production
 
     permissions:
@@ -750,9 +750,10 @@ jobs:
       - name: VirusTotal scan of the draft; publish only when clean
         # ~40 unique files x ~3 requests = ~130 requests at 4/min, about 33
         # minutes (see the job's timeout note); 80 leaves room for slow analyses,
-        # 60 more cover one VT_ML_RECHECK_DELAY re-check (#3398), and 60 more
-        # the re-check batch's VT_ML_RECHECK_TIMEOUT (#3519).
-        timeout-minutes: 200
+        # 180 more cover the sleep to VT_ML_RECHECK_DELAY after first
+        # submission before a first-sight !ml re-check (#3398, #3541), and 60
+        # more the re-check batch's VT_ML_RECHECK_TIMEOUT (#3519).
+        timeout-minutes: 320
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VT_API_KEY: ${{ secrets.VT_API_KEY }}

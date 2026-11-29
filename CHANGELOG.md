@@ -19,6 +19,11 @@ changelog, and the release workflow refuses a tag that does not.
 - A local gate whose rest step lost its always-uncached `go test` to a signal, with nothing
   else failing, is now reported as an infrastructure error instead of an assertion failure:
   the runner exits `128+N` like a killed shard (#3653).
+- The release VirusTotal gate now re-checks a first-sight Microsoft `!ml` label once, at the
+  file's VirusTotal `first_submission_date` plus three hours (the longest measured clearing gap,
+  up from one hour), and decides that from VirusTotal's dates, so a re-run treats a known file
+  like the first run did instead of failing it at once. A label still standing on that one
+  re-check fails the gate; the scan timeouts grow by two hours to match (#3541).
 
 ## [0.8.9] - 2026-11-29
 
