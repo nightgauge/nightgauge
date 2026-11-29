@@ -3,14 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -18,7 +16,6 @@ import (
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
-	"github.com/nightgauge/nightgauge/internal/trust"
 )
 
 // partialDeliveryDepsFactory builds the reader `issue partial-delivery` uses
@@ -40,31 +37,8 @@ var partialDeliveryDepsFactory = func(owner, repo string, number int) (hooks.Par
 		bots = cfg.Autonomous.TrustedBots
 	}
 	gate := newConfiguredTrustGate(gh.NewTrustForge(client), cfg)
-	reads := orchestrator.PartialScopeReads{
-		// The body reaches a prompt, so it is vouched for after the read,
-		// as the scheduler's readACReconcileBody does (#3231), by a gate
-		// configured like the scheduler's.
-		Body: func(ctx context.Context) (string, error) {
-			issue, err := gh.NewIssueService(client).GetIssueWithRelations(ctx, owner, repo, number, gh.NoRelations)
-			if err != nil {
-				return "", err
-			}
-			if issue == nil {
-				return "", errors.New("issue not found")
-			}
-			d := gate.Decide(ctx, trust.Subject{Owner: owner, Repo: repo, Number: number})
-			if !d.Eligible {
-				return "", fmt.Errorf("issue body not vouched for at read time: %s", d.Reason)
-			}
-			return issue.Body, nil
-		},
-		PR: func(ctx context.Context, pr int) (gh.PartialPR, error) {
-			return client.PartialPR(ctx, owner, repo, pr)
-		},
-		BodyEditedAt: func(ctx context.Context) (*time.Time, error) {
-			return client.IssueLastEditedAt(ctx, owner, repo, number)
-		},
-	}
+	// The body is vouched for by a gate configured like the scheduler's.
+	reads := orchestrator.NewPartialScopeReads(client, gate, owner, repo, number)
 	return hooks.NewPartialDeliveryReader(client, bots), reads, nil
 }
 
@@ -97,7 +71,8 @@ func issuePartialDeliveryCmd() *cobra.Command {
 		Short: "Report a pending partial-delivery remainder on an issue",
 		Long: `Find the newest trusted <!-- nightgauge:partial-delivery pr=N --> comment on
 the issue and report the criteria it left unmet. The remainder is pending unless
-a PR that closes the issue merged after that comment.
+a PR that closes the issue merged after that comment, or every listed criterion
+was since ticked or removed from the issue body (#3719).
 
 With --write-context, also write the reconciled remainder to
 partial-delivery-{N}.json in this clone's pipeline state directory, the record
@@ -154,17 +129,22 @@ func runIssuePartialDelivery(ctx context.Context, stdout, stderr io.Writer, owne
 		fmt.Fprintf(stderr, "issue partial-delivery: %v\n", err)
 		return 2
 	}
-	var record *orchestrator.PartialDeliveryFile
+	// pending is the reconciled answer: a remainder whose every listed
+	// criterion was ticked or removed is resolved, so a verify-and-close may
+	// proceed and no context file is written (#3719).
+	status, record := orchestrator.ReconcilePendingPartialDelivery(ctx, reads, ws, number, status)
 	var scope, dropped []string
-	if status.Pending && !status.Unlisted && len(status.Criteria) > 0 {
-		rec := orchestrator.ReconcilePartialRecord(ctx, reads, ws, number, status.Criteria, status.PR, status.CommentAt)
-		record = &rec
-		scope, dropped = rec.Criteria, rec.Dropped
-		if writeContext {
-			if err := orchestrator.WritePartialDeliveryContext(ws, number, *record); err != nil {
-				fmt.Fprintf(stderr, "issue partial-delivery: %v\n", err)
-				return 2
-			}
+	resolved := record != nil && !status.Pending
+	if record != nil {
+		scope, dropped = record.Criteria, record.Dropped
+	}
+	if resolved {
+		record = nil
+	}
+	if record != nil && writeContext {
+		if err := orchestrator.WritePartialDeliveryContext(ws, number, *record); err != nil {
+			fmt.Fprintf(stderr, "issue partial-delivery: %v\n", err)
+			return 2
 		}
 	}
 	if outputJSON {
@@ -199,6 +179,8 @@ func runIssuePartialDelivery(ctx context.Context, stdout, stderr io.Writer, owne
 		fmt.Fprintf(stdout, "#%d: partial delivery by PR #%d is pending; its remaining criteria were not listed\n", number, status.PR)
 	case status.Pending:
 		fmt.Fprintf(stdout, "#%d: partial delivery by PR #%d is pending:\n- %s\n", number, status.PR, strings.Join(status.Criteria, "\n- "))
+	case resolved:
+		fmt.Fprintf(stdout, "#%d: partial delivery by PR #%d is resolved: every remaining criterion was ticked or removed\n", number, status.PR)
 	case status.ClosedBy > 0:
 		fmt.Fprintf(stdout, "#%d: partial delivery by PR #%d was closed by PR #%d\n", number, status.PR, status.ClosedBy)
 	default:

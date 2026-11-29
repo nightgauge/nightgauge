@@ -349,3 +349,62 @@ func TestIssueOperatorRevision(t *testing.T) {
 		t.Fatalf("block = %q", out.String())
 	}
 }
+
+// #3719: --json pending is the reconciled remainder; an all-dropped remainder
+// writes no context file and still removes a stale one.
+func TestIssuePartialDeliveryPendingCases(t *testing.T) {
+	listed := []string{"Listed behaviour one is handled by the command", "Listed behaviour two is handled by the command"}
+	listedComment := "<!-- nightgauge:partial-delivery pr=3085 -->\nPR #3085 merged part.\n\n" +
+		hooks.RemainingCriteriaHeading + "\n\n- " + strings.Join(listed, "\n- ") + "\n"
+	unlistedComment := "<!-- nightgauge:partial-delivery pr=3085 -->\nPR #3085 merged part.\n"
+	other := "Unrelated behaviour stays in the body"
+	// Edited before the PR opened, so no unlisted body criterion is new.
+	edited := partialCmdOpened.Add(-time.Hour)
+	cases := []struct {
+		name        string
+		comment     string
+		body        []string
+		wantPending bool
+		wantFile    bool
+	}{
+		{"all dropped", listedComment, []string{other}, false, false},
+		{"some remaining", listedComment, []string{listed[0], other}, true, true},
+		{"unlisted", unlistedComment, []string{other}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := partialDeliveryClone(t)
+			path, err := stagecontext.ContextPath(ws, 3719, "partial-delivery")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := orchestrator.WritePartialDeliveryContext(ws, 3719, orchestrator.PartialDeliveryFile{PR: 1, Criteria: []string{"stale"}}); err != nil {
+				t.Fatal(err)
+			}
+			withPartialDeps(t, stubPartialReader{comments: []trust.Comment{{Body: tc.comment, CreatedAt: time.Now()}}},
+				partialCmdReads(tc.body, nil, listed, edited))
+			var out, errOut bytes.Buffer
+			if code := runIssuePartialDelivery(context.Background(), &out, &errOut, "o", "r", 3719, true, true); code != 0 {
+				t.Fatalf("exit %d: %s", code, errOut.String())
+			}
+			var got struct {
+				Pending         bool              `json:"pending"`
+				PartialDelivery json.RawMessage   `json:"partial_delivery"`
+				PromptBlocks    map[string]string `json:"prompt_blocks"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+			if got.Pending != tc.wantPending {
+				t.Fatalf("pending = %v, want %v: %s", got.Pending, tc.wantPending, out.String())
+			}
+			_, statErr := os.Stat(path)
+			if (statErr == nil) != tc.wantFile {
+				t.Fatalf("context file present=%v, want %v", statErr == nil, tc.wantFile)
+			}
+			if !tc.wantPending && (got.PartialDelivery != nil || len(got.PromptBlocks) != 0) {
+				t.Fatalf("resolved remainder still carries a brief: %s", out.String())
+			}
+		})
+	}
+}

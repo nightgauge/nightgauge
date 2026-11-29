@@ -17,6 +17,7 @@ import (
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/preflight"
 	"github.com/nightgauge/nightgauge/internal/state"
+	"github.com/nightgauge/nightgauge/internal/trust"
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
@@ -733,4 +734,49 @@ func (s *Scheduler) stopNoDiffBeforePRCreate(ctx context.Context, item types.Boa
 		}
 	}
 	return StopNoDiffBeforePRCreate(ctx, ws, item.Number, fetch, commenter)
+}
+
+// ReconcilePendingPartialDelivery reconciles a pending, listed remainder with
+// the current issue body and clears Pending when the reconciled remainder is
+// empty: every listed criterion was ticked or removed and none is new (#3719).
+// rec is nil when no reconcile ran (not pending, unlisted, or no criteria);
+// those answers stand as hooks.PendingPartialDelivery gave them.
+func ReconcilePendingPartialDelivery(ctx context.Context, reads PartialScopeReads, ws string, issue int, status hooks.PartialDeliveryStatus) (hooks.PartialDeliveryStatus, *PartialDeliveryFile) {
+	if !status.Pending || status.Unlisted || len(status.Criteria) == 0 {
+		return status, nil
+	}
+	rec := ReconcilePartialRecord(ctx, reads, ws, issue, status.Criteria, status.PR, status.CommentAt)
+	if len(rec.Criteria) == 0 {
+		status.Pending = false
+	}
+	return status, &rec
+}
+
+// NewPartialScopeReads builds the forge reads the partial-delivery remainder
+// is reconciled through, for the CLI and the daemon alike (#3242, #3719). The
+// body reaches a prompt, so it is returned only once gate vouches for it, as
+// the scheduler's readACReconcileBody does (#3231).
+func NewPartialScopeReads(client *gh.Client, gate *trust.Gate, owner, repo string, number int) PartialScopeReads {
+	return PartialScopeReads{
+		Body: func(ctx context.Context) (string, error) {
+			issue, err := gh.NewIssueService(client).GetIssueWithRelations(ctx, owner, repo, number, gh.NoRelations)
+			if err != nil {
+				return "", err
+			}
+			if issue == nil {
+				return "", errors.New("issue not found")
+			}
+			d := gate.Decide(ctx, trust.Subject{Owner: owner, Repo: repo, Number: number})
+			if !d.Eligible {
+				return "", fmt.Errorf("issue body not vouched for at read time: %s", d.Reason)
+			}
+			return issue.Body, nil
+		},
+		PR: func(ctx context.Context, pr int) (gh.PartialPR, error) {
+			return client.PartialPR(ctx, owner, repo, pr)
+		},
+		BodyEditedAt: func(ctx context.Context) (*time.Time, error) {
+			return client.IssueLastEditedAt(ctx, owner, repo, number)
+		},
+	}
 }

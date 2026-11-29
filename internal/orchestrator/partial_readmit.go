@@ -47,6 +47,9 @@ func (s *Scheduler) vetPartialReadmit(ctx context.Context, repo string, issue in
 		log.Printf("autonomous: %s#%d re-admit not vetted — partial-delivery remainder unreadable: %v", repo, issue, err)
 		return partialReadmitVerdict{}
 	}
+	// The unreconciled Pending is enough here: this only decides whether a
+	// re-admit may skip dispatch, and it verifies the comment's criteria on
+	// main. A remainder reconciled to nothing would only skip the vet (#3719).
 	if !status.Pending || status.Unlisted || len(status.Criteria) == 0 {
 		return partialReadmitVerdict{}
 	}

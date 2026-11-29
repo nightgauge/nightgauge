@@ -37,10 +37,12 @@ import (
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/state"
+	"github.com/nightgauge/nightgauge/internal/trust"
 )
 
 // Raiseable producer ids. A producer absent from this set cannot be raised over
@@ -192,11 +194,32 @@ func (s *Server) readPartialDelivery(repo string, issue int) (hooks.PartialDeliv
 	if err != nil {
 		return hooks.PartialDeliveryStatus{}, err
 	}
-	var bots []string
-	if cfg, err := config.Load(s.repoRoot(repo)); err == nil && cfg != nil && cfg.Autonomous != nil {
-		bots = cfg.Autonomous.TrustedBots
+	ws := s.repoRoot(repo)
+	var bots, appOwners, logins []string
+	if cfg, err := config.Load(ws); err == nil && cfg != nil {
+		appOwners = cfg.AppOwners()
+		logins = cfg.ConfiguredGitHubLogins()
+		if cfg.Autonomous != nil {
+			bots = cfg.Autonomous.TrustedBots
+		}
 	}
-	return hooks.PendingPartialDelivery(ctx, hooks.NewPartialDeliveryReader(client, bots), owner, name, issue)
+	status, err := hooks.PendingPartialDelivery(ctx, hooks.NewPartialDeliveryReader(client, bots), owner, name, issue)
+	if err != nil {
+		return status, err
+	}
+	// Reconcile like `nightgauge issue partial-delivery`: a remainder whose
+	// every listed criterion was ticked or removed is not pending, so no card
+	// is raised over a valid close (#3719). A failed body read keeps the
+	// comment's list, so the card is still raised as before.
+	// Configured like the CLI's and the scheduler's gate, so a body a stage
+	// identity edited (ticking the criteria) is still vouched for.
+	gate := trust.NewGate(gh.NewTrustForge(client), bots).WithAppOwners(appOwners...).
+		WithStageIdentities(func(ctx context.Context) ([]string, error) {
+			return gh.StageIdentities(ctx, logins)
+		})
+	reads := orchestrator.NewPartialScopeReads(client, gate, owner, name, issue)
+	status, _ = orchestrator.ReconcilePendingPartialDelivery(ctx, reads, ws, issue, status)
+	return status, nil
 }
 
 // handleAttentionRaise validates a closed-producer raise and writes it through

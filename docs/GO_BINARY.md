@@ -1528,7 +1528,10 @@ nightgauge issue close <number> [--owner ORG] [--repo REPO]
 
 # Report a pending partial-delivery remainder (#3089): the newest trusted
 # <!-- nightgauge:partial-delivery pr=N --> comment and its listed criteria,
-# unless a PR that closes the issue merged after it. Exit 0 on a read
+# unless a PR that closes the issue merged after it. `pending` is the remainder
+# reconciled with the issue body: false, with no context file written, when every
+# listed criterion was ticked or removed; the daemon's close-refused card reads it
+# the same way (#3719). Exit 0 on a read
 # (pending or not), 2 when the read failed. The verify-and-close early exit
 # refuses to close while `pending` is true or the read fails. --write-context
 # also writes the reconciled remainder to partial-delivery-{N}.json (removed when
