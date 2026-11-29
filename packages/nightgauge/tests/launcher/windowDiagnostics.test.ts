@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   LAUNCH_ATTEMPTS,
+  chromiumLogPath,
   classifyWindowOutcome,
   copyWindowLogs,
   diagnosticsDir,
@@ -111,6 +112,50 @@ describe("copyWindowLogs", () => {
         "utf8"
       )
     ).toBe("Canceled\n");
+  });
+
+  it("copies the Chromium log beside the logs tree", () => {
+    const userData = tmp();
+    fs.mkdirSync(path.join(userData, "logs", "w"), { recursive: true });
+    fs.writeFileSync(path.join(userData, "logs", "w", "renderer.log"), "r\n");
+    fs.writeFileSync(chromiumLogPath(userData), "CONSOLE(1) [Nightgauge] Dashboard rendered\n");
+    const dest = tmp();
+
+    const copied = copyWindowLogs(userData, "demo-attempt-1", dest);
+
+    expect(copied).toBe(path.join(dest, "demo-attempt-1"));
+    expect(fs.readFileSync(path.join(dest, "demo-attempt-1", "w", "renderer.log"), "utf8")).toBe(
+      "r\n"
+    );
+    expect(fs.readFileSync(path.join(dest, "demo-attempt-1", "chromium.log"), "utf8")).toContain(
+      "Dashboard rendered"
+    );
+  });
+
+  it("copies the Chromium log alone when VS Code wrote no logs tree", () => {
+    const userData = tmp();
+    fs.writeFileSync(chromiumLogPath(userData), "CONSOLE(2) refused\n");
+    const dest = tmp();
+
+    const copied = copyWindowLogs(userData, "main-attempt-1", dest);
+
+    expect(copied).toBe(path.join(dest, "main-attempt-1"));
+    expect(fs.readdirSync(copied as string)).toEqual(["chromium.log"]);
+  });
+
+  it("replaces a previous run's copy under the same label", () => {
+    const userData = tmp();
+    fs.writeFileSync(chromiumLogPath(userData), "new\n");
+    const dest = tmp();
+    fs.mkdirSync(path.join(dest, "main-attempt-1", "old"), { recursive: true });
+
+    copyWindowLogs(userData, "main-attempt-1", dest);
+
+    expect(fs.readdirSync(path.join(dest, "main-attempt-1"))).toEqual(["chromium.log"]);
+  });
+
+  it("puts the Chromium log in user data, outside the logs tree", () => {
+    expect(chromiumLogPath("/u")).toBe(path.join("/u", "chromium.log"));
   });
 
   it("is a no-op when VS Code wrote no logs", () => {

@@ -270,6 +270,14 @@ Implementation notes that are load-bearing rather than incidental:
    `CI_LOCAL_STEP_LOG` and `TMPDIR` under `runner.temp` and, on failure,
    uploads those logs with the scratch transcripts and `demo-events.jsonl` as
    the `vscode-host-window-logs` artifact (14 days, #3662).
+   Each window also runs with `ELECTRON_ENABLE_LOGGING=1` and
+   `ELECTRON_LOG_FILE=<user-data>/chromium.log`, and that file is copied to
+   `<window>-attempt-<n>/chromium.log` (#3701). It holds the renderer's and
+   every webview's console output (`CONSOLE(...)` lines), which VS Code's
+   `logs/` does not. A Dashboard document that loaded logs
+   `[Nightgauge] Dashboard rendered`; no such line with a panel never visible
+   points at a hidden panel, while a CSP violation or script error there
+   points at the renderer refusing the document.
 6. **Only a launch fault is retried, once, and the retry is printed.** A
    window with no transcript never reached the in-host module, so no test
    ran. It is relaunched once in fresh directories, with a
@@ -290,7 +298,8 @@ Implementation notes that are load-bearing rather than incidental:
    for updates, and the case reveals the dashboard and waits for it to be
    visible before it waits for tab posts: a webview hidden from creation never
    loads a document, so its held `activateTab` posts never flush (#3662). The
-   case logs whether the panel was visible before that reveal.
+   case logs whether the panel was visible before that reveal. A re-render
+   while a post is held keeps the post (#3701), so html churn cannot drop it.
 
 Findings the tier recorded on its first run — real defects, deliberately not
 fixed in the PR that found them — live in

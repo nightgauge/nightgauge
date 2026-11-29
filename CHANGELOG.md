@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- The VS Code host tier's failure artifact now carries each window's `chromium.log`, with the
+  renderer's and webviews' console output, so a webview that never loads can be told apart as
+  a hidden panel or a refused document (#3701).
 - Outcome rows now say why a run ended (`terminalKind`), never leave `failedStage` empty on a
   failure (`pre-dispatch` when no stage started), carry five-bucket `predictedSize5` and
   `actualSize5` beside the three-bucket sizes, and size failed runs whose branch has a diff.

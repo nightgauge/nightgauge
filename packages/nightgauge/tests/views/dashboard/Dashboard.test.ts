@@ -1282,6 +1282,27 @@ describe("Dashboard - Tab Selection (Issue #1539)", () => {
       expect(activatePosts()).toEqual(["history"]);
     });
 
+    // #3701: a storm of html reassignments while activateTab is held (the
+    // re-render hypothesis) must not drop the tab; a re-render resets only the
+    // loaded flag, and only the next inbound webview message flushes the tab.
+    it("keeps a pending tab across repeated re-renders and posts it once (#3701)", async () => {
+      const { messageHandler, activatePosts, rerender } = await openPanel();
+      rerender();
+      messageHandler({ type: "selectTab", tab: "overview" }); // document loaded
+      rerender();
+      dashboard.selectTab("analytics");
+      expect(activatePosts()).toEqual([]);
+      rerender();
+      rerender();
+      expect(activatePosts()).toEqual([]);
+
+      messageHandler({ type: "selectTab", tab: "overview" });
+      expect(activatePosts()).toEqual(["analytics"]);
+      expect(dashboard.getActiveTab()).toBe("analytics");
+      messageHandler({ type: "scrollPosition", scrollY: 0 });
+      expect(activatePosts()).toEqual(["analytics"]);
+    });
+
     it("posts every held tab in call order, and the last one wins over the load report", async () => {
       const { messageHandler, activatePosts, rerender } = await openPanel();
       rerender();

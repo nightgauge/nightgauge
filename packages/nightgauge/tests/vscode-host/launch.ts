@@ -42,6 +42,7 @@ import { ACQUIRE_ATTEMPTS, acquireVSCode } from "../launcher/acquireVSCode";
 import { agentHomeEnv, scrubInheritedHostEnv, secretStoreArgs } from "../launcher/hostIsolation";
 import {
   LAUNCH_ATTEMPTS,
+  chromiumLogPath,
   classifyWindowOutcome,
   copyWindowLogs,
   diagnosticsDir,
@@ -325,6 +326,12 @@ async function main(): Promise<void> {
           // Both windows append to one log, so the inventory and the drift
           // guard see every surface.
           NIGHTGAUGE_DEMO_IPC_LOG: ipcLog,
+          // Electron writes Chromium's log, including console output from the
+          // renderer and every webview frame, to this file (#3701). VS Code's
+          // own logs/ holds no webview console, so without it a document the
+          // renderer refused could not be told from a panel never shown.
+          ELECTRON_ENABLE_LOGGING: "1",
+          ELECTRON_LOG_FILE: chromiumLogPath(userDataDir),
           ...env,
         },
         launchArgs: [
