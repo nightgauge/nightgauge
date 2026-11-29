@@ -15,8 +15,10 @@ quota-remaining file plenty remains.
 
 Like VirusTotal, the stub remembers every file it has analysed. GET
 /files/{sha256} answers 404 NotFoundError for a file it does not know, and the
-file object with `last_analysis_date`, `last_analysis_stats` and
-`last_analysis_results` for one it does. An upload (POST /files) or a
+file object with `first_submission_date`, `last_analysis_date`,
+`last_analysis_stats` and `last_analysis_results` for one it does. A file's
+first_submission_date is the date of its first completed analysis (an upload),
+or its seeded date, and never moves (#3541). An upload (POST /files) or a
 reanalysis (POST /files/{sha256}/analyse) starts an analysis; it completes on
 a later GET of the file (see pending-polls), which sets last_analysis_date to
 a value above the previous one. A suite starts each scan against an empty
@@ -44,7 +46,11 @@ Run-wide state and failures are selected by files in <state-dir>:
   epoch                any value; when it changes the stub forgets every file
   seed                 lines "sha256 last_analysis_date path": files the stub
                        already knows, analysed at that epoch second, with the
-                       verdict markers of the bytes at path
+                       verdict markers of the bytes at path; its
+                       first_submission_date is that date
+  first-<sha256>       that file's first_submission_date instead: an epoch
+                       second, `none` (the attribute is omitted) or `odd` (a
+                       string, not a number)
   few-engines          file objects list 3 engines instead of 70
   few-engines-once     the next file object lists 3 engines; the flag is then
                        removed
@@ -103,6 +109,7 @@ DATES = {}  # sha256 -> last_analysis_date of a file the stub knows
 PENDING = {}  # sha256 -> polls of its running analysis answered so far
 ANALYSED = {}  # sha256 -> date of its latest completed analysis object
 ANALYSIS_COUNT = {}  # sha256 -> analyses of it completed so far
+FIRST = {}  # sha256 -> first_submission_date
 LAG = {}  # sha256 -> [new last_analysis_date, file GETs still showing the old]
 SEEDED = set()  # sha256s already loaded from <state-dir>/seed
 EPOCH = [None]
@@ -120,6 +127,16 @@ def file_object(sha, content):
     doc["data"]["id"] = "0" * 64 if flag("wrong-sha") else sha
     stats, results = verdict(content, sha)
     attrs["last_analysis_date"] = DATES[sha]
+    first = FIRST.get(sha)
+    override = os.path.join(STATE, "first-" + sha)
+    if os.path.exists(override):
+        with open(override, encoding="utf-8") as f:
+            first = f.read().strip()
+        first = {"none": None, "odd": "yesterday"}.get(first, first)
+        if isinstance(first, str) and first.isdigit():
+            first = int(first)
+    if first is not None:
+        attrs["first_submission_date"] = first
     attrs["last_analysis_stats"] = stats
     attrs["last_analysis_results"] = results
     attrs["crowdsourced_ai_results"][0]["id"] = sha
@@ -164,8 +181,9 @@ def pending_polls(sha):
 
 
 def is_first_analysis(sha):
-    """True until a second analysis of sha has completed (a seeded file the
-    stub never analysed counts as on its first)."""
+    """True until a second analysis of sha has completed. A seeded file's
+    seeded report counts as its first analysis, so its first reanalysis is
+    its second."""
     return ANALYSIS_COUNT.get(sha, 0) <= 1
 
 
@@ -245,7 +263,7 @@ def sync_state():
         epoch = None
     if epoch != EPOCH[0]:
         EPOCH[0] = epoch
-        for table in (UPLOADS, DATES, PENDING, CONTENTS, ANALYSED, LAG, ANALYSIS_COUNT):
+        for table in (UPLOADS, DATES, PENDING, CONTENTS, ANALYSED, LAG, ANALYSIS_COUNT, FIRST):
             table.clear()
         SEEDED.clear()
     try:
@@ -261,6 +279,8 @@ def sync_state():
         with open(path, "rb") as f:
             CONTENTS[sha] = f.read()
         DATES[sha] = int(date)
+        FIRST.setdefault(sha, int(date))
+        ANALYSIS_COUNT[sha] = 1
 
 
 def start_analysis(sha):
@@ -286,6 +306,7 @@ def poll_file(sha):
     date = max(int(time.time()) - age, DATES.get(sha, 0) + 1)
     ANALYSED[sha] = date
     ANALYSIS_COUNT[sha] = ANALYSIS_COUNT.get(sha, 0) + 1
+    FIRST.setdefault(sha, date)
     if flag("file-lag") and sha in DATES:
         with open(os.path.join(STATE, "file-lag"), encoding="utf-8") as f:
             LAG[sha] = [date, int(f.read().strip() or "0")]

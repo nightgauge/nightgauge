@@ -178,17 +178,20 @@ analyses them, and clears the same bytes on a later analysis. Measured
 2026-11-17/18 (#3192), every scan with `scripts/vt-scan.sh`, Microsoft the only
 engine reporting anything (1 of 74):
 
-| File                              | sha256         | First sight                  | Reanalysed     | Reanalysis |
-| --------------------------------- | -------------- | ---------------------------- | -------------- | ---------- |
-| v0.8.6 Linux amd64 release binary | `1d07e758c382` | `Trojan:Script/Wacatac.C!ml` | 1 to 3 h later | clean      |
-| rc.47 Linux amd64                 | `c03278a56d07` | `Wacatac` `!ml`              | 1 to 3 h later | clean      |
-| rc.50 set, `0.8.6-rc.51` build    | `2ef6d047f696` | `Wacatac` `!ml`              | 1 to 3 h later | clean      |
-| rc.49 margin build                | `6011e2a5350c` | `Wacatac` `!ml`              | 1 to 3 h later | clean      |
-| rc.49 margin build                | `670ff344274d` | `Wacatac` `!ml`              | 1 to 3 h later | clean      |
-| v0.7.2 Linux amd64 (published)    | `684835d5deef` | clean                        | forced, 00:28Z | clean      |
-| v0.8.5 Linux amd64 (published)    | `cdfc327a8c6d` | clean                        | forced, 00:28Z | clean      |
-| rc.9 Linux amd64                  | `3b5952cb5fb0` | clean                        | forced, 00:28Z | clean      |
-| rc.49 Linux amd64                 | `1b70cdb19bc2` | clean                        | forced, 00:28Z | clean      |
+| File                              | sha256         | First sight                  | Reanalysed     | Reanalysis     |
+| --------------------------------- | -------------- | ---------------------------- | -------------- | -------------- |
+| v0.8.6 Linux amd64 release binary | `1d07e758c382` | `Trojan:Script/Wacatac.C!ml` | 1 to 3 h later | clean          |
+| rc.47 Linux amd64                 | `c03278a56d07` | `Wacatac` `!ml`              | 1 to 3 h later | clean          |
+| rc.50 set, `0.8.6-rc.51` build    | `2ef6d047f696` | `Wacatac` `!ml`              | 1 to 3 h later | clean          |
+| rc.49 margin build                | `6011e2a5350c` | `Wacatac` `!ml`              | 1 to 3 h later | clean          |
+| rc.49 margin build                | `670ff344274d` | `Wacatac` `!ml`              | 1 to 3 h later | clean          |
+| rc.34 VSIX, linux-x64 binary      | `9c13fabf984e` | `Trojan:Script/Wacatac.B!ml` | 69 min later   | clean          |
+| rc.34 set, `0.8.7-rc.35` margin   | `d95c636e277e` | `Trojan:Script/Wacatac.C!ml` | 68 min later   | clean          |
+| rc.34 set, `0.8.8-rc.1` margin    | `a9ca6f89ea3e` | `Trojan:Script/Wacatac.B!ml` | 65 min later   | `Wacatac.C!ml` |
+| v0.7.2 Linux amd64 (published)    | `684835d5deef` | clean                        | forced, 00:28Z | clean          |
+| v0.8.5 Linux amd64 (published)    | `cdfc327a8c6d` | clean                        | forced, 00:28Z | clean          |
+| rc.9 Linux amd64                  | `3b5952cb5fb0` | clean                        | forced, 00:28Z | clean          |
+| rc.49 Linux amd64                 | `1b70cdb19bc2` | clean                        | forced, 00:28Z | clean          |
 
 v0.8.6 shipped from rc.49 after its rc-scan was re-dispatched on the same tag:
 every reused report was clean, and `release.yml`'s own scan was clean. The flag
@@ -199,31 +202,42 @@ verdict flips with the version string" is this: a different version string moves
 sight. The build changes recorded below stand on their own measurements; the
 first-sight effect is why one scan of one fresh file was never evidence.
 
-**The re-check.** When `scripts/vt-scan.sh` uploaded a file in this run
-(VirusTotal answered 404 on its lookup) and that file's first report carries
-only Microsoft findings ending in `!ml` (no other engine, no unnamed count, no
-YARA match, no non-benign Code insights verdict), the report is not judged.
-After the poll pass the scan waits `VT_ML_RECHECK_DELAY` once for the batch
-(default 3600 seconds, the shortest gap measured above after which such a
-finding cleared), then asks for one reanalysis of every such file before it
-polls any of them (#3519). The re-checks share one deadline,
-`VT_ML_RECHECK_TIMEOUT` (default 3600 seconds) after the last reanalysis
-request, and every report that arrives by then is judged by every rule. A
-finding that persists in any of them fails the scan (exit 1). Otherwise a
-re-check that missed the deadline is exit 2, one HARNESS ERROR naming every
-such file; a re-run then finds those files known to VirusTotal and judges their
-latest report, the reanalysis this run requested. Before #3519 the re-checks
-ran one after another, each under its own
-`VT_ANALYSIS_TIMEOUT`: one slow reanalysis stopped the run before the next was
-requested, and the re-run saw those files as already known and judged their
-`!ml` labels at once, so it could never pass. There is never a second
-re-check. A Microsoft `!ml` finding beside any other finding, and any finding
-on a file VirusTotal already knew, fail at once as before. The report lists
-each re-checked file under `judged_on_reanalysis` (first-sight findings and
-both dates), its `source` is `reanalysed-after-ml`, and the summary names it.
-rc-scan and release.yml's scan step carry 60 more minutes of timeout for the
-delay and 60 more for the batch deadline. Nothing is called a false positive,
-nothing is submitted to a vendor, and nothing is allowlisted.
+The three rc.34 rows come from staging run 45160221048 (2026-11-23), whose
+re-check ran about 65 minutes after first sight. Two cleared; `a9ca6f89ea3e`
+still read `Trojan:Script/Wacatac.C!ml`, so the scan failed. A re-run would
+have seen all three as known to VirusTotal and judged their labels at once, so
+it could never pass (#3541).
+
+**The re-check.** A report is pending when its only findings are Microsoft
+results ending in `!ml` (no other engine, no unnamed count, no YARA match, no
+non-benign Code insights verdict) and its `last_analysis_date` is earlier than
+the file's `first_submission_date + VT_ML_RECHECK_DELAY`. The default delay is
+10800 seconds, the longest gap measured above before such a label cleared.
+The test uses VirusTotal's own dates, so it holds whether this run uploaded the
+file or VirusTotal already knew it: a re-run behaves like the first run. A
+pending report is not judged. After the poll pass the scan sleeps once, until
+the latest due time among the pending files, then asks for one reanalysis of
+every one of them before it polls any (#3519). The re-checks share one
+deadline, `VT_ML_RECHECK_TIMEOUT` (default 3600 seconds) after the last
+reanalysis request, and every report that arrives by then is judged by every
+rule. A finding that persists in any of them fails the scan (exit 1).
+Otherwise a re-check that missed the deadline is exit 2, one HARNESS ERROR
+naming every such file.
+
+A Microsoft `!ml`-only report dated at or after its due time is not deferred:
+the measured window has passed. A report fresh enough to reuse fails at once
+(exit 1) with no reanalysis; an older one gets the usual first-pass reanalysis
+and is judged on that. A would-be pending report with no numeric
+`first_submission_date`, or one later than its last analysis, is exit 2 naming
+the file. Each
+file gets at most one reanalysis per run, and there is never a second
+re-check. A Microsoft `!ml` finding beside any other finding fails at once as
+before. The report lists each re-checked file under `judged_on_reanalysis`
+(first-sight findings and both dates), its `source` is `reanalysed-after-ml`,
+and the summary names it. rc-scan and release.yml's scan step carry 180 more
+minutes of timeout for the sleep and 60 more for the batch deadline. Nothing is
+called a false positive, nothing is submitted to a vendor, and nothing is
+allowlisted.
 
 ## Dependencies that move the Microsoft model's score
 
