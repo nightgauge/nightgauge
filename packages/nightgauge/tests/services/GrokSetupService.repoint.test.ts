@@ -41,11 +41,33 @@ function cliError(message: string): Error {
   return Object.assign(new Error(`Command failed: grok\n${message}`), { stderr: message });
 }
 
-/** A stateful fake grok: `plugins` is the installed list; uninstall drops the first entry. */
-function fakeGrok(opts: { plugins: Entry[]; addError?: Error; cli?: boolean }): {
+interface Marketplace {
+  name: string;
+  kind: string;
+  source: { path: string };
+}
+
+/**
+ * A stateful fake grok: `plugins` is the installed list; uninstall drops the first entry.
+ * `marketplace remove <path>` drops that marketplace and its plugins; `removeError` fails
+ * the removal of `removeErrorPath` (every path when unset).
+ */
+function fakeGrok(opts: {
   plugins: Entry[];
+  addError?: Error;
+  cli?: boolean;
+  marketplaces?: Marketplace[];
+  listMarketplacesError?: Error;
+  removeError?: Error;
+  removeErrorPath?: string;
+  /** `plugin list` fails on this 1-based call and every later one. */
+  listPluginsErrorFrom?: number;
+}): {
+  plugins: Entry[];
+  marketplaces: Marketplace[];
 } {
-  const state = { plugins: [...opts.plugins] };
+  const state = { plugins: [...opts.plugins], marketplaces: [...(opts.marketplaces ?? [])] };
+  let listCalls = 0;
   mockExecAsync.mockImplementation(async (cmd: unknown, args?: unknown) => {
     const argv = Array.isArray(args) ? (args as string[]) : [];
     const command = typeof cmd === "string" ? cmd : "";
@@ -53,7 +75,26 @@ function fakeGrok(opts: { plugins: Entry[]; addError?: Error; cli?: boolean }): 
       throw Object.assign(new Error("spawn grok ENOENT"), { code: "ENOENT" });
     }
     if (command.includes("--version")) return { stdout: "grok 1.0.0", stderr: "" };
-    if (argv[1] === "list") return { stdout: JSON.stringify(state.plugins), stderr: "" };
+    if (argv[1] === "list") {
+      listCalls++;
+      if (opts.listPluginsErrorFrom !== undefined && listCalls >= opts.listPluginsErrorFrom) {
+        throw cliError("list failed");
+      }
+      return { stdout: JSON.stringify(state.plugins), stderr: "" };
+    }
+    if (argv[1] === "marketplace" && argv[2] === "list") {
+      if (opts.listMarketplacesError) throw opts.listMarketplacesError;
+      return { stdout: JSON.stringify(state.marketplaces), stderr: "" };
+    }
+    if (argv[1] === "marketplace" && argv[2] === "remove") {
+      const dir = argv[3];
+      if (opts.removeError && (!opts.removeErrorPath || opts.removeErrorPath === dir)) {
+        throw opts.removeError;
+      }
+      state.marketplaces = state.marketplaces.filter((m) => m.source.path !== dir);
+      state.plugins = state.plugins.filter((p) => !p.source.startsWith(dir + path.sep));
+      return { stdout: "", stderr: "" };
+    }
     if (argv[1] === "marketplace" && argv[2] === "add") {
       if (opts.addError) throw opts.addError;
       return { stdout: "", stderr: "" };
@@ -219,5 +260,127 @@ describe("GrokSetupService re-point (#2802)", () => {
     fakeGrok({ plugins: [], cli: false });
     await runSetup("1.0.0", true);
     expect(mockExecAsync.mock.calls.filter((c) => Array.isArray(c[1]))).toEqual([]);
+  });
+
+  describe("dead marketplace sources (#3050)", () => {
+    const local = (name: string, dir: string): Marketplace => ({
+      name,
+      kind: "local",
+      source: { path: dir },
+    });
+    const removes = (): string[][] => calls("marketplace").filter((a) => a[2] === "remove");
+
+    it("removes dead nightgauge marketplaces and reinstalls from stable", async () => {
+      const gone = path.join(tmpRoot, "extensions", "nightgauge.nightgauge-0.9.0", "dist");
+      const goneToo = path.join(tmpRoot, "gone-fork");
+      const state = fakeGrok({
+        plugins: [{ name: "nightgauge", source: path.join(gone, "claude-plugins", "nightgauge") }],
+        marketplaces: [local("nightgauge", gone), local("nightgauge-foo", goneToo)],
+      });
+      await runSetup();
+      expect(removes()).toEqual([
+        ["plugin", "marketplace", "remove", gone],
+        ["plugin", "marketplace", "remove", goneToo],
+      ]);
+      expect(appended).toContain(`Removed dead Grok marketplace ${gone}`);
+      expect(state.plugins).toEqual([{ name: "nightgauge", source: stablePlugin }]);
+      expect(warnings()).toEqual([]);
+    });
+
+    it("never removes a live or foreign marketplace", async () => {
+      const otherLive = path.join(tmpRoot, "extensions");
+      fakeGrok({
+        plugins: [],
+        marketplaces: [
+          local("nightgauge", stable),
+          local("nightgauge-dev", otherLive),
+          local("someone-else", path.join(tmpRoot, "missing")),
+          local("nightgaugefoo", path.join(tmpRoot, "missing")),
+          { name: "nightgauge", kind: "git", source: { path: path.join(tmpRoot, "missing") } },
+          local("nightgauge", "relative/missing"),
+        ],
+      });
+      await runSetup();
+      expect(removes()).toEqual([]);
+      expect(warnings()).toEqual([]);
+    });
+
+    it("warns and still installs when the marketplace list is unreadable", async () => {
+      const state = fakeGrok({ plugins: [], listMarketplacesError: cliError("boom") });
+      await runSetup();
+      expect(
+        warnings().some((l) => l.startsWith("WARNING: could not read Grok's marketplaces"))
+      ).toBe(true);
+      expect(removes()).toEqual([]);
+      expect(state.plugins).toEqual([{ name: "nightgauge", source: stablePlugin }]);
+    });
+
+    it("warns on a failed removal and still removes the other dead entries", async () => {
+      const gone = path.join(tmpRoot, "gone");
+      const goneToo = path.join(tmpRoot, "gone-too");
+      const state = fakeGrok({
+        plugins: [],
+        marketplaces: [local("nightgauge", gone), local("nightgauge-x", goneToo)],
+        removeError: cliError("locked"),
+        removeErrorPath: gone,
+      });
+      await runSetup();
+      expect(
+        warnings().some((l) =>
+          l.startsWith(`WARNING: could not remove dead Grok marketplace ${gone}`)
+        )
+      ).toBe(true);
+      expect(state.marketplaces.map((m) => m.source.path)).toEqual([gone]);
+      expect(state.plugins).toEqual([{ name: "nightgauge", source: stablePlugin }]);
+    });
+
+    it("does not reinstall a deliberately uninstalled plugin on activation", async () => {
+      fakeGrok({ plugins: [], marketplaces: [local("nightgauge", stable)] });
+      await runSetup("1.0.0", true);
+      expect(calls("install")).toEqual([]);
+    });
+
+    it("does not reinstall a deliberately uninstalled plugin when a dead marketplace is removed", async () => {
+      const gone = path.join(tmpRoot, "extensions", "nightgauge.nightgauge-0.9.0", "dist");
+      fakeGrok({ plugins: [], marketplaces: [local("nightgauge", gone)] });
+      await runSetup("1.0.0", true);
+      expect(removes()).toEqual([["plugin", "marketplace", "remove", gone]]);
+      expect(calls("install")).toEqual([]);
+    });
+
+    it("reinstalls stable when the plugin list fails after a dead marketplace is removed", async () => {
+      const gone = path.join(tmpRoot, "extensions", "nightgauge.nightgauge-0.9.0", "dist");
+      const state = fakeGrok({
+        plugins: [{ name: "nightgauge", source: path.join(gone, "claude-plugins", "nightgauge") }],
+        marketplaces: [local("nightgauge", gone)],
+        listPluginsErrorFrom: 2,
+      });
+      await runSetup("1.0.0", true);
+      expect(removes()).toEqual([["plugin", "marketplace", "remove", gone]]);
+      expect(state.plugins).toEqual([{ name: "nightgauge", source: stablePlugin }]);
+    });
+
+    it("keeps dead marketplaces on activation when the plugin list is unreadable", async () => {
+      const gone = path.join(tmpRoot, "extensions", "nightgauge.nightgauge-0.9.0", "dist");
+      fakeGrok({
+        plugins: [{ name: "nightgauge", source: path.join(gone, "claude-plugins", "nightgauge") }],
+        marketplaces: [local("nightgauge", gone)],
+        listPluginsErrorFrom: 1,
+      });
+      await runSetup("1.0.0", true);
+      expect(removes()).toEqual([]);
+      expect(calls("install")).toEqual([]);
+    });
+
+    it("removes a dead entry and reinstalls stable on the activation re-sync", async () => {
+      const gone = path.join(tmpRoot, "extensions", "nightgauge.nightgauge-0.9.0", "dist");
+      const state = fakeGrok({
+        plugins: [{ name: "nightgauge", source: path.join(gone, "claude-plugins", "nightgauge") }],
+        marketplaces: [local("nightgauge", gone)],
+      });
+      await runSetup("1.0.0", true);
+      expect(removes()).toEqual([["plugin", "marketplace", "remove", gone]]);
+      expect(state.plugins).toEqual([{ name: "nightgauge", source: stablePlugin }]);
+    });
   });
 });

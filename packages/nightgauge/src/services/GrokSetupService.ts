@@ -59,6 +59,28 @@ interface GrokPluginEntry {
   source?: string;
 }
 
+/**
+ * The source path of a `grok plugin marketplace list --json` entry that is ours
+ * (`nightgauge` or `nightgauge-*`), local, absolute and missing on disk; else undefined.
+ */
+function deadMarketplacePath(entry: unknown): string | undefined {
+  if (typeof entry !== "object" || entry === null) {
+    return undefined;
+  }
+  const { name, kind, source } = entry as { name?: unknown; kind?: unknown; source?: unknown };
+  if (typeof name !== "string" || !(name === "nightgauge" || name.startsWith("nightgauge-"))) {
+    return undefined;
+  }
+  if (kind !== "local" || typeof source !== "object" || source === null) {
+    return undefined;
+  }
+  const sourcePath = (source as { path?: unknown }).path;
+  if (typeof sourcePath !== "string" || !path.isAbsolute(sourcePath)) {
+    return undefined;
+  }
+  return fs.existsSync(sourcePath) ? undefined : sourcePath;
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -226,7 +248,8 @@ export class GrokSetupService implements vscode.Disposable {
    * that version. Grok has no in-place repoint and `plugin uninstall` removes
    * one entry by name, so stale entries are uninstalled one at a time (the list
    * re-read after each) and the plugin is reinstalled from the stable copy.
-   * The marketplace source is never removed. No-op when nothing is stale.
+   * A live marketplace source is never removed; one whose local directory is
+   * gone is pruned separately by removeDeadMarketplaces. No-op when nothing is stale.
    * Returns "unreadable" when the plugin list cannot be read.
    */
   private async repointStalePlugins(
@@ -273,6 +296,52 @@ export class GrokSetupService implements vscode.Disposable {
     return "repointed";
   }
 
+  /**
+   * Remove every `nightgauge` marketplace whose local source directory no longer
+   * exists (an upgrade deleted the old `<ext>/dist`), mirroring the shell
+   * installer's `dead_grok_entries marketplaces`. A live source is never removed:
+   * `marketplace remove` also uninstalls that marketplace's plugins, so callers
+   * reinstall from the stable copy. Never throws; returns the number removed.
+   */
+  private async removeDeadMarketplaces(deadPaths?: string[]): Promise<number> {
+    let removed = 0;
+    for (const deadPath of deadPaths ?? (await this.listDeadMarketplaces())) {
+      try {
+        await execFileAsync("grok", ["plugin", "marketplace", "remove", deadPath]);
+        this.outputChannel.appendLine(`Removed dead Grok marketplace ${deadPath}`);
+        removed++;
+      } catch (error) {
+        this.outputChannel.appendLine(
+          `WARNING: could not remove dead Grok marketplace ${deadPath}: ${errorText(error)}`
+        );
+      }
+    }
+    return removed;
+  }
+
+  /** Source paths of dead `nightgauge` marketplaces; empty (with a WARNING) when unreadable. */
+  private async listDeadMarketplaces(): Promise<string[]> {
+    let parsed: unknown;
+    try {
+      const { stdout } = await execFileAsync("grok", ["plugin", "marketplace", "list", "--json"]);
+      parsed = JSON.parse(String(stdout));
+    } catch (error) {
+      this.outputChannel.appendLine(
+        `WARNING: could not read Grok's marketplaces; dead entries were not checked: ${errorText(error)}`
+      );
+      return [];
+    }
+    if (!Array.isArray(parsed)) {
+      this.outputChannel.appendLine(
+        "WARNING: could not read Grok's marketplaces; dead entries were not checked"
+      );
+      return [];
+    }
+    return parsed
+      .map((entry) => deadMarketplacePath(entry))
+      .filter((deadPath): deadPath is string => deadPath !== undefined);
+  }
+
   /** `grok plugin install <target> --trust`; "already installed" counts as success. */
   private async installGrokPlugin(target: string): Promise<boolean> {
     try {
@@ -296,6 +365,7 @@ export class GrokSetupService implements vscode.Disposable {
     )?.path;
     // grok's handling of a `#ref` suffix is unverified, so hand it the bare URL.
     const marketplaceSource = bundledPath ?? getMarketplaceUrl().split("#")[0];
+    await this.removeDeadMarketplaces();
     try {
       await execFileAsync("grok", ["plugin", "marketplace", "add", marketplaceSource]);
     } catch (error) {
@@ -325,7 +395,11 @@ export class GrokSetupService implements vscode.Disposable {
     await this.installGrokPlugin("nightgauge");
   }
 
-  /** Activation upgrade path: re-point a version-keyed plugin entry, quietly. */
+  /**
+   * Activation upgrade path: remove dead `nightgauge` marketplaces, re-point a
+   * version-keyed plugin entry, and reinstall from the stable copy when a removal
+   * uninstalled the plugin. Quiet when nothing needs doing.
+   */
   private async repointPluginIfVersionKeyed(): Promise<void> {
     try {
       await execAsync("grok --version");
@@ -339,8 +413,39 @@ export class GrokSetupService implements vscode.Disposable {
       return;
     }
     const pluginDir = path.join(bundledPath, "claude-plugins", "nightgauge");
-    if (fs.existsSync(pluginDir)) {
-      await this.repointStalePlugins(pluginDir);
+    if (!fs.existsSync(pluginDir)) {
+      return;
+    }
+    // Only a plugin installed before the removal may be reinstalled after it: one
+    // the user deliberately uninstalled stays uninstalled.
+    const deadPaths = await this.listDeadMarketplaces();
+    let hadPlugin = false;
+    if (deadPaths.length > 0) {
+      const before = await this.listGrokPlugins();
+      if (!before) {
+        // Unknown whether the plugin is installed: removing could strand it uninstalled.
+        this.outputChannel.appendLine(
+          "WARNING: could not read Grok's plugins; dead marketplaces were not removed"
+        );
+        deadPaths.length = 0;
+      } else {
+        hadPlugin = before.some((entry) => entry.name === "nightgauge");
+      }
+    }
+    const removed = await this.removeDeadMarketplaces(deadPaths);
+    const repoint = await this.repointStalePlugins(pluginDir);
+    if (removed === 0 || !hadPlugin) {
+      return;
+    }
+    if (repoint === "unreadable") {
+      // The removal may have uninstalled the plugin; "already installed" is success.
+      await this.installGrokPlugin(pluginDir);
+    } else if (repoint === "none") {
+      // Removing a dead marketplace uninstalled its plugin: reinstall from stable.
+      const entries = await this.listGrokPlugins();
+      if (!entries || !entries.some((entry) => entry.name === "nightgauge")) {
+        await this.installGrokPlugin(pluginDir);
+      }
     }
   }
 
