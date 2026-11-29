@@ -32,7 +32,10 @@
 #     that the pipeline's own cleanup removed during the run. Every removal
 #     path (Go CleanupWorktree and the worktree sweep, the extension's
 #     WorktreeManager.cleanup) first appends "<epoch-seconds>\t<name>" to
-#     the append-only ledger worktrees/<hash>/.removed-worktrees. The removal
+#     the append-only ledger worktrees/<hash>/.removed-worktrees, which the
+#     writers compact in place past 64 KiB: lines older than 7 days go, then
+#     the oldest until 32 KiB remain, so the newest survive. Never deleted
+#     (#2979). The removal
 #     is excused, and printed as information, only when that ledger holds a
 #     line naming exactly <name> with an epoch no older than the snapshot's
 #     start. The serve/ claims of the daemon that served that worktree go
