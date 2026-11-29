@@ -168,7 +168,7 @@ codes are:
 The full gate runs the unit suite, so its result is the unit result. Its log
 is kept as `gate-{N}.log` in the pipeline state directory, and
 `UNIT_TESTS_LOG` and, from its Go `--- PASS` / `--- FAIL` lines, the
-`UNIT_TESTS_*` result and counts are set from it for Step 6.1. pr-create reads that log's `--- PASS` / `--- FAIL` lines to answer a
+`UNIT_TESTS_*` result and counts are set from it for Step 6.1. pr-create reads that log's per-test result lines (Go, jest, pytest) to answer a
 criterion naming a test, and the gate ledger's pass for this tree when the
 block is missing. A gate started in the background and polled still leaves
 both, so its result reaches the PR (#2941).

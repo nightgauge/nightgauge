@@ -3016,3 +3016,42 @@ func TestACTestsPreserved_ListingFailureMemoised(t *testing.T) {
 		t.Errorf("base = %+v, want a memoised failure", d.base)
 	}
 }
+
+// Regression (#2963): a jest or pytest test named in a criterion answers from
+// its own gate log line, not from the whole run's verdict.
+func TestVerifyACAgainstDiff_JestPytestNamedTests(t *testing.T) {
+	dir := changelogRepo(t)
+	writeFile(t, dir, "header.test.js", "it(\"renders the header\", () => {})\n")
+	writeFile(t, dir, "test_header.py", "def test_parse_header():\n    pass\n")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "tests")
+	d := collect(t, dir)
+	jest := "`it(\"renders the header\")` covers the header."
+	py := "`test_parse_header` covers parsing."
+	pass := ACTestState{Passed: true, Source: "run",
+		PassedTests: map[string]bool{"renders the header": true, "test_parse_header": true},
+		TestLines: map[string]string{"renders the header": "✓ renders the header (5 ms)",
+			"test_parse_header": "tests/test_header.py::test_parse_header PASSED"}}
+	fail := ACTestState{Passed: true, Source: "run",
+		FailedTests: map[string]bool{"renders the header": true, "test_parse_header": true},
+		TestLines: map[string]string{"renders the header": "✕ renders the header (5 ms)",
+			"test_parse_header": "FAILED tests/test_header.py::test_parse_header"}}
+	for _, c := range []struct {
+		text  string
+		tests ACTestState
+		want  string
+		cite  string
+	}{
+		{jest, pass, ACMet, "✓ renders the header"},
+		{jest, fail, ACUnmet, "✕ renders the header"},
+		{py, pass, ACMet, "test_parse_header PASSED"},
+		{py, fail, ACUnmet, "FAILED tests/test_header.py"},
+		{py, ACTestState{Passed: true, Source: "run"}, ACMet, "passed in run"},
+		{py, ACTestState{Passed: false, Source: "run"}, ACUnmet, "did not pass"},
+	} {
+		got, ok := VerifyACAgainstDiff(c.text, nil, d, c.tests)
+		if !ok || got.Status != c.want || !strings.Contains(got.Evidence, c.cite) {
+			t.Errorf("%q: got %+v ok=%v, want %s citing %q", c.text, got, ok, c.want, c.cite)
+		}
+	}
+}
