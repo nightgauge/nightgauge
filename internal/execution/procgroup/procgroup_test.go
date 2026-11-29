@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -26,23 +27,30 @@ func TestRunKillsTheGroupOnEveryExitPath(t *testing.T) {
 		tail string
 		// holdStdout leaves the child on the leader's stdout pipe.
 		holdStdout bool
-		ctx        func() (context.Context, context.CancelFunc)
-		wantExit   int // -1: killed by ctx, so no exit code is asserted
+		// ctx builds the context Run is killed by. It arms only once ready
+		// closes (the leader recorded the child's pid, or pidWait elapsed), so load cannot fire it
+		// before the setup it is meant to interrupt (#3703); fired records when.
+		ctx      func(ready <-chan struct{}, fired *atomic.Int64) (context.Context, context.CancelFunc)
+		wantExit int // -1: killed by ctx, so no exit code is asserted
 	}{
 		{name: "exit 0", tail: "exit 0", wantExit: 0},
 		{name: "exit 3", tail: "exit 3", wantExit: 3},
 		{name: "survivor holds stdout", tail: "exit 0", holdStdout: true, wantExit: 0},
 		{
 			name: "timeout", tail: "exec sleep 30", wantExit: -1,
-			ctx: func() (context.Context, context.CancelFunc) {
-				return context.WithTimeout(context.Background(), 200*time.Millisecond)
+			ctx: func(ready <-chan struct{}, fired *atomic.Int64) (context.Context, context.CancelFunc) {
+				// The deadline is simulated so it can arm after ready: ctx.Err()
+				// is Canceled and only context.Cause carries DeadlineExceeded.
+				ctx, cancel := context.WithCancelCause(context.Background())
+				armAfter(ready, fired, func() { cancel(context.DeadlineExceeded) })
+				return ctx, func() { cancel(context.Canceled) }
 			},
 		},
 		{
 			name: "cancel", tail: "exec sleep 30", wantExit: -1,
-			ctx: func() (context.Context, context.CancelFunc) {
+			ctx: func(ready <-chan struct{}, fired *atomic.Int64) (context.Context, context.CancelFunc) {
 				ctx, cancel := context.WithCancel(context.Background())
-				time.AfterFunc(200*time.Millisecond, cancel)
+				armAfter(ready, fired, cancel)
 				return ctx, cancel
 			},
 		},
@@ -56,8 +64,14 @@ func TestRunKillsTheGroupOnEveryExitPath(t *testing.T) {
 			}
 			script := fmt.Sprintf("sleep 30%s &\necho $! > %q\n%s\n", redirect, pidFile, tc.tail)
 			ctx, cancel := context.Background(), context.CancelFunc(func() {})
+			var fired atomic.Int64
 			if tc.ctx != nil {
-				ctx, cancel = tc.ctx()
+				ready := make(chan struct{})
+				go func() {
+					defer close(ready)
+					pollPid(pidFile, pidWait)
+				}()
+				ctx, cancel = tc.ctx(ready, &fired)
 			}
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
@@ -68,6 +82,11 @@ func TestRunKillsTheGroupOnEveryExitPath(t *testing.T) {
 
 			start := time.Now()
 			err := Run(cmd)
+			if f := fired.Load(); f != 0 {
+				// Measure from the kill, not from start: setup under load is
+				// not time a survivor held Run.
+				start = time.Unix(0, f)
+			}
 			elapsed := time.Since(start)
 
 			if errors.Is(err, exec.ErrWaitDelay) || elapsed > 5*time.Second {
@@ -84,10 +103,21 @@ func TestRunKillsTheGroupOnEveryExitPath(t *testing.T) {
 				if got := cmd.ProcessState.ExitCode(); got != tc.wantExit {
 					t.Errorf("exit code = %d, want %d", got, tc.wantExit)
 				}
-			} else if err == nil {
-				t.Errorf("Run = nil, want the error ctx caused")
+			} else {
+				if err == nil {
+					t.Errorf("Run = nil, want the error ctx caused")
+				}
+				if fired.Load() == 0 {
+					t.Errorf("Run = %v before ctx fired; the leader ended on its own", err)
+				}
+				if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
+					t.Errorf("leader state = %v, want killed by SIGKILL", cmd.ProcessState)
+				}
+				if tc.name == "timeout" && !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+					t.Errorf("context.Cause = %v, want DeadlineExceeded", context.Cause(ctx))
+				}
 			}
-			child := readPid(t, pidFile)
+			child := waitForPid(t, pidFile, pidWait)
 			if !gone(child, 3*time.Second) {
 				t.Errorf("the backgrounded child %d outlived Run", child)
 			}
@@ -107,15 +137,50 @@ func TestStartRefusesACommandOutsideItsOwnGroup(t *testing.T) {
 	}
 }
 
-func readPid(t *testing.T, path string) int {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+// pidWait bounds how long the leader may take to record its child's pid.
+const pidWait = 10 * time.Second
+
+// killDelay is how long after ready the ctx cases fire; pidPoll is the
+// pid-file polling interval.
+const (
+	killDelay = 200 * time.Millisecond
+	pidPoll   = 10 * time.Millisecond
+)
+
+// armAfter fires killDelay after ready closes, recording when in fired.
+func armAfter(ready <-chan struct{}, fired *atomic.Int64, fire func()) {
+	go func() {
+		<-ready
+		time.AfterFunc(killDelay, func() {
+			fired.Store(time.Now().UnixNano())
+			fire()
+		})
+	}()
+}
+
+// pollPid polls path until it holds a pid or within elapses. A partial write
+// reads as empty or unparseable, so it retries until the content parses.
+func pollPid(path string, within time.Duration) (int, bool) {
+	deadline := time.Now().Add(within)
+	for {
+		if raw, err := os.ReadFile(path); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+				return pid, true
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return 0, false
+		}
+		time.Sleep(pidPoll)
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
+}
+
+// waitForPid is pollPid that fails the test, naming the file, on timeout.
+func waitForPid(t *testing.T, path string, within time.Duration) int {
+	t.Helper()
+	pid, ok := pollPid(path, within)
+	if !ok {
+		t.Fatalf("leader never wrote %s within %s", path, within)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	return pid
