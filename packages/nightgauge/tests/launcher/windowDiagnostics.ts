@@ -75,9 +75,22 @@ export function diagnosticsDir(env: NodeJS.ProcessEnv, scratch: string): string 
   return path.join(scratch, "vscode-logs");
 }
 
+/** The Chromium log's file name, in user data and in the copy. */
+export const CHROMIUM_LOG_NAME = "chromium.log";
+
 /**
- * Copy `<userDataDir>/logs` to `<destDir>/<label>`. Returns the destination,
- * or `undefined` when VS Code wrote no logs (it died before creating them).
+ * Where a window's Chromium log goes: `<userDataDir>/chromium.log`, outside
+ * `logs/` so VS Code's log cleaner never removes it (#3701). It holds the
+ * renderer's and every webview's console output, which `logs/` does not.
+ */
+export function chromiumLogPath(userDataDir: string): string {
+  return path.join(userDataDir, CHROMIUM_LOG_NAME);
+}
+
+/**
+ * Copy `<userDataDir>/logs` to `<destDir>/<label>` and the Chromium log to
+ * `<destDir>/<label>/chromium.log`. Returns the destination, or `undefined`
+ * when the window wrote neither (it died before creating them).
  */
 export function copyWindowLogs(
   userDataDir: string,
@@ -85,12 +98,16 @@ export function copyWindowLogs(
   destDir: string
 ): string | undefined {
   const source = path.join(userDataDir, "logs");
-  if (!fs.existsSync(source)) return undefined;
+  const chromium = chromiumLogPath(userDataDir);
+  const hasLogs = fs.existsSync(source);
+  const hasChromium = fs.existsSync(chromium);
+  if (!hasLogs && !hasChromium) return undefined;
   const dest = path.join(destDir, label);
   // A previous run's logs under the same label would read as this run's.
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });
-  fs.cpSync(source, dest, { recursive: true });
+  if (hasLogs) fs.cpSync(source, dest, { recursive: true });
+  if (hasChromium) fs.copyFileSync(chromium, path.join(dest, CHROMIUM_LOG_NAME));
   return dest;
 }
 
