@@ -46,6 +46,10 @@ type Filer interface {
 	// (their body carries a Marker) created at or after since: the backlog a
 	// record is deduplicated against (#3686).
 	OpenDiscoveredWork(ctx context.Context, since time.Time) ([]DedupCandidate, error)
+	// FindOpenByTitle returns an open issue by a trusted author (#2872) whose
+	// normalized title equals title's, or 0: marker or age does not matter
+	// (#3711).
+	FindOpenByTitle(ctx context.Context, title string) (int, string, error)
 	// HasComment reports whether issue number already carries a comment
 	// containing marker.
 	HasComment(ctx context.Context, number int, marker string) (bool, error)
@@ -480,7 +484,8 @@ func CommentBody(rec discoveredwork.Record) string {
 // (ParentBody), so tracked-by-parent holds there too; a nil Filer skips that
 // check. In file mode records already filed (marker) are skipped,
 // records duplicating open discovered work from the last 14 days (similar
-// title, same first file) become a provenance comment, records duplicating an
+// title, same first file) or exactly matching any open issue's title (#3711)
+// become a provenance comment, records duplicating an
 // earlier record of the same batch become one comment on the issue it files,
 // records with an open issue in the same subsystem are appended to it as a new
 // part (folded), and at most gate.Cap issues are created: the rest
@@ -633,6 +638,18 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 		if c, ok := bestDuplicate(rec, backlog); ok {
 			it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, c.Number, c.URL
 			if err := commentOnce(ctx, f, c.Number, rec); err != nil {
+				return res, err
+			}
+			res.Items = append(res.Items, it)
+			continue
+		}
+		// An exact title match on any open issue is a duplicate too, marked
+		// or not, however old (#3711).
+		if num, url, err := f.FindOpenByTitle(ctx, rec.Summary); err != nil {
+			return res, fmt.Errorf("title dedup lookup for %s: %w", rec.ID, err)
+		} else if num != 0 {
+			it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, num, url
+			if err := commentOnce(ctx, f, num, rec); err != nil {
 				return res, err
 			}
 			res.Items = append(res.Items, it)
