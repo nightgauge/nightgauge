@@ -198,6 +198,7 @@ func TestRegression2941_GateLogFailLineIsUnmet(t *testing.T) {
 	snap := replay2938(t, true, true)
 	snap.TestOutcomes.Failed = map[string]bool{"TestResumedLoopStoppedAndWaitedLeavesCheckoutUntouched": true}
 	delete(snap.TestOutcomes.Passed, "TestResumedLoopStoppedAndWaitedLeavesCheckoutUntouched")
+	delete(snap.TestOutcomes.Lines, "TestResumedLoopStoppedAndWaitedLeavesCheckoutUntouched")
 	r, ok := VerifyACAgainstDiff(issue2934ACs[0], nil, collectFor(t, snap), acTestState(snap))
 	if !ok || r.Status != ACUnmet || !strings.Contains(r.Evidence, "--- FAIL: TestResumedLoopStoppedAndWaitedLeavesCheckoutUntouched") {
 		t.Errorf("got %+v, want unmet naming the FAIL line", r)

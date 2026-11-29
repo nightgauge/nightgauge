@@ -605,6 +605,7 @@ func unitTestsLabel(snap PRCreateSnapshot) string {
 func acTestState(snap PRCreateSnapshot) ACTestState {
 	st := acRunState(snap)
 	st.PassedTests, st.FailedTests = snap.TestOutcomes.Passed, snap.TestOutcomes.Failed
+	st.TestLines = snap.TestOutcomes.Lines
 	if snap.TestLog != "" {
 		st.LogSource = "the feature-validate gate log `" + filepath.Base(snap.TestLog) + "`"
 	}
@@ -1286,7 +1287,7 @@ func defaultReadCreateContext(ctx context.Context, workdir string, issueNumber i
 		snap.TestLog = ""
 	}
 	if snap.TestLog != "" {
-		if outcomes, logErr := deliverable.ParseGoTestOutcomes(snap.TestLog); logErr == nil {
+		if outcomes, logErr := deliverable.ParseTestOutcomes(snap.TestLog); logErr == nil {
 			snap.TestOutcomes = outcomes
 		} else {
 			log.Printf("pr-create: gate log %s unreadable (%v); named tests fall back to the run's verdict", snap.TestLog, logErr)

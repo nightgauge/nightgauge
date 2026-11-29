@@ -53,7 +53,8 @@ type ACDiffChecker func(text string, prior []string) (ACCheck, bool)
 
 // ACTestState is the stage's test run as pr-create can see it. A test named in
 // PassedTests or FailedTests answers for itself, from the gate log's own
-// `--- PASS` / `--- FAIL` line (#2941); any other named test "passed" when the
+// result line — Go `--- PASS` / `--- FAIL` (#2941), jest `✓` / `✕` / `●`, or
+// pytest `PASSED` / `FAILED` (#2963); any other named test "passed" when the
 // run did.
 type ACTestState struct {
 	Passed bool
@@ -61,7 +62,8 @@ type ACTestState struct {
 
 	PassedTests map[string]bool
 	FailedTests map[string]bool
-	LogSource   string // e.g. "the feature-validate gate log `gate-42.log`"
+	TestLines   map[string]string // the recorded result line per named test
+	LogSource   string            // e.g. "the feature-validate gate log `gate-42.log`"
 }
 
 // named reports a test's own result: (passed, true) when the gate log has a
@@ -74,6 +76,18 @@ func (t ACTestState) named(name string) (bool, bool) {
 		return true, true
 	}
 	return false, false
+}
+
+// resultLine is the gate log line that recorded name's result, or Go's
+// `--- PASS: name` / `--- FAIL: name` when none was kept.
+func (t ACTestState) resultLine(name string, passed bool) string {
+	if l := t.TestLines[name]; l != "" {
+		return l
+	}
+	if passed {
+		return "--- PASS: " + name
+	}
+	return "--- FAIL: " + name
 }
 
 func (t ACTestState) logSource() string {
@@ -1637,9 +1651,9 @@ func acRunTest(pattern string, d *ACDiff, tests ACTestState) acResult {
 	file, _, _ := strings.Cut(loc, ":")
 	if passed, known := tests.named(name); known {
 		if !passed {
-			return acAnswer(ACUnmet, fmt.Sprintf("`-run` pattern `%s` matches `%s` at `%s`, which failed in %s", pattern, name, loc, tests.logSource()), file)
+			return acAnswer(ACUnmet, fmt.Sprintf("`-run` pattern `%s` matches `%s` at `%s`, which failed in %s (`%s`)", pattern, name, loc, tests.logSource(), tests.resultLine(name, false)), file)
 		}
-		return acAnswer(ACMet, fmt.Sprintf("`-run` pattern `%s` matches `%s` at `%s`, which passed in %s", pattern, name, loc, tests.logSource()), file)
+		return acAnswer(ACMet, fmt.Sprintf("`-run` pattern `%s` matches `%s` at `%s`, which passed in %s (`%s`)", pattern, name, loc, tests.logSource(), tests.resultLine(name, true)), file)
 	}
 	if !tests.Passed {
 		src := tests.Source
@@ -2025,9 +2039,9 @@ func acTest(name string, re *regexp.Regexp, d *ACDiff, tests ACTestState) acResu
 	file, _, _ := strings.Cut(loc, ":")
 	if passed, known := tests.named(name); known {
 		if !passed {
-			return acAnswer(ACUnmet, fmt.Sprintf("test `%s` is defined at `%s`, but %s records `--- FAIL: %s`", name, loc, tests.logSource(), name), file)
+			return acAnswer(ACUnmet, fmt.Sprintf("test `%s` is defined at `%s`, but %s records `%s`", name, loc, tests.logSource(), tests.resultLine(name, false)), file)
 		}
-		return acAnswer(ACMet, fmt.Sprintf("test `%s` at `%s` passed in %s (`--- PASS: %s`)", name, loc, tests.logSource(), name), file)
+		return acAnswer(ACMet, fmt.Sprintf("test `%s` at `%s` passed in %s (`%s`)", name, loc, tests.logSource(), tests.resultLine(name, true)), file)
 	}
 	if !tests.Passed {
 		src := tests.Source

@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- pr-create now judges an acceptance criterion naming a jest or pytest test by that
+  test's own result in the gate log, not the whole run's verdict, and quotes the
+  recorded line as evidence. Recognised lines: jest `✓`/`✕` and `● Suite › title`,
+  pytest `-v` `path::test_x PASSED|FAILED|ERROR` and `-rA` `FAILED path::test_x`
+  (#2963).
 - Ensuring a label reads that one label by name instead of listing every label, and a
   needs-decomposition park no longer re-reads the label it applies (#3697).
 - A local gate whose rest step lost its always-uncached `go test` to a signal, with nothing
