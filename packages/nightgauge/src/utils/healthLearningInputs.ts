@@ -4,7 +4,7 @@
  *
  * | Dimension | File | Fields |
  * | --- | --- | --- |
- * | learning-effectiveness | `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize` |
+ * | learning-effectiveness | `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize`, `terminalKind` |
  * | learning-effectiveness | `<clone>/pipeline/calibration.json` | `updated_at` |
  * | skill-drift | `<git-dir>/nightgauge-worktree/health/skill-effectiveness.jsonl` | latest record per (`skill_file`, `commit_hash`) |
  *
@@ -60,12 +60,15 @@ export async function readLearningSignals(
     }
     const completedAt = str(row.completedAt);
     if (!completedAt || !inRange(completedAt, filter)) continue;
+    const terminalKind = str(row.terminalKind);
     outcomes.push({
       completedAt,
       predictedModel: str(row.predictedModel),
       actualModel: str(row.actualModel),
       predictedSize: str(row.predictedSize),
       actualSize: str(row.actualSize),
+      // Absent on rows written before #3687; the SDK reads absence as success.
+      ...(terminalKind ? { terminalKind } : {}),
     });
   }
 

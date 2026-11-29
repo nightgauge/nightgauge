@@ -9,6 +9,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { readLearningSignals, readSkillEffectiveness } from "../../src/utils/healthLearningInputs";
 import { mkFakeCloneLayout } from "../helpers/cloneLayout";
+import { analyzeLearningEffectiveness, DEFAULT_HEALTH_CONFIG } from "@nightgauge/sdk";
+import type { HealthAnalysisInput } from "@nightgauge/sdk";
 
 let root: string;
 let pipeline: string;
@@ -67,6 +69,44 @@ describe("readLearningSignals", () => {
       ],
       calibrationUpdatedAt: "2026-03-09T00:00:00Z",
     });
+  });
+
+  it("carries terminalKind so failed runs are excluded from size accuracy (#3716)", async () => {
+    fs.mkdirSync(path.join(pipeline, "history"), { recursive: true });
+    const base = {
+      completedAt: "2026-03-10T00:00:00Z",
+      predictedSize: "small",
+      actualSize: "small",
+    };
+    const rows = [
+      { ...base, actualSize: "large", terminalKind: "review_cap_reached" },
+      { ...base, terminalKind: "success" },
+      { ...base },
+      { ...base, terminalKind: "" },
+    ];
+    fs.writeFileSync(
+      path.join(pipeline, "history", "outcomes.jsonl"),
+      rows.map((r) => JSON.stringify(r)).join("\n") + "\n"
+    );
+
+    const signals = await readLearningSignals(root, filter);
+    expect(signals).not.toBeNull();
+    const [failed, ok, legacy, empty] = signals!.outcomes;
+    expect(failed.terminalKind).toBe("review_cap_reached");
+    expect(ok.terminalKind).toBe("success");
+    expect(legacy).not.toHaveProperty("terminalKind");
+    expect(empty).not.toHaveProperty("terminalKind");
+
+    const result = analyzeLearningEffectiveness(
+      { learningSignals: signals! } as unknown as HealthAnalysisInput,
+      {
+        ...DEFAULT_HEALTH_CONFIG,
+        minimumSampleSizes: { ...DEFAULT_HEALTH_CONFIG.minimumSampleSizes, basic: 1 },
+      }
+    );
+    // The failed run's mismatched partial diff is excluded, not scored as a miss.
+    expect(result.metrics.sizePairs).toBe(3);
+    expect(result.metrics.sizeAccuracy).toBe(1);
   });
 
   it("reports calibration as null when calibration.json is absent", async () => {

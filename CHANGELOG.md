@@ -59,6 +59,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The health report's size accuracy now excludes failed runs. The extension's `outcomes.jsonl`
+  reader dropped `terminalKind`, so every row scored as a success and failed-run partial diffs
+  counted toward size accuracy (#3716).
 - Two near-duplicate follow-ups that fold into the same open subsystem issue now append one
   part; the second is reported `deduped` against the first instead of adding a second part (#3713).
 
