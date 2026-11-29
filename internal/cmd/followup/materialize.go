@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -44,8 +45,12 @@ type Filer interface {
 	ParentBody(ctx context.Context, number int) (string, error)
 	// OpenDiscoveredWork returns the open issues filed from discovered work
 	// (their body carries a Marker) created at or after since: the backlog a
-	// record is deduplicated against (#3686).
+	// record is deduplicated against (#3686). It applies no trust gate.
 	OpenDiscoveredWork(ctx context.Context, since time.Time) ([]DedupCandidate, error)
+	// CandidateTrusted reports whether issue number's author passes the trust
+	// gate: an untrusted issue never absorbs a record (#2872). Materialize asks
+	// it only of backlog candidates rec duplicates, best first (#3712).
+	CandidateTrusted(ctx context.Context, number int) bool
 	// FindOpenByTitle returns an open issue by a trusted author (#2872) whose
 	// normalized title equals title's, or 0: marker or age does not matter
 	// (#3711).
@@ -635,7 +640,7 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			}
 			backlogLoaded = true
 		}
-		if c, ok := bestDuplicate(rec, backlog); ok {
+		if c, ok := firstTrusted(ctx, f, rankDuplicates(rec, backlog)); ok {
 			it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, c.Number, c.URL
 			if err := commentOnce(ctx, f, c.Number, rec); err != nil {
 				return res, err
@@ -804,21 +809,41 @@ func isDuplicate(rec discoveredwork.Record, file, title string) bool {
 		TitleSimilarity(rec.Summary, title) >= dedupThreshold
 }
 
-// bestDuplicate is the most similar candidate rec duplicates, ties going to
-// the lower issue number.
-func bestDuplicate(rec discoveredwork.Record, cands []DedupCandidate) (DedupCandidate, bool) {
-	var best DedupCandidate
-	bestScore := -1.0
+// rankDuplicates is every candidate rec duplicates, most similar first, ties
+// going to the lower issue number.
+func rankDuplicates(rec discoveredwork.Record, cands []DedupCandidate) []DedupCandidate {
+	type scored struct {
+		c DedupCandidate
+		s float64
+	}
+	var hits []scored
 	for _, c := range cands {
-		if !isDuplicate(rec, c.FirstPath, c.Title) {
-			continue
-		}
-		s := TitleSimilarity(rec.Summary, c.Title)
-		if s > bestScore || (s == bestScore && c.Number < best.Number) {
-			best, bestScore = c, s
+		if isDuplicate(rec, c.FirstPath, c.Title) {
+			hits = append(hits, scored{c, TitleSimilarity(rec.Summary, c.Title)})
 		}
 	}
-	return best, bestScore >= 0
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].s != hits[j].s {
+			return hits[i].s > hits[j].s
+		}
+		return hits[i].c.Number < hits[j].c.Number
+	})
+	out := make([]DedupCandidate, len(hits))
+	for i, h := range hits {
+		out[i] = h.c
+	}
+	return out
+}
+
+// firstTrusted is the first of ranked whose author passes the trust gate. It
+// asks no trust question of a candidate after the one it returns.
+func firstTrusted(ctx context.Context, f Filer, ranked []DedupCandidate) (DedupCandidate, bool) {
+	for _, c := range ranked {
+		if f.CandidateTrusted(ctx, c.Number) {
+			return c, true
+		}
+	}
+	return DedupCandidate{}, false
 }
 
 // commentOnce leaves rec's provenance comment on issue number unless one is

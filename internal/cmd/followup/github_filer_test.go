@@ -448,8 +448,27 @@ func TestGitHubFiler_OpenDiscoveredWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Number != 1 || got[0].FirstPath != "internal/x.go" {
-		t.Fatalf("got %+v", got)
+	// No trust lookup here: Materialize asks only of the pick (#3712).
+	if len(got) != 2 || got[0].Number != 1 || got[0].FirstPath != "internal/x.go" ||
+		got[1].Number != 4 || len(c.trustReads) != 0 {
+		t.Fatalf("got %+v trustReads=%v", got, c.trustReads)
+	}
+}
+
+func TestGitHubFiler_CandidateTrusted_Memoized(t *testing.T) {
+	c := newCountingFiler(nil)
+	c.untrusted[4] = true
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if !c.CandidateTrusted(ctx, 1) {
+			t.Fatalf("call %d: #1 untrusted, want trusted", i)
+		}
+		if c.CandidateTrusted(ctx, 4) {
+			t.Fatalf("call %d: #4 trusted, want untrusted", i)
+		}
+	}
+	if c.trustReads[1] != 1 || c.trustReads[4] != 1 {
+		t.Fatalf("trustReads = %v, want one each", c.trustReads)
 	}
 }
 

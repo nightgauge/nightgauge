@@ -246,8 +246,9 @@ func (g *GitHubFiler) ParentBody(ctx context.Context, number int) (string, error
 }
 
 // OpenDiscoveredWork runs one search for open issues created since since
-// whose body carries a discovered-work marker and whose author passes the
-// trust gate: an untrusted issue never absorbs a record (#2872). The search
+// whose body carries a discovered-work marker. It makes no trust lookup:
+// Materialize asks CandidateTrusted only of the duplicate it picks, so a run
+// whose backlog holds nothing similar spends no trust calls (#3712). The search
 // returns at most dedupSearchLimit; more than that in the window is the flood
 // dedup exists to stop (#3686).
 func (g *GitHubFiler) OpenDiscoveredWork(ctx context.Context, since time.Time) ([]DedupCandidate, error) {
@@ -259,14 +260,19 @@ func (g *GitHubFiler) OpenDiscoveredWork(ctx context.Context, since time.Time) (
 	}
 	var out []DedupCandidate
 	for _, is := range issues {
-		if !strings.EqualFold(is.State, issueOpen) || !strings.Contains(is.Body, markerPrefix) ||
-			!g.candidateAuthorTrusted(ctx, is.Number) {
+		if !strings.EqualFold(is.State, issueOpen) || !strings.Contains(is.Body, markerPrefix) {
 			continue
 		}
 		out = append(out, DedupCandidate{Number: is.Number, URL: is.URL, Title: is.Title,
 			FirstPath: CandidateFilesFirstPath(is.Body)})
 	}
 	return out, nil
+}
+
+// CandidateTrusted reports whether issue number's author passes the trust
+// gate, decided once per run (#2872, #3712).
+func (g *GitHubFiler) CandidateTrusted(ctx context.Context, number int) bool {
+	return g.candidateAuthorTrusted(ctx, number)
 }
 
 // FindOpenByTitle returns an open issue whose normalized title equals

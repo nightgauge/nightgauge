@@ -25,6 +25,7 @@ func (f *runEndFiler) ParentBody(context.Context, int) (string, error) { return 
 func (f *runEndFiler) OpenDiscoveredWork(context.Context, time.Time) ([]followup.DedupCandidate, error) {
 	return nil, nil
 }
+func (f *runEndFiler) CandidateTrusted(context.Context, int) bool { return true }
 func (f *runEndFiler) FindOpenByTitle(context.Context, string) (int, string, error) {
 	return 0, "", nil
 }
