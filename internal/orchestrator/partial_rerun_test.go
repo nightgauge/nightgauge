@@ -976,3 +976,58 @@ func TestReconcilePartialRecord_RevisedKeepsUntickedListed(t *testing.T) {
 		t.Fatalf("edited at merge: scope = %q, want only %q", rec.Criteria, listed)
 	}
 }
+
+// #3719: pending is the reconciled answer wherever a reconcile is possible.
+func TestReconcilePendingPartialDelivery(t *testing.T) {
+	t.Parallel()
+	listed := []string{"Listed behaviour one is handled", "Listed behaviour two is handled"}
+	readsFor := func(body string) PartialScopeReads {
+		return PartialScopeReads{
+			Body: func(context.Context) (string, error) {
+				if body == "" {
+					return "", errors.New("body unreadable")
+				}
+				return body, nil
+			},
+			PR: func(context.Context, int) (gh.PartialPR, error) {
+				return gh.PartialPR{CreatedAt: time.Now().Add(-time.Hour), MergeSHA: "abc"}, nil
+			},
+			BodyEditedAt: func(context.Context) (*time.Time, error) {
+				e := time.Now().Add(-48 * time.Hour)
+				return &e, nil
+			},
+		}
+	}
+	allTicked := "## Acceptance criteria\n\n- [x] " + listed[0] + "\n- [x] " + listed[1] + "\n"
+	oneLeft := "## Acceptance criteria\n\n- [x] " + listed[0] + "\n- [ ] " + listed[1] + "\n"
+	pending := hooks.PartialDeliveryStatus{Pending: true, PR: 7, Criteria: listed}
+	cases := []struct {
+		name        string
+		status      hooks.PartialDeliveryStatus
+		body        string
+		wantPending bool
+		wantRec     bool
+		wantScope   int
+	}{
+		{"all dropped", pending, allTicked, false, true, 0},
+		{"some remaining", pending, oneLeft, true, true, 1},
+		// The daemon relies on this: an unreadable body keeps the comment's list.
+		{"body unreadable", pending, "", true, true, 2},
+		{"unlisted", hooks.PartialDeliveryStatus{Pending: true, PR: 7, Unlisted: true}, allTicked, true, false, 0},
+		{"merge-retired", hooks.PartialDeliveryStatus{PR: 7, Criteria: listed, ClosedBy: 9}, oneLeft, false, false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, rec := ReconcilePendingPartialDelivery(context.Background(), readsFor(tc.body), t.TempDir(), 3719, tc.status)
+			if got.Pending != tc.wantPending || (rec != nil) != tc.wantRec {
+				t.Fatalf("pending=%v rec=%+v, want pending=%v rec=%v", got.Pending, rec, tc.wantPending, tc.wantRec)
+			}
+			if tc.status.ClosedBy != 0 && got.ClosedBy != tc.status.ClosedBy {
+				t.Fatalf("ClosedBy lost: %+v", got)
+			}
+			if rec != nil && len(rec.Criteria) != tc.wantScope {
+				t.Fatalf("scope = %q, want %d criteria", rec.Criteria, tc.wantScope)
+			}
+		})
+	}
+}

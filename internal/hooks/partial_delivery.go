@@ -61,7 +61,9 @@ type PartialDeliveryReader interface {
 // partial-delivery remainder that nothing merged since has closed?" (#3089).
 type PartialDeliveryStatus struct {
 	// Pending is true when the newest trusted marker comment is not followed
-	// by a merged PR that closes the issue.
+	// by a merged PR that closes the issue. It is the pre-reconcile answer:
+	// orchestrator.ReconcilePendingPartialDelivery clears it when every listed
+	// criterion was since ticked or removed from the issue body (#3719).
 	Pending bool `json:"pending"`
 	// PR is the partial delivery the newest marker names (0 when none).
 	PR int `json:"pr,omitempty"`

@@ -101,6 +101,15 @@ describe("refuseCloseOverPartialDelivery (#3089)", () => {
     expect(await o.refuseCloseOverPartialDelivery(3084)).toBeNull();
   });
 
+  it("lets the close proceed when every listed criterion was ticked or removed (#3719)", async () => {
+    binaryImpl = () =>
+      JSON.stringify({ pending: false, pr: 3085, criteria: ["c1", "c2"], dropped: ["c1", "c2"] });
+    const { o, raised } = makeOrchestrator();
+    expect(await o.refuseCloseOverPartialDelivery(3084)).toBeNull();
+    expect(raised).toEqual([]);
+    expect(o.blockedTerminalState).toBeNull();
+  });
+
   it("fails closed when the check cannot run, without a card", async () => {
     binaryImpl = () => {
       throw new Error("exit 2");

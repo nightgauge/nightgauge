@@ -59,6 +59,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge issue partial-delivery` and the daemon's partial-delivery card now
+  reconcile the remainder with the issue body before reporting it pending: when
+  every listed criterion was ticked or removed, a verify-and-close proceeds, no
+  remainder context file is written, and no close-refused card is raised (#3719).
+
 - The health report's size accuracy now excludes failed runs. The extension's `outcomes.jsonl`
   reader dropped `terminalKind`, so every row scored as a success and failed-run partial diffs
   counted toward size accuracy (#3716).
