@@ -26,6 +26,8 @@ const { execAsyncMock, execFileAsyncMock, fsMock } = vi.hoisted(() => ({
     appendFile: vi.fn().mockResolvedValue(undefined),
     readdir: vi.fn().mockResolvedValue([]),
     cp: vi.fn().mockResolvedValue(undefined),
+    stat: vi.fn().mockResolvedValue({ size: 0 }),
+    open: vi.fn(),
   },
 }));
 
@@ -49,7 +51,15 @@ vi.mock("node:child_process", () => {
 // Mock node:fs/promises
 vi.mock("node:fs/promises", () => fsMock);
 
-import { WorktreeManager } from "../../src/utils/WorktreeManager";
+import { readFileSync } from "node:fs";
+import * as nodePath from "node:path";
+import {
+  WorktreeManager,
+  compactRemovalLedger,
+  REMOVAL_LEDGER_MAX_BYTES,
+  REMOVAL_LEDGER_RETENTION_SECONDS,
+  REMOVAL_LEDGER_COMPACT_TARGET_BYTES,
+} from "../../src/utils/WorktreeManager";
 
 /** The base the binary resolves for /repo (#2038): outside the working tree. */
 const BASE = "/state/worktrees/abc123def456";
@@ -722,6 +732,36 @@ describe("WorktreeManager", () => {
       vi.mocked(Date.now).mockRestore();
     });
 
+    it("compacts the ledger in place when an append would pass the cap (#2979)", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_500);
+      const existing = "1699999999\trepo-issue-1\n".repeat(2800);
+      fsMock.stat.mockResolvedValueOnce({ size: Buffer.byteLength(existing) });
+      const handle = {
+        readFile: vi.fn().mockResolvedValue(Buffer.from(existing)),
+        write: vi.fn().mockResolvedValue(undefined),
+        truncate: vi.fn().mockResolvedValue(undefined),
+        close: vi.fn().mockResolvedValue(undefined),
+      };
+      fsMock.open.mockResolvedValueOnce(handle);
+
+      await manager.cleanup(42);
+
+      expect(fsMock.open).toHaveBeenCalledWith(
+        "/state/worktrees/abc123def456/.removed-worktrees",
+        "r+"
+      );
+      expect(fsMock.appendFile).not.toHaveBeenCalled();
+      const [buf, , len, pos] = handle.write.mock.calls[0];
+      const written = (buf as Buffer).toString("utf8");
+      expect(len).toBe((buf as Buffer).length);
+      expect(pos).toBe(0);
+      expect((buf as Buffer).length).toBeLessThan(REMOVAL_LEDGER_MAX_BYTES);
+      expect(written.endsWith("1700000000\trepo-issue-42\n")).toBe(true);
+      expect(handle.truncate).toHaveBeenCalledWith((buf as Buffer).length);
+      expect(handle.close).toHaveBeenCalled();
+      vi.mocked(Date.now).mockRestore();
+    });
+
     it("still removes the worktree when the ledger cannot be written (#2701)", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       fsMock.appendFile.mockRejectedValueOnce(new Error("EROFS"));
@@ -1204,5 +1244,45 @@ describe("WorktreeManager", () => {
         )
       ).toBe(false);
     });
+  });
+});
+
+describe("compactRemovalLedger (#2979)", () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      nodePath.resolve(
+        __dirname,
+        "../../../../internal/layout/testdata/removal-ledger-compaction.json"
+      ),
+      "utf8"
+    )
+  );
+
+  it("uses the bounds the Go writer uses", () => {
+    expect(REMOVAL_LEDGER_MAX_BYTES).toBe(fixture.max_bytes);
+    expect(REMOVAL_LEDGER_RETENTION_SECONDS).toBe(fixture.retention_seconds);
+    expect(REMOVAL_LEDGER_COMPACT_TARGET_BYTES).toBe(fixture.compact_target_bytes);
+  });
+
+  for (const c of fixture.cases) {
+    it(`matches the shared fixture: ${c.name}`, () => {
+      const input =
+        (c.input_repeat ? c.input_repeat.line.repeat(c.input_repeat.count) : "") + c.input;
+      expect(compactRemovalLedger(input, c.now)).toBe(c.want);
+    });
+  }
+
+  it("keeps the ledger under the cap across many appends, newest line last", () => {
+    let ledger = "";
+    for (let i = 0; i < 3000; i++) {
+      const now = 1_700_000_000 + i;
+      const line = `${now}\tnightgauge-issue-${String(i).padStart(6, "0")}\n`;
+      ledger =
+        Buffer.byteLength(ledger) + Buffer.byteLength(line) <= REMOVAL_LEDGER_MAX_BYTES
+          ? ledger + line
+          : compactRemovalLedger(ledger, now) + line;
+      expect(Buffer.byteLength(ledger)).toBeLessThanOrEqual(REMOVAL_LEDGER_MAX_BYTES);
+      expect(ledger.endsWith(line)).toBe(true);
+    }
   });
 });

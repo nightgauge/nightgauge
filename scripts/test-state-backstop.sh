@@ -47,6 +47,9 @@
 #      with its serve claims, worktrees and claims added, a lock created and
 #      deleted inside the run → 0; a worktree's claim removed with no ledger
 #      line → 1 (#3081).
+#  26-27. A ledger the writer compacted in place during the run (#2979): its
+#      stale lines trimmed and a current line naming the worktree appended
+#      → 0, listed; a compacted ledger naming only another worktree → 1.
 #
 # Run: bash scripts/test-state-backstop.sh
 # Also run by scripts/ci-local.sh.
@@ -253,6 +256,18 @@ elif ! names "$fails" "removed: $h/$STATE_REL/serve/claim-1.json" || names "$fai
 else
   ok "a recorded worktree plus an unrelated removal fails, naming only the unrelated path"
 fi
+
+# 26-27 (#2979). The backstop reading a ledger rewritten in place: the path
+# persists while its old lines go (the writers' compaction, imitated here).
+ledger_full() { wt "$1"; for _ in $(seq 1 200); do printf '100\trepo-issue-1\n'; done > "$1/$L"; }
+h="$(fixture wt-compacted)"; ledger_full "$h"
+expect "a worktree recorded in a ledger compacted in place passes, listed" 0 \
+  "    removed: $h/$STATE_REL/worktrees/abc/repo-issue-1" "$h" \
+  "printf '100\\trepo-issue-1\\n%s\\trepo-issue-1\\n' \"\$(date +%s)\" > $L; rm -rf $STATE_REL/worktrees/abc/repo-issue-1"
+h="$(fixture wt-compacted-other)"; ledger_full "$h"
+expect "a compacted ledger naming only another worktree fails" 1 \
+  "removed: $h/$STATE_REL/worktrees/abc/repo-issue-1" "$h" \
+  "printf '%s\\trepo-issue-2\\n' \"\$(date +%s)\" > $L; rm -rf $STATE_REL/worktrees/abc/repo-issue-1"
 
 # 23 (#3081). macOS Finder writes .DS_Store into any directory it shows,
 # the legacy root included. That is the operator's file browser, not a leak.

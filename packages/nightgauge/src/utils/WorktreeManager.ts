@@ -1168,19 +1168,84 @@ export class WorktreeManager {
   }
 }
 
-/** The append-only removal ledger in a worktree's base (#2701). */
+/**
+ * The removal ledger in a worktree's base (#2701): append-only, compacted in
+ * place once an append would pass REMOVAL_LEDGER_MAX_BYTES (#2979), never
+ * deleted or renamed.
+ */
 export const REMOVAL_LEDGER_NAME = ".removed-worktrees";
 
 /**
+ * Ledger compaction bounds, identical to internal/layout/worktree_removal.go
+ * and pinned for both by internal/layout/testdata/removal-ledger-compaction.json.
+ */
+export const REMOVAL_LEDGER_MAX_BYTES = 65536;
+/**
+ * Compaction drops lines older than this; the trim to the compact target can
+ * drop younger lines too, oldest first. The newest lines always survive.
+ */
+export const REMOVAL_LEDGER_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+/** Compaction trims to this size, so it runs rarely rather than on every append. */
+export const REMOVAL_LEDGER_COMPACT_TARGET_BYTES = REMOVAL_LEDGER_MAX_BYTES / 2;
+
+const LEDGER_LINE = /^[0-9]+\t[^\t\n]+$/;
+
+/**
+ * Drop malformed and partial lines and lines older than the retention window,
+ * then the oldest lines until the content fits the compact target. The newest
+ * lines always survive. Pure; mirrors compactRemovalLedger in Go.
+ */
+export function compactRemovalLedger(content: string, nowSec: number): string {
+  const cutoff = nowSec - REMOVAL_LEDGER_RETENTION_SECONDS;
+  const parts = content.split("\n");
+  parts.pop(); // after the final newline: empty, or a partial line
+  const kept = parts.filter((p) => LEDGER_LINE.test(p) && Number(p.split("\t")[0]) >= cutoff);
+  let size = kept.reduce((n, p) => n + Buffer.byteLength(p) + 1, 0);
+  let start = 0;
+  while (start < kept.length && size > REMOVAL_LEDGER_COMPACT_TARGET_BYTES) {
+    size -= Buffer.byteLength(kept[start]) + 1;
+    start++;
+  }
+  return kept
+    .slice(start)
+    .map((p) => `${p}\n`)
+    .join("");
+}
+
+async function ledgerSize(ledger: string): Promise<number> {
+  try {
+    return (await fs.stat(ledger)).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+}
+
+/**
  * Append "<epoch-seconds>\t<name>\n" for the worktree to its base's removal
- * ledger. Never throws: a missing line leaves the backstop red, which is the
- * conservative outcome.
+ * ledger, compacting in place (write at 0, truncate to length) past the cap.
+ * Never throws: a missing line leaves the backstop red, which is the
+ * conservative outcome. Node has no flock, so this runs unlocked; racing a Go
+ * compaction can lose one line, with the same conservative outcome.
  */
 async function recordWorktreeRemoval(worktreePath: string): Promise<void> {
   const ledger = path.join(path.dirname(worktreePath), REMOVAL_LEDGER_NAME);
-  const line = `${Math.floor(Date.now() / 1000)}\t${path.basename(worktreePath)}\n`;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const line = `${nowSec}\t${path.basename(worktreePath)}\n`;
   try {
-    await fs.appendFile(ledger, line, { mode: 0o600 });
+    if ((await ledgerSize(ledger)) + Buffer.byteLength(line) <= REMOVAL_LEDGER_MAX_BYTES) {
+      await fs.appendFile(ledger, line, { mode: 0o600 });
+      return;
+    }
+    const handle = await fs.open(ledger, "r+");
+    try {
+      const content = (await handle.readFile()).toString("utf8");
+      const compacted = Buffer.from(compactRemovalLedger(content, nowSec) + line);
+      await handle.write(compacted, 0, compacted.length, 0);
+      await handle.truncate(compacted.length);
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     console.warn(
       `[WorktreeManager] could not record removal of ${worktreePath} in ${ledger}: ${

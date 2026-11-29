@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The per-base `.removed-worktrees` ledger no longer grows without bound: the Go and
+  extension writers compact it in place once an append would pass 64 KiB, dropping lines
+  older than 7 days and then the oldest lines until it fits 32 KiB, so the newest lines
+  survive; they never delete or rename it (#2979).
 - pr-create now judges an acceptance criterion naming a jest or pytest test by that
   test's own result in the gate log, not the whole run's verdict, and quotes the
   recorded line as evidence. Recognised lines: jest `✓`/`✕` and `● Suite › title`,
