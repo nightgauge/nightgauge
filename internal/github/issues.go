@@ -882,6 +882,16 @@ func (s *IssueService) AddLabels(ctx context.Context, issueID string, labelIDs [
 	return s.addLabelIDs(ctx, issueID, labelIDs)
 }
 
+// AddKnownLabel adds a label whose name the caller already holds (it came
+// from LabelService.Create or Get), so the approval-label check reads the name
+// directly instead of resolving the id over another GraphQL read (#3697).
+func (s *IssueService) AddKnownLabel(ctx context.Context, issueID string, l *Label) error {
+	if l == nil || l.ID == "" {
+		return fmt.Errorf("add labels: label id is required")
+	}
+	return s.addKnownLabel(ctx, issueID, l.Name, l.ID)
+}
+
 // addKnownLabel adds one label this package resolved by name itself, so the
 // name is checked directly instead of resolved again.
 func (s *IssueService) addKnownLabel(ctx context.Context, issueID, name, labelID string) error {

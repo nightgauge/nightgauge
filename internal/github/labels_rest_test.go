@@ -155,3 +155,66 @@ func TestGetRepositoryID_AbsentRepoIsAnError(t *testing.T) {
 		t.Errorf("error = %q, want it to report the HTTP status", err)
 	}
 }
+
+// TestGetRepoLabel covers the by-name read behind LabelService.Create (#3697).
+func TestGetRepoLabel(t *testing.T) {
+	t.Run("found", func(t *testing.T) {
+		var paths []string
+		c, cleanup := restProbeServer(t, http.StatusOK,
+			`{"node_id":"LA_1","name":"needs-decomposition","description":"d","color":"c"}`, &paths)
+		defer cleanup()
+		l, err := getRepoLabel(context.Background(), c, "o", "r", "needs-decomposition")
+		if err != nil || l == nil || l.NodeID != "LA_1" {
+			t.Fatalf("getRepoLabel = %+v, %v; want LA_1", l, err)
+		}
+		if len(paths) != 1 || paths[0] != "/repos/o/r/labels/needs-decomposition" {
+			t.Errorf("paths = %v", paths)
+		}
+	})
+	t.Run("404 is absent", func(t *testing.T) {
+		var paths []string
+		c, cleanup := restProbeServer(t, http.StatusNotFound, `{"message":"Not Found"}`, &paths)
+		defer cleanup()
+		l, err := getRepoLabel(context.Background(), c, "o", "r", "x")
+		if err != nil || l != nil {
+			t.Fatalf("getRepoLabel = %+v, %v; want nil, nil", l, err)
+		}
+	})
+	t.Run("500 is an error, never absent", func(t *testing.T) {
+		var paths []string
+		c, cleanup := restProbeServer(t, http.StatusInternalServerError, `{"message":"boom"}`, &paths)
+		defer cleanup()
+		l, err := getRepoLabel(context.Background(), c, "o", "r", "x")
+		if err == nil || l != nil {
+			t.Fatalf("getRepoLabel = %+v, %v; want error", l, err)
+		}
+		if !strings.Contains(err.Error(), "500") {
+			t.Errorf("error %q does not name the status", err)
+		}
+	})
+	t.Run("empty node_id is an error", func(t *testing.T) {
+		var paths []string
+		c, cleanup := restProbeServer(t, http.StatusOK, `{"name":"x"}`, &paths)
+		defer cleanup()
+		if _, err := getRepoLabel(context.Background(), c, "o", "r", "x"); err == nil {
+			t.Fatal("want error for missing node_id")
+		}
+	})
+	t.Run("name is path-escaped", func(t *testing.T) {
+		var paths []string
+		c, cleanup := restProbeServer(t, http.StatusOK,
+			`{"node_id":"LA_2","name":"type:bug a/b"}`, &paths)
+		defer cleanup()
+		if _, err := getRepoLabel(context.Background(), c, "o", "r", "type:bug a/b"); err != nil {
+			t.Fatal(err)
+		}
+		if len(paths) != 1 || paths[0] != "/repos/o/r/labels/type:bug%20a%2Fb" {
+			t.Errorf("paths = %v", paths)
+		}
+	})
+	t.Run("missing name is an error", func(t *testing.T) {
+		if _, err := getRepoLabel(context.Background(), nil, "o", "r", ""); err == nil {
+			t.Fatal("want error")
+		}
+	})
+}

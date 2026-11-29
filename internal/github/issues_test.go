@@ -80,6 +80,11 @@ func mockForgeServerRecording(t *testing.T, rest map[string]string, graphqlRespo
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			if body == restNotFoundFixture {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"message":"Not Found"}`)
+				return
+			}
 			fmt.Fprint(w, body)
 			return
 		}
@@ -96,6 +101,10 @@ func mockForgeServerRecording(t *testing.T, rest map[string]string, graphqlRespo
 	client := NewClientWithURL("test-token", srv.URL)
 	return client, seen, srv.Close
 }
+
+// restNotFoundFixture, registered as a REST fixture body, makes the mock answer
+// that route 404 — how GitHub reports an absent label on the by-name read.
+const restNotFoundFixture = "\x00404"
 
 // restRepoIDFixture is the REST body for GET /repos/{o}/{r} — the node ID read
 // that used to be a GraphQL query (#849).
@@ -1899,5 +1908,35 @@ func TestIssueServiceHasClient(t *testing.T) {
 	}
 	if !NewIssueService(NewClientWithURL("t", "http://127.0.0.1:1")).HasClient() {
 		t.Error("HasClient = false with a client")
+	}
+}
+
+// TestAddKnownLabel_RefusesApprovalWithoutRead pins that the known-name add
+// makes no label-name resolution read (#3697) and still refuses the approval label.
+func TestAddKnownLabel_RefusesApprovalWithoutRead(t *testing.T) {
+	client, seen, cleanup := mockForgeServerRecording(t, nil,
+		`{"data":{"addLabelsToLabelable":{"labelable":{"__typename":"Issue"}}}}`)
+	defer cleanup()
+	svc := NewIssueService(client)
+	if err := svc.AddKnownLabel(context.Background(), "I_1", &Label{ID: "LA_1", Name: "needs-decomposition"}); err != nil {
+		t.Fatalf("AddKnownLabel: %v", err)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("requests = %v, want exactly the one mutation", *seen)
+	}
+	if err := svc.AddKnownLabel(context.Background(), "I_1", &Label{ID: "LA_2", Name: "pipeline:approved"}); err == nil {
+		t.Error("want the approval label refused")
+	}
+	if err := svc.AddKnownLabel(context.Background(), "I_1", &Label{ID: "LA_3", Name: " Pipeline:Approved "}); err == nil {
+		t.Error("want a case variant of the approval label refused")
+	}
+	if err := svc.AddKnownLabel(context.Background(), "I_1", nil); err == nil {
+		t.Error("want an error for a nil label")
+	}
+	if err := svc.AddKnownLabel(context.Background(), "I_1", &Label{Name: "x"}); err == nil {
+		t.Error("want an error for a label with no id")
+	}
+	if len(*seen) != 1 {
+		t.Errorf("refusal made a request: %v", *seen)
 	}
 }
