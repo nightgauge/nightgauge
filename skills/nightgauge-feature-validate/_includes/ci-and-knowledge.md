@@ -699,7 +699,8 @@ gate-metric row, the duration, the severity counts and any discovered work.
   scoped checks (build, vet, tests of the changed packages, Step 2.5.0a): never
   the full gate, and never kill a running gate. Then go back to
   `review prepare`. The tree changed, so that is a new round. A later
-  `pass` supersedes the catch, and after three catches in a run `prepare` stops.
+  `pass` supersedes the catch, and after `review.max_rounds` catches in a run
+  (default 3, set in `.nightgauge/config.yaml`) `prepare` stops.
 - `catch` with an empty `fix`: the review did not complete, which is not a pass.
   Set `VALIDATION_STATUS="failed"` so commit and push are skipped, and put the
   `summary` in the validate notes.
