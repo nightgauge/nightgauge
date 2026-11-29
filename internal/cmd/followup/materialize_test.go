@@ -42,10 +42,16 @@ type fakeFiler struct {
 	dedup      []DedupCandidate
 	dedupCalls int
 	since      time.Time
+	// openTitles are open issues by normalized title that FindOpenByTitle
+	// matches, marked or not, any age; titleCalls counts its calls.
+	openTitles map[string]int
+	titleCalls int
+	titleErr   error
+	subCalls   int
 }
 
 func newFake() *fakeFiler {
-	return &fakeFiler{bodies: map[int]string{}, titles: map[string]int{}, comments: map[int][]string{}, next: 100}
+	return &fakeFiler{bodies: map[int]string{}, titles: map[string]int{}, openTitles: map[string]int{}, comments: map[int][]string{}, next: 100}
 }
 
 func (f *fakeFiler) FindByMarker(_ context.Context, marker string) (Found, error) {
@@ -83,6 +89,19 @@ func (f *fakeFiler) OpenDiscoveredWork(_ context.Context, since time.Time) ([]De
 	return append(out, f.dedup...), nil
 }
 
+func (f *fakeFiler) FindOpenByTitle(_ context.Context, title string) (int, string, error) {
+	f.calls++
+	f.titleCalls++
+	if f.titleErr != nil {
+		return 0, "", f.titleErr
+	}
+	n := f.openTitles[NormalizeTitle(title)]
+	if n == 0 {
+		return 0, "", nil
+	}
+	return n, fmt.Sprintf("u%d", n), nil
+}
+
 func (f *fakeFiler) HasComment(_ context.Context, n int, marker string) (bool, error) {
 	f.calls++
 	for _, c := range f.comments[n] {
@@ -110,6 +129,7 @@ func (f *fakeFiler) CreateIssue(_ context.Context, title, body, typ, pri, size s
 
 func (f *fakeFiler) FindOpenInSubsystem(_ context.Context, parent int, files []string, priority string) (int, string, error) {
 	f.calls++
+	f.subCalls++
 	sub := Subsystem{Components: f.components}
 	if f.sub != nil {
 		sub = *f.sub
@@ -200,6 +220,61 @@ func TestMaterialize_DedupAgainstOpenBacklog_CommentsInsteadOfCreating(t *testin
 	}
 	if len(f.comments[7]) != 1 {
 		t.Fatalf("comments = %d, want 1", len(f.comments[7]))
+	}
+}
+
+// An open issue with no discovered-work marker, or one older than the 14-day
+// backlog window, is outside OpenDiscoveredWork (empty here); an exact title
+// match on it is still a duplicate, and it wins over a same-subsystem fold
+// (#3711).
+func TestMaterialize_ExactTitleOnAnyOpenIssue_Dedups(t *testing.T) {
+	f := newFake()
+	f.openTitles[NormalizeTitle("Fix the  THING")] = 9
+	res, err := Materialize(context.Background(), capture(t, "fix the thing"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := res.Items[0]
+	if len(f.created) != 0 || len(f.comments[9]) != 1 || it.Outcome != OutcomeDeduped ||
+		it.IssueNumber != 9 || it.URL != "u9" || it.Status != StatusDuplicateOf(9) ||
+		f.subCalls != 0 {
+		t.Fatalf("created=%d comments=%v item=%+v", len(f.created), f.comments, it)
+	}
+}
+
+func TestMaterialize_TitleLookupError_Aborts(t *testing.T) {
+	f := newFake()
+	f.titleErr = errors.New("search down")
+	_, err := Materialize(context.Background(), capture(t, "fix the thing"), fileGate, true, Tracking{}, f)
+	if err == nil || !strings.Contains(err.Error(), "title dedup lookup") || len(f.created) != 0 {
+		t.Fatalf("err=%v created=%d", err, len(f.created))
+	}
+}
+
+// A backlog similarity hit is decided as before: the title lookup is not
+// consulted (#3711 AC 4).
+func TestMaterialize_BacklogHitSkipsTitleLookup(t *testing.T) {
+	f := newFake()
+	f.titles[NormalizeTitle("Fix the thing")] = 7
+	f.openTitles[NormalizeTitle("Fix the thing")] = 9
+	res, err := Materialize(context.Background(), capture(t, "Fix the thing"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].IssueNumber != 7 || f.titleCalls != 0 {
+		t.Fatalf("item=%+v titleCalls=%d", res.Items[0], f.titleCalls)
+	}
+}
+
+func TestMaterialize_NoTitleHit_StillFiles(t *testing.T) {
+	f := newFake()
+	f.openTitles[NormalizeTitle("something else")] = 9
+	res, err := Materialize(context.Background(), capture(t, "Fix the thing"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 1 || res.Items[0].Outcome != OutcomeFiled || f.titleCalls != 1 {
+		t.Fatalf("created=%d item=%+v titleCalls=%d", len(f.created), res.Items[0], f.titleCalls)
 	}
 }
 

@@ -452,3 +452,25 @@ func TestGitHubFiler_OpenDiscoveredWork(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestGitHubFiler_FindOpenByTitle(t *testing.T) {
+	c := newCountingFiler(nil)
+	c.search[`"Fix the thing" in:title`] = []types.Issue{
+		{Number: 1, Title: `fix the "thing"`, State: "CLOSED"},
+		{Number: 2, Title: `Fix the "thing" better`, State: "OPEN"},
+		{Number: 3, Title: `fix the "thing"`, State: "OPEN"},
+		{Number: 4, Title: `FIX  the "thing"`, State: "OPEN", URL: "u4"},
+	}
+	c.untrusted[3] = true
+	n, url, err := c.FindOpenByTitle(context.Background(), `Fix the "thing"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 4 || url != "u4" {
+		t.Fatalf("got #%d %q, want #4", n, url)
+	}
+	n, _, err = c.FindOpenByTitle(context.Background(), "nothing matches")
+	if err != nil || n != 0 {
+		t.Fatalf("got #%d err=%v, want 0", n, err)
+	}
+}

@@ -59,6 +59,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Follow-up materialize again dedups a record whose title exactly matches any open issue, even
+  one without the discovered-work marker or older than 14 days, instead of filing a copy (#3711).
+
 - The last-round review scope now attributes changed lines to the right file: an
   added line starting with `++ b/` no longer reads as a file header, and a file
   whose path git quotes (a quote, backslash or non-ASCII byte) keeps its hunks.

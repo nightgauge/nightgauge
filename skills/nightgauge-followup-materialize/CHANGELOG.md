@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here.
 
+## [1.0.2]
+
+### Changed
+
+- Describe exact-title dedup against any open issue, marked or not and of
+  any age (#3711).
+
 ## [1.0.1]
 
 ### Changed

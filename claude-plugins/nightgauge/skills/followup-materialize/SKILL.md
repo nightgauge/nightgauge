@@ -6,7 +6,7 @@ description: File the run's discovered-work records as follow-up GitHub issues
 license: Apache-2.0
 metadata:
   author: nightgauge
-  version: "1.0.1"
+  version: "1.0.2"
   source: https://github.com/nightgauge/nightgauge
 allowed-tools: Bash Read Write
 context: fork
@@ -24,7 +24,8 @@ A thin wrapper around `nightgauge followup materialize <N>`. The binary reads
 (fail closed to report-only, per-run cap, untrusted-author check), skips
 records already filed, comments on an open discovered-work issue from the
 last 14 days with a similar title and the same first candidate file instead of
-duplicating it (and collapses duplicates within the batch), files the rest with `type:*`, Priority, Size,
+duplicating it, does the same for any open issue whose title matches exactly
+(marked or not, any age), collapses duplicates within the batch, files the rest with `type:*`, Priority, Size,
 Status=Backlog and a `Discovered in #N (run R, stage S)` line, and removes
 handled records from the capture. See
 [docs/SELF_IMPROVEMENT_BOUNDARIES.md](https://github.com/nightgauge/nightgauge/blob/main/docs/SELF_IMPROVEMENT_BOUNDARIES.md)

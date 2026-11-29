@@ -87,7 +87,8 @@ type GitHubFiler struct {
 	fetchIssue     func(ctx context.Context, number int) (*types.Issue, error)
 	fetchPlacement func(ctx context.Context, number int) (gh.BoardPlacement, error)
 	editIssue      func(ctx context.Context, nodeID, body string) error
-	// searchIssues runs FindOpenInSubsystem's and OpenDiscoveredWork's searches; candidateTrusted asks
+	// searchIssues runs FindOpenInSubsystem's, OpenDiscoveredWork's and
+	// FindOpenByTitle's searches; candidateTrusted asks
 	// the trust gate whether issue number's author is eligible (#2872). Tests
 	// replace both. trusted memoizes candidateTrusted across the run, and
 	// trustedBots is the configured autonomous.trusted_bots the gate uses.
@@ -268,6 +269,27 @@ func (g *GitHubFiler) OpenDiscoveredWork(ctx context.Context, since time.Time) (
 	return out, nil
 }
 
+// FindOpenByTitle returns an open issue whose normalized title equals
+// title's and whose author passes the trust gate (#2872), or 0. It carries no
+// marker or created: filter: it catches the exact duplicates the windowed
+// discovered-work backlog cannot see (#3711). A search hit with a merely
+// similar title is not a duplicate.
+func (g *GitHubFiler) FindOpenByTitle(ctx context.Context, title string) (int, string, error) {
+	q := fmt.Sprintf(`"%s" in:title`, strings.ReplaceAll(title, `"`, ""))
+	issues, err := g.searchIssues(ctx, q, titleSearchLimit)
+	if err != nil {
+		return 0, "", err
+	}
+	want := NormalizeTitle(title)
+	for _, is := range issues {
+		if strings.EqualFold(is.State, issueOpen) && NormalizeTitle(is.Title) == want &&
+			g.candidateAuthorTrusted(ctx, is.Number) {
+			return is.Number, is.URL, nil
+		}
+	}
+	return 0, "", nil
+}
+
 func (g *GitHubFiler) HasComment(ctx context.Context, number int, marker string) (bool, error) {
 	comments, err := g.trustF.IssueComments(ctx, g.owner, g.repo, number)
 	if err != nil {
@@ -336,7 +358,9 @@ const (
 	subsystemSearchLimit   = 20
 	// dedupSearchLimit bounds OpenDiscoveredWork's one search; GitHub pages
 	// search results at 100.
-	dedupSearchLimit  = 100
+	dedupSearchLimit = 100
+	// titleSearchLimit bounds FindOpenByTitle's search.
+	titleSearchLimit  = 20
 	maxPlacementReads = 10
 )
 

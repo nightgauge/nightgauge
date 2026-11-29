@@ -5182,6 +5182,9 @@ file is the record's (or neither names one), gets a provenance comment
 (`deduped`). A record duplicating an earlier record of the same batch by that
 rule is `deduped` onto the issue the first one files (detail
 `duplicates <id> in this batch`), or `refused` with it when the cap refused it.
+Otherwise an open issue by a trusted author whose normalized title equals the
+record's, with or without the marker and of any age, also gets a provenance
+comment (`deduped`, #3711).
 An open issue in the same subsystem gets the record appended as a new
 `## Part <letter>` section with the marker, the `Discovered in #N` back-link and
 its own criteria: `Resolved: <summary>` and one `No longer true: <evidence>` per

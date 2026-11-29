@@ -25,6 +25,9 @@ func (f *runEndFiler) ParentBody(context.Context, int) (string, error) { return 
 func (f *runEndFiler) OpenDiscoveredWork(context.Context, time.Time) ([]followup.DedupCandidate, error) {
 	return nil, nil
 }
+func (f *runEndFiler) FindOpenByTitle(context.Context, string) (int, string, error) {
+	return 0, "", nil
+}
 func (f *runEndFiler) HasComment(context.Context, int, string) (bool, error) { return false, nil }
 func (f *runEndFiler) AddComment(context.Context, int, string) error         { return nil }
 func (f *runEndFiler) CreateIssue(context.Context, string, string, string, string, string) (int, string, error) {
