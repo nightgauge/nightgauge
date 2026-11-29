@@ -9,6 +9,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-11-29
+
 ### Fixed
 
 - The health report's size accuracy now excludes failed runs. The extension's `outcomes.jsonl` reader dropped `terminalKind`, so every row scored as a success and failed-run partial diffs counted toward size accuracy (#3716).
@@ -1752,7 +1754,8 @@ shipped as [0.2.1].
 - Settings for authentication provider, model selection, and paths
 - Settings for notification sounds, volume, and Do Not Disturb respect
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...HEAD
+[0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/nightgauge/nightgauge/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/nightgauge/nightgauge/compare/v0.8.6...v0.8.7
 [0.8.6]: https://github.com/nightgauge/nightgauge/compare/v0.8.5...v0.8.6

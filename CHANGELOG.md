@@ -14,6 +14,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-11-29
+
 ### Added
 
 - The VS Code host tier's failure artifact now carries each window's `chromium.log`, with the
@@ -56,6 +58,11 @@ changelog, and the release workflow refuses a tag that does not.
   reports the platform run's end once as success, failure or cancelled. With an
   extension attached, triggers still go to it, and other command types are
   unchanged (#3586).
+
+### Changed
+
+- The Claude plugin's version is now 1.29.4, because the stage skills changed after 0.8.8: the skill preflight cascades gained a signature-gated per-user shim rung (#2928), and the stages now pass the issue's base branch to `format run --base` (#3602). Without the bump, `check-plugin-version.sh` fails every 0.8.9 release candidate, `main-build.yml` and pull-request CI, and installed plugins would not receive the change.
+- OpenCode is now tested up to 2.3.2 (the floor stays 2.2.7). The pinned models catalog is re-captured from 2.3.2, which bundles 327 providers to 2.2.7's 233, so credential withholding and output redaction now cover the new providers' variables. 2.3.2 no longer lists deprecated models, so `anthropic/claude-sonnet-4-5` and its dated id are now refused like any model OpenCode does not know. The OpenCode integration suite passes on 2.3.2, and CI installs 2.3.2 for it (#3608).
 
 ### Fixed
 
@@ -125,14 +132,6 @@ changelog, and the release workflow refuses a tag that does not.
 - An OpenCode stage can no longer write into the directory the pipeline runs `nightgauge` from by escaping, quoting, splitting or brace-expanding the write verb (`\cp`, `"cp"`, `c''p`, `{cp,src,dst}`), or by continuing the command with a trailing backslash, including inside the verb (`c\` then `p src dst`) or inside the target path of a redirect. A command that holds a write verb or a redirect and continues onto the next line is now refused wherever it points, so a multi-line `curl … \` or `npm install … \` is denied in OpenCode stages. A command that names that directory after a word starting with a write verb (`mvn`, `cpp`) is refused too, and the deny list stays under the 128 KiB Linux allows the one environment variable that carries OpenCode's config (#3627).
 - An OpenCode stage can no longer write into the directory the pipeline runs `nightgauge` from by splitting the command across lines or tabs, or by calling the write verb by path (`/bin/cp`, `/usr/bin/install`). OpenCode checks each line of a command on its own, so the shell guard now refuses any write verb that stands alone on a line (`cp` with its arguments on the next line), wherever the write would land (#3623).
 - The VS Code extension now re-checks a stage's blocked verdict that names a closed issue or PR, as the Go scheduler does: it refreshes the base once and re-runs the stage when the base advanced, ends the run `merge_conflict` on a conflict, and otherwise books the verdict with a note that the re-check ran. New verb: `nightgauge pr-stage recheck-blocker` (#3618).
-
-### Changed
-
-- The Claude plugin's version is now 1.29.4, because the stage skills changed after 0.8.8: the skill preflight cascades gained a signature-gated per-user shim rung (#2928), and the stages now pass the issue's base branch to `format run --base` (#3602). Without the bump, `check-plugin-version.sh` fails every 0.8.9 release candidate, `main-build.yml` and pull-request CI, and installed plugins would not receive the change.
-- OpenCode is now tested up to 2.3.2 (the floor stays 2.2.7). The pinned models catalog is re-captured from 2.3.2, which bundles 327 providers to 2.2.7's 233, so credential withholding and output redaction now cover the new providers' variables. 2.3.2 no longer lists deprecated models, so `anthropic/claude-sonnet-4-5` and its dated id are now refused like any model OpenCode does not know. The OpenCode integration suite passes on 2.3.2, and CI installs 2.3.2 for it (#3608).
-
-### Fixed
-
 - An OpenCode stage can no longer write into the directory the pipeline runs `nightgauge` from by wrapping the write in `sh -c`, chaining it after another command, redirecting output into it (`>`, `>>`, `2>`), or naming it by a worktree-relative `../` path. The shell deny now also covers `dd`, `curl`, `wget`, `rm`, `unlink`, `truncate` and `chmod`; running a binary from that directory stays allowed (#3615).
 - The Linux amd64 binary is back under its 30 MiB stripped size limit, which turned `main`'s build red after the OpenCode 2.3.2 catalog landed. The embedded OpenCode models catalog is now stored as bzip2 (277 KB) instead of gzip (496 KB); OpenCode reads the same JSON, and `internal/execution/adapters/testdata/opencode-cli/pack-catalog.sh` regenerates the file (#3616).
 - The VS Code extension now merges origin/<base> into a resumed worktree before any stage runs, as the Go scheduler does, so a blocker that merged since the worktree was made no longer re-blocks the run. A conflict stops the run before dispatch with a `[merge-conflict]` reason; a refresh that cannot be attempted is logged and the run continues. New verb: `nightgauge pr-stage refresh-base` (#2962).
@@ -9737,7 +9736,8 @@ with GitHub Project board integration, dashboard, context file viewer, and
 the first set of commands and settings. Recorded so the extension's changelog
 and this one name the same versions.
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...HEAD
+[0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/nightgauge/nightgauge/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/nightgauge/nightgauge/compare/v0.8.6...v0.8.7
 [0.8.6]: https://github.com/nightgauge/nightgauge/compare/v0.8.5...v0.8.6
