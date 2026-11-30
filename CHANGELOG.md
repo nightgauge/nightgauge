@@ -16,6 +16,7 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
 - The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
 
 ### Fixed

@@ -224,8 +224,12 @@ function main(): void {
     return;
   }
 
-  // 5. Write updated package.json
-  writeFileSync(PKG_PATH, output, "utf8");
+  // 5. Write updated package.json — only when it changed, so a synced tree's
+  // build leaves the tracked file untouched (#3150).
+  if (!writeIfChanged(PKG_PATH, pkgText, output)) {
+    console.log("package.json contributions already in sync; not rewritten.");
+    return;
+  }
   console.log("Generated contributions written to package.json.");
   console.log(
     `  ${MANIFEST_CONTRIBUTES.commands.length} commands, ` +
@@ -234,6 +238,22 @@ function main(): void {
       `${Object.values(MANIFEST_CONTRIBUTES.menus).reduce((a, b) => a + b.length, 0)} menu items, ` +
       `${MANIFEST_CONTRIBUTES.keybindings.length} keybindings`
   );
+}
+
+/**
+ * Writes `output` to `path` only when it differs from `current`, the text the
+ * file held when read. Returns whether a write happened. `write` is injectable
+ * for tests.
+ */
+export function writeIfChanged(
+  path: string,
+  current: string,
+  output: string,
+  write: (path: string, data: string, encoding: "utf8") => void = writeFileSync
+): boolean {
+  if (output === current) return false;
+  write(path, output, "utf8");
+  return true;
 }
 
 /**
