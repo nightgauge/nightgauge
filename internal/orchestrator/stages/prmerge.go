@@ -184,11 +184,6 @@ const (
 	// bounded so a repo with no CI at all cannot hold the deterministic path
 	// for the full 15 min before punting `no-checks-created`.
 	DefaultCINoCheckGracePolls = 4
-	// mergeSettlePasses bounds how many CI waits one Run may spend. A CI wait
-	// can end on UNKNOWN, and that verdict can land as pending CI again, so the
-	// two waits alternate; the bound stops a PR whose base keeps moving from
-	// holding the path indefinitely.
-	mergeSettlePasses = 3
 )
 
 // PRMergeResult is the outcome of a single Run invocation.
@@ -1384,6 +1379,10 @@ func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient,
 	punt := func(reason string) *PRMergeResult {
 		return &PRMergeResult{Path: PathPunt, PRNumber: prNumber, PRState: snap.State, Reason: reason}
 	}
+	ciTimeout := func() *PRMergeResult {
+		logPuntSnapshot(prNumber, ReasonCIWaitTimeout, snap)
+		return punt(withRequiredCheckEvidence(ReasonCIWaitTimeout, snap))
+	}
 	for pass := 0; ; pass++ {
 		if snap.State == "OPEN" && snap.Mergeable == github.MergeableUnknown {
 			waited, err := r.waitForMergeability(ctx, gh, prNumber, snap)
@@ -1398,8 +1397,13 @@ func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient,
 				return snap, punt(ReasonMergeabilityUnresolved)
 			}
 		}
-		if pass == mergeSettlePasses || Decide(snap).ShouldMerge || !MergeBlockedByPendingCI(snap) {
+		if Decide(snap).ShouldMerge || !MergeBlockedByPendingCI(snap) {
 			return snap, nil
+		}
+		// Every CI wait this Run may spend is spent and CI is still pending:
+		// that is a CI-wait timeout, not a generic BLOCKED verdict (#3063).
+		if pass == github.MergeSettlePasses {
+			return snap, ciTimeout()
 		}
 
 		waited, outcome, err := r.waitForCleanMergeState(ctx, gh, prNumber, snap)
@@ -1409,8 +1413,7 @@ func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient,
 		snap = waited
 		switch outcome {
 		case ciWaitTimedOut:
-			logPuntSnapshot(prNumber, ReasonCIWaitTimeout, snap)
-			return snap, punt(withRequiredCheckEvidence(ReasonCIWaitTimeout, snap))
+			return snap, ciTimeout()
 		case ciWaitNoChecksCreated:
 			logPuntSnapshot(prNumber, ReasonNoChecksCreated, snap)
 			return snap, punt(ReasonNoChecksCreated)

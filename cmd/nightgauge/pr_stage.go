@@ -361,7 +361,10 @@ caller DEFERS instead of running the LLM into an exhausted bucket (#3976).`,
 	cmd.Flags().StringVar(&repo, "repo", "", "Target repository as owner/name (informational; merge reads pr-{N}.json)")
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace/worktree root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Emit JSON instead of human output")
-	cmd.Flags().IntVar(&timeoutSec, "timeout", int(config.DefaultPRMergeCIWait.Seconds()), "Overall timeout in seconds (0 = no CLI timeout). When unset, covers one CI wait, the mergeability backoff and pipeline.merge_queue.wait_timeout, plus 10m (#2835)")
+	cmd.Flags().IntVar(&timeoutSec, "timeout", int(config.DefaultPRMergeCIWait.Seconds()), fmt.Sprintf("Overall timeout in seconds (0 = no CLI timeout). When unset, it is derived from config "+
+		"(the shown default is not used) and covers every wait one Run may spend: %d CI waits, %d mergeability "+
+		"waits, pipeline.merge_queue.wait_timeout and each infrastructure re-enqueue, plus 10m (#2835, #3063)",
+		gh.MergeSettlePasses, gh.MergeSettlePasses+1))
 	return cmd
 }
 
@@ -436,9 +439,10 @@ func prMergeQueueWait(workspace string) time.Duration {
 }
 
 // prMergeDefaultTimeoutSec returns the pr-merge verb's default --timeout:
-// config.ResolvePRMergeTimeout, the sum of one CI wait, the mergeability
-// backoff, the merge-queue wait and each infrastructure re-enqueue's delay and
-// queue wait, plus ten minutes' margin (#2214, #2835, #3198).
+// config.ResolvePRMergeTimeout, the sum of github.MergeSettlePasses CI waits,
+// MergeSettlePasses+1 mergeability waits, the merge-queue wait and each
+// infrastructure re-enqueue's delay and queue wait, plus ten minutes' margin
+// (#2214, #2835, #3198, #3063).
 func prMergeDefaultTimeoutSec(workspace string) int {
 	cfg, err := config.Load(workspace)
 	if err != nil {

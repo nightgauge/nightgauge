@@ -75,6 +75,14 @@ const (
 	DefaultMergeabilityBackoffCap = 16 * time.Second
 )
 
+// MergeSettlePasses bounds how many CI waits one pr-merge Run may spend. A CI
+// wait can end on UNKNOWN, and that verdict can land as pending CI again, so
+// the two waits alternate; the bound stops a PR whose base keeps moving from
+// holding the path indefinitely. A Run therefore spends at most
+// MergeSettlePasses CI waits and MergeSettlePasses+1 mergeability waits, and
+// config.ResolvePRMergeTimeout budgets exactly that (#3063).
+const MergeSettlePasses = 3
+
 // MergeabilityWaitBudget is the longest one mergeability wait can sleep: the
 // sum of the doubling, capped delays over DefaultMergeabilityPolls polls. It
 // mirrors stages.(*DeterministicRunner).mergeabilityDelay, and a test in that

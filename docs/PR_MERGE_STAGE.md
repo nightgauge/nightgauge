@@ -88,11 +88,20 @@ Every pr-merge limit derives from one value, the resolved
 `pipeline.merge_queue.wait_timeout`. `nightgauge pr-stage budget --json` reports
 them, and the extension asks the binary rather than holding a constant:
 
-| Field               | Value                                   |
-| ------------------- | --------------------------------------- |
-| `queue_wait_ms`     | The resolved queue wait                 |
-| `cli_timeout_ms`    | Queue wait plus 10 minutes, at least 20 |
-| `client_timeout_ms` | `cli_timeout_ms` plus 60 seconds        |
+| Field               | Value                                                      |
+| ------------------- | ---------------------------------------------------------- |
+| `queue_wait_ms`     | The resolved queue wait                                    |
+| `cli_timeout_ms`    | `config.ResolvePRMergeTimeout`, 343m24s by default (below) |
+| `client_timeout_ms` | `cli_timeout_ms` plus 60 seconds                           |
+
+One run may spend `github.MergeSettlePasses` (P = 3) CI waits and P + 1
+mergeability waits (#3063), so the CLI timeout is:
+
+```text
+P × ciWait + (P + 1) × mergeabilityWait + queueWait
+  + MergeQueueInfraRetries × (retryDelay + queueWait) + 10m
+default = 3×15m + 4×2m06s + 90m + 2×(5m + 90m) + 10m = 343m24s
+```
 
 So the CLI's own context always ends first and returns a structured result. The
 extension logs `pr-stage <stage> spawned pid=<pid> issue=#<N>` at spawn, and a
@@ -142,7 +151,9 @@ correct. See `prmerge_mergeability_1933_test.go`, which pins the losing side.
 The wait doubles from 2 s to a 16 s cap over 10 polls, about two minutes (#2730).
 It also runs after the CI wait, because a PR read just after its base moved is
 `UNKNOWN` again, and that read used to reach `Decide` and punt. The two waits
-alternate, up to three CI waits per run, so `Decide` never sees `UNKNOWN`.
+alternate, up to `github.MergeSettlePasses` (three) CI waits per run, so `Decide`
+never sees `UNKNOWN`. A run whose CI is still pending once every CI wait is spent
+punts `ci-wait-timeout` (#3063).
 
 ### Bounded CI wait (Issue #297)
 

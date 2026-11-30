@@ -91,13 +91,18 @@ const (
 	MergeQueueInfraRetryDelay = 5 * time.Minute
 )
 
-// ResolvePRMergeTimeout is the pr-merge verb's default CLI timeout: one CI
-// wait (pr.ci_check_timeout, else github.DefaultCIPollInterval x
-// DefaultCIPollMax, as the runner sizes it), plus the mergeability backoff
-// budget, plus the merge-queue wait, plus one more merge-queue wait and retry
-// delay for each infrastructure re-enqueue (#3198), plus PRMergeTimeoutMargin
-// (#2835). The default is 15m + 2m06s + 90m + 2 x (5m + 90m) + 10m =
-// 307m06s. Safe on a nil receiver.
+// ResolvePRMergeTimeout is the pr-merge verb's default CLI timeout. One Run
+// may spend github.MergeSettlePasses (P) CI waits and P+1 mergeability waits
+// (#3063), so the budget is
+//
+//	P x ciWait + (P+1) x mergeabilityWait + queueWait
+//	  + MergeQueueInfraRetries x (retryDelay + queueWait) + margin
+//
+// where ciWait is pr.ci_check_timeout, else github.DefaultCIPollInterval x
+// DefaultCIPollMax, as the runner sizes it; the retry term is #3198 and the
+// margin PRMergeTimeoutMargin (#2835). The default is
+// 3 x 15m + 4 x 2m06s + 90m + 2 x (5m + 90m) + 10m = 343m24s. Safe on a nil
+// receiver.
 func (c *Config) ResolvePRMergeTimeout() time.Duration {
 	var pipeline *PipelineConfig
 	var pr *PRConfig
@@ -110,7 +115,8 @@ func (c *Config) ResolvePRMergeTimeout() time.Duration {
 	}
 	queueWait := pipeline.ResolveMergeQueueWaitTimeout()
 	retries := time.Duration(MergeQueueInfraRetries) * (MergeQueueInfraRetryDelay + queueWait)
-	return ciWait + github.MergeabilityWaitBudget() + queueWait + retries + PRMergeTimeoutMargin
+	passes := time.Duration(github.MergeSettlePasses)
+	return passes*ciWait + (passes+1)*github.MergeabilityWaitBudget() + queueWait + retries + PRMergeTimeoutMargin
 }
 
 func positiveEnvInt(key string) int {

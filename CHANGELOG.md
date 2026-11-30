@@ -20,6 +20,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge pr-stage merge` no longer cancels a merge that is still inside its own
+  bounds: the default `--timeout` now covers every CI wait (three) and mergeability wait
+  (four) one run may spend, rising from 307m06s to 343m24s. A run whose CI is still
+  pending after its last CI wait now hands off as `ci-wait-timeout` instead of a
+  generic blocked reason (#3063).
 - Grok setup in the VS Code extension now removes a `nightgauge` marketplace whose local
   directory an extension upgrade deleted, as the shell installer does, and reinstalls the
   plugin from the stable copy. A live marketplace is never removed (#3050).
