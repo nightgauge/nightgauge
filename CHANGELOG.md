@@ -21,6 +21,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `scripts/ci-local.sh` now names a heavy-step slot-wait timeout as INFRASTRUCTURE in its
+  summary: the over-budget step is listed, the pass verdict is qualified instead of "All
+  CI-parity checks passed.", and a failure of that step is classified as an infrastructure
+  error (#3155).
 - A workspace throttle read that fails, for example while the platform restarts, is now retried
   with capped backoff (2 s, 5 s, 15 s, then every 60 s) instead of waiting for the next token
   refresh, so a throttle set or cleared in that window is no longer missed (#3149).

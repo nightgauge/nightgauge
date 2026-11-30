@@ -1365,6 +1365,13 @@ Confirm against the log's own verdict line, which is unambiguous either way:
 grep -qE "^✓ All CI-parity checks passed" gate.log && echo PASS || echo FAIL
 ```
 
+That grep reports FAIL for an exit-0 run with a QUALIFIED pass, which is
+intended: `✓ Every CI-parity check that RAN passed — but …` means some step
+was skipped by `--changed`, or ran OVER the `CI_LOCAL_JOBS` budget after its
+heavy-step slot wait timed out (`! <step>  [INFRASTRUCTURE — slot wait timed
+out …]`). An over-budget step's result says nothing wrong about your diff, but
+the box was oversubscribed: re-run the gate when the other gates finish.
+
 **Do not judge by tailing the log.** On failure the script prints remediation
 advice last ("Fix the failures before pushing. Most format/lint failures are
 auto-fixable…"), so a tail of a FAILED run ends in friendly text that reads

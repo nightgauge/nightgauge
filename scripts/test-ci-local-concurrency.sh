@@ -252,6 +252,59 @@ check "a slot wait names the live holder pid and its owner" $?
 grep -q 'gave up waiting' "$TMP/holder.log"
 check "the holder-report arm still gives up on a live holder" $?
 
+# ── (7c2) a slot-wait timeout is named as INFRASTRUCTURE in the verdict (#3155)
+# The run still exits 0 (the budget is advisory) but must not claim an
+# unqualified pass over a step that ran OVER the budget.
+to_root="$TMP/slots-timeout"
+mkdir -p "$to_root/1"
+sleep 30 &
+to_pid=$!
+HOLDER_PIDS="$HOLDER_PIDS $to_pid"
+printf '%s\n' "$to_pid" > "$to_root/1/pid"
+printf 'some-other-gate-2\n' > "$to_root/1/owner"
+env CI_LOCAL_SLOT_ROOT="$to_root" CI_LOCAL_LOG_DIR="$TMP/logs-timeout" CI_LOCAL_JOBS=1 \
+  CI_LOCAL_SLOT_WAIT=2 bash scripts/ci-local.sh --fallback-probe > "$TMP/timeout.log" 2>&1
+to_rc=$?
+kill "$to_pid" 2>/dev/null; wait "$to_pid" 2>/dev/null
+! kill -0 "$to_pid" 2>/dev/null
+check "the timeout arm's holder pid is dead" $?
+[ "$to_rc" -eq 0 ]
+check "a passing run with a slot-wait timeout still exits 0 (got $to_rc)" $?
+grep -q '^  ! fallback probe long step  \[INFRASTRUCTURE — slot wait timed out after [0-9]*s; ran OVER the CI_LOCAL_JOBS=1 budget\]$' \
+  "$TMP/timeout.log"
+check "a slot-wait timeout names the step as INFRASTRUCTURE in the summary" $?
+grep -q 'ran OVER the CI_LOCAL_JOBS=1 budget after a slot-wait timeout' "$TMP/timeout.log" &&
+  grep -q '^  This is NOT an unqualified pass\.$' "$TMP/timeout.log" &&
+  ! grep -q '^✓ All CI-parity checks passed\.$' "$TMP/timeout.log"
+check "a run with a slot-wait timeout is not reported as an unqualified pass" $?
+to_first="$(sed -n 1p "$TMP/logs-timeout/fallback-probe-long-step.log")"
+grep -q '^INFRASTRUCTURE error: heavy-step slot wait timed out after' <<<"$to_first"
+check "the over-budget step's log leads with the INFRASTRUCTURE marker" $?
+printf 'INFRASTRUCTURE error: heavy-step slot wait timed out after 2s (CI_LOCAL_SLOT_WAIT=2); this step ran OVER the machine-wide budget of CI_LOCAL_JOBS=1\nFAIL something\n' \
+  > "$TMP/timeout-fail.log"
+[ "$(classify_failure "$TMP/timeout-fail.log" 1)" = "infra" ]
+check "a failed over-budget step classifies as infra" $?
+[ "$(grep -c '^  ! fallback probe .* step  \[INFRASTRUCTURE — slot wait timed out' "$TMP/timeout.log")" -eq 2 ] &&
+  grep -q '^! 2 step(s) gave up waiting for a heavy-step slot' "$TMP/timeout.log"
+check "every timed-out --wait step is listed, with the count" $?
+
+# The FAIL path names the timeout too, above the failure verdict.
+to_root_f="$TMP/slots-timeout-f"
+mkdir -p "$to_root_f/1"
+sleep 30 &
+to_pid_f=$!
+HOLDER_PIDS="$HOLDER_PIDS $to_pid_f"
+printf '%s\n' "$to_pid_f" > "$to_root_f/1/pid"
+printf 'some-other-gate-3\n' > "$to_root_f/1/owner"
+env CI_LOCAL_SLOT_ROOT="$to_root_f" CI_LOCAL_LOG_DIR="$TMP/logs-timeout-f" CI_LOCAL_JOBS=1 \
+  CI_LOCAL_SLOT_WAIT=2 bash scripts/ci-local.sh --fallback-probe fail > "$TMP/timeout-f.log" 2>&1
+to_f_rc=$?
+kill "$to_pid_f" 2>/dev/null; wait "$to_pid_f" 2>/dev/null
+[ "$to_f_rc" -ne 0 ] &&
+  grep -q '^  ! fallback probe long step  \[INFRASTRUCTURE — slot wait timed out' "$TMP/timeout-f.log" &&
+  grep -q '^✗ 1 check(s) failed' "$TMP/timeout-f.log"
+check "a failing run with a slot-wait timeout names the timeout and still fails (rc $to_f_rc)" $?
+
 # ── (7d) a ZOMBIE holder is dead: its slot is reclaimed (#3559) ─────────────
 # `kill -0` succeeds on a zombie. A grouped child killed while the gate's main
 # shell is blocked in `slot_acquire` stays unreaped, and a bare `kill -0`
@@ -574,6 +627,9 @@ env CI_LOCAL_SLOT_ROOT="$TMP/slots-fb" CI_LOCAL_LOG_DIR="$TMP/logs-fb" CI_LOCAL_
 fb_rc=$?
 [ "$fb_rc" -eq 0 ]
 check "a passing fallback probe exits 0 (got $fb_rc)" $?
+grep -q '^✓ All CI-parity checks passed\.$' "$TMP/fallback.log" &&
+  ! grep -q 'slot wait timed out' "$TMP/fallback.log"
+check "a run with no slot-wait timeout prints the unqualified pass and no timeout line" $?
 grep -q '^  ✓ fallback probe light step ([0-9]*s)$' "$TMP/fallback.log" &&
   ! grep -q '^▶ fallback probe light step (started, concurrent)$' "$TMP/fallback.log"
 check "a light grouped step with no free slot ran inline, not concurrently" $?

@@ -33,7 +33,7 @@ strip_ansi() { # strip_ansi <file>
 # an assertion (#2360).
 failure_markers() { # failure_markers <file> [limit]
   strip_ansi "$1" |
-    grep -aE '^[[:space:]]*(×|✗|!|FAIL |--- FAIL|AssertionError|Error:|HARNESS ERROR|panic:|ran [0-9]+ assertions)' |
+    grep -aE '^[[:space:]]*(×|✗|!|FAIL |--- FAIL|AssertionError|Error:|HARNESS ERROR|INFRASTRUCTURE|panic:|ran [0-9]+ assertions)' |
     sed -n "1,${2:-15}p"
 }
 
@@ -61,6 +61,10 @@ failure_markers() { # failure_markers <file> [limit]
 # name it ("PASS: a HARNESS ERROR log classifies as infra"), and every real
 # assertion failure in that suite was summarised as "the check could not run"
 # (#2374), the direction the paragraph above says must never happen.
+#
+# ci-local.sh itself writes one: a grouped step whose slot wait timed out leads
+# its log with `INFRASTRUCTURE error: heavy-step slot wait timed out ...`, so a
+# failure of a step that ran OVER the CI_LOCAL_JOBS budget reads as infra (#3155).
 classify_failure() { # classify_failure <file> <exit-code>
   if grep -qaE '^[[:space:]]*(✗[[:space:]]*)?(HARNESS ERROR|INFRASTRUCTURE (failure|error))' \
     < <(strip_ansi "$1"); then
