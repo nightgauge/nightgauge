@@ -908,3 +908,14 @@ func TestEvaluatePostMerge_ValidationMarkerFailures(t *testing.T) {
 		t.Errorf("no writer: marker=%q failed=%v, want not_wired, false", res.ValidationMarker, res.Failed)
 	}
 }
+
+// TestBuildMainRedCard_EscapesCheckNames: a check name is forge-supplied and
+// must not render as Markdown structure in the card body (#3076).
+func TestBuildMainRedCard_EscapesCheckNames(t *testing.T) {
+	const hostile = "[x](http://evil.example) *b* <i>"
+	res := MainCheckResult{MergeCommitSha: "abcdef1234567", Failing: []FailingCheck{{Name: hostile, Conclusion: "failure"}}}
+	body := BuildMainRedCard("octocat", "acme", "main", 1, 2, res).Body
+	if !strings.Contains(body, attention.EscapeMarkdown(hostile)) || strings.Contains(body, hostile) {
+		t.Errorf("check name not escaped in body:\n%s", body)
+	}
+}

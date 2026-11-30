@@ -487,7 +487,7 @@ func dismissOnly() []attention.Option {
 
 func (p *DefaultBranchHealth) body(repo, branch string, failing []failedCheck) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Required checks are failing on %s (%s), so every open PR in the repository is blocked until this clears.\n\n", branch, repo)
+	fmt.Fprintf(&b, "Required checks are failing on %s (%s), so every open PR in the repository is blocked until this clears.\n\n", attention.CodeSpan(branch), repo)
 	p.writeRuns(&b, failing)
 	b.WriteString("\nNightgauge cannot fix this: the next action is a human's. ")
 	b.WriteString("Mute the card while you work on it (`nightgauge attention mute <id>`) — it re-alerts if a different check starts failing.")
@@ -496,7 +496,7 @@ func (p *DefaultBranchHealth) body(repo, branch string, failing []failedCheck) s
 
 func (p *DefaultBranchHealth) advisoryBody(repo, branch string, failing []failedCheck) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Checks that are not required to merge are failing on %s (%s). Nothing is blocked, but the branch is red and nothing else will say so.\n\n", branch, repo)
+	fmt.Fprintf(&b, "Checks that are not required to merge are failing on %s (%s). Nothing is blocked, but the branch is red and nothing else will say so.\n\n", attention.CodeSpan(branch), repo)
 	p.writeRuns(&b, failing)
 	b.WriteString("\nNightgauge cannot fix this: the next action is a human's. ")
 	b.WriteString("Mute the card while you work on it (`nightgauge attention mute <id>`) — it re-alerts if a different check starts failing.")
@@ -507,7 +507,7 @@ func (p *DefaultBranchHealth) advisoryBody(repo, branch string, failing []failed
 // how often a check has been failing is the useful part of the prose.
 func (p *DefaultBranchHealth) writeRuns(b *strings.Builder, failing []failedCheck) {
 	for _, f := range failing {
-		fmt.Fprintf(b, "- %s", f.name)
+		fmt.Fprintf(b, "- %s", attention.EscapeMarkdown(f.name))
 		if f.hasTime {
 			fmt.Fprintf(b, " — failing for %s", humanizeDuration(p.now().Sub(f.completedAt)))
 		}

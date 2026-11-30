@@ -43,6 +43,7 @@ import * as vscode from "vscode";
 import * as os from "node:os";
 import * as fs from "node:fs";
 import { IpcClient } from "../services/IpcClient";
+import { escapeMarkdown } from "../views/markdownEscape";
 import type {
   AttentionRequestView,
   AttentionEvent,
@@ -355,7 +356,7 @@ export function readArchitecturePlan(request: AttentionRequestView): string | un
  * (for an architecture approval) the actual plan.
  */
 export function renderAttentionDetails(request: AttentionRequestView): string {
-  const lines: string[] = [`# ${request.title}`, ""];
+  const lines: string[] = [`# ${escapeMarkdown(request.title)}`, ""];
 
   const facts: string[] = [
     `**Producer:** ${request.producer}`,

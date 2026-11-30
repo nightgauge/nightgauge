@@ -504,7 +504,7 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 	fmt.Fprintf(&b, "Dependabot opened a fix for %s and nobody has merged it.\n\n", in.Repo)
 	fmt.Fprintf(&b, "- Pull request: #%d", g.pr)
 	if g.prTitle != "" {
-		fmt.Fprintf(&b, " (%s)", g.prTitle)
+		fmt.Fprintf(&b, " (%s)", attention.EscapeMarkdown(g.prTitle))
 	}
 	b.WriteString("\n")
 	if g.prURL != "" {
@@ -533,7 +533,7 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 			// place it is described. State it rather than assume it is stated
 			// elsewhere.
 			if a.Summary != "" {
-				fmt.Fprintf(&b, "\n  %s", a.Summary)
+				fmt.Fprintf(&b, "\n  %s", attention.EscapeMarkdown(a.Summary))
 			}
 			if a.AdvisoryURL != "" {
 				fmt.Fprintf(&b, "\n  %s", a.AdvisoryURL)

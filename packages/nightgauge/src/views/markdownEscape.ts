@@ -1,5 +1,6 @@
 /**
- * Markdown escaping for tree-view tooltips (#3369).
+ * Markdown escaping for tree-view tooltips (#3369) and the Action Center details
+ * view heading (#3076).
  *
  * Tooltip text built from forge- or agent-derived values (issue titles,
  * branches, error messages) must not be able to inject Markdown structure:
@@ -13,20 +14,35 @@ import { UNDETERMINED_BRANCH_LABEL } from "./dashboard/DashboardComponents";
 /** CommonMark inline-structure characters; kept in step with Go `markdownSpecial`. */
 const MARKDOWN_SPECIAL = new Set("\\`*_[]<>!~|&");
 
+/** The GFM extended-autolink host prefix whose following "." is escaped. */
+const WWW_PREFIX = "www";
+
 /** Control (Cc) and format (Cf) characters, including newlines and bidi overrides. */
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 
 /**
  * Escapes a value for literal display as Markdown prose: every inline-structure
  * character is backslash-escaped, and control/format characters become spaces
- * so the value cannot break out of its line.
+ * so the value cannot break out of its line. GFM autolinks are defeated the
+ * same way as in Go: the ':' of "://", the '.' after a case-insensitive "www"
+ * and every '@' are escaped.
  */
 export function escapeMarkdown(text: string): string {
   let out = "";
+  // i is a UTF-16 offset (advanced by ch.length, not 1) so startsWith/slice
+  // stay aligned with the code-point iteration across astral characters.
+  let i = 0;
   for (const ch of text) {
+    const autolink =
+      ch === "@" ||
+      (ch === ":" && text.startsWith("//", i + 1)) ||
+      (ch === "." &&
+        i >= WWW_PREFIX.length &&
+        text.slice(i - WWW_PREFIX.length, i).toLowerCase() === WWW_PREFIX);
+    i += ch.length;
     if (CONTROL_OR_FORMAT.test(ch)) {
       out += " ";
-    } else if (MARKDOWN_SPECIAL.has(ch)) {
+    } else if (MARKDOWN_SPECIAL.has(ch) || autolink) {
       out += "\\" + ch;
     } else {
       out += ch;

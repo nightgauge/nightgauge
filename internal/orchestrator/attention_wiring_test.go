@@ -1671,7 +1671,7 @@ func TestProducerReviewCapEscapesFindingText(t *testing.T) {
 		t.Fatalf("got %d requests, want 1", len(reqs))
 	}
 	body := reqs[0].Body
-	for _, want := range []string{"`x[y](z).go`", `see \[here\](http://evil) \*\*now\*\*`, "`/tmp/<wt>`"} {
+	for _, want := range []string{"`x[y](z).go`", `see \[here\](http\://evil) \*\*now\*\*`, "`/tmp/<wt>`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q:\n%s", want, body)
 		}
@@ -2242,4 +2242,26 @@ func TestReviewCapCardNamesTheCapTheRunReached(t *testing.T) {
 			t.Fatalf("the card must name the configured cap: %+v", reqs)
 		}
 	})
+}
+
+// TestResumeNoOpAfterReleaseRaisesANewCard: a later no-op after an operator
+// resolution must not match the released card's fingerprint (#3076).
+func TestResumeNoOpAfterReleaseRaisesANewCard(t *testing.T) {
+	t.Parallel()
+
+	as := newAttentionProducerScheduler(t)
+	as.raiseResumeNoOp("octocat/acme", 51, "No-op")
+	first := openRequests(t, as)
+	if len(first) != 1 {
+		t.Fatalf("first no-op raised %d cards, want 1", len(first))
+	}
+	if _, err := as.attention.Resolve(
+		context.Background(), first[0].ID, "park", "operator", "", "", nil,
+	); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	as.raiseResumeNoOp("octocat/acme", 51, "No-op")
+	if reqs := openRequests(t, as); len(reqs) != 1 {
+		t.Fatalf("the second no-op must raise one card, got %d", len(reqs))
+	}
 }

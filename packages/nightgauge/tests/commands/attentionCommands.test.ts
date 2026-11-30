@@ -699,6 +699,14 @@ describe("Action Center — View details (#1509)", () => {
     expect(md).toContain("split the gateway in two");
   });
 
+  it("escapes a hostile title in the Markdown heading but keeps the tree title raw (#3076)", () => {
+    const title = "[x](http://evil.example) *b* <i>";
+    const md = renderAttentionDetails(archCard({ title }));
+
+    expect(md.split("\n")[0]).toBe("# \\[x\\](http\\://evil.example) \\*b\\* \\<i\\>");
+    expect(new AttentionRequestTreeItem(archCard({ title })).label).toBe(title);
+  });
+
   it("renders without a plan section when nothing is on disk", () => {
     const md = renderAttentionDetails(archCard());
 

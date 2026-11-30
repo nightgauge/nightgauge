@@ -370,7 +370,7 @@ func (as *AutonomousScheduler) raiseOwnerActionHandoff(repo string, issue int, t
 		Kind:           attention.KindHandoff,
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("Owner-action needed: %s (#%d)", title, issue),
-		Body:           fmt.Sprintf("Issue #%d carries the human-only label %q; no pipeline retry can clear it. Complete the checklist, then mark done to requeue dependents.", issue, label),
+		Body:           fmt.Sprintf("Issue #%d carries the human-only label \"%s\"; no pipeline retry can clear it. Complete the checklist, then mark done to requeue dependents.", issue, attention.EscapeMarkdown(label)),
 		Producer:       producerOwnerActionHandoff,
 		Context:        attention.Context{Repo: repo, Issue: issue, Blocker: "human-only label: " + label},
 		Standing:       true,
@@ -607,7 +607,10 @@ func partialNoOpCardBody(detail string, pr int, open []attention.RemainderCriter
 	perLine := (attentionBodyMaxBytes - len(head) - len(tail)) / max(1, len(open))
 	var b strings.Builder
 	for _, c := range open {
-		text, evidence := pmstages.CommentSafeACText(c.Text), pmstages.CommentSafeACText(c.Evidence)
+		// Escaped before clipping so the clip measures what is written; a clip
+		// that splits an escape leaves a trailing '\', which is dropped.
+		text := attention.EscapeMarkdown(pmstages.CommentSafeACText(c.Text))
+		evidence := attention.EscapeMarkdown(pmstages.CommentSafeACText(c.Evidence))
 		const bullet, sep, end = "- ", " — ", "\n"
 		room := perLine - len(bullet) - len(sep) - len(end)
 		if len(text)+len(evidence) > room {
@@ -615,6 +618,7 @@ func partialNoOpCardBody(detail string, pr int, open []attention.RemainderCriter
 			textRoom := max(room/2, room-len(evidence))
 			text = clipBytes(text, textRoom)
 			evidence = clipBytes(evidence, room-len(text))
+			text, evidence = strings.TrimRight(text, `\`), strings.TrimRight(evidence, `\`)
 		}
 		b.WriteString(bullet + text + sep + evidence + end)
 	}
@@ -712,8 +716,8 @@ func (as *AutonomousScheduler) raiseReviewCapReached(repo string, issue int, tit
 		rounds = cfg.ResolveReviewMaxRounds()
 	}
 	var body strings.Builder
-	fmt.Fprintf(&body, "The independent review of %s (%q) reached its cap of %d rounds, so the run stopped. "+
-		"This issue is parked; the rest of the repository keeps dispatching.\n\n", key, title, rounds)
+	fmt.Fprintf(&body, "The independent review of %s (\"%s\") reached its cap of %d rounds, so the run stopped. "+
+		"This issue is parked; the rest of the repository keeps dispatching.\n\n", key, attention.EscapeMarkdown(title), rounds)
 	if rec != nil {
 		fingerprint = "review-cap:" + rec.RunID
 		writeReviewCapRecord(&body, rec, probeReviewCapLocation(as.steerRootFor(repo), rec.Worktree, issue))
@@ -759,12 +763,17 @@ func (as *AutonomousScheduler) raiseResumeNoOp(repo string, issue int, title str
 		Kind:           attention.KindUnblock,
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("No-op merge — #%d", issue),
-		Body: fmt.Sprintf("A run of %s (%q) resumed at pr-merge, found the PR already merged and did no work. "+
+		Body: fmt.Sprintf("A run of %s (\"%s\") resumed at pr-merge, found the PR already merged and did no work. "+
 			"This issue is parked in Backlog; the rest of the repository keeps dispatching.\n\n"+
-			"%s", key, title, TerminalKindRemediation(TerminalKindResumeNoOp)),
+			"%s", key, attention.EscapeMarkdown(title), TerminalKindRemediation(TerminalKindResumeNoOp)),
 		Producer: producerResumeNoOp,
 		Standing: true,
-		Context:  attention.Context{Repo: repo, Issue: issue, Stage: "pr-merge", Blocker: TerminalKindResumeNoOp},
+		// A standing card needs a fingerprint or the store refuses it. Each
+		// no-op gets its own, as the review cap does (#2876): a constant one
+		// would match the record an operator released and suppress the next
+		// no-op's card, leaving the issue parked with nothing to act on.
+		Fingerprint: fmt.Sprintf("%s:%d", TerminalKindResumeNoOp, time.Now().UnixNano()),
+		Context:     attention.Context{Repo: repo, Issue: issue, Stage: "pr-merge", Blocker: TerminalKindResumeNoOp},
 		Options: []attention.Option{
 			{ID: "release", Label: "Release the issue", Verb: attention.VerbAutonomousClearIssueFailures,
 				Args: map[string]any{"key": key, "then": "autonomous.rescan"}, Style: attention.StylePrimary},
@@ -806,7 +815,7 @@ func (as *AutonomousScheduler) raiseHostSlept(repo string, issue int, title, det
 // hostSleptCardBody renders the host-slept card's body.
 func hostSleptCardBody(repo string, issue int, title, detail string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "A run of %s#%d (%q) stopped because the host went to sleep while a stage was running. ", repo, issue, title)
+	fmt.Fprintf(&b, "A run of %s#%d (\"%s\") stopped because the host went to sleep while a stage was running. ", repo, issue, attention.EscapeMarkdown(title))
 	b.WriteString("It was booked as infrastructure, not as a failure of the issue: no lifetime attempt was charged, ")
 	b.WriteString("the repository keeps dispatching, and the issue returns to Ready and retries after a backoff.\n\n")
 	if strings.TrimSpace(detail) != "" {
@@ -872,14 +881,14 @@ func (as *AutonomousScheduler) raiseSelfRepoRefusal(repo string, issue int, titl
 		Kind:           attention.KindHandoff,
 		Severity:       attention.SeverityFYI,
 		Title:          fmt.Sprintf("Self-repo issue refused — work #%d interactively", issue),
-		Body: fmt.Sprintf("#%d (%q) belongs to %s — the repository that built the RUNNING binary. "+
+		Body: fmt.Sprintf("#%d (\"%s\") belongs to %s — the repository that built the RUNNING binary. "+
 			"Autonomous refuses to dispatch it: a stage editing this repo can be destroyed by the "+
 			"unfixed version of itself (#289 lost a completed implementation exactly this way, and a "+
 			"fix to the execution machinery does not take effect until rebuild+reload, so the pipeline "+
 			"would keep running the broken version while repeatedly trying to fix it). Work the issue "+
 			"in an interactive session; to override deliberately, set autonomous.allow_self_repo: true "+
 			"or pass --allow-self-repo.",
-			issue, title, repo),
+			issue, attention.EscapeMarkdown(title), repo),
 		Producer: producerSelfRepoRefusal,
 		Standing: true,
 		// Constant fingerprint: the verdict for a given issue cannot change
@@ -920,10 +929,10 @@ func (as *AutonomousScheduler) raiseUntrustedAuthorSkip(owner, repo string, issu
 		Kind:           attention.KindApprove,
 		Severity:       attention.SeverityFYI,
 		Title:          fmt.Sprintf("Not vouched for, skipped at %s — #%d", gateSite, issue),
-		Body: fmt.Sprintf("#%d (%q) was skipped by the eligibility gate at %s. %s. "+
+		Body: fmt.Sprintf("#%d (\"%s\") was skipped by the eligibility gate at %s. %s. "+
 			"Review the issue. Where the pipeline runs as a GitHub App, a user with write access can "+
 			"apply `%s` to approve it; any later edit to its title or body voids the approval.",
-			issue, title, gateSite, d.Reason, trust.ApprovedLabel),
+			issue, attention.EscapeMarkdown(title), gateSite, d.Reason, trust.ApprovedLabel),
 		Producer: producerUntrustedAuthor,
 		Standing: true,
 		// Constant fingerprint: the verdict for a given issue does not change
@@ -987,12 +996,12 @@ func (as *AutonomousScheduler) raiseRefinementExhausted(owner, repo string, issu
 		Kind:           attention.KindUnblock,
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("Refinement gave up on #%d after %d failures", issue, maxRefinementFailures),
-		Body: fmt.Sprintf("#%d (%q) failed refinement %d times consecutively and will not be retried "+
+		Body: fmt.Sprintf("#%d (\"%s\") failed refinement %d times consecutively and will not be retried "+
 			"automatically. The most recent reason is recorded in the autonomous state's refinementFailed "+
 			"list. A repeated failure here is usually a repo-level problem (a missing label, a revoked "+
 			"token) rather than anything about the issue itself — check the daemon log for the reason "+
 			"before re-queuing.",
-			issue, title, maxRefinementFailures),
+			issue, attention.EscapeMarkdown(title), maxRefinementFailures),
 		Producer:      producerRefinementExhausted,
 		Standing:      true,
 		Fingerprint:   "refinement:exhausted",
@@ -2151,9 +2160,10 @@ func (s *Scheduler) raiseGatePluginMissing(repo string, issue int, runID, stage,
 // what diverged; "your branch has forked" without the two commits sends them
 // back to the terminal to re-derive the evidence the pipeline already had.
 func (s *Scheduler) raiseBranchForked(repo string, issue int, runID, branch string, fork BranchFork, strandedRef, strandedSHA string) {
+	remoteBranch := attention.CodeSpan("origin/" + branch)
 	preserved, blocker := "", fmt.Sprintf("origin/%s=%s local=%s", branch, shortSHA(fork.RemoteSHA), shortSHA(fork.LocalSHA))
 	if strandedRef != "" {
-		preserved = fmt.Sprintf("Local work is preserved at `%s` = `%s`.\n\n", strandedRef, strandedSHA)
+		preserved = fmt.Sprintf("Local work is preserved at %s = %s.\n\n", attention.CodeSpan(strandedRef), attention.CodeSpan(strandedSHA))
 		blocker += fmt.Sprintf(" stranded=%s@%s", strandedRef, shortSHA(strandedSHA))
 	}
 	s.raiseAttention(attention.DecisionRequest{
@@ -2163,9 +2173,9 @@ func (s *Scheduler) raiseBranchForked(repo string, issue int, runID, branch stri
 		Title:          fmt.Sprintf("Branch %s has forked from origin", branch),
 		Body: fmt.Sprintf(
 			"#%d cannot push: %s\n\n%s"+
-				"No retry clears this. Decide which side survives — reset the local branch onto origin/%s, "+
-				"or delete origin/%s if the remote commit is an orphan from a killed run — then retry.",
-			issue, fork.Detail, preserved, branch, branch),
+				"No retry clears this. Decide which side survives — reset the local branch onto %s, "+
+				"or delete %s if the remote commit is an orphan from a killed run — then retry.",
+			issue, fork.Detail, preserved, remoteBranch, remoteBranch),
 		Producer: "branch-fork",
 		Context: attention.Context{
 			Repo: repo, Issue: issue, RunID: runID,
@@ -2331,7 +2341,8 @@ const ProducerPartialDeliveryCloseRefused = "partial-delivery-close-refused"
 // EXTENSION-ONLY: the early exit lives in the TypeScript HeadlessOrchestrator.
 // pr, criteria and unlisted come from the DAEMON's own read
 // (hooks.PendingPartialDelivery in the attention.raise handler), never from the
-// caller. Criteria are escaped so a "<!--" in one cannot plant a marker.
+// caller. Criteria are Markdown-escaped, so a "<!--" cannot plant a marker
+// and a link or heading in one renders as text (#3076).
 func BuildPartialDeliveryCloseRefused(repo string, issue int, runID string, pr int, criteria []string, unlisted bool) attention.DecisionRequest {
 	owner, name := splitRepo(repo)
 	var list strings.Builder
@@ -2339,7 +2350,7 @@ func BuildPartialDeliveryCloseRefused(repo string, issue int, runID string, pr i
 		list.WriteString("- (unlisted — check the issue body)\n")
 	} else {
 		for _, c := range criteria {
-			list.WriteString("- " + strings.ReplaceAll(c, "<!--", "&lt;!--") + "\n")
+			list.WriteString("- " + attention.EscapeMarkdown(c) + "\n")
 		}
 	}
 	return attention.DecisionRequest{
@@ -2383,15 +2394,15 @@ const ProducerPartialRemainderMet = "partial-remainder-met"
 // BuildPartialRemainderMet constructs the card the autonomous scheduler raises
 // instead of re-dispatching an issue whose partial-delivery remainder all
 // verifies on main (#3160). The verdicts come from the scheduler's own
-// verifier run; criteria and evidence are escaped so a "<!--" in one cannot
-// plant a marker.
+// verifier run; criteria and evidence are Markdown-escaped, so a "<!--" cannot
+// plant a marker and a link in one renders as text (#3076).
 func BuildPartialRemainderMet(repo string, issue, pr int, verdicts []pmstages.ACVerdict) attention.DecisionRequest {
 	owner, name := splitRepo(repo)
 	var list strings.Builder
 	for _, v := range verdicts {
-		list.WriteString("- " + strings.ReplaceAll(v.Text, "<!--", "&lt;!--"))
+		list.WriteString("- " + attention.EscapeMarkdown(v.Text))
 		if v.Evidence != "" {
-			list.WriteString(" (" + v.Source + ": " + strings.ReplaceAll(v.Evidence, "<!--", "&lt;!--") + ")")
+			list.WriteString(" (" + v.Source + ": " + attention.EscapeMarkdown(v.Evidence) + ")")
 		}
 		list.WriteString("\n")
 	}
@@ -2625,12 +2636,16 @@ func (s *Scheduler) raiseEpicIntegration(repo string, epic int, in gh.EpicIntegr
 	log.Printf("epic %s#%d: left open, epic branch not integrated (%s): %s", repo, epic, in.Outcome, in.Error)
 	owner, name := splitRepo(repo)
 	body := fmt.Sprintf("All sub-issues of %s#%d are closed, but its epic branch %s could not be merged into main (%s). The epic stays open until its branch is on main.",
-		repo, epic, in.Branch, in.Outcome)
+		repo, epic, attention.CodeSpan(in.Branch), in.Outcome)
 	if in.PRURL != "" {
 		body += "\n\nEpic PR: " + in.PRURL
 	}
 	if len(in.ConflictFiles) > 0 {
-		body += "\n\nConflicting files: " + strings.Join(in.ConflictFiles, ", ")
+		files := make([]string, len(in.ConflictFiles))
+		for i, f := range in.ConflictFiles {
+			files[i] = attention.CodeSpan(f)
+		}
+		body += "\n\nConflicting files: " + strings.Join(files, ", ")
 	}
 	if in.Error != "" {
 		body += "\n\nError: " + in.Error

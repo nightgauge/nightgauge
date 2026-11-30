@@ -1646,7 +1646,7 @@ func TestPartialDeliveryCloseRefusedIsDaemonDerived(t *testing.T) {
 	}
 	r := reqs[0]
 	if !strings.Contains(r.Title, "#3084") || !strings.Contains(r.Title, "#3085") ||
-		!strings.Contains(r.Body, "criterion one &lt;!-- x") || strings.Contains(r.Body, "<!--") {
+		!strings.Contains(r.Body, attention.EscapeMarkdown("criterion one <!-- x")) || strings.Contains(r.Body, "<!--") {
 		t.Errorf("card title %q body %q", r.Title, r.Body)
 	}
 	verbs := map[string]attention.Verb{}
