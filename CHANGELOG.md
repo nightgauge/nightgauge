@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge config init --detect` now looks up whether the repository owner is
+  a user or an organization and writes the matching `owner_type`, instead of
+  always writing `org`. When the type cannot be determined (no token, offline,
+  `--no-fetch`) it fails, writes nothing, and asks for `--owner-type user` or
+  `--owner-type org` (#3757).
 - `nightgauge doctor` no longer tells you to run `nightgauge repo-init`, a
   command that does not exist. NGD010 and NGD011 now give manual steps naming
   `nightgauge config init --detect` and
