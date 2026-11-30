@@ -940,6 +940,10 @@ slot_try_acquire() {
   return 0
 }
 
+# Block until a slot is free and print its path. After CI_LOCAL_SLOT_WAIT
+# seconds it gives up, prints an EMPTY line and returns 0: the caller proceeds
+# over the budget. `run_group --wait` reads that empty slot as the timeout
+# signal (#3155), so keep the give-up branch printing nothing but a newline.
 slot_acquire() {
   local waited=0 announced=0
   while : ; do
@@ -1255,6 +1259,11 @@ STEP_MODES=()
 # wall clock had no name.
 SLOT_WAIT_SECONDS=0
 DRAIN_WAIT_SECONDS=0
+# Grouped steps whose blocking slot wait timed out and ran OVER the budget
+# (#3155), with the seconds each waited. `slot_acquire` runs in `$(...)` and
+# cannot set these, so `run_group` records them from the empty slot it gets.
+SLOT_TIMEOUT_STEPS=()
+SLOT_TIMEOUT_WAITS=()
 GATE_STARTED=$SECONDS
 FAILED_STEPS=()
 FAILED_LOGS=()
@@ -1357,16 +1366,38 @@ print_skip_summary() {
   return 0
 }
 
+# A slot-wait timeout means a step ran OVER the CI_LOCAL_JOBS budget (#3155).
+# Printed on PASS and on FAIL, before either verdict, like the skip block: a
+# run that only passed because it oversubscribed the box is not an unqualified
+# pass. Prints nothing when no wait timed out.
+print_slot_timeouts() {
+  [ "${#SLOT_TIMEOUT_STEPS[@]}" -eq 0 ] && return 0
+  local i
+  echo ""
+  echo "! ${#SLOT_TIMEOUT_STEPS[@]} step(s) gave up waiting for a heavy-step slot and ran OVER the budget:"
+  for i in "${!SLOT_TIMEOUT_STEPS[@]}"; do
+    echo "  ! ${SLOT_TIMEOUT_STEPS[$i]}  [INFRASTRUCTURE — slot wait timed out after ${SLOT_TIMEOUT_WAITS[$i]}s; ran OVER the CI_LOCAL_JOBS=$CI_LOCAL_JOBS budget]"
+  done
+  return 0
+}
+
 # The final verdict, factored out so `--summary-probe` drives the REAL thing
 # rather than a copy that could drift from it (#1985). Returns the exit code.
 print_final_verdict() {
-  local i matches
+  local i matches timeouts=${#SLOT_TIMEOUT_STEPS[@]}
+  print_slot_timeouts
   if [ "$FAIL_COUNT" -eq 0 ]; then
     if [ "$SKIP_COUNT" -gt 0 ]; then
       echo ""
       echo "✓ Every CI-parity check that RAN passed — but $SKIP_COUNT was/were SKIPPED (above)."
       echo "  This is NOT \"all checks passed\"."
-    else
+    fi
+    if [ "$timeouts" -gt 0 ]; then
+      echo ""
+      echo "✓ Every CI-parity check that RAN passed — but $timeouts step(s) ran OVER the CI_LOCAL_JOBS=$CI_LOCAL_JOBS budget after a slot-wait timeout (above)."
+      echo "  This is NOT an unqualified pass."
+    fi
+    if [ "$SKIP_COUNT" -eq 0 ] && [ "$timeouts" -eq 0 ]; then
       echo "✓ All CI-parity checks passed."
     fi
     return 0
@@ -1590,11 +1621,18 @@ run_group() {
   # admitted four heavy steps and the box ran twelve — three `go test ./...`,
   # three `-race` passes and three vitest runs on 12 cores, at load 58, where
   # children were killed before they could record an exit code.
-  local slot wait_from
+  local slot wait_from waited timeout_marker=""
   if [ "$wait_for_slot" -eq 1 ]; then
     wait_from=$SECONDS
     slot="$(slot_acquire)"
-    SLOT_WAIT_SECONDS=$((SLOT_WAIT_SECONDS + SECONDS - wait_from))
+    waited=$((SECONDS - wait_from))
+    SLOT_WAIT_SECONDS=$((SLOT_WAIT_SECONDS + waited))
+    # A BLOCKING acquire returns an empty slot only when it gave up (#3155).
+    if [ -z "$slot" ]; then
+      timeout_marker="INFRASTRUCTURE error: heavy-step slot wait timed out after ${waited}s (CI_LOCAL_SLOT_WAIT=$CI_LOCAL_SLOT_WAIT); this step ran OVER the machine-wide budget of CI_LOCAL_JOBS=$CI_LOCAL_JOBS"
+      SLOT_TIMEOUT_STEPS+=("$label")
+      SLOT_TIMEOUT_WAITS+=("$waited")
+    fi
   else
     slot="$(slot_try_acquire)"
     if [ -z "$slot" ]; then
@@ -1631,7 +1669,14 @@ run_group() {
   # CI_LOCAL_SLOT_WAIT in silence (#3133). The parent's write runs whether or
   # not the child is still alive, so no kill timing leaves a live non-holder.
   ( local_start=$SECONDS
-    "$@" > "$log" 2>&1
+    # The timeout marker leads the log so `classify_failure` reads a failure of
+    # an over-budget step as infrastructure (#3155); `>` still truncates per run.
+    if [ -n "$timeout_marker" ]; then
+      printf '%s\n' "$timeout_marker" > "$log"
+    else
+      : > "$log"
+    fi
+    "$@" >> "$log" 2>&1
     printf '%s\n' "$?" > "$codefile"
     printf '%s\n' "$((SECONDS - local_start))" > "$codefile.secs"
     [ -n "$slot" ] && slot_release "$slot"
