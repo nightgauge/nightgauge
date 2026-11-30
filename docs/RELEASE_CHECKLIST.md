@@ -748,3 +748,6 @@ checks it online, so notarization is worth doing, but the ticket cannot be
 attached to the file. The script treats a notary failure as a warning rather
 than an error on purpose: the signature is the load-bearing part, and an Apple
 service outage must not fail a release.
+
+While notarization stays optional, the Homebrew cask keeps its quarantine
+hook; see [its removal condition](RELEASE_BINARIES.md#homebrew-cask-quarantine-hook-3067).

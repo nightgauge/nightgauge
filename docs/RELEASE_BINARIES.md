@@ -278,6 +278,20 @@ Scan each one with `scripts/vt-scan.sh`, and raise the pin in the same pull
 request only if every build is clean. If a security advisory forces a raise
 that does not scan clean, the release waits until a clean set exists.
 
+## Homebrew cask quarantine hook (#3067)
+
+`homebrew_casks[].hooks.post.install` in `.goreleaser.yml` runs
+`xattr -dr com.apple.quarantine` on the installed binary. Release binaries are
+Developer ID signed (#3064), but notarization in `release.yml` is optional and
+best-effort: it needs `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`, and a
+notary failure is only a warning. A signature alone does not qualify, because
+Gatekeeper's install assessment needs a notarization ticket registered with
+Apple. A bare Mach-O cannot have one stapled, so Gatekeeper fetches it online.
+
+The hook may be removed only once a release's macOS binaries pass
+`spctl -a -vvv -t install <binary>` with `source=Notarized Developer ID`.
+Before that, notarization must be made required in `release.yml`.
+
 ## darwin/amd64 and the code signature (#3161)
 
 v0.8.6-rc.2's darwin/amd64 binary was flagged (`Trojan:Script/Wacatac.B!ml`,
