@@ -26,6 +26,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The release's registry listing checks now wait up to 40 minutes instead of 10,
+  so a slow VS Code Marketplace index no longer fails a good release as it did
+  on v0.8.6 (run 44222972808) and v0.8.7 (run 45287662192). The Open VSX check
+  now runs even when the Marketplace check fails (#3548).
 - A stage that slept past the host-sleep threshold and then wrote no output is
   now booked `host_slept` before model escalation, instead of first spending an
   escalated retry on a failure that sleep already explains (#3157).

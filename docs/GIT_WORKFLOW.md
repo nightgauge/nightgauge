@@ -995,7 +995,7 @@ main ──●──●──●──●──●──
    VSIXs to the VS Code Marketplace and Open VSX after verifying each against
    `checksums.txt` and its `release.yml` attestation (every version publishes
    on the release channel), then fails unless each registry lists the version
-   on every target within 10 minutes. `release-watchdog.yml` re-checks both
+   on every target within 40 minutes. `release-watchdog.yml` re-checks both
    listings daily. Dispatch
    `gh workflow run marketplace-publish.yml --ref v0.4.0 -f registries=<registry>`
    only to re-publish to a registry after a failure
@@ -1130,7 +1130,7 @@ gh workflow run marketplace-publish.yml --ref v0.4.0 -f registries=open-vsx
 
 # 11. Confirm the listings serve the version, then run the post-merge hook for
 #     any issue the release closes (§ After Merge). marketplace-publish.yml
-#     already waited up to 10 minutes per registry for the version to list on
+#     already waited up to 40 minutes per registry for the version to list on
 #     every target and failed if it did not (#1769); the release watchdog
 #     re-checks both listings daily and keeps one issue per channel while one
 #     is behind. If the publish run's check failed, re-run the release run's
