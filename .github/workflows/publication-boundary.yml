@@ -63,7 +63,7 @@ jobs:
           set -euo pipefail
           python3 --version
           python3 -m pip install --disable-pip-version-check -r .github/requirements-ci.txt
-          python3 -c 'import yaml; assert yaml.__version__ == "6.0.3"'
+          python3 -c 'import yaml; assert yaml.__version__ == "6.0.4"'
 
       - name: Enforce the publication boundary
         # Scope is the tracked tree PLUS untracked, non-ignored files (#716):
