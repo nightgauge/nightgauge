@@ -204,12 +204,12 @@ func closesOpenIssue(body, repo string, issue func(int) *forgetypes.Issue) bool 
 
 func strandedTrackingIssue(pr forge.OpenPRSummary, parent int) (string, string) {
 	title := fmt.Sprintf("fix: land stranded follow-up PR #%d (for #%d)", pr.Number, parent)
-	body := fmt.Sprintf("%s\n\nPR #%d (`%s`) is open, but issue #%d, the issue its branch "+
+	body := fmt.Sprintf("%s\n\nPR #%d (%s) is open, but issue #%d, the issue its branch "+
 		"names, is closed. The scheduler dispatches only open issues, so nothing lands the PR.\n\n"+
 		"Land its change: rebase it onto the default branch, resolve conflicts, and merge it, "+
 		"or carry its content in a PR that closes this issue and close #%d with a comment "+
 		"naming that PR.\n",
-		StrandedFollowUpMarker(pr.Number), pr.Number, pr.HeadRef, parent, pr.Number)
+		StrandedFollowUpMarker(pr.Number), pr.Number, attention.CodeSpan(pr.HeadRef), parent, pr.Number)
 	return title, body
 }
 
@@ -223,9 +223,9 @@ func strandedFollowUpRequest(repo string, pr forge.OpenPRSummary, parent int, tr
 		Kind:           attention.KindUnblock,
 		Severity:       attention.SeverityFYI,
 		Title:          fmt.Sprintf("PR #%d is stranded: its issue #%d is closed", pr.Number, parent),
-		Body: fmt.Sprintf("PR #%d (`%s`) is open, but issue #%d is closed, so the scheduler will "+
+		Body: fmt.Sprintf("PR #%d (%s) is open, but issue #%d is closed, so the scheduler will "+
 			"never dispatch work that lands it. Tracking issue #%d now carries it.",
-			pr.Number, pr.HeadRef, parent, trackingNum),
+			pr.Number, attention.CodeSpan(pr.HeadRef), parent, trackingNum),
 		// The fingerprint is which issue tracks the PR, never the observation
 		// time, so re-observing the same stranded PR does not re-alert.
 		Fingerprint: fmt.Sprintf("parent:%d:tracking:%d", parent, trackingNum),

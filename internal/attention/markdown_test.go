@@ -4,7 +4,19 @@ import "testing"
 
 func TestEscapeMarkdown(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
-		{"[x](http://e)", `\[x\](http://e)`},
+		{"[x](http://e)", `\[x\](http\://e)`},
+		{"see http://evil.example/x", `see http\://evil.example/x`},
+		{"https://evil.example", `https\://evil.example`},
+		{"www.evil.example", `www\.evil.example`},
+		{"WWW.x", `WWW\.x`},
+		{"ops@evil.example", `ops\@evil.example`},
+		{"a.go:12", "a.go:12"},
+		{"/tmp/wt-2865", "/tmp/wt-2865"},
+		{"end:", "end:"},
+		{"a:/b", "a:/b"},
+		{"ww.x", "ww.x"},
+		{".x", ".x"},
+		{"éwww.x", `éwww\.x`},
 		{"![x](y)", `\!\[x\](y)`},
 		{"<b>", `\<b\>`},
 		{"&amp;", `\&amp;`},
@@ -19,6 +31,16 @@ func TestEscapeMarkdown(t *testing.T) {
 		{"/tmp/wt-2865", "/tmp/wt-2865"},
 		{"nil deref on empty slice", "nil deref on empty slice"},
 		{"", ""},
+		{"# x", `\# x`},
+		{"  - x", `\- x`},
+		{"---", `\---`},
+		{"+ x", `\+ x`},
+		{"===", `\===`},
+		{"1. x", `1\. x`},
+		{"12) x", `12\) x`},
+		{"    code", "code"},
+		{"v1.2 a-b #3", "v1.2 a-b #3"},
+		{"1.5", `1\.5`},
 	} {
 		if got := EscapeMarkdown(tc.in); got != tc.want {
 			t.Errorf("EscapeMarkdown(%q) = %q, want %q", tc.in, got, tc.want)

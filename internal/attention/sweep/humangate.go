@@ -202,7 +202,7 @@ func (p *HumanGate) individual(repo string, g gatedPR) attention.DecisionRequest
 	pr := g.pr
 	waited := p.waitedFor(pr.CreatedAt)
 
-	body := fmt.Sprintf("PR #%d (%s) passed CI and cannot merge: %s.\n\n", pr.Number, pr.Title, g.gate.reason)
+	body := fmt.Sprintf("PR #%d (%s) passed CI and cannot merge: %s.\n\n", pr.Number, attention.EscapeMarkdown(pr.Title), g.gate.reason)
 	if waited != "" {
 		body += fmt.Sprintf("It has been open %s. ", waited)
 	}
@@ -294,7 +294,7 @@ func (p *HumanGate) aggregate(repo string, gated []gatedPR) attention.DecisionRe
 		len(gated), p.maxIndividual())
 	for _, g := range gated {
 		nums = append(nums, strconv.Itoa(g.pr.Number))
-		fmt.Fprintf(&b, "- #%d %s — %s\n", g.pr.Number, g.pr.Title, g.gate.reason)
+		fmt.Fprintf(&b, "- #%d %s — %s\n", g.pr.Number, attention.EscapeMarkdown(g.pr.Title), g.gate.reason)
 	}
 	b.WriteString("\nThis is a backlog, not a decision. Work the list down; individual cards return below the threshold.")
 

@@ -11,6 +11,10 @@ and this project adheres to
 
 ### Fixed
 
+- The Action Center details view escapes the card title in its heading, and tooltip escaping
+  now defeats bare-URL, `www.` and email autolinks, so a hostile issue title cannot render as
+  a link or formatting (#3076).
+
 - Grok setup in the VS Code extension now removes a `nightgauge` marketplace whose local
   directory an extension upgrade deleted, as the shell installer does, and reinstalls the
   plugin from the stable copy. A live marketplace is never removed (#3050).

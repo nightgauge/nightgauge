@@ -314,7 +314,7 @@ func (s *Scheduler) raiseRepoAffinityCard(filed string, number int, title string
 	var b strings.Builder
 	b.WriteString(v.Reason + ".\n\nEvidence:\n")
 	for _, ev := range v.Evidence {
-		fmt.Fprintf(&b, "- `%s` (body line %d) resolves only in %s\n", ev.Path, ev.Line, ev.Repo)
+		fmt.Fprintf(&b, "- %s (body line %d) resolves only in %s\n", attention.CodeSpan(ev.Path), ev.Line, ev.Repo)
 	}
 	var cardTitle string
 	var options []attention.Option

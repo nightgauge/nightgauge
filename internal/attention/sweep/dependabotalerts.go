@@ -360,7 +360,7 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 
 	fmt.Fprintf(&b, "%s severity advisory against %s in %s.\n\n", a.Severity, alertSubject(a), repo)
 	if a.Summary != "" {
-		fmt.Fprintf(&b, "%s\n\n", a.Summary)
+		fmt.Fprintf(&b, "%s\n\n", attention.EscapeMarkdown(a.Summary))
 	}
 
 	fmt.Fprintf(&b, "- Advisory: %s", identifierLine(a))
@@ -369,7 +369,7 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 	}
 	b.WriteString("\n")
 	if a.ManifestPath != "" {
-		fmt.Fprintf(&b, "- Manifest: %s", a.ManifestPath)
+		fmt.Fprintf(&b, "- Manifest: %s", attention.CodeSpan(a.ManifestPath))
 		if qual := dependencyQualifier(a); qual != "" {
 			fmt.Fprintf(&b, " (%s)", qual)
 		}
@@ -389,7 +389,7 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 	case forgetypes.RemediationPROpen:
 		fmt.Fprintf(&b, "A remediation PR is already open: #%d", a.Remediation.PRNumber)
 		if a.Remediation.PRTitle != "" {
-			fmt.Fprintf(&b, " (%s)", a.Remediation.PRTitle)
+			fmt.Fprintf(&b, " (%s)", attention.EscapeMarkdown(a.Remediation.PRTitle))
 		}
 		b.WriteString(".\nThe next action is to review and merge it.\n")
 		if a.Remediation.PRURL != "" {
@@ -398,11 +398,11 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 	case forgetypes.RemediationNotPossible:
 		b.WriteString("NO REMEDIATION PR EXISTS, and the forge reports it cannot open one")
 		if a.Remediation.Reason != "" {
-			fmt.Fprintf(&b, " (%s)", a.Remediation.Reason)
+			fmt.Fprintf(&b, " (%s)", attention.CodeSpan(a.Remediation.Reason))
 		}
 		b.WriteString(".\n")
 		if a.Remediation.ReasonDetail != "" {
-			fmt.Fprintf(&b, "The forge's own explanation: %s\n", a.Remediation.ReasonDetail)
+			fmt.Fprintf(&b, "The forge's own explanation: %s\n", attention.EscapeMarkdown(a.Remediation.ReasonDetail))
 		}
 		b.WriteString("There is nothing to merge. Upgrading the dependants, pinning an override, or accepting the risk are all human decisions.\n")
 	default:

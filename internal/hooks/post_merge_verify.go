@@ -578,7 +578,7 @@ func BuildMainRedCard(owner, repo, branch string, issue, pr int, res MainCheckRe
 	fmt.Fprintf(&b, "The pipeline merged PR #%d (issue #%d) onto %s as commit %s. ", pr, issue, branch, short)
 	b.WriteString("A check that decides this merge's verdict did not pass: one that ran on the merge commit (CodeQL, cache-warm, or any other push-triggered run), or a required check on the merged PR's head.\n\n")
 	for _, f := range res.Failing {
-		fmt.Fprintf(&b, "- %s — %s", f.Name, f.Conclusion)
+		fmt.Fprintf(&b, "- %s — %s", attention.EscapeMarkdown(f.Name), f.Conclusion)
 		if f.Required {
 			b.WriteString(" (required)")
 		}

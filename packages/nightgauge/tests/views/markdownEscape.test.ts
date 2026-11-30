@@ -23,6 +23,13 @@ describe("escapeMarkdown (#3369)", () => {
     expect(escapeMarkdown("x‮y​z")).toBe("x y z");
   });
 
+  it("defeats GFM autolinks like the Go EscapeMarkdown (#3076)", () => {
+    expect(escapeMarkdown("see http://evil.example/x")).toBe("see http\\://evil.example/x");
+    expect(escapeMarkdown("www.evil.example WWW.x")).toBe("www\\.evil.example WWW\\.x");
+    expect(escapeMarkdown("ops@evil.example")).toBe("ops\\@evil.example");
+    expect(escapeMarkdown("a.go:12 /tmp/wt-2865")).toBe("a.go:12 /tmp/wt-2865");
+  });
+
   it("leaves plain text and the empty string unchanged", () => {
     expect(escapeMarkdown("Add feature 42")).toBe("Add feature 42");
     expect(escapeMarkdown("")).toBe("");
