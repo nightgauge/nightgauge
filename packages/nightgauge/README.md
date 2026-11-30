@@ -67,8 +67,9 @@ Nightgauge health item in the status bar opens the same panel. (The
    then **Trust**, and the icon appears.
 4. **Initialize the repo** — Open the Nightgauge sidebar and click
    **Initialize Repository** in the welcome view. The bundled binary writes
-   `.nightgauge/config.yaml` from the repository's GitHub `origin` remote; it
-   needs neither the Claude plugin nor `nightgauge` on your `PATH`. Nothing is
+   `.nightgauge/config.yaml` from the repository's GitHub `origin` remote and
+   asks GitHub whether its owner is a user or an organization, so it needs a
+   GitHub token and network access; it needs neither the Claude plugin nor `nightgauge` on your `PATH`. Nothing is
    written until you opt in. Board views stay empty until a GitHub Project is
    linked: with the Nightgauge Claude plugin enabled, the confirmation offers
    **Link Project Board**, which runs `/nightgauge:repo-init` in a terminal and

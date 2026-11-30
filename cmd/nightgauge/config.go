@@ -143,7 +143,9 @@ IDs and substitutes them into the template.
 
 With --detect the owner and repository come from the origin remote and the
 template is rendered with no project linked (number: 0, no placeholders), so
-the file loads straight away. It reads git only and makes no GitHub query.
+the file loads straight away. Unless --owner-type is given, it makes one
+GitHub query for the owner's account type (user or organization) and fails,
+writing nothing, when that type cannot be determined.
 Exactly one of --owner or --detect is required.
 
 The verb refuses to overwrite an existing file unless --force is given. Use
@@ -152,7 +154,8 @@ The verb refuses to overwrite an existing file unless --force is given. Use
   nightgauge config init --owner nightgauge --project 1 --repo nightgauge
   nightgauge config init --owner nightgauge --project 1 --force
   nightgauge config init --owner nightgauge --out -
-  nightgauge config init --detect`,
+  nightgauge config init --detect
+  nightgauge config init --detect --owner-type user`,
 		SilenceUsage:  true,
 		SilenceErrors: false,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -184,6 +187,11 @@ The verb refuses to overwrite an existing file unless --force is given. Use
 				var err error
 				if opts.Owner, opts.Repo, err = detectInitIdentity(); err != nil {
 					return err
+				}
+				if opts.OwnerType == "" {
+					if opts.OwnerType, err = resolveDetectOwnerType(cmd.Context(), opts.Owner, noFetch); err != nil {
+						return err
+					}
 				}
 			}
 
@@ -218,16 +226,44 @@ The verb refuses to overwrite an existing file unless --force is given. Use
 	}
 
 	cmd.Flags().StringVar(&owner, "owner", "", "GitHub project owner (org or user login); required unless --detect is set")
-	cmd.Flags().StringVar(&ownerType, "owner-type", "org", `Owner type: "org" or "user"`)
+	cmd.Flags().StringVar(&ownerType, "owner-type", "", `Owner type: "org" or "user" (default "org"; --detect looks it up)`)
 	cmd.Flags().StringVar(&repo, "repo", "", "Default repository name (emits <REPO_NAME> placeholder when empty)")
 	cmd.Flags().IntVar(&projectNumber, "project", 0, "GitHub Project V2 number (omit for placeholder template)")
 	cmd.Flags().StringVar(&outPath, "out", ".nightgauge/config.yaml", `Output path (use "-" for stdout)`)
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing file at --out")
-	cmd.Flags().BoolVar(&noFetch, "no-fetch", false, "Skip GitHub queries even when --project is set; emit placeholders for IDs")
+	cmd.Flags().BoolVar(&noFetch, "no-fetch", false, "Skip GitHub queries even when --project is set; emit placeholders for IDs (--detect then needs --owner-type)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Emit machine-readable JSON status to stdout after writing")
-	cmd.Flags().BoolVar(&detect, "detect", false, "Derive owner and repo from the origin remote and write a config with no project linked")
+	cmd.Flags().BoolVar(&detect, "detect", false, "Derive owner and repo from the origin remote, look up the owner's account type, and write a config with no project linked")
 
 	return cmd
+}
+
+// detectOwnerTypeFn looks up whether owner is a user or an organization. Tests
+// replace it so --detect runs without a network.
+var detectOwnerTypeFn = func(ctx context.Context, owner string) (gh.OwnerType, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client, err := clientFromConfigForOwner(owner)
+	if err != nil {
+		return "", err
+	}
+	return gh.DetectOwnerType(ctx, client, owner)
+}
+
+// resolveDetectOwnerType determines owner's account type for --detect. It never
+// falls back to org: an undetermined type is an error naming --owner-type.
+func resolveDetectOwnerType(ctx context.Context, owner string, noFetch bool) (string, error) {
+	var err error
+	if noFetch {
+		err = errors.New("--no-fetch forbids the GitHub lookup")
+	} else {
+		var typ gh.OwnerType
+		if typ, err = detectOwnerTypeFn(ctx, owner); err == nil {
+			return string(typ), nil
+		}
+	}
+	return "", fmt.Errorf("--detect could not determine whether %s is a user or an organization: %w; pass --owner-type user or --owner-type org", owner, err)
 }
 
 // checkInitIdentityFlags enforces exactly one source for the config's identity.

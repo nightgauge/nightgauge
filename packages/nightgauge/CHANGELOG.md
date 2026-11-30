@@ -9,6 +9,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- Initialize Repository now records a personal-account repository as
+  `owner_type: user` instead of `org`. Without a GitHub token it stops and asks
+  for the owner type rather than writing a wrong one (#3757).
+
 ### Added
 
 - The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion

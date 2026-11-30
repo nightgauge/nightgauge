@@ -9092,23 +9092,26 @@ parser.
   remote and write a config with no project linked (`number: 0`, an empty
   `id`, no `fields` block). This is the only offline form that loads
   (`<PROJECT_NUMBER>` does not parse as an integer); the VS Code Initialize
-  Repository command uses it. It reads git only and makes no GitHub query. With
-  no GitHub `origin` it fails and writes nothing. Refuses `--owner`, `--repo`
-  and `--project`.
+  Repository command uses it. Unless `--owner-type` is given it makes one
+  GitHub query (`repositoryOwner`) for the owner's account type; when that type
+  cannot be determined (no token, offline, `--no-fetch`) it fails, writes
+  nothing, and asks for `--owner-type user` or `--owner-type org`. With no
+  GitHub `origin` it fails and writes nothing. Refuses `--owner`, `--repo` and
+  `--project`.
 
 **Flags**:
 
 | Flag              | Default                        | Behavior                                                                        |
 | ----------------- | ------------------------------ | ------------------------------------------------------------------------------- |
 | `--owner <login>` | _required_ without `--detect`  | GitHub project owner (org or user login)                                        |
-| `--owner-type`    | `org`                          | `org` or `user` — must match the project's owner type                           |
+| `--owner-type`    | `org`; looked up for `--detect` | `org` or `user` — must match the project's owner type                          |
 | `--repo <name>`   | _empty_                        | Default repo name; empty emits the `<REPO_NAME>` placeholder                    |
 | `--project <N>`   | `0`                            | Project V2 number; `0` emits placeholders for every project ID                  |
 | `--out <path>`    | `.nightgauge/config.yaml` | Output path; use `-` to write to stdout                                         |
 | `--force`         | `false`                        | Overwrite an existing file at `--out`                                           |
-| `--no-fetch`      | `false`                        | Skip GitHub queries even when `--project` is set; emit field-ID placeholders    |
+| `--no-fetch`      | `false`                        | Skip GitHub queries; emit field-ID placeholders; `--detect` needs `--owner-type` |
 | `--json`          | `false`                        | After writing, print `{"path":"...","wrote":true}` to stdout (machine-readable) |
-| `--detect`        | `false`                        | Derive owner and repo from `origin`; write a loadable config with no project    |
+| `--detect`        | `false`                        | Owner/repo from `origin`, owner type from GitHub; loadable config, no project  |
 
 **Ignore rules**: when `--out` is a `.nightgauge/config.yaml`, the verb also
 ensures the `.nightgauge/` ignore rules in that repository (also when it

@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
@@ -20,6 +23,20 @@ func execConfigInit(t *testing.T, args ...string) (string, error) {
 	cmd.SetArgs(append([]string{"config", "init"}, args...))
 	err := cmd.Execute()
 	return stdout.String(), err
+}
+
+// stubOwnerType replaces the --detect account-type lookup for one test.
+// It returns a pointer to the last login looked up.
+func stubOwnerType(t *testing.T, typ gh.OwnerType, err error) *string {
+	t.Helper()
+	var login string
+	prev := detectOwnerTypeFn
+	detectOwnerTypeFn = func(_ context.Context, owner string) (gh.OwnerType, error) {
+		login = owner
+		return typ, err
+	}
+	t.Cleanup(func() { detectOwnerTypeFn = prev })
+	return &login
 }
 
 func repoWithOrigin(t *testing.T, url string) string {
@@ -39,6 +56,7 @@ func repoWithOrigin(t *testing.T, url string) string {
 // Onboarding depends on --detect output loading through the real loader.
 func TestConfigInitDetect_OutputLoads(t *testing.T) {
 	root := repoWithOrigin(t, "git@github.com:acme-co/widget.git")
+	stubOwnerType(t, gh.OwnerTypeOrg, nil)
 
 	if _, err := execConfigInit(t, "--detect", "--json"); err != nil {
 		t.Fatalf("config init --detect: %v", err)
@@ -80,6 +98,7 @@ func TestConfigInitDetect_IgnoresConfiguredOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := repoWithOrigin(t, "https://github.com/acme-co/widget.git")
+	stubOwnerType(t, gh.OwnerTypeOrg, nil)
 
 	if _, err := execConfigInit(t, "--detect"); err != nil {
 		t.Fatalf("config init --detect: %v", err)
@@ -140,5 +159,95 @@ func TestConfigInitDetect_UnusableRemoteWritesNothing(t *testing.T) {
 				t.Fatalf("config written: %v", statErr)
 			}
 		})
+	}
+}
+
+func readInitConfig(t *testing.T, root string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(root, ".nightgauge", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// #3757: a personal-account repository must get owner_type: user, not org.
+func TestConfigInitDetect_UserOwnedRepo(t *testing.T) {
+	root := repoWithOrigin(t, "git@github.com:some-person/widget.git")
+	login := stubOwnerType(t, gh.OwnerTypeUser, nil)
+
+	if _, err := execConfigInit(t, "--detect"); err != nil {
+		t.Fatalf("config init --detect: %v", err)
+	}
+	if *login != "some-person" {
+		t.Fatalf("looked up %q, want the origin owner some-person", *login)
+	}
+	text := readInitConfig(t, root)
+	if strings.Contains(text, "owner_type: org") || !strings.Contains(text, "owner_type: user") {
+		t.Fatalf("want owner_type: user only:\n%s", text)
+	}
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatalf("load generated config: %v", err)
+	}
+	if cfg.OwnerType != "user" {
+		t.Fatalf("cfg.OwnerType = %q, want user", cfg.OwnerType)
+	}
+}
+
+func TestConfigInitDetect_OrgOwnedRepo(t *testing.T) {
+	root := repoWithOrigin(t, "git@github.com:acme-co/widget.git")
+	stubOwnerType(t, gh.OwnerTypeOrg, nil)
+
+	if _, err := execConfigInit(t, "--detect"); err != nil {
+		t.Fatalf("config init --detect: %v", err)
+	}
+	text := readInitConfig(t, root)
+	if strings.Contains(text, "owner_type: user") || !strings.Contains(text, "owner_type: org") {
+		t.Fatalf("want owner_type: org only:\n%s", text)
+	}
+}
+
+// An undetermined type fails, writes nothing, and names --owner-type.
+func TestConfigInitDetect_UndeterminedOwnerTypeFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		typ  gh.OwnerType
+		err  error
+	}{
+		{"lookup error", []string{"--detect"}, "", errors.New("no token")},
+		// The stub would succeed: only the --no-fetch guard can fail this case.
+		{"no-fetch", []string{"--detect", "--no-fetch"}, gh.OwnerTypeOrg, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := repoWithOrigin(t, "git@github.com:acme-co/widget.git")
+			stubOwnerType(t, tc.typ, tc.err)
+
+			_, err := execConfigInit(t, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), "--owner-type") {
+				t.Fatalf("err = %v, want one naming --owner-type", err)
+			}
+			if _, statErr := os.Stat(filepath.Join(root, ".nightgauge", "config.yaml")); !os.IsNotExist(statErr) {
+				t.Fatalf("config written despite failure: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestConfigInitDetect_ExplicitOwnerTypeSkipsLookup(t *testing.T) {
+	root := repoWithOrigin(t, "git@github.com:some-person/widget.git")
+	prev := detectOwnerTypeFn
+	detectOwnerTypeFn = func(context.Context, string) (gh.OwnerType, error) {
+		t.Fatal("lookup called despite --owner-type")
+		return "", nil
+	}
+	t.Cleanup(func() { detectOwnerTypeFn = prev })
+
+	if _, err := execConfigInit(t, "--detect", "--owner-type", "user"); err != nil {
+		t.Fatalf("config init: %v", err)
+	}
+	if text := readInitConfig(t, root); !strings.Contains(text, "owner_type: user") {
+		t.Fatalf("want owner_type: user:\n%s", text)
 	}
 }
