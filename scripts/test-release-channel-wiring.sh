@@ -91,6 +91,26 @@ check "marketplace-publish verifies VSCE_PAT with the shared script" "true" \
 check "marketplace-publish verifies OVSX_PAT with the shared script" "true" \
   "$(q '.jobs.publish.steps[] | select(.name == "Verify OVSX_PAT against the namespace") | .run | contains("verify-registry-pat.sh open-vsx")' "$PUBLISH")"
 
+# #3548: the Open VSX listing check still runs after the Marketplace check
+# fails, guarded on its own publish step's id, and the job outlives both waits.
+OVSX_CONFIRM='.jobs.publish.steps[] | select(.name == "Confirm Open VSX lists the version on every target")'
+check "Open VSX publish step carries id publish-openvsx" "publish-openvsx" \
+  "$(q '.jobs.publish.steps[] | select(.name == "Publish per-target VSIXs to Open VSX") | .id' "$PUBLISH")"
+OVSX_IF="$(q "$OVSX_CONFIRM | .if" "$PUBLISH")"
+OVSX_GUARDED=false
+case "$OVSX_IF" in
+  *'!cancelled()'*"steps.publish-openvsx.outcome == 'success'"*) OVSX_GUARDED=true ;;
+esac
+check "Open VSX confirm runs after a failed Marketplace confirm" "true" "$OVSX_GUARDED"
+WAITS="$(q '.jobs.publish.steps[] | select(.name | test("^Confirm ")) | .run' "$PUBLISH" \
+  | sed -n 's/.*--wait \([0-9][0-9]*\).*/\1/p')"
+check "both listing checks wait 2400 seconds" "2400 2400" "$(printf '%s' "$WAITS" | tr '\n' ' ')"
+WAIT_SUM=0
+for W in $WAITS; do WAIT_SUM=$((WAIT_SUM + W)); done
+TIMEOUT_MIN="$(q '.jobs.publish.timeout-minutes' "$PUBLISH")"
+check "job timeout covers both waits plus 10 minutes of publishing" "true" \
+  "$([ $((TIMEOUT_MIN * 60)) -ge $((WAIT_SUM + 600)) ] && echo true || echo false)"
+
 # staging.yml (#3213): an RC tag push builds and runs ClamAV; the VirusTotal
 # scan and the margin builds run only in a run dispatched on the chosen RC tag.
 DISPATCH="github.event_name == 'workflow_dispatch'"

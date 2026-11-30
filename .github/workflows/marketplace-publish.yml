@@ -75,9 +75,10 @@ jobs:
     # Linux: nothing is built or signed here any more, so macOS (needed for
     # `codesign` in release.yml) buys nothing.
     runs-on: ubuntu-latest
-    # Publishing takes minutes; each listing check may wait up to 10 more for
-    # its registry to index the version (#1769).
-    timeout-minutes: 40
+    # Publishing takes minutes; each of the two listing checks may wait up to
+    # 40 more for its registry to index the version (#1769, #3548), so 100
+    # covers both waits plus publishing.
+    timeout-minutes: 100
     # The `production` environment admits `v*` tag refs only, so a dispatch
     # from a branch is refused by GitHub before a runner is assigned -- the
     # same gate release.yml runs behind.
@@ -266,6 +267,7 @@ jobs:
             marketplace "$VERSION" ${CHANNEL[@]+"${CHANNEL[@]}"}
 
       - name: Publish per-target VSIXs to Open VSX
+        id: publish-openvsx
         if: ${{ inputs.registries == 'open-vsx' || inputs.registries == 'both' }}
         working-directory: packages/nightgauge
         env:
@@ -290,21 +292,27 @@ jobs:
       # A successful publish call is not a listing (#1769): the Marketplace and
       # Open VSX index asynchronously, and a submission can be rejected after
       # upload. Query each registry this run published to, per target, until
-      # the version is listed or 10 minutes pass, and fail the job if it never
-      # is. These and the release watchdog's daily check are the only
-      # automated queries the repository makes to either registry.
+      # the version is listed or 40 minutes pass, and fail the job if it never
+      # is. The Marketplace took longer than 10 minutes on v0.8.6 (run
+      # 44222972808) and v0.8.7 (run 45287662192), failing good releases
+      # (#3548). The Open VSX check runs even when the Marketplace check failed,
+      # as long as its own publish succeeded. These and the release watchdog's
+      # daily check are the only automated queries the repository makes to
+      # either registry.
       - name: Confirm the VS Code Marketplace lists the version on every target
         if: ${{ inputs.registries == 'marketplace' || inputs.registries == 'both' }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           bash scripts/verify-release-channels.sh --channel marketplace \
-            --release --version "$VERSION" --wait 600
+            --release --version "$VERSION" --wait 2400
 
       - name: Confirm Open VSX lists the version on every target
-        if: ${{ inputs.registries == 'open-vsx' || inputs.registries == 'both' }}
+        if: >-
+          ${{ !cancelled() && steps.publish-openvsx.outcome == 'success' &&
+          (inputs.registries == 'open-vsx' || inputs.registries == 'both') }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           bash scripts/verify-release-channels.sh --channel open-vsx \
-            --release --version "$VERSION" --wait 600
+            --release --version "$VERSION" --wait 2400
