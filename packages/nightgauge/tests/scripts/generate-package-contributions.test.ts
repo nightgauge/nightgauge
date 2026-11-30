@@ -1,5 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -297,14 +306,23 @@ describe("writeIfChanged — package.json is rewritten only when contributions c
       writeFileSync(file, "{}\n", "utf8");
       const past = new Date(Date.now() - 60_000);
       utimesSync(file, past, past);
-      const before = statSync(file).mtimeMs;
+      // Stat and read through one descriptor, so the check and the read are
+      // the same file (CodeQL js/file-system-race).
+      const snapshot = (): { mtimeMs: number; text: string } => {
+        const fd = openSync(file, "r");
+        try {
+          return { mtimeMs: fstatSync(fd).mtimeMs, text: readFileSync(fd, "utf8") };
+        } finally {
+          closeSync(fd);
+        }
+      };
+      const before = snapshot().mtimeMs;
 
       expect(writeIfChanged(file, "{}\n", "{}\n")).toBe(false);
-      expect(statSync(file).mtimeMs).toBe(before);
-      expect(readFileSync(file, "utf8")).toBe("{}\n");
+      expect(snapshot()).toEqual({ mtimeMs: before, text: "{}\n" });
 
       expect(writeIfChanged(file, "{}\n", '{"a":1}\n')).toBe(true);
-      expect(readFileSync(file, "utf8")).toBe('{"a":1}\n');
+      expect(snapshot().text).toBe('{"a":1}\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
