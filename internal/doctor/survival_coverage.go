@@ -74,7 +74,7 @@ func survivalCoverageFindings(workspaceRoot string) ([]Finding, string) {
 		},
 		[]string{workspaceRoot},
 		manualRemedy("explain", "Find why post-merge capture never fires", check,
-			"Run `nightgauge learn report` to see the outcome corpus the capture should mirror",
+			"Read outcomes.jsonl in the history directory: the outcome corpus the capture should mirror",
 			"Check that the post-merge hook is invoked with --pr (it needs the merge SHA)",
 			"When the run executes in a worktree, pass --workdir set to the launch root",
 			"The gap closes when the next merged run writes a survival record"))

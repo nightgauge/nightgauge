@@ -273,7 +273,7 @@ func repoEnableDeleteBranchCmd() *cobra.Command {
 When a PR merges, GitHub deletes its head branch automatically. Combined with
 the pipeline's post-merge teardown (worktree + local branch, #3969), this keeps
 both remote and local merged branches from piling up. Intended to run at repo
-onboarding (nightgauge repo-init).`,
+onboarding (the /nightgauge:repo-init skill).`,
 		Example: `  nightgauge repo enable-delete-branch --owner nightgauge --repo myrepo
   nightgauge repo enable-delete-branch --owner nightgauge --repo myrepo --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {

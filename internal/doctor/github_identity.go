@@ -552,7 +552,7 @@ func diagnoseBoardFailure(ctx context.Context, d boardDiagnosis) ([]Finding, str
 	}
 	fix := withLinks(manualRemedy("renumber", "Point project_number at one of the owner's projects", check,
 		"Set project_number in .nightgauge/config.yaml to one of: "+extra["available"],
-		"Or create the board with `nightgauge repo-init`",
+		"Or create and link a board with the /nightgauge:repo-init skill",
 		openStep(projectsURL, "See the owner's projects on GitHub"),
 		checkAgainStep(codeBoardWrongNumber)), projectsURL)
 	if cfg.ProjectNumber > maxNumber {

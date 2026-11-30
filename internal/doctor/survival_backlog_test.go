@@ -136,7 +136,7 @@ func TestSurvivalBacklog_WindowScalesTheThreshold(t *testing.T) {
 }
 
 // TestLearningFindings_Remedies: the backlog offers the auto survival sweep;
-// coverage and calibration are manual and name `nightgauge learn report`.
+// coverage and calibration are manual and name the outcome corpus file.
 func TestLearningFindings_Remedies(t *testing.T) {
 	now := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
 	root := layouttest.Repo(t)
@@ -165,8 +165,8 @@ func TestLearningFindings_Remedies(t *testing.T) {
 			t.Fatalf("%s findings = %s", name, findingsText(got))
 		}
 		r := got[0].Remedies[0]
-		if r.Kind != RemedyManual || !strings.Contains(strings.Join(r.Steps, " "), "nightgauge learn report") {
-			t.Errorf("%s remedy = %+v, want manual naming `nightgauge learn report`", name, r)
+		if r.Kind != RemedyManual || !strings.Contains(strings.Join(r.Steps, " "), "outcomes.jsonl") {
+			t.Errorf("%s remedy = %+v, want manual naming outcomes.jsonl", name, r)
 		}
 	}
 }
