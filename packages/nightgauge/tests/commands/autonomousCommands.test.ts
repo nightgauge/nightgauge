@@ -14,6 +14,7 @@ import {
   registerAutonomousCommands,
   disposeAutonomousOutputChannel,
   resetWatchdogStateForTest,
+  formatSleepAssertionLine,
 } from "../../src/commands/autonomousCommands";
 import { IpcClient } from "../../src/services/IpcClient";
 import type { AutonomousStatusResult } from "../../src/services/IpcClientBase";
@@ -1347,6 +1348,37 @@ describe("formatStatus (via autonomousStatus command output)", () => {
     );
     const combined = lines.join("\n");
     expect(combined).toContain("Board recovery in flight: 3 op(s)");
+  });
+
+  // #3156 — present-value wording matches the CLI's sleepAssertionLine.
+  it("shows a held sleep assertion with its caffeinate pid", async () => {
+    const lines = await runStatusWith(
+      createMockStatus({ sleepAssertion: { held: true, pid: 4242 } })
+    );
+    expect(lines.join("\n")).toContain("Sleep assertion: held (caffeinate pid 4242)");
+  });
+
+  it.each(["caffeinate not found", "no sleep assertion configured"])(
+    "shows why the sleep assertion is not held: %s",
+    async (reason) => {
+      const lines = await runStatusWith(
+        createMockStatus({ sleepAssertion: { held: false, reason } })
+      );
+      expect(lines.join("\n")).toContain(`Sleep assertion: not held \u2014 ${reason}`);
+    }
+  );
+
+  it("shows a bare not-held sleep assertion when no reason is given", () => {
+    expect(formatSleepAssertionLine({ held: false })).toBe("Sleep assertion: not held");
+    expect(formatSleepAssertionLine({ held: false, reason: "" })).toBe("Sleep assertion: not held");
+  });
+
+  it("prints no sleep-assertion line when the daemon did not report it", async () => {
+    expect(formatSleepAssertionLine(undefined)).toBeUndefined();
+    const lines = await runStatusWith(createMockStatus({}));
+    const combined = lines.join("\n");
+    expect(combined).not.toContain("Sleep assertion");
+    expect(combined).toContain("Autonomous Mode:");
   });
 
   it("stays silent about board recovery when nothing is in flight", async () => {

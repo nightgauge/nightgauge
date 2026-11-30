@@ -561,7 +561,8 @@ attempt (#3136). Three things now cover it:
   the scheduler kills it; `-w` ends it if the daemon dies. On other platforms
   this does nothing and is logged once. `nightgauge autonomous status` prints
   `Sleep assertion: held (caffeinate pid N)`, and `--json` carries
-  `sleepAssertion` (`held`, `pid`, `reason`).
+  `sleepAssertion` (`held`, `pid`, `reason`). The VS Code autonomous status
+  panel prints the same line, and omits it when the daemon did not report it.
 - **A run that lost time to sleep is booked `host_slept`.** When a stage fails
   and its wall-clock span exceeds its monotonic (awake) span by more than 60 s,
   the scheduler books it `host_slept` before any retry, escalation or stall

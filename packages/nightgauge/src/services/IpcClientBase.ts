@@ -1233,6 +1233,11 @@ export interface AutonomousStatusResult {
    * count of everything would read >= 1 whenever autonomous is up.
    */
   boardRecoveryInFlight: number;
+  /**
+   * Whether the scheduler holds its macOS `caffeinate` sleep assertion (#3136,
+   * #3156). Absent means the daemon did not report it, not an error.
+   */
+  sleepAssertion?: { held: boolean; pid?: number; reason?: string };
   safety?: {
     tripReason?: string;
     consecutiveFailures: number;
