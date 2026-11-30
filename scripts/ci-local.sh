@@ -2545,10 +2545,12 @@ run_step "analyze-model-routing.ts typecheck" \
 run_step "ESLint" npm run lint
 
 # 6. Prettier formatting — the #1 cause of avoidable CI failures.
-#    Stays SERIAL (#3143): the very next step, `npm run build`, rewrites
-#    packages/nightgauge/package.json in place (generate:contributions writes it
-#    unconditionally) and Prettier checks that file. Grouped, Prettier could read
-#    it truncated mid-write and fail on bytes no commit contains.
+#    Stays SERIAL (#3143): the very next step, `npm run build`, runs
+#    generate:contributions, which rewrites packages/nightgauge/package.json only
+#    when the manifest has drifted from it (#3150); a synced tree is untouched.
+#    On a drifted tree the write still happens, non-atomically, and Prettier
+#    checks that file: grouped, it could read it truncated mid-write. Step 9's
+#    --check reports the drift itself.
 run_step --fast "Prettier format:check" npm run format:check
 
 # 7. Build all workspaces

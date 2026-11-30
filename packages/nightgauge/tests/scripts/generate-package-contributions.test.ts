@@ -1,4 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import {
+  closeSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   detectDuplicateCommandIds,
@@ -8,6 +20,7 @@ import {
   extractWhenClauseTokens,
   detectOrphanedWhenClauses,
   isDirectInvocation,
+  writeIfChanged,
 } from "../../scripts/generate-package-contributions.js";
 import type { ManifestContributes } from "../../src/manifest/types.js";
 
@@ -269,5 +282,49 @@ describe("real manifest validation", () => {
   it("real manifest has expected number of commands", async () => {
     const { MANIFEST_CONTRIBUTES } = await import("../../src/manifest/index.js");
     expect(MANIFEST_CONTRIBUTES.commands.length).toBeGreaterThanOrEqual(70);
+  });
+});
+
+describe("writeIfChanged — package.json is rewritten only when contributions change (#3150)", () => {
+  it("does not write when the output equals the current text", () => {
+    const write = vi.fn();
+    expect(writeIfChanged("/x/package.json", "{}\n", "{}\n", write)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("writes once when the output differs", () => {
+    const write = vi.fn();
+    expect(writeIfChanged("/x/package.json", "{}\n", '{"a":1}\n', write)).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith("/x/package.json", '{"a":1}\n', "utf8");
+  });
+
+  it("leaves an in-sync file's mtime alone and rewrites a drifted one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gen-contrib-"));
+    try {
+      const file = join(dir, "package.json");
+      writeFileSync(file, "{}\n", "utf8");
+      const past = new Date(Date.now() - 60_000);
+      utimesSync(file, past, past);
+      // Stat and read through one descriptor, so the check and the read are
+      // the same file (CodeQL js/file-system-race).
+      const snapshot = (): { mtimeMs: number; text: string } => {
+        const fd = openSync(file, "r");
+        try {
+          return { mtimeMs: fstatSync(fd).mtimeMs, text: readFileSync(fd, "utf8") };
+        } finally {
+          closeSync(fd);
+        }
+      };
+      const before = snapshot().mtimeMs;
+
+      expect(writeIfChanged(file, "{}\n", "{}\n")).toBe(false);
+      expect(snapshot()).toEqual({ mtimeMs: before, text: "{}\n" });
+
+      expect(writeIfChanged(file, "{}\n", '{"a":1}\n')).toBe(true);
+      expect(snapshot().text).toBe('{"a":1}\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
