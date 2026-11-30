@@ -207,6 +207,18 @@
       "why": "Anthropic transport drop (#4002): the result envelope carries the raw transport error, canonically `API Error: The socket connection was closed unexpectedly`. Above the crash rules so a seconds-long blip is not misread as a process death. The bare error-code alternatives are gated on `api error` so an unrelated stage failure that merely mentions ECONNRESET (a failing integration test, say) does not misclassify. #227 added `connection closed`: the live wording `API Error: Connection closed mid-response` matched none of the socket patterns and halted the fleet on a blip."
     },
     {
+      "id": "provider-billing",
+      "kind": "provider_billing",
+      "signal": true,
+      "clauses": [
+        ["[provider-billing]"],
+        ["provider_billing"],
+        ["billing_error"],
+        ["credit balance is too low"]
+      ],
+      "why": "The provider rejected the request for billing (#3761): Anthropic's `API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"Your credit balance is too low ...\"}}`. skillRunner stamps `[provider-billing]` on an is_error result envelope that carries it; the raw `billing_error` / `credit balance is too low` clauses cover the Go CLI path, where the reason is the CLI's own `API Error:` line. Before this rule the text fell through to subagent_crash, which retries and charges the lifetime cap for a fault every retry meets unchanged until an operator adds credit or switches authentication, so the kind PARKS. Placed directly above rate-limit-quota-exhausted: grok's 402 `usage balance exhausted` keeps that window kind, and no earlier rule claims billing text (api-connection-lost's `api error` clauses need a connection error code)."
+    },
+    {
       "id": "rate-limit-quota-exhausted",
       "kind": "rate_limit_quota_exhausted",
       "signal": true,

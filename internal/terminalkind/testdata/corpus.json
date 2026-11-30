@@ -2179,6 +2179,42 @@
       "rationale": "The verb's own per-check line wrapped in the stage's exit text. The `exit ` prefix is what the subagent-crash fallback keys on, so this pins the environment-halt rule sitting above it in the table."
     },
     {
+      "id": "provider-billing-marker",
+      "input": "[provider-billing] Credit balance is too low",
+      "expected": "provider_billing",
+      "expected_signal": "provider_billing",
+      "source": "synthetic",
+      "producer": "skillRunner extractStreamJsonError (#3761)",
+      "rationale": "The extension path's stamp on an is_error result envelope carrying a billing rejection. Without the rule it falls through to subagent_crash and retries against an empty account."
+    },
+    {
+      "id": "provider-billing-raw-api-error",
+      "input": "exit 1: API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"}}",
+      "expected": "provider_billing",
+      "expected_signal": "provider_billing",
+      "source": "synthetic",
+      "producer": "Claude CLI API Error line on the Go CLI path (#3761)",
+      "rationale": "The observed Anthropic billing rejection as the Go path's bounded stderr reason carries it. The `exit ` prefix pins the rule above the subagent-crash fallback, and the `API Error` wording pins it against api-connection-lost."
+    },
+    {
+      "id": "provider-billing-result-text",
+      "input": "exit 1: Credit balance is too low",
+      "expected": "provider_billing",
+      "expected_signal": "provider_billing",
+      "source": "synthetic",
+      "producer": "Claude stream-json result envelope text (#3761)",
+      "rationale": "The result envelope's own text with no marker and no error type: the plain-text clause alone must classify it."
+    },
+    {
+      "id": "provider-billing-grok-usage-balance-stays-quota",
+      "input": "API error (status 402 Payment Required): Grok Build usage balance exhausted",
+      "expected": "rate_limit_quota_exhausted",
+      "expected_signal": "rate_limit_quota_exhausted",
+      "source": "synthetic",
+      "producer": "grok Build CLI (#560)",
+      "rationale": "Negative control for #3761: grok's 402 wording keeps its window kind; the billing rule placed above it must not claim it."
+    },
+    {
       "id": "gate-plugin-missing-stop-marker",
       "input": "exit 1: [gate-plugin-missing] stopped before any work: system/init lists no nightgauge plugin; this build's safety gates did not load",
       "expected": "gate_plugin_missing",

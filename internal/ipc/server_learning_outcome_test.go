@@ -968,7 +968,7 @@ func TestLearningOutcomeFor_FromCapturedFailedRunRecord(t *testing.T) {
 // every future caller.
 func TestOutcomeDecision_ThreeDistinctStates(t *testing.T) {
 	seen := map[string]outcomeDecision{}
-	for _, d := range []outcomeDecision{outcomeRecord, outcomeSkipDeferred, outcomeSkipNetworkUnavailable, outcomeSkipEnvironmentHalt, outcomeSkipGatePluginMissing, outcomeSkipAwaitingApproval, outcomeSkipNoOp} {
+	for _, d := range []outcomeDecision{outcomeRecord, outcomeSkipDeferred, outcomeSkipNetworkUnavailable, outcomeSkipEnvironmentHalt, outcomeSkipGatePluginMissing, outcomeSkipProviderBilling, outcomeSkipAwaitingApproval, outcomeSkipNoOp} {
 		name := d.String()
 		if name == "" || name == "unset" {
 			t.Errorf("decision %d has no distinct name (%q)", int(d), name)
@@ -1014,6 +1014,12 @@ func TestLearningOutcomeFor_SkipVerdictsFromRecordFields(t *testing.T) {
 	gateStop.TerminalFailureKind = orchestrator.TerminalKindGatePluginMissing
 	if _, d := learningOutcomeFor(gateStop, issueClassification{}, orchestrator.SizeResolution{}, nil, "acme/widget", time.Now()); d != outcomeSkipGatePluginMissing {
 		t.Errorf("gate-plugin-missing record: decision = %s, want %s", d, outcomeSkipGatePluginMissing)
+	}
+
+	billing := base
+	billing.TerminalFailureKind = orchestrator.TerminalKindProviderBilling
+	if _, d := learningOutcomeFor(billing, issueClassification{}, orchestrator.SizeResolution{}, nil, "acme/widget", time.Now()); d != outcomeSkipProviderBilling {
+		t.Errorf("provider-billing record: decision = %s, want %s", d, outcomeSkipProviderBilling)
 	}
 }
 

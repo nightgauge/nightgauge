@@ -11,6 +11,10 @@ and this project adheres to
 
 ### Fixed
 
+- A billing rejection from the model provider is reported as a billing failure
+  with the provider's message, not as "no terminal result envelope", and the
+  close-handler line no longer claims a missing envelope when one arrived
+  without usage (#3761).
 - Initialize Repository now records a personal-account repository as
   `owner_type: user` instead of `org`. Without a GitHub token it stops and asks
   for the owner type rather than writing a wrong one (#3757).

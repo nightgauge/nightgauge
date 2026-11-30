@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A stage the model provider rejects for billing (Anthropic's `Credit balance
+is too low` / `billing_error`) is now recorded as `provider_billing` instead
+  of a crash with "no terminal result envelope". The issue parks without a
+  retry or a lifetime-failure charge, and an Action Center card carries the
+  provider's message and the fix: add credit or switch authentication (#3761).
 - A plain `nightgauge doctor` now warns (NGD106) when the default agent CLI is
   installed but not logged in, instead of reporting the agent ready. It asks
   the CLI's own free login check (`claude auth status`, `codex login status`)

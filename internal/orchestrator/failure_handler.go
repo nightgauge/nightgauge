@@ -721,6 +721,13 @@ const (
 	// it PARKS and records no outcome row, as TerminalKindEnvironmentHalt does.
 	// Parking alone raises no card; raiseGatePluginMissing does.
 	TerminalKindGatePluginMissing = "gate_plugin_missing"
+	// TerminalKindProviderBilling: the model provider rejected the stage for
+	// billing (#3761) — Anthropic's `billing_error` / `Credit balance is too low`.
+	// Every retry meets the same account until an operator adds credit or
+	// switches authentication, and the run measured the account, not the model,
+	// so it PARKS and records no outcome row. raiseProviderBilling raises the
+	// card that carries the provider's message.
+	TerminalKindProviderBilling = "provider_billing"
 	// Gate-sourced structured kinds for the KindFail sites that used to emit an
 	// empty TerminalKind (#1237). Every one of them fell through
 	// ResolveTerminalKind's prose ladder, which has no clause for the
@@ -863,6 +870,7 @@ func TerminalKindParks(kind string) bool {
 	switch kind {
 	case TerminalKindContextWindowExceeded, TerminalKindAdapterPermissionRejected, TerminalKindAdapterIncompatible,
 		TerminalKindAdapterProviderNoRoute, TerminalKindEnvironmentHalt, TerminalKindDevContextStale, TerminalKindGatePluginMissing,
+		TerminalKindProviderBilling,
 		TerminalKindReviewCapReached, TerminalKindNeedsDecomposition, TerminalKindResumeNoOp, TerminalKindBinTamper:
 		return true
 	}
@@ -887,6 +895,10 @@ func TerminalKindRemediation(kind string) string {
 		return "the stage's Claude process did not load this build's Nightgauge plugin exactly once, so its safety gates " +
 			"cannot be trusted; the failure text names the reading. Reinstall the build so its bundled plugin is intact, " +
 			"or update Claude Code if it rejected the plugin, " + parkedReleaseStep + " — a retry meets the same install"
+	case TerminalKindProviderBilling:
+		return "the model provider rejected the stage for billing (the failure text carries its message); add credit " +
+			"to the provider account, or switch the adapter to a subscription login or another provider, " +
+			parkedReleaseStep + " — a retry meets the same account"
 	case TerminalKindContextWindowExceeded:
 		return "the prompt outgrew the context the model server has the model loaded with; " +
 			"reload the model with a larger context, route the stage to a model with a larger one, " +

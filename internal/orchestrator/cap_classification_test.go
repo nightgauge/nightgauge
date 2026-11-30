@@ -89,6 +89,16 @@ func TestVendorStdoutFailureReason(t *testing.T) {
 			want:   "quota exhausted for claude-opus-5",
 		},
 		{
+			name:   "an object error supplements result (#3761)",
+			stdout: `{"type":"result","is_error":true,"result":"API Error: 400","error":{"type":"billing_error","message":"Your credit balance is too low"}}` + "\n",
+			want:   "API Error: 400 billing_error Your credit balance is too low",
+		},
+		{
+			name:   "an object error is used when result is empty (#3761)",
+			stdout: `{"type":"result","is_error":true,"error":{"type":"billing_error"}}` + "\n",
+			want:   "billing_error",
+		},
+		{
 			name:   "silence stays silence",
 			stdout: "   \n\n",
 			want:   "",

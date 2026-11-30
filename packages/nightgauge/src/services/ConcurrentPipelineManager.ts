@@ -147,6 +147,7 @@ const HALT_SKIP_PARKED: ReadonlySet<string> = new Set([
   "environment_halt",
   "dev_context_stale",
   "gate_plugin_missing",
+  "provider_billing",
   "review_cap_reached",
   "needs_decomposition",
   "bin_tamper",

@@ -483,10 +483,33 @@ func stderrFailureReason(stderr string) string {
 // modelled: `result` carries the MODEL's answer on a successful run and the
 // VENDOR's reason on a failed one, so `is_error` is what makes reading it safe.
 type vendorResultEvent struct {
-	Type    string `json:"type"`
-	IsError bool   `json:"is_error"`
-	Result  string `json:"result"`
-	Error   string `json:"error"`
+	Type    string          `json:"type"`
+	IsError bool            `json:"is_error"`
+	Result  string          `json:"result"`
+	Error   json.RawMessage `json:"error"`
+}
+
+// errorText renders the envelope's `error` field. Most CLIs write a string;
+// Anthropic's API errors arrive as an object, `{"type":"billing_error",
+// "message":"..."}` (#3761), whose type and message are the reason. The bool
+// reports the object shape, whose text supplements `result` rather than losing
+// to it: a `result` of "API Error: 400" names no cause.
+func (ev vendorResultEvent) errorText() (string, bool) {
+	if len(ev.Error) == 0 {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(ev.Error, &s) == nil {
+		return strings.TrimSpace(s), false
+	}
+	var obj struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(ev.Error, &obj) != nil {
+		return "", false
+	}
+	return strings.TrimSpace(strings.TrimSpace(obj.Type) + " " + strings.TrimSpace(obj.Message)), true
 }
 
 // vendorStdoutFailureReason is the LAST RESORT for a CLI stage that exited
@@ -535,11 +558,16 @@ func vendorStdoutFailureReason(stdout string) string {
 		if json.Unmarshal([]byte(t), &ev) != nil || ev.Type != "result" || !ev.IsError {
 			continue
 		}
-		if reason := strings.TrimSpace(ev.Result); reason != "" {
-			return boundedReasonTail(reason)
+		result := strings.TrimSpace(ev.Result)
+		errText, structured := ev.errorText()
+		if structured && errText != "" && result != "" {
+			return boundedReasonTail(result + " " + errText)
 		}
-		if reason := strings.TrimSpace(ev.Error); reason != "" {
-			return boundedReasonTail(reason)
+		if result != "" {
+			return boundedReasonTail(result)
+		}
+		if errText != "" {
+			return boundedReasonTail(errText)
 		}
 	}
 	if sawTranscript {
@@ -6162,6 +6190,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		//   gate_plugin_missing (#2723) — the stage was stopped before any work
 		//   because its plugin did not load: the row would measure the install.
 		//
+		//   provider_billing (#3761) — the provider rejected the stage for
+		//   billing: the row would measure the account.
+		//
 		//   A partial-delivery no-op (#3487) records nothing either, keyed on
 		//   its flag rather than a kind: every reader of the corpus counts a
 		//   success:false row as a failure.
@@ -6188,6 +6219,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		case TerminalKindGatePluginMissing:
 			log.Printf("#%d: skipping outcome recording (terminal_failure_kind=%s — stage stopped before any work)",
 				item.Number, TerminalKindGatePluginMissing)
+		case TerminalKindProviderBilling:
+			log.Printf("#%d: skipping outcome recording (terminal_failure_kind=%s — provider account rejected for billing, not model)",
+				item.Number, TerminalKindProviderBilling)
 		case TerminalKindArchitectureApprovalRequired:
 			log.Printf("#%d: skipping outcome recording (terminal_failure_kind=%s — awaiting human approval, not a failure)",
 				item.Number, TerminalKindArchitectureApprovalRequired)
@@ -9294,6 +9328,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			}
 			if resolvedFailureKind == TerminalKindGatePluginMissing {
 				s.raiseGatePluginMissing(item.Repo, item.Number, runtime.RunID, string(stage), failText)
+			}
+			if resolvedFailureKind == TerminalKindProviderBilling {
+				s.raiseProviderBilling(item.Repo, item.Number, runtime.RunID, string(stage), failText)
 			}
 			// #3684: an oversized plan stopped before feature-dev. Label the
 			// issue and post the one comment naming the counts and sizes.

@@ -61,6 +61,7 @@ const (
 	producerSafetyRailTrip      = "safety-rail-trip"
 	producerEpicIntegration     = "epic-integration"
 	producerGatePluginMissing   = "gate-plugin-missing"
+	producerProviderBilling     = "provider-billing"
 	producerReviewCap           = "review-cap"
 	producerResumeNoOp          = "resume-no-op"
 	producerHostSlept           = "host-slept"
@@ -2147,6 +2148,68 @@ func RaiseGatePluginMissing(store *attention.Store, repo string, issue int, runI
 // raiseGatePluginMissing raises the card on the Go scheduler's path.
 func (s *Scheduler) raiseGatePluginMissing(repo string, issue int, runID, stage, detail string) {
 	s.raiseAttention(gatePluginMissingRequest(repo, issue, runID, stage, detail))
+}
+
+// --- Producer (unnumbered): provider billing rejection (per-issue) --------
+
+// providerBillingMarkers locate the provider's own message in a failure text
+// whose head is the stage's stderr tail.
+// providerBillingMessageMaxBytes caps the provider's message on the card.
+const providerBillingMessageMaxBytes = 1000
+
+var providerBillingMarkers = []string{"[provider-billing]", "provider_billing", "billing_error", "credit balance is too low"}
+
+// providerBillingMessage returns the failure text's line that carries the
+// provider's billing rejection. With none it returns a fixed sentence: the raw
+// stderr tail can carry worktree paths that name the OS account.
+func providerBillingMessage(detail string) string {
+	for _, line := range strings.Split(detail, "\n") {
+		lower := strings.ToLower(line)
+		for _, m := range providerBillingMarkers {
+			if strings.Contains(lower, m) {
+				return clipBytes(strings.TrimSpace(line), providerBillingMessageMaxBytes)
+			}
+		}
+	}
+	return "the failure text carries no provider message; see the run's stderr"
+}
+
+// providerBillingRequest is the card for a stage the provider rejected for
+// billing (#3761). Parking holds the issue and raises nothing; the card is how
+// the operator learns the fix is credit or authentication, with the provider's
+// message. Both terminal funnels build it here, and the shared key coalesces them.
+func providerBillingRequest(repo string, issue int, runID, stage, detail string) attention.DecisionRequest {
+	key := fmt.Sprintf("%s#%d", repo, issue)
+	return attention.DecisionRequest{
+		IdempotencyKey: fmt.Sprintf("%s:%s", producerProviderBilling, key),
+		Kind:           attention.KindUnblock,
+		Severity:       attention.SeverityBlockingRun,
+		Title:          fmt.Sprintf("#%d stopped: the model provider rejected it for billing", issue),
+		Body: fmt.Sprintf("%s#%d stopped at %s. The provider said: %s\n\nNext: %s.",
+			repo, issue, stage, providerBillingMessage(detail), ParkedRemediation(TerminalKindProviderBilling, detail)),
+		Producer: producerProviderBilling,
+		Context: attention.Context{Repo: repo, Issue: issue, RunID: runID, Stage: stage,
+			Blocker: TerminalKindProviderBilling, TraceRef: runTraceRef(runID)},
+		Options: []attention.Option{
+			{ID: "fixed-and-retry", Label: "Fixed — release the issue", Verb: attention.VerbAutonomousClearIssueFailures,
+				Args: map[string]any{"key": key, "then": "autonomous.rescan"}, Style: attention.StylePrimary},
+			noopOption("park", "Keep it parked"),
+		},
+		DefaultAction: "park",
+		ExpiresAt:     expiryFromNow(24 * time.Hour),
+		Steer:         &attention.Steer{Enabled: true, Hint: "Note what you changed before releasing the issue"},
+	}
+}
+
+// RaiseProviderBilling raises the card on the extension's terminal funnel.
+// Fail-open like every raise path.
+func RaiseProviderBilling(store *attention.Store, repo string, issue int, runID, stage, detail string) {
+	raiseThrough(store, providerBillingRequest(repo, issue, runID, stage, detail))
+}
+
+// raiseProviderBilling raises the card on the Go scheduler's path.
+func (s *Scheduler) raiseProviderBilling(repo string, issue int, runID, stage, detail string) {
+	s.raiseAttention(providerBillingRequest(repo, issue, runID, stage, detail))
 }
 
 // --- Producer (unnumbered): branch forked from its remote (run-scoped) -------

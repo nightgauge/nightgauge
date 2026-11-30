@@ -282,6 +282,7 @@ export type TerminalFailureKind =
   // increment, no cascade feed, and the entry is held for an operator.
   | "context_window_exceeded" // Issue #1631 — the prompt outgrew the context the model server has the model loaded with; classified only from the adapter's own failed-request line (`AI_APICallError: …`), never from model text. Not an agent failure; parked with remediation until re-route (#1645) and decomposition (#1655) land
   | "adapter_permission_rejected" // Issue #1631 — the adapter auto-rejected a tool the stage's allowed tools grant (#1624's `[adapter-permission-rejected]` marker): an `ask` rule from OpenCode's own `.env` read guard or a repository's or the user's opencode.json, the same kind whatever tool it names. Distinct from permission_denied, which retries
+  | "provider_billing" // Issue #3761 — the model provider rejected the stage for billing (`[provider-billing]`, `billing_error`); parked until credit is added or auth switched, excluded from the calibration corpus
   | "gate_plugin_missing" // Issue #2723 — a bundled build's Claude stage did not load the Nightgauge plugin exactly once (`[gate-plugin-missing]`); parked and excluded from the calibration corpus
   | "environment_halt" // Issue #101 — a project-declared preflight.environment check failed in Phase 0 (`[environment-halt]`); the operator's environment, not the code; parked and excluded from the calibration corpus
   | "adapter_provider_no_route" // Issue #3305 — OpenCode 2.x reported error type provider.no-route: the provider config routes no model by the dispatched -m; parked
@@ -356,6 +357,7 @@ export const ALL_TERMINAL_FAILURE_KINDS: readonly TerminalFailureKind[] = [
   "adapter_permission_rejected",
   "environment_halt",
   "gate_plugin_missing",
+  "provider_billing",
   "adapter_provider_no_route",
   "adapter_provider_transport",
   "adapter_provider_error",

@@ -586,6 +586,66 @@
       "signal": ""
     },
     {
+      "input": "[provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "exit 1: [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[PROVIDER-BILLING]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "provider_billing",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "exit 1: provider_billing",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "PROVIDER_BILLING",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "billing_error",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "exit 1: billing_error",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "BILLING_ERROR",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "credit balance is too low",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "exit 1: credit balance is too low",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "CREDIT BALANCE IS TOO LOW",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -3111,6 +3171,11 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | [provider-billing]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | [rate-limit-quota-exhausted]",
       "kind": "bin_tamper",
       "signal": ""
@@ -3417,6 +3482,11 @@
     },
     {
       "input": "attention required! cloudflare | socket connection was closed",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "attention required! cloudflare | [provider-billing]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -3731,6 +3801,11 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | [provider-billing]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | [rate-limit-quota-exhausted]",
       "kind": "host_slept",
       "signal": ""
@@ -4037,6 +4112,11 @@
     },
     {
       "input": "[merge-conflict] | socket connection was closed",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | [provider-billing]",
       "kind": "merge_conflict",
       "signal": ""
     },
@@ -4351,6 +4431,11 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-enqueue-exhausted | [provider-billing]",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-enqueue-exhausted | [rate-limit-quota-exhausted]",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -4657,6 +4742,11 @@
     },
     {
       "input": "merge-queue-infra-exhausted | socket connection was closed",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-infra-exhausted | [provider-billing]",
       "kind": "merge_queue_infra_failed",
       "signal": ""
     },
@@ -4971,6 +5061,11 @@
       "signal": ""
     },
     {
+      "input": "stage_budget_exceeded: | [provider-billing]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
       "input": "stage_budget_exceeded: | [rate-limit-quota-exhausted]",
       "kind": "budget_exceeded",
       "signal": ""
@@ -5277,6 +5372,11 @@
     },
     {
       "input": "network unavailable: extended github connectivity loss | socket connection was closed",
+      "kind": "network_unavailable",
+      "signal": ""
+    },
+    {
+      "input": "network unavailable: extended github connectivity loss | [provider-billing]",
       "kind": "network_unavailable",
       "signal": ""
     },
@@ -5591,6 +5691,11 @@
       "signal": ""
     },
     {
+      "input": "adapter_incompatible | [provider-billing]",
+      "kind": "adapter_incompatible",
+      "signal": ""
+    },
+    {
       "input": "adapter_incompatible | [rate-limit-quota-exhausted]",
       "kind": "adapter_incompatible",
       "signal": ""
@@ -5897,6 +6002,11 @@
     },
     {
       "input": "[opencode-provider-failure] adapter_provider_no_route | socket connection was closed",
+      "kind": "adapter_provider_no_route",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | [provider-billing]",
       "kind": "adapter_provider_no_route",
       "signal": ""
     },
@@ -6211,6 +6321,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_transport | [provider-billing]",
+      "kind": "adapter_provider_transport",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_transport | [rate-limit-quota-exhausted]",
       "kind": "adapter_provider_transport",
       "signal": ""
@@ -6517,6 +6632,11 @@
     },
     {
       "input": "[opencode-provider-failure] adapter_provider_error | socket connection was closed",
+      "kind": "adapter_provider_error",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_error | [provider-billing]",
       "kind": "adapter_provider_error",
       "signal": ""
     },
@@ -6831,6 +6951,11 @@
       "signal": ""
     },
     {
+      "input": "[model-stream-stalled] | [provider-billing]",
+      "kind": "model_stream_stalled",
+      "signal": ""
+    },
+    {
       "input": "[model-stream-stalled] | [rate-limit-quota-exhausted]",
       "kind": "model_stream_stalled",
       "signal": ""
@@ -7137,6 +7262,11 @@
     },
     {
       "input": "stream idle timeout | socket connection was closed",
+      "kind": "stream_idle_timeout",
+      "signal": "stream_idle_timeout"
+    },
+    {
+      "input": "stream idle timeout | [provider-billing]",
       "kind": "stream_idle_timeout",
       "signal": "stream_idle_timeout"
     },
@@ -7451,6 +7581,11 @@
       "signal": "api_overloaded"
     },
     {
+      "input": "overloaded | [provider-billing]",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
       "input": "overloaded | [rate-limit-quota-exhausted]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -7761,6 +7896,11 @@
       "signal": "api_overloaded"
     },
     {
+      "input": "socket connection was closed | [provider-billing]",
+      "kind": "api_connection_lost",
+      "signal": "api_connection_lost"
+    },
+    {
       "input": "socket connection was closed | [rate-limit-quota-exhausted]",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
@@ -7996,6 +8136,321 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[provider-billing] | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | attention required! cloudflare",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[provider-billing] | [host-slept]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | [merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | merge-queue-enqueue-exhausted",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | merge-queue-infra-exhausted",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | stage_budget_exceeded:",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | network unavailable: extended github connectivity loss",
+      "kind": "network_unavailable",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | adapter_incompatible",
+      "kind": "adapter_incompatible",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "adapter_provider_no_route",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "adapter_provider_transport",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | [opencode-provider-failure] adapter_provider_error",
+      "kind": "adapter_provider_error",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | [model-stream-stalled]",
+      "kind": "model_stream_stalled",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | stream idle timeout",
+      "kind": "stream_idle_timeout",
+      "signal": "stream_idle_timeout"
+    },
+    {
+      "input": "[provider-billing] | overloaded",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[provider-billing] | socket connection was closed",
+      "kind": "api_connection_lost",
+      "signal": "api_connection_lost"
+    },
+    {
+      "input": "[provider-billing] | [rate-limit-quota-exhausted]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [adapter-auth-failed]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [environment-halt]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [gate-plugin-missing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | ai_apicallerror context_length_exceeded",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | not_found_error model",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | pipeline-start-failure issue-closed",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [blocked-dependency]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | architecture approval required",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | github-quota-low",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | github-network-outage",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | secondary rate limit",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [pr-merge-unmerged",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [stage:worktree-containment]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [not-pipeline-actionable]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [dev-produced-no-changes]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [dev-handoff-missing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [dev-step-cap-reached]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [dev-step-progress-unproven]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [push-auth-failed]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | premature turn end",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | worktree_uncommitted",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | budget_ceiling_hit",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [runaway-progress-exceeded]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [runaway-ceiling-exceeded]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [cost-cap-exceeded]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | stage-no-output-timeout",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [stage-cap-killed]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [stall-killed]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | pipeline_budget_exceeded",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | schema validation",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [no-changes-produced]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [needs-decomposition]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [review-cap-reached]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [validation-failed]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [validation-inconclusive]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [branch-forked]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [commit-orphaned]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [adapter-permission-rejected]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [permission-denied]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | stage_context_unreadable",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | dev_build_verification_missing",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | dev_build_verification_failed",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [dev-context-stale]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | dev_tests_failed",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | pr_merge_lookup_failed",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | subagent crash",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[rate-limit-quota-exhausted] | [bin-tamper]",
       "kind": "bin_tamper",
       "signal": ""
@@ -8074,6 +8529,11 @@
       "input": "[rate-limit-quota-exhausted] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[rate-limit-quota-exhausted] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[rate-limit-quota-exhausted] | [adapter-auth-failed]",
@@ -8386,6 +8846,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[adapter-auth-failed] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[adapter-auth-failed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -8694,6 +9159,11 @@
       "input": "[environment-halt] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[environment-halt] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[environment-halt] | [rate-limit-quota-exhausted]",
@@ -9006,6 +9476,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[gate-plugin-missing] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[gate-plugin-missing] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -9314,6 +9789,11 @@
       "input": "ai_apicallerror context_length_exceeded | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "ai_apicallerror context_length_exceeded | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "ai_apicallerror context_length_exceeded | [rate-limit-quota-exhausted]",
@@ -9626,6 +10106,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "not_found_error model | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "not_found_error model | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -9934,6 +10419,11 @@
       "input": "pipeline-start-failure issue-closed | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "pipeline-start-failure issue-closed | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "pipeline-start-failure issue-closed | [rate-limit-quota-exhausted]",
@@ -10246,6 +10736,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[blocked-dependency] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[blocked-dependency] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -10554,6 +11049,11 @@
       "input": "architecture approval required | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "architecture approval required | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "architecture approval required | [rate-limit-quota-exhausted]",
@@ -10866,6 +11366,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "github-quota-low | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "github-quota-low | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -11174,6 +11679,11 @@
       "input": "github-network-outage | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "github-network-outage | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "github-network-outage | [rate-limit-quota-exhausted]",
@@ -11486,6 +11996,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "secondary rate limit | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "secondary rate limit | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -11794,6 +12309,11 @@
       "input": "[pr-merge-unmerged | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[pr-merge-unmerged | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[pr-merge-unmerged | [rate-limit-quota-exhausted]",
@@ -12106,6 +12626,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[stage:worktree-containment] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[stage:worktree-containment] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -12414,6 +12939,11 @@
       "input": "[not-pipeline-actionable] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[not-pipeline-actionable] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[not-pipeline-actionable] | [rate-limit-quota-exhausted]",
@@ -12726,6 +13256,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[dev-produced-no-changes] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[dev-produced-no-changes] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -13034,6 +13569,11 @@
       "input": "[dev-handoff-missing] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[dev-handoff-missing] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[dev-handoff-missing] | [rate-limit-quota-exhausted]",
@@ -13346,6 +13886,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[dev-step-cap-reached] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[dev-step-cap-reached] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -13654,6 +14199,11 @@
       "input": "[dev-step-progress-unproven] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[dev-step-progress-unproven] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[dev-step-progress-unproven] | [rate-limit-quota-exhausted]",
@@ -13966,6 +14516,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[push-auth-failed] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[push-auth-failed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -14274,6 +14829,11 @@
       "input": "premature turn end | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "premature turn end | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "premature turn end | [rate-limit-quota-exhausted]",
@@ -14586,6 +15146,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "worktree_uncommitted | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "worktree_uncommitted | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -14894,6 +15459,11 @@
       "input": "budget_ceiling_hit | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "budget_ceiling_hit | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "budget_ceiling_hit | [rate-limit-quota-exhausted]",
@@ -15206,6 +15776,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[runaway-progress-exceeded] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[runaway-progress-exceeded] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -15516,6 +16091,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[runaway-ceiling-exceeded] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[runaway-ceiling-exceeded] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -15822,6 +16402,11 @@
     },
     {
       "input": "[cost-cap-exceeded] | socket connection was closed",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[cost-cap-exceeded] | [provider-billing]",
       "kind": "budget_exceeded",
       "signal": ""
     },
@@ -16136,6 +16721,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "stage-no-output-timeout | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "stage-no-output-timeout | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -16444,6 +17034,11 @@
       "input": "[stage-cap-killed] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[stage-cap-killed] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[stage-cap-killed] | [rate-limit-quota-exhausted]",
@@ -16756,6 +17351,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[stall-killed] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[stall-killed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -17064,6 +17664,11 @@
       "input": "pipeline_budget_exceeded | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "pipeline_budget_exceeded | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "pipeline_budget_exceeded | [rate-limit-quota-exhausted]",
@@ -17376,6 +17981,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "schema validation | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "schema validation | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -17684,6 +18294,11 @@
       "input": "[no-changes-produced] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[no-changes-produced] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[no-changes-produced] | [rate-limit-quota-exhausted]",
@@ -17996,6 +18611,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[needs-decomposition] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[needs-decomposition] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -18304,6 +18924,11 @@
       "input": "[review-cap-reached] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[review-cap-reached] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[review-cap-reached] | [rate-limit-quota-exhausted]",
@@ -18616,6 +19241,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[validation-failed] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[validation-failed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -18924,6 +19554,11 @@
       "input": "[validation-inconclusive] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[validation-inconclusive] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[validation-inconclusive] | [rate-limit-quota-exhausted]",
@@ -19236,6 +19871,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[branch-forked] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[branch-forked] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -19544,6 +20184,11 @@
       "input": "[commit-orphaned] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[commit-orphaned] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[commit-orphaned] | [rate-limit-quota-exhausted]",
@@ -19856,6 +20501,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[adapter-permission-rejected] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[adapter-permission-rejected] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -20164,6 +20814,11 @@
       "input": "[permission-denied] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[permission-denied] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[permission-denied] | [rate-limit-quota-exhausted]",
@@ -20476,6 +21131,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "stage_context_unreadable | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "stage_context_unreadable | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -20784,6 +21444,11 @@
       "input": "dev_build_verification_missing | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "dev_build_verification_missing | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "dev_build_verification_missing | [rate-limit-quota-exhausted]",
@@ -21096,6 +21761,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "dev_build_verification_failed | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "dev_build_verification_failed | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -21404,6 +22074,11 @@
       "input": "[dev-context-stale] | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[dev-context-stale] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[dev-context-stale] | [rate-limit-quota-exhausted]",
@@ -21716,6 +22391,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "dev_tests_failed | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "dev_tests_failed | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -22024,6 +22704,11 @@
       "input": "pr_merge_lookup_failed | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "pr_merge_lookup_failed | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "pr_merge_lookup_failed | [rate-limit-quota-exhausted]",
@@ -22336,6 +23021,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "subagent crash | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "subagent crash | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -22644,6 +23334,26 @@
       "input": "usage limit | socket connection was closed",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
+    },
+    {
+      "input": "[provider-billing] | session limit",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "session limit | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | usage limit",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "usage limit | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
     },
     {
       "input": "[rate-limit-quota-exhausted] | session limit",

@@ -204,6 +204,11 @@ const SKIP_CASES: { text: string; kind: string; branch: string }[] = [
     branch: "parked",
   },
   {
+    text: "exit 1: [provider-billing] Credit balance is too low",
+    kind: "provider_billing",
+    branch: "parked",
+  },
+  {
     text: "exit 1: [adapter-permission-rejected] tool=read",
     kind: "adapter_permission_rejected",
     branch: "parked",
@@ -304,6 +309,7 @@ describe("queue-halt policy (ConcurrentPipelineManager)", () => {
         "needs_decomposition",
         "bin_tamper",
         "resume_no_op",
+        "provider_billing",
       ].sort()
     );
     for (const c of SKIP_CASES.filter((c) => c.branch === "parked")) {
