@@ -44,9 +44,13 @@ control.
 
 ## 2. Apple code signature and notarization (macOS targets)
 
-The bundled macOS binary is Developer ID signed with the hardened runtime and a
-secure timestamp, and is notarized by Apple — meaning Apple's own malware
-scanning has cleared that exact binary.
+The bundled macOS binary is always Developer ID signed with the hardened runtime
+and a secure timestamp. It is notarized by Apple — meaning Apple's own malware
+scanning has cleared that exact binary — only when that release's optional,
+best-effort notary step succeeded. `spctl` tells which: a notarized binary
+reports `source=Notarized Developer ID`; a signed-only one reports
+`source=Developer ID` and is rejected. See
+[the cask quarantine hook](RELEASE_BINARIES.md#homebrew-cask-quarantine-hook-3067).
 
 ```bash
 unzip -p <vsix> extension/dist/bin/nightgauge > /tmp/ng
@@ -61,7 +65,7 @@ Expected:
 Authority=Developer ID Application: Edibu LLC (RZJPN7Y7BG)
 TeamIdentifier=RZJPN7Y7BG
 CodeDirectory ... flags=0x10000(runtime)
-source=Notarized Developer ID
+source=Notarized Developer ID     # signed-only: source=Developer ID, rejected
 ```
 
 A bare Mach-O cannot have a notarization ticket stapled to it — `stapler` works
@@ -171,12 +175,12 @@ found nothing.
 
 ### What carries information when assessing a flag
 
-A valid provenance attestation and an Apple notarization together establish
-that the artifact is exactly what this repository built from the named commit,
-and that Apple's malware scanning cleared it. Alongside a 0/66 verdict on the
-executable from the scanner that raised the flag, that is three independent
-organisations — Apple, GitHub and VirusTotal — reaching the same conclusion by
-different methods.
+A valid provenance attestation and an Apple notarization (when `spctl` reports
+one) together establish that the artifact is exactly what this repository built
+from the named commit, and that Apple's malware scanning cleared it. Alongside a
+0/66 verdict on the executable from the scanner that raised the flag, that is
+three independent organisations — Apple, GitHub and VirusTotal — reaching the
+same conclusion by different methods.
 
 A generic heuristic name from a minority of engines, with no prevalence and no
 family attribution, does not carry comparable weight.

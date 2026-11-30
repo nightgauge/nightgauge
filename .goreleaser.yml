@@ -162,8 +162,14 @@ homebrew_casks:
     license: "Apache-2.0"
     binaries:
       - nightgauge
-    # Release binaries are not yet Apple-notarized. Clear only the quarantine
+    # Release binaries are Developer ID signed (#3064), but notarization in
+    # release.yml is optional and best-effort, and a signature alone does not
+    # pass Gatekeeper's install assessment. So clear only the quarantine
     # attribute Homebrew applies to this reviewed GitHub Release artifact.
+    # Remove this hook only once a release's macOS binaries pass
+    # `spctl -a -vvv -t install <binary>` with `source=Notarized Developer ID`,
+    # which first needs notarization made required in release.yml. The
+    # condition lives in docs/RELEASE_BINARIES.md (#3067).
     hooks:
       post:
         install: |
