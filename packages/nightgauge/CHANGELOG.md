@@ -11,6 +11,9 @@ and this project adheres to
 
 ### Fixed
 
+- A workspace throttle read that fails, for example while the platform restarts, is now retried
+  with capped backoff (2 s, 5 s, 15 s, then every 60 s) instead of waiting for the next token
+  refresh, so a throttle set or cleared in that window is no longer missed (#3149).
 - The Action Center details view escapes the card title in its heading, and tooltip escaping
   now defeats bare-URL, `www.` and email autolinks, so a hostile issue title cannot render as
   a link or formatting (#3076).

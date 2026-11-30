@@ -20,6 +20,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A workspace throttle read that fails, for example while the platform restarts, is now retried
+  with capped backoff (2 s, 5 s, 15 s, then every 60 s) instead of waiting for the next token
+  refresh, so a throttle set or cleared in that window is no longer missed (#3149).
 - A rewind after the merge queue reworded a sole WIP commit no longer puts the WIP commit back into the PR branch. Self-fork reconciliation, shared by the scheduler's branch-fork pre-flight and `nightgauge git push-branch`, now recognises origin's tip as the reword of the local WIP commit (same parent and tree, trailer dropped) and moves the local branch onto it, replaying any later local commits with their trees unchanged, instead of writing a two-parent recovery commit that kept the WIP commit reachable (#3125).
 
 - Action Center card bodies no longer render forge-supplied text as Markdown. Issue and PR titles, labels, check names, advisory summaries, remediation reasons and acceptance-criterion text are escaped, including a leading heading or list marker, branches and paths render as code spans, and bare URLs, `www.` hosts and email addresses no longer autolink. The resume no-op card, which the store refused for lack of a fingerprint, now raises, and a later no-op after a release raises a new card (#3076).

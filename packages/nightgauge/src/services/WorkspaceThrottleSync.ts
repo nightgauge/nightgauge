@@ -21,7 +21,9 @@
  * Reads run one at a time, and a read asked for while one is in flight runs
  * again after it, so the last value applied always comes from a read that
  * started after the last change was signalled; an older read can never undo
- * a newer one. A read that fails changes nothing.
+ * a newer one. A read that fails changes nothing, and is retried with capped
+ * backoff (2 s, 5 s, 15 s, then every 60 s) until one succeeds or following
+ * stops; a new trigger replaces a pending retry rather than running beside it.
  *
  * The throttle is followed only while the platform session is authenticated:
  * the kept throttle is restored when it becomes so, and signing out, or
@@ -92,6 +94,16 @@ export class PlatformWorkspaceThrottleReader implements WorkspaceThrottleReader 
   }
 }
 
+/** Delays before re-reading after consecutive failed reads; the last repeats. */
+const READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 60_000] as const;
+
+/**
+ * The outcome of one read: a refresh result, or a failed read (retried, and
+ * reported to callers as "failed"). A failed apply is a local write error that
+ * re-reading cannot fix, so it is "failed" and left to the next trigger.
+ */
+type ReadOutcome = ThrottleRefreshResult | "read-failed";
+
 /** What a refresh did: applied the throttle read, could not read it, or was not following one. */
 export type ThrottleRefreshResult = "applied" | "failed" | "inactive";
 
@@ -102,6 +114,10 @@ export class WorkspaceThrottleSync {
   private generation = 0;
   private inFlight: Promise<ThrottleRefreshResult> | null = null;
   private readAgain = false;
+  /** The pending retry of a failed read, if any. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Consecutive failed reads in the current streak. */
+  private failedReads = 0;
 
   constructor(
     private readonly reader: WorkspaceThrottleReader,
@@ -141,16 +157,22 @@ export class WorkspaceThrottleSync {
   /** Stop following the throttle: lift the cap and forget the kept one. */
   async deactivate(): Promise<void> {
     this.active = false;
+    this.cancelRetry();
+    this.failedReads = 0;
     this.generation += 1;
     await this.state.clear();
   }
 
   /**
    * Read this workspace's throttle and apply it. Resolves once a read that
-   * started after this call has been applied, or has failed.
+   * started after this call has been applied, or has failed. A failed read
+   * schedules a background retry; calling this cancels a pending one and
+   * reads in its place.
    */
   refresh(): Promise<ThrottleRefreshResult> {
     if (!this.active) return Promise.resolve("inactive");
+    // A new trigger replaces a pending retry: one read runs in its place.
+    this.cancelRetry();
     if (this.inFlight) {
       this.readAgain = true;
       return this.inFlight;
@@ -169,25 +191,54 @@ export class WorkspaceThrottleSync {
    */
   followSession(session: Pick<SessionManager, "state" | "onSessionChanged">): vscode.Disposable {
     if (session.state === "authenticated") void this.activate();
-    return session.onSessionChanged((event) => {
+    const listener = session.onSessionChanged((event) => {
       if (event.current === "authenticated") {
         void this.activate();
       } else if (event.current === "unauthenticated" || event.current === "error") {
         void this.deactivate();
       }
     });
+    // Disposing also cancels a pending retry, so no timer outlives the extension.
+    return {
+      dispose: () => {
+        listener.dispose();
+        this.cancelRetry();
+      },
+    };
   }
 
   private async drain(): Promise<ThrottleRefreshResult> {
-    let result: ThrottleRefreshResult;
+    let result: ReadOutcome;
     do {
       this.readAgain = false;
       result = await this.readAndApply();
     } while (this.readAgain && this.active);
+    if (result === "read-failed") {
+      if (this.active) this.scheduleRetry();
+      return "failed";
+    }
     return result;
   }
 
-  private async readAndApply(): Promise<ThrottleRefreshResult> {
+  private scheduleRetry(): void {
+    this.cancelRetry();
+    const delays = READ_RETRY_DELAYS_MS;
+    const delay = delays[Math.min(Math.max(this.failedReads - 1, 0), delays.length - 1)];
+    const generation = this.generation;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.active && generation === this.generation) void this.refresh();
+    }, delay);
+  }
+
+  private cancelRetry(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private async readAndApply(): Promise<ReadOutcome> {
     await this.ready;
     const generation = this.generation;
     const slug = this.getSlug();
@@ -195,13 +246,33 @@ export class WorkspaceThrottleSync {
     try {
       throttle = slug === null ? null : await this.reader.read(slug);
     } catch (err) {
-      this.logger.warn("WorkspaceThrottleSync: could not read the workspace throttle", {
-        slug,
-        err: err instanceof Error ? err.message : String(err),
-      });
-      return "failed";
+      // A read that failed after following stopped is stale: it counts toward
+      // no streak and schedules no retry.
+      if (!this.active || generation !== this.generation) {
+        this.logger.debug("WorkspaceThrottleSync: a stale throttle read failed", { slug });
+        return "inactive";
+      }
+      this.failedReads += 1;
+      // Only the first failure of a streak warns; a platform restart would
+      // otherwise warn on every retry. Recovery logs once at INFO below.
+      const message = err instanceof Error ? err.message : String(err);
+      if (this.failedReads === 1) {
+        this.logger.warn("WorkspaceThrottleSync: could not read the workspace throttle", {
+          slug,
+          err: message,
+        });
+      } else {
+        this.logger.debug("WorkspaceThrottleSync: could not read the workspace throttle", {
+          slug,
+          err: message,
+          attempt: this.failedReads,
+        });
+      }
+      return "read-failed";
     }
     if (!this.active || generation !== this.generation) return "inactive";
+    const attempts = this.failedReads + 1;
+    this.failedReads = 0;
     try {
       await this.state.apply(slug, throttle);
     } catch (err) {
@@ -210,6 +281,15 @@ export class WorkspaceThrottleSync {
         err: err instanceof Error ? err.message : String(err),
       });
       return "failed";
+    }
+    if (attempts > 1) {
+      this.logger.info(
+        `WorkspaceThrottleSync: read the workspace throttle after ${attempts} attempts`,
+        {
+          slug,
+          attempts,
+        }
+      );
     }
     this.logger.debug("WorkspaceThrottleSync: applied the workspace throttle", { slug, throttle });
     return "applied";

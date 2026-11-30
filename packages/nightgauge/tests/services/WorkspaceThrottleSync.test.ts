@@ -77,7 +77,7 @@ function makeWindow(
     logger as never
   );
   const applied = () => dispatch.setWorkspaceThrottle.mock.calls.at(-1)?.[0];
-  return { sync, dispatch, memento, applied };
+  return { sync, dispatch, memento, applied, logger };
 }
 
 describe("PlatformWorkspaceThrottleReader", () => {
@@ -248,6 +248,112 @@ describe("WorkspaceThrottleSync", () => {
     expect(await window.sync.refresh()).toBe("failed");
     expect(window.dispatch.setWorkspaceThrottle).toHaveBeenCalledTimes(1);
     expect(window.applied()).toEqual({ maxConcurrent: 1, resumeAt: null });
+    await window.sync.deactivate();
+  });
+
+  // #3149: a failed read is retried with capped backoff, not left until the
+  // next trigger (which can be a whole token lifetime away).
+  describe("retrying a failed read", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("retries after 2 s and logs the recovery once at INFO", async () => {
+      platform.alpha = { maxConcurrent: 1, resumeAt: null };
+      const window = makeWindow(reader, "alpha");
+      reader.read.mockRejectedValueOnce(new Error("HTTP 503"));
+      expect(await window.sync.activate()).toBe("failed");
+      expect(reader.read).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(reader.read).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reader.read).toHaveBeenCalledTimes(2);
+      expect(window.applied()).toEqual({ maxConcurrent: 1, resumeAt: null });
+      expect(window.logger.warn).toHaveBeenCalledTimes(1);
+      const infos = window.logger.info.mock.calls.filter(([m]) =>
+        String(m).includes("after 2 attempts")
+      );
+      expect(infos).toHaveLength(1);
+      expect(infos[0][1]).toEqual({ slug: "alpha", attempts: 2 });
+
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(reader.read).toHaveBeenCalledTimes(2);
+    });
+
+    it("backs off 2 s, 5 s, 15 s, then every 60 s, warning only once", async () => {
+      const window = makeWindow(reader, "alpha");
+      reader.read.mockRejectedValue(new Error("HTTP 502"));
+      expect(await window.sync.activate()).toBe("failed");
+      let reads = 1;
+      for (const delay of [2_000, 5_000, 15_000, 60_000, 60_000]) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(reader.read).toHaveBeenCalledTimes(reads);
+        await vi.advanceTimersByTimeAsync(1);
+        reads += 1;
+        expect(reader.read).toHaveBeenCalledTimes(reads);
+      }
+      expect(window.logger.warn).toHaveBeenCalledTimes(1);
+      const retries = window.logger.debug.mock.calls.filter(([m]) =>
+        String(m).includes("could not read")
+      );
+      expect(retries).toHaveLength(reads - 1);
+      expect(retries.at(-1)?.[1]).toMatchObject({ attempt: reads });
+      await window.sync.deactivate();
+    });
+
+    it("runs a new trigger in place of a pending retry, never beside it", async () => {
+      const window = makeWindow(reader, "alpha");
+      reader.read.mockRejectedValueOnce(new Error("HTTP 503"));
+      expect(await window.sync.activate()).toBe("failed");
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await window.sync.refresh()).toBe("applied");
+      expect(reader.read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(reader.read).toHaveBeenCalledTimes(2);
+    });
+
+    it("starts a fresh streak after a read succeeds", async () => {
+      const window = makeWindow(reader, "alpha");
+      reader.read.mockRejectedValueOnce(new Error("HTTP 503"));
+      await window.sync.activate();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(reader.read).toHaveBeenCalledTimes(2);
+
+      reader.read.mockRejectedValueOnce(new Error("HTTP 503"));
+      expect(await window.sync.refresh()).toBe("failed");
+      expect(window.logger.warn).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(reader.read).toHaveBeenCalledTimes(4);
+      await window.sync.deactivate();
+    });
+
+    it("cancels a pending retry when the session listener is disposed", async () => {
+      const window = makeWindow(reader, "alpha");
+      reader.read.mockRejectedValue(new Error("HTTP 503"));
+      const subscription = window.sync.followSession({
+        state: "authenticated",
+        onSessionChanged: () => ({ dispose: vi.fn() }),
+      } as never);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reader.read).toHaveBeenCalledTimes(1);
+      subscription.dispose();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(reader.read).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops retrying when deactivated", async () => {
+      const window = makeWindow(reader, "alpha");
+      reader.read.mockRejectedValue(new Error("HTTP 503"));
+      expect(await window.sync.activate()).toBe("failed");
+      await window.sync.deactivate();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(reader.read).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("lifts and forgets the throttle when deactivated, and a read in flight applies nothing", async () => {
