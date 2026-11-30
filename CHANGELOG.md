@@ -14,6 +14,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
+
 ### Fixed
 
 - Grok setup in the VS Code extension now removes a `nightgauge` marketplace whose local
