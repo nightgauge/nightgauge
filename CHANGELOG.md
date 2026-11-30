@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A plain `nightgauge doctor` now warns (NGD106) when the default agent CLI is
+  installed but not logged in, instead of reporting the agent ready. It asks
+  the CLI's own free login check (`claude auth status`, `codex login status`)
+  and spends no model request.
 - `nightgauge config init --detect` now looks up whether the repository owner is
   a user or an organization and writes the matching `owner_type`, instead of
   always writing `org`. When the type cannot be determined (no token, offline,

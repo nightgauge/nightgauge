@@ -2,6 +2,8 @@ package doctor
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,7 +30,9 @@ import (
 // pipeline-start auth gate probes it through the SDK's `validateAdapterAuth`,
 // keeping auth logic in one place (the SDK adapters) and this
 // section fast + side-effect-light for skill preflight that parses
-// `nightgauge doctor --adapters … --json`.
+// `nightgauge doctor --adapters … --json`. The plain doctor's `ai_adapter`
+// check does ask the default adapter's free login check (#3758); see
+// adapterLoginFinding.
 type AdapterHealth struct {
 	Adapter    string            `json:"adapter"`           // requested name (e.g. "codex", "claude")
 	Kind       string            `json:"kind"`              // "cli" | "sdk" | "http"
@@ -145,7 +149,11 @@ type adapterSpec struct {
 	floorPolicy string      // the manifest's floor_policy (adaptercompat.FloorWarn or FloorFailClosed)
 	apiKeyEnvs  []string    // kindSDK: any one present satisfies "configured"
 	login       string      // kindCLI: the CLI's own login command, when it has one
-	mcp         bool        // codex: provisions an MCP managed block in config.toml
+	// authStatusArgs (kindCLI, #3758) is the CLI's free, no-model login check:
+	// exit 0 means logged in, the contract the SDK's validateCLIAuth uses.
+	// Unset when no such subcommand is known; that adapter gets no login check.
+	authStatusArgs []string
+	mcp            bool // codex: provisions an MCP managed block in config.toml
 	// usableBelowFloor (kindCLI) reports a CLI below minVersion (VersionOK
 	// false, a remediation naming the floor) and leaves it usable. It is
 	// honoured only while floorPolicy is FloorWarn, so a fail_closed manifest
@@ -190,12 +198,12 @@ var adapterSpecs = map[string]adapterSpec{
 	// below it is reported and stays usable (usableBelowFloor).
 	"claude-headless": {binary: "claude", kind: kindCLI,
 		minVersion: compatMinVersion("claude-headless"), floorPolicy: compatFloorPolicy("claude-headless"),
-		usableBelowFloor: true, login: "claude auth login",
+		usableBelowFloor: true, login: "claude auth login", authStatusArgs: []string{"auth", "status"},
 		catalogSkipReason: claudeNoCatalogReason, modelProbeBand: models.BandFable, modelProbeArgs: claudeModelProbeArgs},
 	"claude-sdk": {kind: kindSDK, apiKeyEnvs: []string{"ANTHROPIC_API_KEY"}},
 	"codex": {binary: "codex", kind: kindCLI,
 		minVersion: compatMinVersion("codex"), floorPolicy: compatFloorPolicy("codex"),
-		mcp: true, login: "codex login", catalogSkipReason: codexNoCatalogReason},
+		mcp: true, login: "codex login", authStatusArgs: []string{"login", "status"}, catalogSkipReason: codexNoCatalogReason},
 	"gemini": {binary: "gemini", kind: kindCLI,
 		minVersion: compatMinVersion("gemini"), floorPolicy: compatFloorPolicy("gemini"),
 		catalogSkipReason: geminiNoCatalogReason},
@@ -326,6 +334,9 @@ type adapterProbe struct {
 	// must stay free, while this probe sends a real (tiny) request. Only the
 	// opt-in `--adapters` path wires it — see CheckAdapters.
 	runModelProbe func(path string, args []string) (string, error)
+	// runAuthStatus (#3758) runs the CLI's free login check (authStatusArgs).
+	// It sends no model request, so the default probe wires it.
+	runAuthStatus func(path string, args []string) (string, error)
 	readFile      func(string) ([]byte, error)
 	getenv        func(string) string
 	codexHome     string // resolved $CODEX_HOME (or ~/.codex); injectable for tests
@@ -351,6 +362,15 @@ func defaultAdapterProbe() adapterProbe {
 			ctx, cancel := context.WithTimeout(context.Background(), catalogProbeTimeout)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+			return string(out), err
+		},
+		runAuthStatus: func(path string, args []string) (string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), catalogProbeTimeout)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+			if ctx.Err() != nil {
+				return string(out), ctx.Err()
+			}
 			return string(out), err
 		},
 		readFile:  os.ReadFile,
@@ -400,10 +420,22 @@ var newAdapterProbe = defaultAdapterProbe
 //
 // The probe short-circuits on the first usable adapter, so the common case
 // costs one `lookPath` plus one `--version` spawn rather than nine.
-func aiAdapterFindings(probe adapterProbe) ([]Finding, string) {
+//
+// It also asks whether defaultAdapter is logged in (#3758), through the CLI's
+// free auth-status subcommand: an installed but logged-out claude otherwise
+// read as ready. That check spends no model request (#1274).
+func aiAdapterFindings(probe adapterProbe, defaultAdapter string) ([]Finding, string) {
 	for _, name := range AllAdapterNames() {
 		if h := checkAdapter(name, probe); h.OK {
-			return nil, fmt.Sprintf("%s is usable", h.Adapter)
+			detail := fmt.Sprintf("%s is usable", h.Adapter)
+			dh := h
+			if normalizeAdapterName(defaultAdapter) != normalizeAdapterName(name) {
+				dh = checkAdapter(defaultAdapter, probe)
+			}
+			if f, ok := adapterLoginFinding(dh, probe); ok {
+				return []Finding{f}, fmt.Sprintf("%s; %s is not logged in", detail, dh.Adapter)
+			}
+			return nil, detail
 		}
 	}
 	const check, code = "ai_adapter", "NGD015"
@@ -416,6 +448,70 @@ func aiAdapterFindings(probe adapterProbe) ([]Finding, string) {
 		manualRemedy("install", "Install or configure an AI coding agent", check,
 			"Install the claude CLI (the supported default) or configure another adapter",
 			"Run `nightgauge doctor --adapters all` for per-adapter detail"))}, "no usable AI coding agent"
+}
+
+// adapterLoginFinding reports NGD106 when h is an installed, usable CLI whose
+// free auth-status check says it is logged out. Logged out means the command
+// exited non-zero, or printed JSON with "loggedIn": false. A spawn failure, a
+// timeout, or an "unknown command" answer from an older CLI is unknown, and
+// unknown raises nothing: a false NGD106 would send the operator to log in
+// when they already are.
+func adapterLoginFinding(h AdapterHealth, probe adapterProbe) (Finding, bool) {
+	spec, ok := adapterSpecs[normalizeAdapterName(h.Adapter)]
+	if !ok || !h.OK || h.Path == "" || len(spec.authStatusArgs) == 0 || spec.login == "" || probe.runAuthStatus == nil {
+		return Finding{}, false
+	}
+	out, err := probe.runAuthStatus(h.Path, spec.authStatusArgs)
+	if !authStatusLoggedOut(out, err) {
+		return Finding{}, false
+	}
+	const check = "ai_adapter"
+	cause := "`" + spec.binary + " " + strings.Join(spec.authStatusArgs, " ") + "` reports the CLI is not logged in"
+	if line := strings.TrimSpace(firstLine(strings.TrimSpace(out))); line != "" {
+		if r := []rune(line); len(r) > 120 {
+			line = string(r[:120]) + "…"
+		}
+		cause += ": " + line
+	}
+	return newFinding(check, codeAdapterModelRejected, SeverityWarning,
+		"adapter "+h.Adapter+" is not logged in", cause,
+		map[string]string{"adapter": h.Adapter, "binary": spec.binary, "path": h.Path},
+		[]string{normalizeAdapterName(h.Adapter)}, loginRemedy(spec, check)), true
+}
+
+// authStatusLoggedOut reads an auth-status result; see adapterLoginFinding.
+func authStatusLoggedOut(out string, err error) bool {
+	lower := strings.ToLower(out)
+	if strings.Contains(lower, "unknown command") || strings.Contains(lower, "unknown option") ||
+		strings.Contains(lower, "unknown argument") {
+		return false
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		return errors.As(err, &exitErr)
+	}
+	var status struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(out)), &status) == nil && status.LoggedIn != nil {
+		return !*status.LoggedIn
+	}
+	return false
+}
+
+// doctorDefaultAdapter is the adapter a stage with no stage-specific entry
+// runs on: NIGHTGAUGE_ADAPTER, then ui.core.adapter, else claude — the two
+// global rungs of config.ResolveStageAdapter.
+func doctorDefaultAdapter(cfg *config.Config, getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("NIGHTGAUGE_ADAPTER")); v != "" {
+		return v
+	}
+	if cfg != nil && cfg.UI != nil && cfg.UI.Core != nil {
+		if v := strings.TrimSpace(cfg.UI.Core.Adapter); v != "" {
+			return v
+		}
+	}
+	return "claude"
 }
 
 // CheckAdapters returns deterministic health for each requested adapter, in the
