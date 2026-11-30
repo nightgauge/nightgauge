@@ -30,7 +30,7 @@ const (
 	codeAdapterUnknown       = "NGD103" // unknown or retired adapter name
 	codeAdapterCompat        = "NGD104" // compat manifests failed to load
 	codeAdapterCatalogDrift  = "NGD105" // registry-served model missing from the CLI catalog
-	codeAdapterModelRejected = "NGD106" // the provider rejected the probed model
+	codeAdapterModelRejected = "NGD106" // the provider rejected the probed model, or (ai_adapter) the default CLI is not logged in
 	codeOpenCodeGate         = "NGD107" // opencode: experimental gate closed
 	codeOpenCodeConfig       = "NGD108" // opencode: machine-tier `opencode:` block refused
 	codeOpenCodePin          = "NGD109" // opencode: opencode.binary pin refused
@@ -326,7 +326,21 @@ func modelRemedy(h AdapterHealth) Remedy {
 	}
 	steps := []string{"Confirm with `" + spec.binary + " --model " + h.Model + " -p ok`"}
 	if spec.login != "" {
-		steps = append(steps, "If the CLI is not logged in, run `"+spec.login+"`")
+		steps = append(steps, "If the CLI is not logged in, "+loginStep(spec))
 	}
 	return manualRemedy("confirm-model", "Confirm the model is served to this account", adaptersCheck, steps...)
+}
+
+// loginStep is the shared login instruction (#3758), used by the model-probe
+// remedy and by the default run's logged-out finding.
+func loginStep(spec adapterSpec) string {
+	return "run `" + spec.login + "`"
+}
+
+// loginRemedy is the remedy for a CLI whose auth-status check says it is
+// logged out (#3758).
+func loginRemedy(spec adapterSpec, check string) Remedy {
+	return manualRemedy("login", "Log the "+spec.binary+" CLI in", check,
+		"Confirm with `"+spec.binary+" "+strings.Join(spec.authStatusArgs, " ")+"`",
+		"Then "+loginStep(spec), "Re-run `nightgauge doctor`")
 }

@@ -32,6 +32,10 @@ type fakeProbe struct {
 	// which is the plain-`doctor` state (probe not wired, nothing spent) —
 	// so every pre-existing test keeps exercising exactly that path.
 	modelProbe func(path string, args []string) (string, error)
+	// #3758 free login check: path -> auth-status output / error.
+	authOutputs map[string]string
+	authErrs    map[string]error
+	authArgs    *[]string // when set, records the last auth-status args
 }
 
 func (f fakeProbe) toProbe() adapterProbe {
@@ -48,6 +52,12 @@ func (f fakeProbe) toProbe() adapterProbe {
 		},
 		runCatalog: func(path string, args []string) (string, error) {
 			return f.catalogOutputs[path], f.catalogErrs[path]
+		},
+		runAuthStatus: func(path string, args []string) (string, error) {
+			if f.authArgs != nil {
+				*f.authArgs = args
+			}
+			return f.authOutputs[path], f.authErrs[path]
 		},
 		readFile: func(path string) ([]byte, error) {
 			if b, ok := f.files[path]; ok {
@@ -1162,7 +1172,7 @@ func equalStrings(a, b []string) bool {
 // the default check list never asked whether a stage could run at all.
 func TestCheckAIAdapterAvailable_ZeroUsable(t *testing.T) {
 	// Nothing on PATH, no API keys, no local model env.
-	fs, detail := aiAdapterFindings(fakeProbe{}.toProbe())
+	fs, detail := aiAdapterFindings(fakeProbe{}.toProbe(), "claude")
 
 	if len(fs) == 0 {
 		t.Fatalf("expected the check to fail with no usable adapter, got %q", detail)
@@ -1190,7 +1200,7 @@ func TestCheckAIAdapterAvailable_ZeroUsable(t *testing.T) {
 func TestCheckAIAdapterAvailable_OneUsableIsEnough(t *testing.T) {
 	fp := fakeProbe{paths: map[string]string{"claude": "/opt/claude"}}
 
-	fs, detail := aiAdapterFindings(fp.toProbe())
+	fs, detail := aiAdapterFindings(fp.toProbe(), "claude")
 
 	if len(fs) != 0 {
 		t.Fatalf("a usable adapter must raise no finding, got %q", findingsText(fs))
@@ -1213,7 +1223,7 @@ func TestCheckAIAdapterAvailable_ShortCircuits(t *testing.T) {
 		return inner(bin)
 	}
 
-	if fs, _ := aiAdapterFindings(probe); len(fs) != 0 {
+	if fs, _ := aiAdapterFindings(probe, "claude"); len(fs) != 0 {
 		t.Fatalf("precondition: expected claude to be usable, got %q", findingsText(fs))
 	}
 

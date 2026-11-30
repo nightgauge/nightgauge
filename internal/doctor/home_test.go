@@ -26,6 +26,10 @@ import (
 // what stands between this suite and the operator's state.
 func TestMain(m *testing.M) {
 	cleanup := hometest.Isolate()
+	// The default probe runs the machine's real `claude auth status` (#3758);
+	// a test that wants the login check installs its own probe.
+	realProbe := newAdapterProbe
+	newAdapterProbe = func() adapterProbe { p := realProbe(); p.runAuthStatus = nil; return p }
 	// A doctor run fetches: the leaked-worktree scan's SweepMergedWorktrees
 	// runs `git fetch origin <default>` with a bare exec.Command, which sees
 	// only this process's environment. A successful fetch forks a detached

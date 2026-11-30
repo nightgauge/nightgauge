@@ -1059,10 +1059,18 @@ list. Manual `reconcile`.
 
 #### NGD106
 
-**The provider rejected the probed model.** `adapters` · `warning` (the adapter
+**The provider rejected the probed model, or the default adapter is not logged
+in.** `adapters`, `ai_adapter` · `warning` (the adapter
 stays usable). A zero-data-retention organization is barred from Covered Models:
 manual `retention` (enable retention, or pin a non-Covered model for that band).
 Otherwise manual `confirm-model`.
+
+A plain `nightgauge doctor` also emits NGD106 from `ai_adapter` when the
+default adapter (`NIGHTGAUGE_ADAPTER`, then `ui.core.adapter`, else `claude`)
+is installed but not logged in. It asks the CLI's free login check
+(`claude auth status`, `codex login status`), not the model, and reports nothing
+when that check times out or the CLI does not know it. Manual `login`: run the
+CLI's login command, then re-run `nightgauge doctor`.
 
 #### NGD107
 

@@ -148,7 +148,8 @@ func init() {
 	// "Can this machine run a stage at all?" (#862).
 	native("ai_adapter", "AI coding agent", "environment", "NGD015", 0, nil,
 		func(ctx context.Context, env *Env) ([]Finding, string) {
-			return aiAdapterFindings(newAdapterProbe())
+			probe := newAdapterProbe()
+			return aiAdapterFindings(probe, doctorDefaultAdapter(env.Cfg, probe.getenv))
 		})
 	// Whether a live daemon's spending is visible (#1913).
 	native("ledger_daemon_coverage", "Ledger daemon coverage", "github", "NGD023", 0, nil,
