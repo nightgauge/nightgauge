@@ -27,8 +27,6 @@ import (
 // Precondition, and acts through the same Go code the matching CLI command
 // uses. Nothing here builds a shell string.
 //
-// A declared verb deliberately left unregistered, so the engine fails closed
-// on it: `repo.init` (interactive by nature; the interactive CLI owns it).
 // `automation.restart` is registered (automation_restart.go) and reaches the
 // autonomous scheduler only through the daemon's own start method.
 

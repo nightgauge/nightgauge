@@ -73,7 +73,7 @@ func corpusCalibrationFindings(workspaceRoot string) ([]Finding, string) {
 		},
 		[]string{workspaceRoot},
 		manualRemedy("explain", "Find why outcome rows lack the predicted/actual model pair", check,
-			"Run `nightgauge learn report` to see which fields the corpus rows carry",
+			"Read outcomes.jsonl in the history directory to see which fields the corpus rows carry",
 			"Check that issue-{N}.json is found at recording time; it supplies the predicted model",
 			"The gap closes when recorded runs carry both predictedModel and actualModel"))
 	return []Finding{f}, fmt.Sprintf("%d corpus row(s), 0 measurable model pairs", len(outcomes))

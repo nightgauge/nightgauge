@@ -89,10 +89,10 @@ func TestRunDoctor_NilConfig_NilClient(t *testing.T) {
 		t.Error("expected config not to pass when cfg is nil")
 	}
 
-	// Config absence is a blocker (ADR-025, #2091) with the repo-init remedy.
+	// Config absence is a blocker (ADR-025, #2091) with the config init remedy.
 	hasConfigWarning := false
 	for _, w := range result.Errors {
-		if strings.Contains(w, "config") || strings.Contains(w, "repo-init") {
+		if strings.Contains(w, "config") || strings.Contains(w, "config init") {
 			hasConfigWarning = true
 			break
 		}
@@ -619,7 +619,7 @@ func writeRepoConfig(t *testing.T, root string) {
 
 // TestRunDoctor_ConfigWithoutRepoFileBlocks is #2205 under ADR-025 (#2091): a
 // loaded config (defaults or a user-global file) in a repository with no
-// .nightgauge/config.yaml is a blocker offering the confirm repo-init remedy
+// .nightgauge/config.yaml is a blocker offering the manual config init remedy
 // and naming what was loaded.
 func TestRunDoctor_ConfigWithoutRepoFileBlocks(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -628,8 +628,8 @@ func TestRunDoctor_ConfigWithoutRepoFileBlocks(t *testing.T) {
 	if checkPassed(check) {
 		t.Fatalf("config passed with no repository config: %+v", check)
 	}
-	if !strings.Contains(findingsText(check.Findings), "repo-init") || !strings.Contains(findingsText(check.Findings), "loaded:") {
-		t.Errorf("config warning must name repo-init and the loaded files, got %q", findingsText(check.Findings))
+	if !strings.Contains(findingsText(check.Findings), "nightgauge config init --detect") || !strings.Contains(findingsText(check.Findings), "loaded:") {
+		t.Errorf("config warning must name config init --detect and the loaded files, got %q", findingsText(check.Findings))
 	}
 	if !containsString(result.FailedChecks, "config") {
 		t.Error("a missing repository config is a blocker")
@@ -701,16 +701,27 @@ func TestGitHubFindings(t *testing.T) {
 	t.Run("no client is an auth blocker", func(t *testing.T) {
 		onlyFinding(t, runRegistered(t, "github_auth", &Env{}), "NGD004", SeverityBlocker)
 	})
-	t.Run("missing config offers confirm repo-init", func(t *testing.T) {
-		for _, fs := range [][]Finding{
-			first(configFindings(nil, nil, "/w")),
-			first(configFindings(config.DefaultConfig(), nil, t.TempDir())),
-			first(projectFindings(&config.Config{Owner: "o"}, "/w")),
+	t.Run("missing config offers manual remedies naming real commands", func(t *testing.T) {
+		for _, tc := range []struct {
+			fs   []Finding
+			want string
+		}{
+			{first(configFindings(nil, nil, "/w")), "nightgauge config init --detect"},
+			{first(configFindings(config.DefaultConfig(), nil, t.TempDir())), "nightgauge config init --detect"},
+			{first(configFindings(nil, errors.New("bad yaml"), "/w")), "Fix the problem"},
+			{first(projectFindings(&config.Config{Owner: "o"}, "/w")), "nightgauge config init --owner o --project N"},
 		} {
-			f := onlyFinding(t, fs, fs[0].Code, SeverityBlocker)
-			r := f.Remedies[len(f.Remedies)-1]
-			if r.Kind != RemedyConfirm || r.Verb != verbRepoInit || !strings.Contains(r.Preview, "nightgauge repo-init") {
-				t.Errorf("%s: want a confirm repo-init remedy with a preview, got %+v", f.Code, r)
+			f := onlyFinding(t, tc.fs, tc.fs[0].Code, SeverityBlocker)
+			if len(f.Remedies) != 1 {
+				t.Fatalf("%s: want exactly one remedy, got %+v", f.Code, f.Remedies)
+			}
+			r := f.Remedies[0]
+			if r.Kind != RemedyManual || r.Verb != "" || !strings.Contains(strings.Join(r.Steps, "\n"), tc.want) {
+				t.Errorf("%s: want a manual remedy naming %q, got %+v", f.Code, tc.want, r)
+			}
+			text := f.Title + f.Cause + r.Summary + r.Preview + strings.Join(r.Steps, "\n")
+			if strings.Contains(text, "nightgauge repo-init") {
+				t.Errorf("%s: names the nonexistent `nightgauge repo-init`: %q", f.Code, text)
 			}
 		}
 	})

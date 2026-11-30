@@ -172,10 +172,6 @@ the current scan).
 | `automation.restart`  | NGD029                 | Starts the autonomous scheduler through the running daemon                |
 | `layout.migrate`      | NGD044                 | Moves per-clone and machine state to ADR-024; never overwrites            |
 
-`repo.init` (NGD010, NGD011) is declared but deliberately not registered: the
-command is interactive, so `--fix` reports it `blocked` and names the command to
-run by hand.
-
 ## VS Code
 
 - **Doctor panel.** `Nightgauge: Run Doctor` (`nightgauge.runDoctor`) runs every
@@ -494,16 +490,19 @@ steps depend on which, then check again.
 
 A configuration file exists but was refused (for example a plaintext token), or
 this repository was never onboarded (only built-in defaults or a user-global
-file loaded). Refused: manual `fix` (correct the file, move credentials out) and
-`confirm` `repo-init`. Absent: `confirm` `repo-init`, which `--fix` reports
-`blocked` because `nightgauge repo-init` is interactive; run it by hand.
+file loaded). Refused: manual `fix` (correct the file, move credentials out).
+Absent: manual `configure`: run `nightgauge config init --detect` to write a
+config from the origin remote, then link a board with
+`nightgauge config init --owner <owner> --project N --force` or the
+`/nightgauge:repo-init` skill.
 
 #### NGD011
 
 **Project owner or number missing.** `project` · `blocker`.
 
-The scheduler has no board to poll. `confirm` `repo-init` (run by hand, as for
-NGD010).
+The scheduler has no board to poll. Manual `link-project`: set `project.owner`
+and `project.number` in `.nightgauge/config.yaml`, or regenerate the file with
+`nightgauge config init --owner <owner> --project N --force`.
 
 #### NGD012
 
@@ -618,15 +617,15 @@ Nothing has finalized them, and past twice the window they fold to "unobserved".
 **Survival capture never fired.** `survival_coverage` · `info`.
 
 Runs are recorded but the post-merge capture never wrote a survival record, so
-there is no ground truth. Manual `explain`: `nightgauge learn report` names the
-gap; the post-merge hook must run with `--pr`.
+there is no ground truth. Manual `explain`: read `outcomes.jsonl` in the history directory
+for the corpus the capture should mirror; the post-merge hook must run with `--pr`.
 
 #### NGD028
 
 **No measurable corpus calibration pairs.** `corpus_calibration` · `info`.
 
 No corpus row carries both a predicted and an actual model. Manual `explain`:
-`nightgauge learn report`, and check that the issue's record is found at
+read `outcomes.jsonl` in the history directory, and check that the issue's record is found at
 recording time.
 
 #### NGD029

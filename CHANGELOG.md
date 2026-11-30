@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- `nightgauge doctor` no longer tells you to run `nightgauge repo-init`, a
+  command that does not exist. NGD010 and NGD011 now give manual steps naming
+  `nightgauge config init --detect` and
+  `nightgauge config init --owner <owner> --project N --force`, and
+  `doctor --fix` no longer reports them `blocked`. NGD027 and NGD028 no longer
+  name the missing `nightgauge learn report` (#3756).
+
 ### Added
 
 - The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion

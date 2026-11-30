@@ -27,7 +27,6 @@ import (
 // Remedy verbs this group declares. The remedy engine (#2093) registers them.
 const (
 	verbBuildCLI = "binary.build_cli"
-	verbRepoInit = "repo.init"
 )
 
 // Codes this group adds beyond the ADR-025 per-check defaults.
@@ -424,12 +423,26 @@ func githubIdentityFindings(app *gh.AppCredentials, rl *gh.RateLimitInfo) ([]Fin
 	return out, summary
 }
 
-// repoInitRemedy is the confirm remedy for a missing or incomplete config.
-func repoInitRemedy(check, cwd string) Remedy {
-	return Remedy{ID: "repo-init", Kind: RemedyConfirm, Verb: verbRepoInit, Verify: check,
-		Summary: "Configure this repository with `nightgauge repo-init`",
-		Preview: "nightgauge repo-init in " + cwd + ": writes .nightgauge/config.yaml (owner, repository, project board) " +
-			"and may create or link a GitHub project board; nothing is written before you confirm"}
+// configInitRemedy is the manual remedy for a repository with no config file.
+// `config init --detect` writes a loadable file from the origin remote; a
+// board link needs an owner and number nothing offline can derive (#3756).
+func configInitRemedy(check string) Remedy {
+	return manualRemedy("configure", "Configure this repository", check,
+		"Write a config from the origin remote: `nightgauge config init --detect`",
+		"Link a board: `nightgauge config init --owner <owner> --project N --force`, "+
+			"or run the /nightgauge:repo-init skill for full onboarding (labels, fields, board)",
+		checkAgainStep("NGD010"))
+}
+
+// projectLinkRemedy is the manual remedy for an unset project owner or number.
+func projectLinkRemedy(check, owner string) Remedy {
+	if owner == "" {
+		owner = "<owner>"
+	}
+	return manualRemedy("link-project", "Link this repository to a project board", check,
+		"Set project.owner and project.number in .nightgauge/config.yaml",
+		"Or regenerate the file: `nightgauge config init --owner "+owner+" --project N --force`",
+		checkAgainStep("NGD011"))
 }
 
 // configFindings reports a refused, missing or defaults-only configuration as
@@ -444,14 +457,13 @@ func configFindings(cfg *config.Config, cfgErr error, cwd string) ([]Finding, st
 			map[string]string{"state": "invalid", "error": cfgErr.Error()}, []string{"invalid"},
 			manualRemedy("fix", "Correct the configuration file", check,
 				"Fix the problem the error names in .nightgauge/config.yaml",
-				"Move any credential out of the committed file into the environment or the machine tier"),
-			repoInitRemedy(check, cwd))}, msg
+				"Move any credential out of the committed file into the environment or the machine tier"))}, msg
 	case cfg == nil:
 		return []Finding{newFinding(check, code, SeverityBlocker,
-			"no .nightgauge/config.yaml — run `nightgauge repo-init` to configure",
+			"no .nightgauge/config.yaml — run `nightgauge config init --detect` to configure",
 			"this repository has never been onboarded",
 			map[string]string{"state": "missing", "expected": config.ProjectConfigPath(cwd)}, []string{"missing"},
-			repoInitRemedy(check, cwd))}, "no .nightgauge/config.yaml found (fresh repository)"
+			configInitRemedy(check))}, "no .nightgauge/config.yaml found (fresh repository)"
 	}
 	loaded, hasRepoConfig := loadedConfigFiles(cwd)
 	loadedDesc := "built-in defaults only"
@@ -462,10 +474,10 @@ func configFindings(cfg *config.Config, cfgErr error, cwd string) ([]Finding, st
 		return nil, "configuration loaded from " + loadedDesc
 	}
 	return []Finding{newFinding(check, code, SeverityBlocker,
-		"no repository config (.nightgauge/config.yaml) — run /nightgauge:repo-init (or `nightgauge repo-init`); loaded: "+loadedDesc,
+		"no repository config (.nightgauge/config.yaml) — run `nightgauge config init --detect`; loaded: "+loadedDesc,
 		"only built-in defaults or a user-global file loaded; this repository was never onboarded",
 		map[string]string{"state": "no_repo_config", "loaded": loadedDesc, "expected": config.ProjectConfigPath(cwd)},
-		[]string{"no_repo_config"}, repoInitRemedy(check, cwd))}, "loaded: " + loadedDesc
+		[]string{"no_repo_config"}, configInitRemedy(check))}, "loaded: " + loadedDesc
 }
 
 // projectFindings reports a missing project owner or number as a blocker.
@@ -480,7 +492,7 @@ func projectFindings(cfg *config.Config, cwd string) ([]Finding, string) {
 			"project number or owner not set in .nightgauge/config.yaml",
 			"the scheduler has no board to poll",
 			map[string]string{"owner": cfg.Owner, "project_number": strconv.Itoa(cfg.ProjectNumber)},
-			[]string{"unset"}, repoInitRemedy(check, cwd))}, "project owner or number missing"
+			[]string{"unset"}, projectLinkRemedy(check, cfg.Owner))}, "project owner or number missing"
 	}
 	return nil, fmt.Sprintf("project %d (owner: %s)", cfg.ProjectNumber, cfg.Owner)
 }

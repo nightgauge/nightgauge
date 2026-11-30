@@ -133,7 +133,7 @@ func doctorRepo(cfg *config.Config) string {
 //
 // client may be nil when GitHub authentication failed; auth-dependent checks
 // are then skipped. cfg may be nil for fresh repositories that have not yet run
-// `nightgauge repo-init`. adapters is the optional set of execution adapters to
+// `nightgauge config init`. adapters is the optional set of execution adapters to
 // health-check (#4031).
 func RunDoctor(ctx context.Context, cfg *config.Config, client *gh.Client, adapters []string) DoctorResult {
 	return RunDoctorWithConfigError(ctx, cfg, nil, client, adapters)
