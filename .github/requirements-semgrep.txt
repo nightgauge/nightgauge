@@ -3,4 +3,4 @@
 # only need PyYAML do not install it. Pinned so Dependabot (pip ecosystem)
 # tracks it and a rule's answer never changes under an unreviewed upgrade.
 semgrep==1.187.0
-PyYAML==6.0.3
+PyYAML==6.0.4
