@@ -258,3 +258,56 @@ func TestMergeabilityDelay_DoublesToTheCapAndBudgetsNinetySeconds(t *testing.T) 
 		t.Fatalf("mergeability budget = %s, want at least 90s", total)
 	}
 }
+
+// #3063: every CI wait ends UNKNOWN and every UNKNOWN lands as pending CI
+// again. The Run spends exactly github.MergeSettlePasses CI waits and punts
+// `ci-wait-timeout`, never a generic BLOCKED reason. The trailing clean
+// snapshot is only reached if a CI wait beyond the bound runs, and would merge.
+func TestDeterministicRunner_PendingCIEveryPass_PuntsCIWaitTimeoutAfterMergeSettlePasses(t *testing.T) {
+	blocked := PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "BLOCKED", ReviewDecision: "APPROVED", StatusCheckRollup: []PRStatusCheckRow{{Name: "ci"}}}
+	unknown := PRViewSnapshot{State: "OPEN", Mergeable: github.MergeableUnknown, MergeStateStatus: "UNKNOWN", ReviewDecision: "APPROVED"}
+	clean := PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", ReviewDecision: "APPROVED", StatusCheckRollup: []PRStatusCheckRow{{Name: "ci", Conclusion: "SUCCESS"}}}
+	responses := []sequenceResp{{snap: blocked}} // initial fetch
+	for i := 0; i < github.MergeSettlePasses; i++ {
+		responses = append(responses, sequenceResp{snap: unknown}, sequenceResp{snap: blocked}) // CI wait, mergeability wait
+	}
+	views := len(responses)
+	responses = append(responses, sequenceResp{snap: clean}, sequenceResp{snap: PRViewSnapshot{State: "MERGED"}})
+	seq := &sequenceGh{responses: responses}
+	r := newRunnerWithSeqMergeability(seq, 42, 5, 5)
+
+	res, err := r.Run(context.Background(), 100, "owner/repo", "/tmp")
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if res.Path != PathPunt || !strings.HasPrefix(res.Reason, ReasonCIWaitTimeout) {
+		t.Fatalf("got %q %q, want punt %q", res.Path, res.Reason, ReasonCIWaitTimeout)
+	}
+	if seq.viewCalls != views || seq.mergeCalls != 0 {
+		t.Fatalf("viewCalls = %d, mergeCalls = %d; want %d views (%d CI waits) and no merge", seq.viewCalls, seq.mergeCalls, views, github.MergeSettlePasses)
+	}
+}
+
+// #3063 boundary: when the mergeability wait after the last CI wait lands
+// CLEAN, the Run merges; the pass bound only punts a PR still pending on CI.
+func TestDeterministicRunner_CleanAfterLastCIWait_Merges(t *testing.T) {
+	blocked := PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "BLOCKED", ReviewDecision: "APPROVED", StatusCheckRollup: []PRStatusCheckRow{{Name: "ci"}}}
+	unknown := PRViewSnapshot{State: "OPEN", Mergeable: github.MergeableUnknown, MergeStateStatus: "UNKNOWN", ReviewDecision: "APPROVED"}
+	clean := PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", ReviewDecision: "APPROVED", StatusCheckRollup: []PRStatusCheckRow{{Name: "ci", Conclusion: "SUCCESS"}}}
+	responses := []sequenceResp{{snap: blocked}}
+	for i := 0; i < github.MergeSettlePasses; i++ {
+		next := blocked
+		if i == github.MergeSettlePasses-1 {
+			next = clean
+		}
+		responses = append(responses, sequenceResp{snap: unknown}, sequenceResp{snap: next})
+	}
+	responses = append(responses, sequenceResp{snap: PRViewSnapshot{State: "MERGED"}})
+	seq := &sequenceGh{responses: responses}
+	r := newRunnerWithSeqMergeability(seq, 42, 5, 5)
+
+	res, err := r.Run(context.Background(), 100, "owner/repo", "/tmp")
+	if err != nil || res.Path != PathMerged || seq.mergeCalls != 1 {
+		t.Fatalf("Path = %q (reason %q), err %v, mergeCalls %d; want merged once", res.Path, res.Reason, err, seq.mergeCalls)
+	}
+}
