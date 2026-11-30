@@ -342,7 +342,7 @@
         "delete a successor's worktree.",
         "",
         "EVERY behavior in this manifest, accounted for. This list is exhaustive by construction: if you add a",
-        "behavior row above, add its disposition here, and keep the section counts summing to 30. TestForceClearAccountingIsExhaustive fails when a name is missing. (30 behaviors + this row.)",
+        "behavior row above, add its disposition here, and keep the section counts summing to 31. TestForceClearAccountingIsExhaustive fails when a name is missing. (31 behaviors + this row.)",
         "",
         "PERFORMED (3):",
         "  queue-item-completion       \u2014 completeQueueItem releases the dequeue's `processing` mark, on BOTH",
@@ -490,10 +490,11 @@
         "                                through its own notifyComplete; one that stays wedged keeps the capture,",
         "                                which NGD050 reports and `nightgauge followup materialize` files.",
         "",
-        "NOT APPLICABLE \u2014 Go-only by design (3):",
+        "NOT APPLICABLE \u2014 Go-only by design (4):",
         "  lifecycle-decision-trace    \u2014 ADR 013 / #179; the extension path emits no trace on either funnel.",
         "  branch-forked-stranded-tip  — #2699; branch_forked is a Go scheduler terminal kind, never a force-clear outcome.",
         "  gate-plugin-missing-attention — #2723; the kind comes from a stage's stderr marker, and a force-clear books `Cancelled by user`, never this kind.",
+        "  provider-billing-attention — #3761; the kind comes from the provider's billing rejection in a stage's failure text, and a force-clear books `Cancelled by user`, never this kind.",
         "",
         "NOT APPLICABLE \u2014 Go-only until #1648 (2):",
         "  opencode-run-root-cleanup   \u2014 only the Go manager dispatches opencode, so only a Go run has an OpenCode",
@@ -610,6 +611,18 @@
       }
     },
     {
+      "name": "provider-billing-attention",
+      "note": "#3761: a billing rejection parks, and parking raises no card, so each path raises one carrying the provider's message. Both build it in providerBillingRequest with one idempotency key.",
+      "go": {
+        "file": "internal/orchestrator/scheduler.go",
+        "anchor": "s.raiseProviderBilling(item.Repo, item.Number, runtime.RunID, string(stage), failText)"
+      },
+      "extension": {
+        "file": "internal/ipc/server.go",
+        "anchor": "orchestrator.RaiseProviderBilling(s.attentionStore(), recordRepo, p.IssueNumber, runID, string(snap.Stage), errMsg)"
+      }
+    },
+    {
       "name": "followup-materialize-on-unsuccessful-end",
       "note": "#3685: a run that ends without success never reaches the post-merge followup-materialize stage, so each terminal path files the run's discovered-work capture through followup.MaterializeOnRunEnd before the seal.",
       "go": {
@@ -628,7 +641,7 @@
       "file": "internal/orchestrator/scheduler.go",
       "begin": "terminal-parity:begin runPipeline-terminal-defer",
       "end": "terminal-parity:end runPipeline-terminal-defer",
-      "sha256": "4b2a5415e3ea6aa7af786ab5993af53f7656f75fa4ccab07268a56898ffb45c2"
+      "sha256": "66a4a4eac5f3af668791744ebdd67cccdf28bb5b4b6113cf2dbf3beab7c04251"
     },
     {
       "id": "extension-runSlotPipeline-finally",

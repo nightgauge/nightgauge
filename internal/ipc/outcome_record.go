@@ -46,6 +46,10 @@ const (
 	// because its Claude plugin did not load (#2723). Exact parity with the Go
 	// scheduler's skip in scheduler.go.
 	outcomeSkipGatePluginMissing
+	// outcomeSkipProviderBilling: the provider rejected the stage for billing
+	// (#3761); the run measured the account, not the model. Exact parity with
+	// the Go scheduler's skip in scheduler.go.
+	outcomeSkipProviderBilling
 	// outcomeSkipAwaitingApproval: the architecture-approval gate held the run
 	// for a human (#2756). A deliberate pause is not a failure. Exact parity
 	// with the Go scheduler's skip in scheduler.go.
@@ -70,6 +74,8 @@ func (d outcomeDecision) String() string {
 		return "skip-environment-halt"
 	case outcomeSkipGatePluginMissing:
 		return "skip-gate-plugin-missing"
+	case outcomeSkipProviderBilling:
+		return "skip-provider-billing"
 	case outcomeSkipAwaitingApproval:
 		return "skip-awaiting-approval"
 	case outcomeSkipNoOp:
@@ -120,6 +126,9 @@ func learningOutcomeFor(
 	}
 	if record.TerminalFailureKind == orchestrator.TerminalKindGatePluginMissing {
 		return learning.Outcome{}, outcomeSkipGatePluginMissing
+	}
+	if record.TerminalFailureKind == orchestrator.TerminalKindProviderBilling {
+		return learning.Outcome{}, outcomeSkipProviderBilling
 	}
 
 	// Post-#266 ground truth: the record's outcome is authoritative (a run whose

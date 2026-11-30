@@ -184,6 +184,7 @@ import {
   setExtensionIsPackaged,
 } from "../../src/utils/skillRunner";
 import type { PipelineStage } from "@nightgauge/sdk";
+import { classifyTerminalKind } from "@nightgauge/sdk";
 import {
   getDefaultModel,
   getStageModel,
@@ -4221,6 +4222,82 @@ allowed-tools: Read Bash
     // shape of the bug this path can actually have.
     const prompt = String(vi.mocked(mockProcess.stdin!.write).mock.calls[0][0]);
     expect(prompt).toContain("# Local Skill");
+  });
+});
+
+describe("provider billing rejection (Issue #3761)", () => {
+  const envelope = JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    api_error_status: 400,
+    result: "Credit balance is too low",
+    total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0 },
+  });
+
+  it("stamps the provider-billing marker and keeps the provider's text", () => {
+    const outcome = extractStreamJsonError(`{"type":"system"}\n${envelope}\n`);
+    expect(outcome.kind).toBe("error");
+    if (outcome.kind !== "error") return;
+    expect(outcome.error.message).toBe("[provider-billing] Credit balance is too low");
+    expect(classifyTerminalKind(outcome.error.message)).toBe("provider_billing");
+  });
+
+  it("stamps the marker when only the envelope names billing_error", () => {
+    const line = JSON.stringify({
+      type: "result",
+      is_error: true,
+      result: "API Error: 400",
+      error: { type: "billing_error" },
+    });
+    const outcome = extractStreamJsonError(line);
+    expect(outcome.kind === "error" && outcome.error.message).toBe(
+      "[provider-billing] API Error: 400"
+    );
+  });
+
+  it("leaves a non-billing error envelope and billing prose outside it unstamped", () => {
+    const other = JSON.stringify({ type: "result", is_error: true, result: "boom" });
+    const o1 = extractStreamJsonError(other);
+    expect(o1.kind === "error" && o1.error.message).toBe("boom");
+    const prose = JSON.stringify({ type: "result", is_error: false, result: "credit balance" });
+    expect(extractStreamJsonError(prose).kind).toBe("success");
+  });
+
+  it("ignores billing_error quoted inside permission_denials tool_input", () => {
+    const line = JSON.stringify({
+      type: "result",
+      subtype: "error_max_turns",
+      is_error: true,
+      result: "max turns reached",
+      permission_denials: [
+        { tool_name: "Write", tool_input: { content: 'if (e.type === "billing_error") {}' } },
+      ],
+    });
+    const o = extractStreamJsonError(line);
+    expect(o.kind === "error" && o.error.message).toBe("error_max_turns: max turns reached");
+  });
+
+  it("stamps billing ahead of a transport terminal_reason", () => {
+    const line = JSON.stringify({
+      type: "result",
+      is_error: true,
+      terminal_reason: "api_error",
+      result: "Credit balance is too low",
+    });
+    const o = extractStreamJsonError(line);
+    expect(o.kind === "error" && o.error.message).toBe(
+      "[provider-billing] Credit balance is too low"
+    );
+  });
+
+  it("classifies billing text as billing ahead of auth and rate limit", () => {
+    expect(
+      classifyError(
+        'API Error: 400 403 rate limit {"error":{"type":"billing_error","message":"Your credit balance is too low"}}'
+      )
+    ).toBe("billing");
   });
 });
 

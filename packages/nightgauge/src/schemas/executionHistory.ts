@@ -565,6 +565,7 @@ export type HistoryStageDetail = z.infer<typeof HistoryStageDetailSchema>;
  *  - `adapter_provider_error` — any other provider.* error type OpenCode 2.x reported; retryable (#3305)
  *  - `environment_halt` — a project-declared preflight.environment check failed in Phase 0; parked (#101)
  *  - `gate_plugin_missing` — a bundled build's Claude stage did not load the Nightgauge plugin; parked (#2723)
+ *  - `provider_billing` — the model provider rejected the stage for billing (credit or auth); parked (#3761)
  *
  * MUST stay in lockstep with the Go constants in
  * internal/orchestrator/failure_handler.go and the SDK `TerminalFailureKind`
@@ -644,6 +645,7 @@ export const TerminalFailureKindSchema = z.enum([
   "adapter_provider_transport", // Issue #3305 — OpenCode 2.x reported provider.transport; retryable
   "adapter_provider_error", // Issue #3305 — any other provider.* error type OpenCode 2.x reported; retryable
   "environment_halt", // Issue #101 — a project-declared preflight.environment check failed in Phase 0; the operator's environment, not the code
+  "provider_billing", // Issue #3761 — the model provider rejected the stage for billing; parked until credit is added or auth switched
   "gate_plugin_missing", // Issue #2723 — a bundled build's Claude stage did not load the Nightgauge plugin exactly once; stopped before any work
 ]);
 export type TerminalFailureKind = z.infer<typeof TerminalFailureKindSchema>;

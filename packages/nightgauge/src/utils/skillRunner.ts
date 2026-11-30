@@ -617,7 +617,8 @@ export type SkillExecutionMode = "headless" | "interactive";
  * Error category from local stderr detection or Go taxonomy classifier.
  * @see Issue #2573 — CLI error classification
  */
-export type ErrorCategory = "rate_limit" | "auth" | "network" | "token_limit" | "unknown";
+export type ErrorCategory =
+  "billing" | "rate_limit" | "auth" | "network" | "token_limit" | "unknown";
 
 /**
  * Callbacks for streaming skill output
@@ -3180,6 +3181,30 @@ function isApiTransportFailure(envelope: Record<string, unknown>): boolean {
   return envelope["terminal_reason"] === "api_error";
 }
 
+/**
+ * True when an is_error result envelope is a provider billing rejection
+ * (#3761): Anthropic's `billing_error` / `Credit balance is too low`, observed
+ * with `api_error_status: 400`. Read only from the terminal envelope, never
+ * from transcript prose, so a model writing about credit balances is not one.
+ */
+export function isProviderBillingRejection(
+  envelope: Record<string, unknown>,
+  message: string
+): boolean {
+  const lower = message.toLowerCase();
+  if (lower.includes("billing_error") || lower.includes("credit balance")) return true;
+  // Structured fields only: other envelope fields (permission_denials'
+  // tool_input) can quote repository text that names billing_error.
+  const error = envelope["error"];
+  if (error !== null && typeof error === "object") {
+    const type = (error as Record<string, unknown>)["type"];
+    if (typeof type === "string" && type.toLowerCase() === "billing_error") return true;
+  } else if (typeof error === "string" && error.toLowerCase().includes("billing_error")) {
+    return true;
+  }
+  return false;
+}
+
 // Claude Code stream-json emits a terminal envelope `{type:"result", is_error, result, subtype}`
 // when the CLI exits. When is_error is true, `result` carries the real cause. When it is false
 // the CLI succeeded at the protocol level even if the process returned non-zero (e.g. wrapper
@@ -3212,6 +3237,13 @@ export function extractStreamJsonError(stdoutText: string): StreamJsonOutcome {
         typeof subtype === "string" && subtype !== base && subtype !== "success"
           ? `${subtype}: ${base}`
           : base;
+      // A billing rejection parks the issue for an operator (#3761): every
+      // retry meets the same account until credit is added or auth switched.
+      // Checked first so a transport `terminal_reason` cannot route it to a
+      // retrying kind. The provider's text is kept verbatim after the marker.
+      if (isProviderBillingRejection(parsed, message)) {
+        return { kind: "error", error: new Error(`[provider-billing] ${message}`) };
+      }
       // Anthropic session/usage limits arrive here as a normal is_error result
       // (e.g. "success: You've hit your session limit · resets 10:30am
       // (America/Denver)"), NOT as a structured rate_limit_event. Normalize
@@ -3291,7 +3323,8 @@ function extractTailError(stdoutText: string): Error | undefined {
 /**
  * Classify an error from stderr content using local keyword detection.
  *
- * Matches rate limit, auth, network, and token limit indicators.
+ * Matches billing, rate limit, auth, network, and token limit indicators.
+ * Billing is checked first (#3761): its 400 rejection is not a wait or a retry.
  * Returns "unknown" if no pattern matches.
  *
  * @see Issue #2573 — CLI error classification
@@ -3299,6 +3332,15 @@ function extractTailError(stdoutText: string): Error | undefined {
  */
 export function classifyError(stderrText: string): ErrorCategory {
   const lower = stderrText.toLowerCase();
+  // Billing first (#3761): Anthropic's rejection carries `400`, and its fix is
+  // credit or authentication, not a wait or a retry.
+  if (
+    lower.includes("billing_error") ||
+    lower.includes("credit balance") ||
+    lower.includes("[provider-billing]")
+  ) {
+    return "billing";
+  }
   if (
     lower.includes("rate limit") ||
     lower.includes("429") ||
@@ -8605,8 +8647,14 @@ function runStageSkillHeadlessImpl(
     // distinguishes the fallback so downstream can weight it accordingly.
     const bookedUsage = resolveStageBookedUsage(tokenAccumulator, liveEstimator);
     if (bookedUsage?.estimated) {
+      // A billing rejection's result envelope carries no usage; say so rather
+      // than claim the envelope never arrived (#3761).
+      const envelopeSeen = extractStreamJsonError(stdoutText).kind !== "absent";
+      const envelopeNote = envelopeSeen
+        ? "terminal result envelope carried no usage"
+        : "no terminal result envelope (process ended mid-stage)";
       callbacks?.onStderr?.(
-        `[skillRunner] Stage ${stage}: no terminal result envelope (process ended mid-stage); ` +
+        `[skillRunner] Stage ${stage}: ${envelopeNote}; ` +
           `booking the live cost estimate $${bookedUsage.usage.costUsd.toFixed(4)} ` +
           `as the stage cost so the killed stage's real burn is recorded (#296).\n`
       );

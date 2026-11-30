@@ -4382,6 +4382,9 @@ func (s *Server) registerMethods() {
 				if kind == orchestrator.TerminalKindGatePluginMissing {
 					orchestrator.RaiseGatePluginMissing(s.attentionStore(), recordRepo, p.IssueNumber, runID, string(snap.Stage), errMsg)
 				}
+				if kind == orchestrator.TerminalKindProviderBilling {
+					orchestrator.RaiseProviderBilling(s.attentionStore(), recordRepo, p.IssueNumber, runID, string(snap.Stage), errMsg)
+				}
 				if kind == orchestrator.TerminalKindNeedsDecomposition {
 					s.labelForDecomposition(recordRepo, p.IssueNumber,
 						needsDecompositionDetail(snap.StageGateResults[string(snap.Stage)], errMsg))
@@ -4610,7 +4613,7 @@ func (s *Server) registerMethods() {
 				if err := learning.NewRecorder(root).Record(outcome); err != nil {
 					log.Printf("notifyComplete: record learning outcome failed (non-fatal): %v", err)
 				}
-			case outcomeSkipDeferred, outcomeSkipAwaitingApproval, outcomeSkipNoOp, outcomeSkipNetworkUnavailable, outcomeSkipEnvironmentHalt, outcomeSkipGatePluginMissing:
+			case outcomeSkipDeferred, outcomeSkipAwaitingApproval, outcomeSkipNoOp, outcomeSkipNetworkUnavailable, outcomeSkipEnvironmentHalt, outcomeSkipGatePluginMissing, outcomeSkipProviderBilling:
 				log.Printf("notifyComplete: #%d skipping learning outcome (%s)",
 					p.IssueNumber, outcomeVerdict)
 			case outcomeUnset:

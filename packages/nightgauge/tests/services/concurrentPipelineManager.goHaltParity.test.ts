@@ -201,6 +201,7 @@ describe("Go/extension halt-decision parity (#1169)", () => {
       "environment_halt",
       "gate_plugin_missing",
       "needs_decomposition",
+      "provider_billing",
       "resume_no_op",
       "review_cap_reached",
     ]);

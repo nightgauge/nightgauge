@@ -608,6 +608,9 @@ const TERMINAL_KIND_CATEGORY: Record<TerminalFailureKind, RetroFailureCategory> 
 
   // The adapter could not authenticate before the stage started.
   adapter_auth_failed: "adapter-unavailable",
+  // The provider rejected the account for billing (#3761): same remedy class,
+  // an operator fixes the account before any stage can run.
+  provider_billing: "adapter-unavailable",
 
   // The harness refused a tool call. Not a defect — a "not that way".
   permission_denied: "permission-denied",

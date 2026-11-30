@@ -1601,6 +1601,57 @@ func TestGatePluginMissingParks(t *testing.T) {
 	}
 }
 
+// A billing rejection parks (#3761); each funnel raises the card that carries
+// the provider's message, and both leave one card.
+func TestProviderBillingRaisesOneCardWithTheProviderMessage(t *testing.T) {
+	t.Parallel()
+
+	store := newAttentionStore(layouttest.Repo(t))
+	s := &Scheduler{attention: store}
+	detail := "stderr tail\nexit 1: [provider-billing] Credit balance is too low\nmore tail"
+
+	s.raiseProviderBilling("acme/repo", 3761, "run-1", "feature-dev", detail)
+	RaiseProviderBilling(store, "acme/repo", 3761, "run-1", "feature-dev", detail)
+
+	reqs, err := store.List(attention.ListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reqs) != 1 {
+		t.Fatalf("got %d cards, want 1", len(reqs))
+	}
+	card := reqs[0]
+	if card.Producer != producerProviderBilling || card.Context.Blocker != TerminalKindProviderBilling {
+		t.Errorf("card = %+v", card)
+	}
+	if !strings.Contains(card.Body, "Credit balance is too low") || !strings.Contains(card.Body, "add credit") ||
+		!strings.Contains(card.Body, "clear-failures") {
+		t.Errorf("body lacks the provider message or the next step: %q", card.Body)
+	}
+	if strings.Contains(card.Body, "stderr tail") {
+		t.Errorf("body carries the stderr tail: %q", card.Body)
+	}
+}
+
+// The observed Go CLI reason classifies as provider_billing and parks (#3761).
+func TestProviderBillingClassifiesAndParks(t *testing.T) {
+	t.Parallel()
+
+	raw := `exit 1: API Error: 400 {"type":"error","error":{"type":"billing_error","message":"Your credit balance is too low to access the Anthropic API."}}`
+	if got := ResolveTerminalKind(false, "", false, raw); got != TerminalKindProviderBilling {
+		t.Fatalf("ResolveTerminalKind = %q, want %q", got, TerminalKindProviderBilling)
+	}
+	if !TerminalKindParks(TerminalKindProviderBilling) {
+		t.Error("a retry meets the same account, so the kind must park")
+	}
+	if HoldForTerminalKind(TerminalKindProviderBilling) != HoldOperatorResume {
+		t.Error("a parked billing failure must hold for an operator")
+	}
+	if !strings.Contains(TerminalKindRemediation(TerminalKindProviderBilling), "credit") {
+		t.Error("the remediation must name the billing fix")
+	}
+}
+
 // TestProducerReviewCapNamesTheFindingsAndTheWorktree is AC 2 and AC 3.
 func TestProducerReviewCapNamesTheFindingsAndTheWorktree(t *testing.T) {
 	t.Parallel()
