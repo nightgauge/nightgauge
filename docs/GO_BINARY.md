@@ -1992,7 +1992,12 @@ commits include merges. That is the shape a rebased PR branch leaves. The
 check compares content, not `git patch-id`, because a rebase that rewrites a
 hunk's context lines changes its patch-id. The verb then writes a commit with
 origin's tip as its first parent, the local tip as its second, and the local
-tree unchanged, moves the branch to it, and pushes again without force. If that
+tree unchanged, moves the branch to it, and pushes again without force. One
+shape is resynced instead (#3125): when origin's only new commit is the merge
+queue's reword of the branch's WIP-preservation commit (same parent and tree,
+`Nightgauge-WIP:` trailer dropped), the branch moves onto that reword and any
+later local commits are replayed onto it with their trees unchanged, so the WIP
+commit does not return to the PR; `<new>` can then equal origin's tip. If that
 push fails, the branch moves back to the original local tip. Protected branches
 (`main`, `master`, `develop`, `epic/*`) are never reconciled. The check uses
 `git merge-tree --write-tree`, so recovery needs git 2.38 or later; on an older
