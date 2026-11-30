@@ -26,6 +26,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A stage that slept past the host-sleep threshold and then wrote no output is
+  now booked `host_slept` before model escalation, instead of first spending an
+  escalated retry on a failure that sleep already explains (#3157).
 - `scripts/ci-local.sh` now names a heavy-step slot-wait timeout as INFRASTRUCTURE in its
   summary: the over-budget step is listed, the pass verdict is qualified instead of "All
   CI-parity checks passed.", and a failure of that step is classified as an infrastructure

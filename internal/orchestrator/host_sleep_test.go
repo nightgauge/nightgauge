@@ -1,12 +1,14 @@
 package orchestrator
 
 import (
-	"github.com/nightgauge/nightgauge/internal/terminalkind"
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/state"
+	"github.com/nightgauge/nightgauge/internal/terminalkind"
+	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
 // The arithmetic: wall span minus awake span, never negative (#3136).
@@ -195,5 +197,47 @@ func TestOnPipelineCompleteHostSleptDoesNotHaltOrCharge(t *testing.T) {
 	// A real failure of another issue still halts.
 	if !as.PauseRepo("O/a", "haltQueueOnSlotFailure: issue #2 failed", haltTagSlotFailure, 2, "feature-dev") {
 		t.Error("PauseRepo declined an ordinary slot-failure halt")
+	}
+}
+
+// TestMissingOutputHostSleptSkipsEscalation is the #3157 regression: a stage
+// that slept past the threshold and then wrote no output is booked host_slept
+// BEFORE escalation, so it is dispatched once, never re-sent to a stronger
+// model. TestCapabilityFailureStillEscalates is the not-slept discriminator:
+// the same runner and tail dispatch twice there.
+//
+// Serial: swaps package var measureHostSleep.
+func TestMissingOutputHostSleptSkipsEscalation(t *testing.T) {
+	prev := measureHostSleep
+	t.Cleanup(func() { measureHostSleep = prev })
+	measureHostSleep = func(time.Time, time.Time) time.Duration { return 900 * time.Second }
+
+	root := t.TempDir()
+	seedRefusalRepo(t, root, allRefusalStageSkills)
+
+	runner := &firstCauseStageRunner{tail: "the stage ran out of ideas and stopped writing\n"}
+	s := newFirstCauseScheduler(root, runner)
+	s.runPipeline(context.Background(), types.BoardItem{Number: 3157, Repo: "nightgauge/nightgauge", ID: "item-3157"})
+
+	if got := runner.dispatches(); len(got) != 1 {
+		t.Fatalf("stage dispatched %d time(s) (models %v), want 1 — host sleep explains the missing "+
+			"output, so no escalated retry may run", len(got), got)
+	}
+	if runner.rt == nil {
+		t.Fatal("stage runner never captured a *state.RuntimeState")
+	}
+	snap := runner.rt.Snapshot()
+	if len(snap.EscalationHistory) != 0 {
+		t.Errorf("escalations recorded = %+v, want none", snap.EscalationHistory)
+	}
+	if !snap.StageHostSlept[string(snap.Stage)] {
+		t.Errorf("stage %q carries no structured host-sleep verdict", snap.Stage)
+	}
+	records := readDailyJSONLRecords(t, root)
+	if len(records) == 0 {
+		t.Fatal("no V2 run record written")
+	}
+	if got := records[len(records)-1].TerminalFailureKind; got != TerminalKindHostSlept {
+		t.Errorf("terminal_failure_kind = %q, want %q", got, TerminalKindHostSlept)
 	}
 }

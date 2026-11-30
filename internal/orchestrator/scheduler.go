@@ -9574,6 +9574,45 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 					SchemaVersion: "1",
 				})
 			}
+			// Issue #3001: missing output context is a validation_error —
+			// UNLESS the tail already named the cause (#878).
+			//
+			// The reason string above composes cause-then-symptom; the KIND was
+			// hardcoded, so every missing output booked validation_error and a
+			// credential-less `git push` was recorded as a stage that wrote a
+			// malformed context. terminal_kind is what the V2 record carries
+			// and what recovery routing and the retro path key on, so that
+			// pointed the learning corpus at the pipeline's output contract
+			// instead of at the machine's credentials.
+			//
+			// The FIRST CAUSE is classified, not the composed string: the
+			// composition retains the symptom phrase, which is itself a clause
+			// of premature-turn-end, so classifying the whole reason would make
+			// the answer depend on rule order rather than on the evidence. The
+			// rule table (#306) stays the only authority for what a cause is
+			// called — this site decides only WHICH TEXT to classify, and falls
+			// back to the symptom's own kind when the table does not recognise
+			// the cause (a filesystem EACCES, say, which is deliberately
+			// unmatched).
+			//
+			// Computed into a local so the escalate-and-retry path below does
+			// not leave a stale terminal kind behind for the next attempt.
+			missingOutputKind := TerminalKindValidationError
+			if firstCause != "" {
+				if causeKind := ResolveTerminalKind(false, "", false, firstCause); causeKind != "" {
+					missingOutputKind = causeKind
+				}
+			}
+			// A stage that slept through its run and then wrote no output is
+			// host_slept like any other failure of it (#3136), and it is booked
+			// BEFORE escalation (#3157), as the stage-error path does: sleep
+			// already explains the missing output, so a stronger model would
+			// spend an escalated retry on a failure no model caused.
+			if s.bookHostSleptStage(item.Number, stage, runtime, stageStartedAt, missingOutputKind, outputErr.Error()) {
+				terminalFailureKind = TerminalKindHostSlept
+				s.emitStateChanged(item.Repo, item.Number, runtime)
+				return // Pipeline failed: host slept
+			}
 			// Stronger model may produce the missing context — try escalation
 			// before giving up, mirroring the regular failure path. UNLESS the
 			// stage's own output already named a permission failure (#878):
@@ -9610,38 +9649,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				})
 				continue // Retry same stage
 			}
-			// Issue #3001: missing output context is a validation_error —
-			// UNLESS the tail already named the cause (#878).
-			//
-			// The reason string above composes cause-then-symptom; the KIND was
-			// hardcoded, so every missing output booked validation_error and a
-			// credential-less `git push` was recorded as a stage that wrote a
-			// malformed context. terminal_kind is what the V2 record carries
-			// and what recovery routing and the retro path key on, so that
-			// pointed the learning corpus at the pipeline's output contract
-			// instead of at the machine's credentials.
-			//
-			// The FIRST CAUSE is classified, not the composed string: the
-			// composition retains the symptom phrase, which is itself a clause
-			// of premature-turn-end, so classifying the whole reason would make
-			// the answer depend on rule order rather than on the evidence. The
-			// rule table (#306) stays the only authority for what a cause is
-			// called — this site decides only WHICH TEXT to classify, and falls
-			// back to the symptom's own kind when the table does not recognise
-			// the cause (a filesystem EACCES, say, which is deliberately
-			// unmatched).
-			terminalFailureKind = TerminalKindValidationError
-			if firstCause != "" {
-				if causeKind := ResolveTerminalKind(false, "", false, firstCause); causeKind != "" {
-					terminalFailureKind = causeKind
-				}
-			}
-			// A stage that slept through its run and then wrote no output is
-			// host_slept like any other failure of it (#3136).
-			if s.bookHostSleptStage(item.Number, stage, runtime, stageStartedAt, terminalFailureKind, outputErr.Error()) {
-				terminalFailureKind = TerminalKindHostSlept
-				s.emitStateChanged(item.Repo, item.Number, runtime)
-			}
+			terminalFailureKind = missingOutputKind
 			return // Pipeline failed
 		}
 
