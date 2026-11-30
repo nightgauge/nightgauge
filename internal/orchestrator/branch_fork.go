@@ -32,10 +32,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/reclaim"
 )
 
@@ -285,10 +287,19 @@ func localHistoryContains(ctx context.Context, dir, candidate, tip string) (bool
 // distinguishes "the answer is no" (1) from "the question was invalid" (128),
 // and collapsing the two is how an ancestry check silently stops answering.
 func runGit(ctx context.Context, dir string, args ...string) (string, int, error) {
+	return runGitEnv(ctx, dir, nil, args...)
+}
+
+// runGitEnv is runGit with extra environment entries appended to the
+// process environment (GIT_AUTHOR_* / GIT_COMMITTER_* for a replay).
+func runGitEnv(ctx context.Context, dir string, env []string, args ...string) (string, int, error) {
 	cctx, cancel := context.WithTimeout(ctx, branchForkGitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "git", args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -355,8 +366,14 @@ type SelfForkResult struct {
 	Branch    string
 	LocalSHA  string
 	RemoteSHA string
-	// NewSHA is the recovery commit when Outcome is SelfForkRecovered.
+	// NewSHA is the commit the branch now points at when Outcome is
+	// SelfForkRecovered: the two-parent recovery commit, or, when Resynced,
+	// origin's reword itself or the tip of the replayed local commits.
 	NewSHA string
+	// Resynced is true when the recovery moved the branch onto origin's
+	// merge-queue reword of a sole WIP commit instead of writing a two-parent
+	// recovery commit (#3125).
+	Resynced bool
 	// Unmatched lists origin-only commits with no local patch equivalent.
 	Unmatched []string
 	Detail    string
@@ -370,6 +387,12 @@ type SelfForkResult struct {
 // verified — so nothing is re-applied and nothing can conflict. The branch ref
 // moves by compare-and-swap; when `dir` has the branch checked out the index
 // follows with `reset --soft`. Nothing is pushed here and nothing is forced.
+//
+// One shape is resynced instead (#3125): origin's only new commit is the merge
+// queue's reword of the branch's WIP-preservation commit W (same parent, same
+// tree, trailer dropped). A recovery commit would keep W reachable and put it
+// back into the PR, so the branch moves onto the reword and any linear local
+// commits on top of W are replayed with their trees unchanged.
 func ReconcileSelfFork(ctx context.Context, dir, branch string) SelfForkResult {
 	res := SelfForkResult{Outcome: SelfForkUnknown, Branch: branch}
 	// The branch name can come from a stage-written context file; a protected
@@ -451,6 +474,19 @@ func ReconcileSelfFork(ctx context.Context, dir, branch string) SelfForkResult {
 		return res
 	}
 
+	if target, w := rewordedWIPResync(ctx, dir, base, local, remote, localTree); target != "" {
+		if err := moveBranchCAS(ctx, dir, branch, local, target); err != nil {
+			res.Detail = err.Error()
+			return res
+		}
+		res.Outcome = SelfForkRecovered
+		res.NewSHA = target
+		res.Resynced = true
+		res.Detail = fmt.Sprintf("origin/%s is a merge-queue reword of WIP commit %s; %s resynced onto it as %s (#3125)",
+			branch, shortSHA(w), branch, shortSHA(target))
+		return res
+	}
+
 	newOut, _, err := runGit(ctx, dir, "commit-tree", local+"^{tree}", "-p", remote, "-p", local,
 		"-m", fmt.Sprintf("Merge rebased history of %s onto origin (self-fork recovery, #2699)", branch))
 	if err != nil {
@@ -459,21 +495,8 @@ func ReconcileSelfFork(ctx context.Context, dir, branch string) SelfForkResult {
 	}
 	newSHA := strings.TrimSpace(newOut)
 
-	headOut, _, _ := runGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
-	if strings.TrimSpace(headOut) == "refs/heads/"+branch {
-		// reset --soft moves the checked-out branch ref and keeps the index;
-		// the trees are identical, so the work tree is already consistent.
-		cur, err := gitRevParse(ctx, dir, branch)
-		if err != nil || cur != local {
-			res.Detail = fmt.Sprintf("local %s moved during recovery — not touching it", branch)
-			return res
-		}
-		if _, _, err := runGit(ctx, dir, "reset", "--soft", newSHA); err != nil {
-			res.Detail = fmt.Sprintf("could not move %s to recovery commit: %v", branch, err)
-			return res
-		}
-	} else if _, _, err := runGit(ctx, dir, "update-ref", "refs/heads/"+branch, newSHA, local); err != nil {
-		res.Detail = fmt.Sprintf("could not move %s to recovery commit (ref moved?): %v", branch, err)
+	if err := moveBranchCAS(ctx, dir, branch, local, newSHA); err != nil {
+		res.Detail = err.Error()
 		return res
 	}
 
@@ -485,7 +508,129 @@ func ReconcileSelfFork(ctx context.Context, dir, branch string) SelfForkResult {
 	return res
 }
 
-// RollbackSelfFork moves `rec.Branch` back from the recovery commit to the
+// moveBranchCAS moves `branch` from `local` to `newSHA` by compare-and-swap.
+// When `dir` has the branch checked out, `reset --soft` moves it and keeps the
+// index; callers only pass a target whose tree equals the local tree, so the
+// work tree is already consistent.
+func moveBranchCAS(ctx context.Context, dir, branch, local, newSHA string) error {
+	headOut, _, _ := runGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	if strings.TrimSpace(headOut) == "refs/heads/"+branch {
+		cur, err := gitRevParse(ctx, dir, branch)
+		if err != nil || cur != local {
+			return fmt.Errorf("local %s moved during reconciliation — not touching it", branch)
+		}
+		if _, _, err := runGit(ctx, dir, "reset", "--soft", newSHA); err != nil {
+			return fmt.Errorf("could not move %s to %s: %w", branch, shortSHA(newSHA), err)
+		}
+		return nil
+	}
+	if _, _, err := runGit(ctx, dir, "update-ref", "refs/heads/"+branch, newSHA, local); err != nil {
+		return fmt.Errorf("could not move %s to %s (ref moved?): %w", branch, shortSHA(newSHA), err)
+	}
+	return nil
+}
+
+// rewordedWIPResync returns (target, wip): the commit `branch` should point at
+// when origin's tip is the merge queue's reword of the local WIP-preservation
+// commit W (#3125, #2988), and W. Both are "" for every other shape, and when
+// git cannot answer, which then takes
+// the ordinary recovery path. All must hold: origin has exactly one commit
+// past `base`, with one parent; the first local commit past `base` is W, with
+// the same parent and tree as origin's tip, a WIP trailer origin's tip lacks;
+// and every later local commit has one parent. Later commits are replayed onto
+// the reword with their trees, messages and identities unchanged, and the
+// result's tree must equal `localTree`.
+func rewordedWIPResync(ctx context.Context, dir, base, local, remote, localTree string) (target, wip string) {
+	remOut, _, err := runGit(ctx, dir, "rev-list", "--parents", base+".."+remote)
+	if err != nil {
+		return "", ""
+	}
+	remLines := strings.Split(strings.TrimSpace(remOut), "\n")
+	if len(remLines) != 1 {
+		return "", ""
+	}
+	rem := strings.Fields(remLines[0])
+	if len(rem) != 2 || rem[0] != remote {
+		return "", ""
+	}
+	locOut, _, err := runGit(ctx, dir, "rev-list", "--reverse", "--parents", base+".."+local)
+	if err != nil || strings.TrimSpace(locOut) == "" {
+		return "", ""
+	}
+	var chain [][]string
+	for _, line := range strings.Split(strings.TrimSpace(locOut), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			return "", "" // a merge (or root) anywhere: not this shape
+		}
+		chain = append(chain, f)
+	}
+	w := chain[0]
+	if w[1] != rem[1] {
+		return "", ""
+	}
+	if wTree := treeOf(ctx, dir, w[0]); wTree == "" || wTree != treeOf(ctx, dir, remote) {
+		return "", ""
+	}
+	wMsg, _, err := runGit(ctx, dir, "log", "-1", "--format=%B", w[0])
+	if err != nil || !gh.IsWIPPreservationMessage(wMsg) {
+		return "", ""
+	}
+	rMsg, _, err := runGit(ctx, dir, "log", "-1", "--format=%B", remote)
+	if err != nil || gh.IsWIPPreservationMessage(rMsg) {
+		return "", ""
+	}
+	prev := remote
+	for _, c := range chain[1:] {
+		next, err := replayCommit(ctx, dir, c[0], prev)
+		if err != nil {
+			return "", ""
+		}
+		prev = next
+	}
+	if treeOf(ctx, dir, prev) != localTree {
+		return "", ""
+	}
+	return prev, w[0]
+}
+
+// treeOf returns the tree of `rev`, or "" when it cannot be read.
+func treeOf(ctx context.Context, dir, rev string) string {
+	out, _, err := runGit(ctx, dir, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// replayCommit writes a copy of `c` with parent `parent`: same tree, message,
+// author and committer. Nothing is re-applied, so nothing can conflict.
+func replayCommit(ctx context.Context, dir, c, parent string) (string, error) {
+	meta, _, err := runGit(ctx, dir, "log", "-1", "--format=%an%x00%ae%x00%aD%x00%cn%x00%ce%x00%cD", c)
+	if err != nil {
+		return "", err
+	}
+	f := strings.Split(strings.TrimRight(meta, "\n"), "\x00")
+	if len(f) != 6 {
+		return "", fmt.Errorf("unexpected identity format for %s", shortSHA(c))
+	}
+	msg, _, err := runGit(ctx, dir, "log", "-1", "--format=%B", c)
+	if err != nil {
+		return "", err
+	}
+	env := []string{
+		"GIT_AUTHOR_NAME=" + f[0], "GIT_AUTHOR_EMAIL=" + f[1], "GIT_AUTHOR_DATE=" + f[2],
+		"GIT_COMMITTER_NAME=" + f[3], "GIT_COMMITTER_EMAIL=" + f[4], "GIT_COMMITTER_DATE=" + f[5],
+	}
+	out, _, err := runGitEnv(ctx, dir, env, "commit-tree", c+"^{tree}", "-p", parent, "-m", strings.TrimRight(msg, "\n"))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// RollbackSelfFork moves `rec.Branch` back from NewSHA (a recovery commit or a
+// resync target) to the
 // local tip it replaced. Callers use it when the recovery push fails, so a
 // failed recovery leaves the branch exactly as the stage produced it. It moves
 // the ref only if it still points at the recovery commit.

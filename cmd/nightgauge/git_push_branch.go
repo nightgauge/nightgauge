@@ -52,7 +52,8 @@ var pushBranchAttempt = pushPlain
 // gitPushBranchCmd pushes the current branch to origin without ever forcing.
 // A non-fast-forward rejection is reconciled with ReconcileSelfFork: a
 // self-fork (a rebased PR branch whose origin copy carries no change the local
-// tree lacks) is recovered with a commit descending from origin's tip and
+// tree lacks) is recovered with a commit descending from origin's tip, or
+// resynced onto origin's merge-queue reword of a sole WIP commit (#3125), and
 // pushed plainly; a genuine fork, or a rejection that could not be reconciled,
 // prints [branch-forked] and exits 3. Exit 1 is reserved for a failure that was
 // not a rejection; exit 4 is a credential refusal, stamped [push-auth-failed].

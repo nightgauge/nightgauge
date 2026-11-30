@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
@@ -657,4 +658,140 @@ func patchIDs(ctx context.Context, dir, rng string) ([]patchID, error) {
 		}
 	}
 	return ids, nil
+}
+
+// rewordFixture pushes a branch whose sole commit W carries the WIP trailer,
+// then moves origin's ref to R = W's tree and parent with the trailer dropped:
+// the merge queue's API-side reword (#2988). With foreign, R instead carries a
+// different tree. With wip false, W is an ordinary commit.
+func rewordFixture(t *testing.T, branch string, wip, foreign bool) (f *forkFixture, w, r string) {
+	t.Helper()
+	f = newForkFixture(t)
+	gittest.Run(t, f.work, "checkout", "-b", branch)
+	msg := "chore: preserve work"
+	if wip {
+		msg += "\n\n" + gh.WIPCommitTrailer + ": true"
+	}
+	w = commitFile(t, f.work, "impl.go", "// impl\n", msg)
+	gittest.Run(t, f.work, "push", "origin", branch)
+
+	op := f.clone()
+	gittest.Run(t, op, "checkout", branch)
+	tree := w + "^{tree}"
+	if foreign {
+		commitFile(t, op, "foreign.go", "// foreign\n", "tmp")
+		tree = "HEAD^{tree}"
+	}
+	r = gittest.Run(t, op, "commit-tree", tree, "-p", w+"^", "-m", "feat: the PR title")
+	gittest.Run(t, op, "push", "--force", "origin", r+":refs/heads/"+branch) // fixture-only API move
+	return f, w, r
+}
+
+func TestReconcileSelfFork_ResyncsRewordedSoleWIP(t *testing.T) {
+	t.Parallel()
+	const branch = "fix/3125-resync"
+	f, _, r := rewordFixture(t, branch, true, false)
+	ctx := context.Background()
+
+	res := ReconcileSelfFork(ctx, f.work, branch)
+	if res.Outcome != SelfForkRecovered || !res.Resynced {
+		t.Fatalf("outcome = %q resynced=%v, want recovered+resynced; detail=%q", res.Outcome, res.Resynced, res.Detail)
+	}
+	if got := gittest.Run(t, f.work, "rev-parse", "HEAD"); got != r || res.NewSHA != r {
+		t.Errorf("HEAD = %s NewSHA = %s, want reword %s", got, res.NewSHA, r)
+	}
+	if CheckBranchFork(ctx, f.work, branch).Forked() {
+		t.Error("branch still forked after resync")
+	}
+	if got := gittest.Run(t, f.work, "status", "--porcelain"); got != "" {
+		t.Errorf("work tree dirty after resync: %q", got)
+	}
+	if err := RollbackSelfFork(ctx, f.work, res); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if got := gittest.Run(t, f.work, "rev-parse", "HEAD"); got != res.LocalSHA {
+		t.Errorf("rollback HEAD = %s, want %s", got, res.LocalSHA)
+	}
+}
+
+func TestReconcileSelfFork_RewordThenRewindDoesNotReintroduceWIP(t *testing.T) {
+	t.Parallel()
+	const branch = "fix/3125-rewind"
+	f, _, r := rewordFixture(t, branch, true, false)
+	ctx := context.Background()
+	commitFile(t, f.work, "more.go", "// more\n", "feat: C1")
+	commitFile(t, f.work, "more2.go", "// more2\n", "feat: C2")
+	localTree := gittest.Run(t, f.work, "rev-parse", "HEAD^{tree}")
+	const idFmt = "--format=%s|%B|%an|%ae|%aD|%cn|%ce|%cD|%T"
+	before := gittest.Run(t, f.work, "log", idFmt, "HEAD~2..HEAD")
+
+	res := ReconcileSelfFork(ctx, f.work, branch)
+	if res.Outcome != SelfForkRecovered || !res.Resynced {
+		t.Fatalf("outcome = %q resynced=%v, want recovered+resynced; detail=%q", res.Outcome, res.Resynced, res.Detail)
+	}
+	gittest.Run(t, f.work, "merge-base", "--is-ancestor", r, "HEAD")
+	if got := gittest.Run(t, f.work, "rev-list", "--count", r+"..HEAD"); got != "2" {
+		t.Errorf("commits past reword = %s, want 2 (C1, C2 replayed)", got)
+	}
+	if got := gittest.Run(t, f.work, "log", "--format=%B", "origin/main..HEAD"); strings.Contains(got, gh.WIPCommitTrailer+":") {
+		t.Errorf("WIP commit reachable from the PR branch after resync:\n%s", got)
+	}
+	if got := gittest.Run(t, f.work, "rev-parse", "HEAD^{tree}"); got != localTree {
+		t.Errorf("tree %s != pre-call local tree %s", got, localTree)
+	}
+	if got := gittest.Run(t, f.work, "log", idFmt, r+"..HEAD"); got != before {
+		t.Errorf("replayed commits differ in message/identity/tree:\n got %q\nwant %q", got, before)
+	}
+	if got := gittest.Run(t, f.work, "log", "-1", "--format=%s", "HEAD"); got != "feat: C2" {
+		t.Errorf("tip subject = %q, want feat: C2", got)
+	}
+	gittest.Run(t, f.work, "push", "origin", "HEAD:refs/heads/"+branch) // no force
+}
+
+func TestReconcileSelfFork_RewordWithForeignContentIsForked(t *testing.T) {
+	t.Parallel()
+	const branch = "fix/3125-foreign"
+	f, w, _ := rewordFixture(t, branch, true, true)
+
+	res := ReconcileSelfFork(context.Background(), f.work, branch)
+	if res.Outcome != SelfForkForked {
+		t.Fatalf("outcome = %q, want forked; detail=%q", res.Outcome, res.Detail)
+	}
+	if got := gittest.Run(t, f.work, "rev-parse", "HEAD"); got != w {
+		t.Errorf("local moved on a genuine fork: %s -> %s", w, got)
+	}
+}
+
+func TestReconcileSelfFork_NonWIPRewordTakesRecoveryCommit(t *testing.T) {
+	t.Parallel()
+	const branch = "fix/3125-nonwip"
+	f, w, r := rewordFixture(t, branch, false, false)
+
+	res := ReconcileSelfFork(context.Background(), f.work, branch)
+	if res.Outcome != SelfForkRecovered || res.Resynced {
+		t.Fatalf("outcome = %q resynced=%v, want recovered without resync; detail=%q", res.Outcome, res.Resynced, res.Detail)
+	}
+	if got := gittest.Run(t, f.work, "rev-parse", "HEAD^@"); got != r+"\n"+w {
+		t.Errorf("parents = %q, want two-parent recovery (%s, %s)", got, r, w)
+	}
+}
+
+// Origin's replacement still carries the WIP trailer: not the merge queue's
+// reword, so the ordinary two-parent recovery applies.
+func TestReconcileSelfFork_WIPTrailerOnOriginIsNotResynced(t *testing.T) {
+	t.Parallel()
+	const branch = "fix/3125-wiporigin"
+	f := newForkFixture(t)
+	gittest.Run(t, f.work, "checkout", "-b", branch)
+	w := commitFile(t, f.work, "impl.go", "// impl\n", "chore: wip\n\n"+gh.WIPCommitTrailer+": true")
+	gittest.Run(t, f.work, "push", "origin", branch)
+	op := f.clone()
+	gittest.Run(t, op, "fetch", "origin", branch)
+	r := gittest.Run(t, op, "commit-tree", w+"^{tree}", "-p", w+"^", "-m", "chore: wip again\n\n"+gh.WIPCommitTrailer+": true")
+	gittest.Run(t, op, "push", "--force", "origin", r+":refs/heads/"+branch)
+
+	res := ReconcileSelfFork(context.Background(), f.work, branch)
+	if res.Outcome != SelfForkRecovered || res.Resynced {
+		t.Fatalf("outcome = %q resynced=%v, want recovered without resync; detail=%q", res.Outcome, res.Resynced, res.Detail)
+	}
 }

@@ -20,6 +20,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A rewind after the merge queue reworded a sole WIP commit no longer puts the WIP commit back into the PR branch. Self-fork reconciliation, shared by the scheduler's branch-fork pre-flight and `nightgauge git push-branch`, now recognises origin's tip as the reword of the local WIP commit (same parent and tree, trailer dropped) and moves the local branch onto it, replaying any later local commits with their trees unchanged, instead of writing a two-parent recovery commit that kept the WIP commit reachable (#3125).
+
 - Action Center card bodies no longer render forge-supplied text as Markdown. Issue and PR titles, labels, check names, advisory summaries, remediation reasons and acceptance-criterion text are escaped, including a leading heading or list marker, branches and paths render as code spans, and bare URLs, `www.` hosts and email addresses no longer autolink. The resume no-op card, which the store refused for lack of a fingerprint, now raises, and a later no-op after a release raises a new card (#3076).
 
 - `nightgauge pr-stage merge` no longer cancels a merge that is still inside its own
