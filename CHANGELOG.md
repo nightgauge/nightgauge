@@ -14,6 +14,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
+  (caffeinate pid), or why not (#3156).
+
 ### Changed
 
 - `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).

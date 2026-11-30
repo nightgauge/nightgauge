@@ -9,6 +9,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
+  (caffeinate pid), or why not (#3156).
+
 ### Fixed
 
 - A workspace throttle read that fails, for example while the platform restarts, is now retried

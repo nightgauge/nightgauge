@@ -1147,6 +1147,9 @@ function formatStatus(status: AutonomousStatusResult, now: Date = new Date()): s
     lines.push(`Tokens spent: ${status.tokensSpent.toLocaleString()} (no ceiling)`);
   }
 
+  const sleepLine = formatSleepAssertionLine(status.sleepAssertion);
+  if (sleepLine) lines.push(sleepLine);
+
   // ─── Running (in-flight NOW) ───────────────────────────────────────
   if (status.running.length > 0) {
     lines.push("");
@@ -1251,6 +1254,22 @@ function formatStatus(status: AutonomousStatusResult, now: Date = new Date()): s
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Render the scheduler's sleep-assertion state (#3156). The present-value
+ * wording matches the CLI's `sleepAssertionLine` (cmd/nightgauge/main.go); keep
+ * them in step. Unlike the CLI, which prints "unknown" for an absent value, the
+ * panel renders no line when the daemon did not report it.
+ */
+export function formatSleepAssertionLine(
+  sleepAssertion: AutonomousStatusResult["sleepAssertion"]
+): string | undefined {
+  if (!sleepAssertion) return undefined;
+  if (sleepAssertion.held)
+    return `Sleep assertion: held (caffeinate pid ${sleepAssertion.pid ?? 0})`;
+  if (sleepAssertion.reason) return `Sleep assertion: not held \u2014 ${sleepAssertion.reason}`;
+  return "Sleep assertion: not held";
 }
 
 /**
