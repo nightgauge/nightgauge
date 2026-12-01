@@ -198,6 +198,50 @@ func removeAfterBackgroundGit(t *testing.T, dir string) {
 	}
 }
 
+// TestClonedRepoPushStartsNoReceiveMaintenance is the #3782 regression: a push
+// into ClonedRepo's bare origin must not make receive-pack fork
+// `git maintenance run --auto --detach` (or `gc --auto`) inside the origin,
+// which kept writing it after the test returned and failed t.TempDir cleanup.
+// The env disarm cannot prevent it — the local transport unsets
+// GIT_CONFIG_COUNT for receive-pack — so this pins the repo-local disarm.
+func TestClonedRepoPushStartsNoReceiveMaintenance(t *testing.T) {
+	clone, origin := ClonedRepo(t)
+	Run(t, clone, "commit", "-q", "--allow-empty", "-m", "second")
+
+	tracePath := filepath.Join(t.TempDir(), "trace.log")
+	cmd := exec.Command("git", "push", "-q", "origin", "HEAD:main")
+	cmd.Dir = clone
+	cmd.Env = append(Env(), "GIT_TRACE="+tracePath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git push: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(tracePath)
+	if err != nil {
+		t.Fatalf("read trace: %v", err)
+	}
+	got := string(data)
+	if !strings.Contains(got, "receive-pack") {
+		t.Fatalf("trace never shows receive-pack; the check below would be vacuous:\n%s", got)
+	}
+	for _, child := range []string{"maintenance run", "gc --auto"} {
+		if strings.Contains(got, child) {
+			t.Errorf("push into %s started %q in the origin:\n%s", origin, child, got)
+		}
+	}
+}
+
+// TestClonedRepoOriginCarriesReceiveDisarm pins every key of the repo-local
+// disarm on ClonedRepo's origin, not only the receive.autogc the trace test
+// exercises (#3782).
+func TestClonedRepoOriginCarriesReceiveDisarm(t *testing.T) {
+	_, origin := ClonedRepo(t)
+	for _, kv := range receiveDisarm {
+		if got := Run(t, origin, "config", "--local", "--get", kv[0]); got != kv[1] {
+			t.Errorf("origin %s = %q, want %q", kv[0], got, kv[1])
+		}
+	}
+}
+
 // TestIsolateProcessDisarmsBackgroundWritersForInheritedGit is the #1293 proof:
 // git spawned by the CODE UNDER TEST — a plain exec.Command with no Env() —
 // must inherit the same gc/maintenance disarm as the commands this package
@@ -241,6 +285,18 @@ func TestIsolateProcessDisarmsBackgroundWritersForInheritedGit(t *testing.T) {
 		}
 		if got := strings.TrimSpace(string(out)); got != want {
 			t.Fatalf("git config --get %s after IsolateProcess = %q, want %q", key, got, want)
+		}
+	}
+}
+
+// TestInitRepoBareCarriesReceiveDisarm pins that every bare repository
+// InitRepo creates, not only ClonedRepo's origin, gets the receive-pack
+// disarm (#3782).
+func TestInitRepoBareCarriesReceiveDisarm(t *testing.T) {
+	bare := InitRepo(t, t.TempDir(), "--bare", "-q")
+	for _, kv := range receiveDisarm {
+		if got := Run(t, bare, "config", "--local", "--get", kv[0]); got != kv[1] {
+			t.Errorf("bare %s = %q, want %q", kv[0], got, kv[1])
 		}
 	}
 }
