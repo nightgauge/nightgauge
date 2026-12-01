@@ -19,11 +19,15 @@
 //     suite's greenness depends on the machine it runs on.
 //
 // Every function here runs git with both classes of ambient state
-// neutralised, entirely at the environment level (never by writing to the
-// repo's `.git/config`) so the very first command against a brand-new
+// neutralised at the environment level (not by writing to the repo's
+// `.git/config`) so the very first command against a brand-new
 // repository — including the `git init` that creates it — is already
 // covered, and a new test cannot forget the step because there is no step to
-// forget: it just calls Run.
+// forget: it just calls Run. The one exception is a repository that receives
+// pushes: receive-pack runs with GIT_CONFIG_COUNT scrubbed, so the environment
+// disarm never reaches it. Any fixture that pushes into a repository it built
+// must call DisarmReceiveMaintenance on that repository; InitRepo does it for
+// every bare repository it creates (#3782).
 //
 // # That covers the fixtures, not the code under test
 //
@@ -230,29 +234,67 @@ func Run(t testing.TB, dir string, args ...string) string {
 // InitRepo runs `git init <args...>` in dir and returns dir, so a fixture
 // can write `repo := gittest.InitRepo(t, t.TempDir(), "-b", "main")` instead
 // of a separate init call. Plain Run(t, dir, "init", ...) is equivalent —
-// this exists for call-site readability only.
+// this exists for call-site readability only, except that a bare repository
+// (the shape fixtures push into) also gets DisarmReceiveMaintenance (#3782).
 func InitRepo(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	Run(t, dir, append([]string{"init"}, args...)...)
+	for _, a := range args {
+		if a == "--bare" {
+			DisarmReceiveMaintenance(t, dir)
+			break
+		}
+	}
 	return dir
 }
 
 // ClonedRepo builds a bare origin with one commit on main and returns
 // (clone, origin): clone is a checkout of origin with a committer identity
-// configured, so fixtures can commit, merge and push in it.
+// configured, so fixtures can commit, merge and push in it. The origin's
+// repo-local config carries the receive-pack disarm (DisarmReceiveMaintenance),
+// and every directory it creates is removed through ReportWritersOnCleanup,
+// which names any writer that outlives the test (#3782).
 func ClonedRepo(t testing.TB) (string, string) {
 	t.Helper()
-	origin := InitRepo(t, t.TempDir(), "--bare", "-q", "-b", "main")
-	seed := InitRepo(t, t.TempDir(), "-q", "-b", "main")
+	originDir := t.TempDir()
+	ReportWritersOnCleanup(t, originDir)
+	origin := InitRepo(t, originDir, "--bare", "-q", "-b", "main")
+	seedDir := t.TempDir()
+	ReportWritersOnCleanup(t, seedDir)
+	seed := InitRepo(t, seedDir, "-q", "-b", "main")
 	Run(t, seed, "config", "user.email", "fixture@example.invalid")
 	Run(t, seed, "config", "user.name", "Fixture")
 	Run(t, seed, "commit", "-q", "--allow-empty", "-m", "init")
 	Run(t, seed, "push", "-q", origin, "main")
 	clone := t.TempDir()
+	ReportWritersOnCleanup(t, clone)
 	Run(t, clone, "clone", "-q", origin, ".")
 	Run(t, clone, "config", "user.email", "fixture@example.invalid")
 	Run(t, clone, "config", "user.name", "Fixture")
 	return clone, origin
+}
+
+// receiveDisarm is the repo-local config DisarmReceiveMaintenance writes.
+var receiveDisarm = [][2]string{
+	{"receive.autogc", "false"},
+	{"gc.auto", "0"},
+	{"gc.autoDetach", "false"},
+	{"maintenance.auto", "false"},
+}
+
+// DisarmReceiveMaintenance writes the background-writer disarm into the
+// repo-local config of a repository that receives pushes (#3782). A push over
+// the local transport runs `git receive-pack` inside that repository with
+// GIT_CONFIG_COUNT unset (git scrubs local_repo_env), so configBlock never
+// reaches it, and receive-pack's default receive.autogc then forks
+// `git maintenance run --auto --detach`, which keeps writing the repository
+// after the push and the test have returned. Repo-local config is read
+// regardless of the environment, so it is the only place the disarm holds.
+func DisarmReceiveMaintenance(t testing.TB, repo string) {
+	t.Helper()
+	for _, kv := range receiveDisarm {
+		Run(t, repo, "config", kv[0], kv[1])
+	}
 }
 
 // InitialCommit writes an empty .gitkeep into the checkout at dir and commits

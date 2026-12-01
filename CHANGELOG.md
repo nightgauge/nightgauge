@@ -14,6 +14,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Test fixtures no longer leave git maintenance writing a pushed-to origin**
+  (#3782). A push over the local transport runs `git receive-pack` with
+  `GIT_CONFIG_COUNT` unset, so the environment disarm never reached it and it
+  forked `git maintenance run --auto --detach` in `gittest.ClonedRepo`'s bare
+  origin, failing `t.TempDir` cleanup under load. Every bare repository
+  `gittest.InitRepo` creates now carries the
+  disarm in its own config, and every `ClonedRepo` directory reports any
+  writer that outlives the test.
+
 ### Changed
 
 - **`nightgauge doctor` no longer blocks a repository with no board linked**
