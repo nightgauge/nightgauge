@@ -954,7 +954,10 @@ The bundle is used only when its directory (a symlink's target) is not group-
 or other-writable and is owned by the current user or root (#3774): it outranks
 the workspace, so a binary unpacked into a shared-writable directory must not
 run a tree someone else planted. The first layout that exists decides; a
-refused flat `skills/` does not fall through to the prefixed one. Extract an
+refused flat `skills/` does not fall through to the prefixed one. A `skills`
+symlink must also be owned by the current user or root and sit in a directory
+that is theirs and not group- or other-writable, so nobody else can retarget
+it; the resolved target, not the link, is the root used (#3793). Extract an
 archive with a private umask (`022` or stricter).
 `nightgauge doctor` reports the `skills` check: whether this binary can locate
 every stage's `SKILL.md`, and the roots it searched.

@@ -1679,8 +1679,12 @@ func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 // decides (a regular file named skills is not a tree and is passed over): its
 // resolved directory must not be group- or other-writable (the
 // rule checkPrivateDir applies to the include cache) and must be owned by the
-// current user or root. A refused candidate yields "" — it never falls
-// through to the other layout, so a planted tree cannot redirect resolution.
+// current user or root. A symlink candidate also needs a trusted owner and a
+// containing directory that group and other users cannot write, so nobody
+// else can retarget the link after it is judged (#3793). The resolved path
+// that was judged is returned, never the link. A refused candidate yields ""
+// — it never falls through to the other layout, so a planted tree cannot
+// redirect resolution.
 func bundleSkillsRoot(exe string) string {
 	if exe == "" {
 		return ""
@@ -1696,24 +1700,43 @@ func bundleSkillsRoot(exe string) string {
 		if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
 			continue
 		}
-		if trustedBundleDir(candidate) {
-			return candidate
+		if resolved, ok := trustedBundleDir(candidate); ok {
+			return resolved
 		}
 		return ""
 	}
 	return ""
 }
 
-// trustedBundleDir reports whether the directory path resolves to is private
-// to the current user or root: a directory, not group- or other-writable, and
-// owned by one of them. The target of a symlink is what is judged.
-func trustedBundleDir(path string) bool {
+// trustedBundleDir returns the directory path resolves to and whether it is
+// trusted. When path is itself a symlink, the link and the directory holding
+// it must both be owned by the current user or root, and that directory must
+// not be group- or other-writable (#3793). The resolved directory must be
+// private to the current user or root: a directory, not group- or
+// other-writable, and owned by one of them. It is what is judged and returned.
+func trustedBundleDir(path string) (string, bool) {
+	linkInfo, err := os.Lstat(path)
+	if err != nil {
+		return "", false
+	}
+	if linkInfo.Mode()&os.ModeSymlink != 0 {
+		if !bundleOwnerTrusted(linkInfo) {
+			return "", false
+		}
+		parent, err := privateDirInfo(filepath.Dir(path))
+		if err != nil || !bundleOwnerTrusted(parent) {
+			return "", false
+		}
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return false
+		return "", false
 	}
 	info, err := privateDirInfo(resolved)
-	return err == nil && bundleOwnerTrusted(info)
+	if err != nil || !bundleOwnerTrusted(info) {
+		return "", false
+	}
+	return resolved, true
 }
 
 // BundledClaudePluginDir returns the Claude plugin shipped alongside exe, or ""
