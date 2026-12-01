@@ -542,12 +542,69 @@ func TestBundleSkillsRootJudgesASymlinkedTreeByItsTarget(t *testing.T) {
 			}
 
 			got := bundleSkillsRoot(exe)
-			if tc.want && got != realPath(t, link) && got != filepath.Join(realPath(t, dir), "skills") {
-				t.Fatalf("bundleSkillsRoot = %q, want the symlinked tree", got)
+			if tc.want && got != realPath(t, target) {
+				t.Fatalf("bundleSkillsRoot = %q, want the judged target %q", got, realPath(t, target))
 			}
 			if !tc.want && got != "" {
 				t.Fatalf("bundleSkillsRoot = %q, want \"\" for a %v target", got, tc.mode)
 			}
 		})
+	}
+}
+
+// TestBundleSkillsRootRefusesASymlinkInAWritableDir is the #3793 regression:
+// a skills link in a directory other users can write could be retargeted
+// after it is judged, so it is refused even when its target is private.
+func TestBundleSkillsRootRefusesASymlinkInAWritableDir(t *testing.T) {
+	for _, mode := range []os.FileMode{0o777, 0o775, 0o757} {
+		t.Run(mode.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			exe := filepath.Join(dir, "nightgauge")
+			if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(t.TempDir(), "real-skills")
+			if err := os.Mkdir(target, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, "skills")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, mode); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+			if got := bundleSkillsRoot(exe); got != "" {
+				t.Fatalf("bundleSkillsRoot = %q, want \"\" for a link in a %v dir", got, mode)
+			}
+			if roots := defaultRoots("/repo", exe, "", ""); len(roots) != 1 || roots[0] != "/repo/skills" {
+				t.Fatalf("roots = %v, want only the workspace once the link is refused", roots)
+			}
+		})
+	}
+}
+
+// TestBundleSkillsRootAcceptsASymlinkInAPrivateDir pins the install shape: a
+// skills link in a 0o755 directory resolves to its private target (#3793).
+func TestBundleSkillsRootAcceptsASymlinkInAPrivateDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "nightgauge")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "real-skills")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "skills")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := bundleSkillsRoot(exe), realPath(t, target); got != want {
+		t.Fatalf("bundleSkillsRoot = %q, want %q", got, want)
 	}
 }

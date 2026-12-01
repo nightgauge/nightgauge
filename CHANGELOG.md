@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Security
+
+- **The bundled skills tree beside the binary is read from the directory that
+  was trust-checked** (#3793). A `skills` symlink now resolves to its judged
+  target, and a link in a group- or other-writable directory, or not owned by
+  you or root, is refused so nobody else can retarget it.
+
 ## [0.8.10] - 2026-12-01
 
 ### Added
