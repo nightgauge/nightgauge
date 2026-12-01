@@ -254,6 +254,11 @@ resolution, and composition. Absolute-path rewriting of `skills/_shared/`
 references (skillRunner.ts L1984–2006) moves into the render step so the output
 is directly usable by the spawned agent.
 
+> Amended by #3774: with no `--skills-root`, `render` searches the list
+> `nightgauge skill roots` prints (`skillrender.ResolveRoots`), so a release
+> archive renders from its own `skills/`. An explicit `--skills-root` is
+> unchanged.
+
 ### 5. `behavior` block on `ModelDescriptor`, and a preflight gate
 
 `ModelDescriptor` gains an optional `behavior` object carrying the **factual**

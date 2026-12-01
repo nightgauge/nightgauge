@@ -1021,17 +1021,24 @@ func writeAtomic(path, data string) error {
 // checkPrivateDir refuses a cache directory that is a symlink or that group
 // or other users can write, so a copy cannot be swapped under the agent.
 func checkPrivateDir(dir string) error {
+	_, err := privateDirInfo(dir)
+	return err
+}
+
+// privateDirInfo is checkPrivateDir's rule, returning the Lstat result so a
+// caller can apply a further check (the bundle's owner) to the same entry.
+func privateDirInfo(dir string) (os.FileInfo, error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
+		return nil, fmt.Errorf("%s is not a directory", dir)
 	}
 	if info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s is writable by other users", dir)
+		return nil, fmt.Errorf("%s is writable by other users", dir)
 	}
-	return nil
+	return info, nil
 }
 
 // rewriteCrossSkillRefs points each skills/nightgauge-<x>/ reference at the
@@ -1665,6 +1672,15 @@ func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 // Symlinks are resolved first — a binary reached through a symlink
 // (a PATH shim, Homebrew) would otherwise compute the root from the link's
 // directory instead of the real bundle's.
+//
+// The bundle outranks the workspace, so it must be trusted before it is used
+// (#3774). A binary unpacked into a shared-writable directory would otherwise
+// run a tree another user planted beside it. The first candidate that exists
+// decides (a regular file named skills is not a tree and is passed over): its
+// resolved directory must not be group- or other-writable (the
+// rule checkPrivateDir applies to the include cache) and must be owned by the
+// current user or root. A refused candidate yields "" — it never falls
+// through to the other layout, so a planted tree cannot redirect resolution.
 func bundleSkillsRoot(exe string) string {
 	if exe == "" {
 		return ""
@@ -1677,11 +1693,27 @@ func bundleSkillsRoot(exe string) string {
 		filepath.Join(dir, skillsDirName),
 		filepath.Join(filepath.Dir(dir), skillsDirName),
 	} {
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
+			continue
+		}
+		if trustedBundleDir(candidate) {
 			return candidate
 		}
+		return ""
 	}
 	return ""
+}
+
+// trustedBundleDir reports whether the directory path resolves to is private
+// to the current user or root: a directory, not group- or other-writable, and
+// owned by one of them. The target of a symlink is what is judged.
+func trustedBundleDir(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	info, err := privateDirInfo(resolved)
+	return err == nil && bundleOwnerTrusted(info)
 }
 
 // BundledClaudePluginDir returns the Claude plugin shipped alongside exe, or ""

@@ -21,8 +21,14 @@ changelog, and the release workflow refuses a tag that does not.
   beside the binary, and the binary finds it there, so on a tarball or Homebrew
   install `nightgauge run`, the scheduler and `nightgauge doctor` resolve stage
   skills without the Claude Code plugin or `NIGHTGAUGE_SKILLS_ROOT`, and
-  `nightgauge skill roots` lists that tree first. The release fails when an
-  archive lacks `skills/` or ships a tree other than the tag's.
+  `nightgauge skill roots` lists that tree first. `nightgauge skill render`
+  with no `--skills-root` now searches that same list, so it renders from an
+  extracted archive too. The binary refuses a bundled `skills/` that group or
+  other users can write, or that another user owns, and falls back to the
+  workspace and plugin trees; extract with a umask that keeps it private. The
+  release fails when an archive lacks `skills/` or ships a tree other than the
+  released commit's git tree, compared by path, exec bit and content, so a
+  gitignored file left under `skills/` fails it.
 
 ### Fixed
 

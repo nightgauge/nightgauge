@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nightgauge/nightgauge/internal/gittest"
+	"github.com/nightgauge/nightgauge/internal/skillrender"
 	"github.com/spf13/cobra"
 )
 
@@ -72,5 +74,50 @@ func TestPreflightSkillBundleExitCodes(t *testing.T) {
 	}
 	if code, _ := runExit(t, preflightSkillBundleCmd()); code != exitCouldNotRun {
 		t.Fatalf("no --skills-root exit = %d, want %d", code, exitCouldNotRun)
+	}
+}
+
+// TestRenderWithoutSkillsRootUsesTheBundle is the #3774 extracted-archive
+// case: no --skills-root and no workspace skills/, so the stage resolves from
+// the tree beside the binary, the first inferred root `skill roots` prints.
+func TestRenderWithoutSkillsRootUsesTheBundle(t *testing.T) {
+	tree := skillTreeCopy(t)
+	orig := executableBundleRoot
+	executableBundleRoot = func() string { return tree }
+	t.Cleanup(func() { executableBundleRoot = orig })
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	t.Chdir(t.TempDir())
+
+	code, out := runExit(t, skillRenderCmd(), "--stage", "feature-dev", "--json")
+	if code != 0 {
+		t.Fatalf("render with no --skills-root exited %d:\n%s", code, out)
+	}
+	want := filepath.Join(tree, "nightgauge-feature-dev", "SKILL.md")
+	if !strings.Contains(out, want) {
+		t.Fatalf("render did not resolve from the bundle %q:\n%.600s", want, out)
+	}
+}
+
+// TestRenderWithoutSkillsRootFallsBackToTheCheckout: with no bundle, render
+// with no --skills-root resolves <git toplevel>/skills of the cwd checkout.
+func TestRenderWithoutSkillsRootFallsBackToTheCheckout(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.CopyFS(filepath.Join(repo, "skills"), os.DirFS("../../skills")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.InitRepo(t, repo, "-q")
+	orig := executableBundleRoot
+	executableBundleRoot = func() string { return "" }
+	t.Cleanup(func() { executableBundleRoot = orig })
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	t.Chdir(filepath.Join(repo, "skills"))
+
+	code, out := runExit(t, skillRenderCmd(), "--stage", "feature-dev", "--json")
+	if code != 0 {
+		t.Fatalf("render with no --skills-root exited %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, filepath.Join("skills", "nightgauge-feature-dev", "SKILL.md")) ||
+		!strings.Contains(out, filepath.Base(repo)) {
+		t.Fatalf("render did not resolve from the checkout %q:\n%.600s", repo, out)
 	}
 }

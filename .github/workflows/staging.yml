@@ -420,9 +420,9 @@ jobs:
       # #3064: the archives must carry the bin/ binaries the VSIXs bundle (the
       # signed ones when the Apple secrets exist), byte for byte. Mirrors the
       # same step in release.yml, so a broken copy hook fails the RC first.
-      # #3774: and each archive ships skills/ identical to the checkout's.
+      # #3774: and each archive ships skills/ identical to the commit's git tree.
       - name: Verify archives carry the signed bin/ binaries and skills/
-        run: bash scripts/verify-archive-binaries.sh dist bin skills
+        run: bash scripts/verify-archive-binaries.sh dist bin "${{ github.sha }}"
 
       # #3091: release binaries ship unstripped (docs/RELEASE_BINARIES.md).
       # Read the packaged bytes, not the flags, and prove every Go binary in

@@ -473,3 +473,81 @@ func TestBundleSkillsRootSkipsASiblingFile(t *testing.T) {
 		t.Fatalf("bundleSkillsRoot = %q, want the prefixed tree %q", got, want)
 	}
 }
+
+// TestBundleSkillsRootRefusesAWritableTree is the #3774 trust check: a tree
+// beside the binary that group or other users can write is not used, and the
+// refusal does not fall through to the prefixed layout.
+func TestBundleSkillsRootRefusesAWritableTree(t *testing.T) {
+	for _, mode := range []os.FileMode{0o777, 0o775, 0o757} {
+		t.Run(mode.String(), func(t *testing.T) {
+			exe := fakeBundle(t, true) // prefixed <prefix>/skills exists, 0o755
+			sibling := filepath.Join(filepath.Dir(exe), "skills")
+			if err := os.MkdirAll(sibling, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(sibling, mode); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := bundleSkillsRoot(exe); got != "" {
+				t.Fatalf("bundleSkillsRoot = %q, want \"\" for a %v tree", got, mode)
+			}
+			if roots := defaultRoots("/repo", exe, "", ""); len(roots) != 1 || roots[0] != "/repo/skills" {
+				t.Fatalf("roots = %v, want only the workspace once the bundle is refused", roots)
+			}
+		})
+	}
+}
+
+// TestBundleSkillsRootAcceptsAPrivateTree: 0o755 and 0o700 trees owned by the
+// current user are the release-archive shape and stay accepted.
+func TestBundleSkillsRootAcceptsAPrivateTree(t *testing.T) {
+	for _, mode := range []os.FileMode{0o755, 0o700} {
+		t.Run(mode.String(), func(t *testing.T) {
+			exe := fakeFlatBundle(t)
+			tree := filepath.Join(filepath.Dir(exe), "skills")
+			if err := os.Chmod(tree, mode); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := bundleSkillsRoot(exe), realPath(t, tree); got != want {
+				t.Fatalf("bundleSkillsRoot = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestBundleSkillsRootJudgesASymlinkedTreeByItsTarget: a skills symlink is
+// trusted or refused on the mode of the directory it points at.
+func TestBundleSkillsRootJudgesASymlinkedTreeByItsTarget(t *testing.T) {
+	for _, tc := range []struct {
+		mode os.FileMode
+		want bool
+	}{{0o755, true}, {0o777, false}} {
+		t.Run(tc.mode.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			exe := filepath.Join(dir, "nightgauge")
+			if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(t.TempDir(), "real-skills")
+			if err := os.Mkdir(target, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(target, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(dir, "skills")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+
+			got := bundleSkillsRoot(exe)
+			if tc.want && got != realPath(t, link) && got != filepath.Join(realPath(t, dir), "skills") {
+				t.Fatalf("bundleSkillsRoot = %q, want the symlinked tree", got)
+			}
+			if !tc.want && got != "" {
+				t.Fatalf("bundleSkillsRoot = %q, want \"\" for a %v target", got, tc.mode)
+			}
+		})
+	}
+}

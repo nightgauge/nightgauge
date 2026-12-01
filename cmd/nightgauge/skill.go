@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -63,17 +65,7 @@ because its self-healed path is a fact the binary cannot see, and its binary
 may come from PATH. The override is read only from the environment.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			bundleRoot := bundle
-			if bundleRoot == "" {
-				bundleRoot = skillrender.ExecutableBundleRoot()
-			}
-			roots := skillrender.ResolveRoots(skillrender.RootInputs{
-				Workspace:      workspace,
-				Bundle:         bundleRoot,
-				Override:       os.Getenv(skillrender.SkillsRootEnv),
-				Plugin:         skillrender.PluginSkillsRoot(),
-				WorkspaceFirst: workspaceFirst,
-			})
+			roots := skillrender.ResolveRoots(defaultSkillRootInputs(workspace, bundle, workspaceFirst))
 			if roots == nil {
 				roots = []string{}
 			}
@@ -91,6 +83,40 @@ may come from PATH. The override is read only from the environment.`,
 	cmd.Flags().BoolVar(&workspaceFirst, "workspace-first", false, "Rank the workspace ahead of the bundle (Extension Development and Test hosts)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, `Emit {"v":1,"roots":[...]} instead of one root per line`)
 	return cmd
+}
+
+// executableBundleRoot is the bundle lookup the root list uses; a variable so a
+// test can stand a temp tree in for the one beside the test binary.
+var executableBundleRoot = skillrender.ExecutableBundleRoot
+
+// defaultSkillRootInputs gathers the facts `skill roots` and a `skill render`
+// with no --skills-root resolve from, so both print and use one list (#3774).
+// An empty bundle means the trusted tree beside this binary.
+func defaultSkillRootInputs(workspace, bundle string, workspaceFirst bool) skillrender.RootInputs {
+	if bundle == "" {
+		bundle = executableBundleRoot()
+	}
+	return skillrender.RootInputs{
+		Workspace:      workspace,
+		Bundle:         bundle,
+		Override:       os.Getenv(skillrender.SkillsRootEnv),
+		Plugin:         skillrender.PluginSkillsRoot(),
+		WorkspaceFirst: workspaceFirst,
+	}
+}
+
+// cwdGitToplevel is the checkout the current directory belongs to, or "" when
+// it is in none (or git is absent): that omits only the workspace root, and the
+// not-found error lists the roots that were searched.
+func cwdGitToplevel(ctx context.Context) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // overlayHostAdapter returns the name the scheduler passes to skillrender for
@@ -169,9 +195,11 @@ An unknown model, a local provider (ollama/lm-studio, which have no registry
 entries by design), or an unreadable fragment all render base-only and exit 0.
 A malformed overlay must never take down a pipeline run.
 
-Skill LOCATION is the caller's input: pass --skills-root (repeatable, first
-match wins). ` + "`nightgauge skill roots`" + ` answers that list, and render owns only
-parsing, expansion, resolution, and composition.
+Skill LOCATION: --skills-root (repeatable, first match wins) names the trees to
+search. Without it, render searches the list ` + "`nightgauge skill roots`" + ` prints
+for the current checkout: $` + skillrender.SkillsRootEnv + `, the trusted tree beside
+this binary, <git toplevel>/skills, then the Claude Code plugin's clone. So an
+extracted release archive renders from its own skills/.
 
 Composed text goes to stdout. With --json, the provenance envelope goes to
 stdout instead — resolved keys, the fragments applied in order, the injection
@@ -211,6 +239,11 @@ and the frontmatter tool lists renders once rather than twice.`,
 			// "no compact" (skillrender.Options.Profile's own contract).
 			if profile != "" && profile != "full" && profile != skillrender.ProfileCompact {
 				return fmt.Errorf("--profile must be \"full\" or %q (or omitted), got %q", skillrender.ProfileCompact, profile)
+			}
+			// #3774: no --skills-root searches the `skill roots` list for the
+			// checkout the current directory belongs to.
+			if len(roots) == 0 {
+				roots = skillrender.ResolveRoots(defaultSkillRootInputs(cwdGitToplevel(cmd.Context()), "", false))
 			}
 			// The scheduler keys the host overlay off the running adapter's
 			// own name, so an alias must resolve to it first (#1773).
