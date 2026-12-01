@@ -219,6 +219,88 @@ else
   bad "symlink shipped as a regular file -> exit 1 (got $rc)"; cat "$WORK/out" >&2
 fi
 
+# 12c. A committed symlink shipped intact passes clean: only regular files are
+# batch-hashed, and the link target is still recorded.
+root=$(fixture symlinkclean)
+ln -s SKILL.md "$root/repo/skills/nightgauge-feature-dev/LINK.md"
+g "$root/repo" add -A && g "$root/repo" commit -qm link
+for t in "${TARGETS[@]}"; do
+  rm -rf "$root/stage/$t/skills"
+  g "$root/repo" archive --format=tar HEAD skills | tar -xpf - -C "$root/stage/$t"
+  pack "$root" "$t"
+done
+rc=$(run "$root")
+if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match' "$WORK/out"; then
+  ok "symlink shipped intact -> exit 0"
+else
+  bad "symlink shipped intact -> exit 0 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 12d. Without sha256sum on PATH the shasum fallback hashes the batch and
+# yields the same digests: clean -> 0, drift -> 1 with identical drift lines.
+if ! command -v shasum >/dev/null 2>&1; then
+  echo "  skip shasum-fallback and stub-hasher cases (no shasum on this host)"
+else
+nosum="$WORK/nosum-bin"
+mkdir -p "$nosum"
+IFS=: read -r -a pathdirs <<<"$PATH"
+for d in "${pathdirs[@]}"; do
+  for f in "$d"/*; do
+    n="${f##*/}"
+    [[ -x "$f" && ! -d "$f" && "$n" != sha256sum && ! -e "$nosum/$n" ]] && ln -s "$f" "$nosum/$n"
+  done
+done
+root=$(fixture nosumclean)
+rc=$(PATH="$nosum" run "$root")
+if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match' "$WORK/out"; then
+  ok "no sha256sum on PATH, clean -> exit 0 (shasum fallback)"
+else
+  bad "no sha256sum on PATH, clean -> exit 0 (got $rc)"; cat "$WORK/out" >&2
+fi
+# The archived SKILL.md's exact digest pins digest-to-file mapping by order.
+want_skill="$(printf 'skill\nedited\n' | "$nosum/shasum" -a 256 | cut -d' ' -f1)"
+root=$(fixture nosumdrift)
+printf 'edited\n' >> "$root/stage/darwin_amd64/skills/nightgauge-feature-dev/SKILL.md"
+pack "$root" darwin_amd64
+rc=$(run "$root"); grep -E '^[<>] ' "$WORK/out" > "$WORK/drift.default"
+rc2=$(PATH="$nosum" run "$root"); grep -E '^[<>] ' "$WORK/out" > "$WORK/drift.nosum"
+if [[ "$rc" == 1 && "$rc2" == 1 ]] && grep -q 'SKILL.md' "$WORK/drift.nosum" \
+   && cmp -s "$WORK/drift.default" "$WORK/drift.nosum" \
+   && grep -qF "$(printf '> skills/nightgauge-feature-dev/SKILL.md\tf\t-\t%s' "$want_skill")" "$WORK/drift.nosum"; then
+  ok "no sha256sum on PATH, drift -> exit 1, same digests as default hasher"
+else
+  bad "no sha256sum on PATH, drift -> exit 1 (got $rc/$rc2)"; cat "$WORK/out" >&2
+fi
+
+# 12e. The batched hash of skills/ fails or drops or blanks a line -> 2. A stub
+# sha256sum ahead of the real one breaks only the batch call (its arguments
+# start with skills/), and forwards the binary digests to shasum.
+stub_hasher() { # stub_hasher DIR MODE: MODE is fail, short or blank
+  local mode="$2"
+  mkdir -p "$1"
+  cat > "$1/sha256sum" <<STUB
+#!/bin/bash
+[[ "\${2:-}" == skills/* ]] || exec "$nosum/shasum" -a 256 "\$@"
+case "$mode" in
+  fail) echo "stub: cannot read" >&2; exit 1 ;;
+  short) "$nosum/shasum" -a 256 "\$@" | sed 1d ;;
+  blank) "$nosum/shasum" -a 256 "\$@" | sed "1s/^[^ ]*//" ;;
+esac
+STUB
+  chmod 755 "$1/sha256sum"
+}
+for mode in fail short blank; do
+  stub_hasher "$WORK/stub-$mode" "$mode"
+  root=$(fixture "stub$mode")
+  rc=$(PATH="$WORK/stub-$mode:$nosum" run "$root")
+  if [[ "$rc" == 2 ]] && grep -q 'HARNESS ERROR: could not hash skills/ from HEAD' "$WORK/out"; then
+    ok "batched skills/ hash ($mode) -> exit 2 (could not hash skills/)"
+  else
+    bad "batched skills/ hash ($mode) -> exit 2 (got $rc)"; cat "$WORK/out" >&2
+  fi
+done
+fi
+
 # 13. A ref that does not resolve -> 2.
 root=$(fixture badref)
 rc=$(run "$root" no-such-ref)

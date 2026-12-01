@@ -20,6 +20,14 @@ changelog, and the release workflow refuses a tag that does not.
   was trust-checked** (#3793). A `skills` symlink now resolves to its judged
   target, and a link in a group- or other-writable directory, or not owned by
   you or root, is refused so nobody else can retarget it.
+- **`ws` is updated to 8.23.1** (#3792), clearing high-severity advisory
+  1251030 that `npm audit` reports for `ws` 8.0.0 to 8.22.2.
+
+### Changed
+
+- **`scripts/verify-archive-binaries.sh` hashes the bundled `skills/` tree in
+  one hasher call per archive** (#3792) instead of one per file. The manifest
+  it compares is unchanged.
 
 ## [0.8.10] - 2026-12-01
 
