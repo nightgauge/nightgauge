@@ -16,6 +16,18 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **`nightgauge doctor` no longer blocks a repository with no board linked**
+  (#3760). NGD011 is now a warning when `project.number` is unset, so doctor
+  exits 1 and skill preflights continue, matching the README: single issues
+  run without a board, and only the autonomous scheduler needs one. A project
+  number with no owner is still a blocker. `docs/PROJECT_SETUP.md` now opens
+  with "Set up a board for your repository": `gh project create` and
+  `gh project link`, then `nightgauge project ensure-fields`,
+  `nightgauge label ensure` and `nightgauge config init --project`, for user-
+  and organization-owned repositories. The setup docs no longer link scripts
+  that do not exist (`init-nightgauge-config.sh`,
+  `validate-project-config.sh`, `add-to-project.sh`).
+
 - The README now carries the one terminal quick start, for macOS and Linux:
   a single prerequisites table with minimum versions and install commands, a
   Linux release-tarball install, the `repo` and `project` token scopes with

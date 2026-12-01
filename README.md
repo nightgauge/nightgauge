@@ -114,7 +114,10 @@ from Ubuntu 24.04 and Homebrew. Claude Code also installs with
 
 You also need **a GitHub repository with issues**, the pipeline's unit of work.
 A **GitHub Projects v2 board**, with `.nightgauge/config.yaml` pointing at it,
-drives the autonomous scheduler and board views; single issues run without one.
+drives the autonomous scheduler and board views; single issues run without one,
+and `nightgauge doctor` reports a missing board as a warning (NGD011), not an
+error. [Set up a board for your repository](docs/PROJECT_SETUP.md#set-up-a-board-for-your-repository)
+creates the board, its fields and the pipeline's labels from the CLI.
 
 **Platform support:** macOS is the primary end-to-end tested platform. Packaged
 Linux amd64 CLI and VSIX binaries are tested on Debian and Alpine; live
@@ -229,7 +232,10 @@ The terminal path works the same on macOS and Linux. Follow the steps in order.
    healthy, 1 with warnings and 2 when broken, and names each failing check.
 
 6. **Point at your board (optional).** Only the scheduler and board views need
-   it; single issues run without it. In the target repository:
+   it; single issues run without it, and doctor only warns (NGD011). To create
+   the board, its fields and labels, follow
+   [PROJECT_SETUP.md](docs/PROJECT_SETUP.md#set-up-a-board-for-your-repository).
+   To link an existing board, in the target repository:
 
    ```yaml
    # .nightgauge/config.yaml

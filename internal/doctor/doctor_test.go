@@ -142,49 +142,58 @@ func TestRunDoctor_ValidConfig_NilClient(t *testing.T) {
 	}
 }
 
-// TestRunDoctor_MissingProject verifies that a config with ProjectNumber=0 or
-// empty Owner causes the project check to fail as a required error (ExitCode 2).
+// TestRunDoctor_MissingProject verifies NGD011's severity split (#3760): an
+// unlinked board (ProjectNumber=0) is a warning, because single-issue runs need
+// no board; a number without an owner is a blocker. ExitCode is 2 in both cases
+// from the nil client's auth checks, so the assertions key on the finding.
 func TestRunDoctor_MissingProject(t *testing.T) {
 	ctx := context.Background()
 
 	cases := []struct {
-		name string
-		cfg  *config.Config
+		name     string
+		cfg      *config.Config
+		severity Severity
+		state    string
 	}{
-		{"zero project number", &config.Config{Owner: "nightgauge", ProjectNumber: 0}},
-		{"empty owner", &config.Config{Owner: "", ProjectNumber: 42}},
+		{"zero project number", &config.Config{Owner: "nightgauge", ProjectNumber: 0}, SeverityWarning, "unlinked"},
+		{"zero project number and owner", &config.Config{}, SeverityWarning, "unlinked"},
+		{"empty owner", &config.Config{Owner: "", ProjectNumber: 42}, SeverityBlocker, "owner_missing"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := RunDoctor(ctx, tc.cfg, nil, nil)
 
-			// ExitCode must be 2: both auth (nil client) and project fail
-			if result.ExitCode != 2 {
-				t.Errorf("expected ExitCode 2, got %d", result.ExitCode)
-			}
-
 			projectCheck, ran := checkResult(result, "project")
 			if !ran {
 				t.Fatal("expected project check to be present")
 			}
-			if checkPassed(projectCheck) {
-				t.Error("expected project not to pass for incomplete config")
+			if len(projectCheck.Findings) != 1 {
+				t.Fatalf("expected one project finding, got %d", len(projectCheck.Findings))
 			}
-			if len(projectCheck.Findings) == 0 {
-				t.Error("expected project to raise a finding for incomplete config")
+			f := projectCheck.Findings[0]
+			if f.Code != "NGD011" {
+				t.Errorf("expected NGD011, got %s", f.Code)
+			}
+			if f.Severity != tc.severity {
+				t.Errorf("expected severity %s, got %s", tc.severity, f.Severity)
+			}
+			if f.Evidence["state"] != tc.state {
+				t.Errorf("expected state %q, got %q", tc.state, f.Evidence["state"])
 			}
 
-			// Project error must appear in result.Errors (it is a required check)
-			hasProjectError := false
+			inErrors, inWarnings := false, false
 			for _, e := range result.Errors {
-				if strings.Contains(e, "project") || strings.Contains(e, "owner") {
-					hasProjectError = true
-					break
-				}
+				inErrors = inErrors || e == f.Title
 			}
-			if !hasProjectError {
-				t.Errorf("expected project-related error in result.Errors, got: %v", result.Errors)
+			for _, w := range result.Warnings {
+				inWarnings = inWarnings || w == f.Title
+			}
+			if tc.severity == SeverityBlocker && (!inErrors || inWarnings) {
+				t.Errorf("blocker must be in Errors only; errors=%v warnings=%v", result.Errors, result.Warnings)
+			}
+			if tc.severity == SeverityWarning && (inErrors || !inWarnings) {
+				t.Errorf("warning must be in Warnings only; errors=%v warnings=%v", result.Errors, result.Warnings)
 			}
 		})
 	}
@@ -704,20 +713,26 @@ func TestGitHubFindings(t *testing.T) {
 	t.Run("missing config offers manual remedies naming real commands", func(t *testing.T) {
 		for _, tc := range []struct {
 			fs   []Finding
+			sev  Severity
 			want string
 		}{
-			{first(configFindings(nil, nil, "/w")), "nightgauge config init --detect"},
-			{first(configFindings(config.DefaultConfig(), nil, t.TempDir())), "nightgauge config init --detect"},
-			{first(configFindings(nil, errors.New("bad yaml"), "/w")), "Fix the problem"},
-			{first(projectFindings(&config.Config{Owner: "o"}, "/w")), "nightgauge config init --owner o --project N"},
+			{first(configFindings(nil, nil, "/w")), SeverityBlocker, "nightgauge config init --detect"},
+			{first(configFindings(config.DefaultConfig(), nil, t.TempDir())), SeverityBlocker, "nightgauge config init --detect"},
+			{first(configFindings(nil, errors.New("bad yaml"), "/w")), SeverityBlocker, "Fix the problem"},
+			// #3760: no board linked is a warning; a number with no owner is a blocker.
+			{first(projectFindings(&config.Config{Owner: "o"}, "/w")), SeverityWarning, "nightgauge config init --owner o --project N"},
+			{first(projectFindings(&config.Config{ProjectNumber: 7}, "/w")), SeverityBlocker, "nightgauge config init --owner <owner> --project N"},
 		} {
-			f := onlyFinding(t, tc.fs, tc.fs[0].Code, SeverityBlocker)
+			f := onlyFinding(t, tc.fs, tc.fs[0].Code, tc.sev)
 			if len(f.Remedies) != 1 {
 				t.Fatalf("%s: want exactly one remedy, got %+v", f.Code, f.Remedies)
 			}
 			r := f.Remedies[0]
 			if r.Kind != RemedyManual || r.Verb != "" || !strings.Contains(strings.Join(r.Steps, "\n"), tc.want) {
 				t.Errorf("%s: want a manual remedy naming %q, got %+v", f.Code, tc.want, r)
+			}
+			if f.Code == "NGD011" && !strings.Contains(strings.Join(r.Steps, "\n"), "docs/PROJECT_SETUP.md") {
+				t.Errorf("NGD011: want a remedy step pointing at docs/PROJECT_SETUP.md, got %+v", r.Steps)
 			}
 			text := f.Title + f.Cause + r.Summary + r.Preview + strings.Join(r.Steps, "\n")
 			if strings.Contains(text, "nightgauge repo-init") {

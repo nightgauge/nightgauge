@@ -45,15 +45,17 @@ project:
 
 ### 2. Discover Field IDs
 
-Run the init script with the `--custom-field` flag to discover field IDs:
+List the board's fields with `gh` and copy the field and option IDs into
+`config.yaml`:
 
 ```bash
-# Discover a specific custom field
-scripts/init-nightgauge-config.sh --project 1 --custom-field "Component"
-
-# Or query all fields manually
-gh project field-list 1 --owner your-org --format json
+gh project field-list 1 --owner your-org --format json \
+  | jq '.fields[] | select(.name == "Component")'
 ```
+
+`nightgauge config init --owner your-org --project 1 --force` fills in the IDs
+of the standard fields (Status, Priority, Size); custom fields are added by
+hand.
 
 ### 3. Create Labels
 
@@ -66,15 +68,16 @@ gh label create "component:backend" --description "Backend component"
 gh label create "component:infra" --description "Infrastructure component"
 ```
 
-### 4. Test the Sync
+### 4. Add an Issue to the Board
 
 ```bash
-# Add an issue with a custom field label
+# Label the issue and add it to the board
 gh issue edit 42 --add-label "component:frontend"
-
-# Run add-to-project to sync
-claude-plugins/nightgauge/hooks/lib/add-to-project.sh 42
+nightgauge project add 42
 ```
+
+`nightgauge project add` adds the issue and sets the standard fields. It does
+not apply `custom_fields` mappings; see [Label → Field Sync](#label--field-sync).
 
 ## Configuration Schema
 
@@ -230,32 +233,23 @@ Each custom field must have a unique label_prefix.
 
 ## Label → Field Sync
 
-Custom fields are synced from labels to project fields by `add-to-project.sh`:
+The `custom_fields` mapping describes this one-way sync:
 
 1. Issue created/updated with `component:frontend` label
-2. Script reads custom field configuration
-3. Maps label suffix "frontend" to option "Frontend"
-4. Updates project field via GraphQL
+2. The custom field configuration is read
+3. Label suffix "frontend" maps to option "Frontend"
+4. The project field is updated via GraphQL
 
-**Note:** Custom fields follow the same pattern as `priority:*` and `size:*`
-labels — they are set on the issue as labels and mapped to project fields in one
-direction only (labels → fields). Project fields are the source of truth for
-status; labels are the source of truth for priority, size, and custom fields.
+No `nightgauge` command applies the mapping today: the hook script that did,
+`add-to-project.sh`, was removed, and `nightgauge project add` sets only the
+standard fields. Set custom field values on the board until a command does.
 
 ## Discovery and Setup
 
 ### Discovering Field IDs
 
-Use the init script to discover custom field IDs:
-
-```bash
-# Discover all fields in a project
-scripts/init-nightgauge-config.sh --project 1 --custom-field "Component"
-
-# Output includes field ID and option IDs
-```
-
-Or query manually:
+Query the project's fields with `gh`; the output includes each field ID and
+its option IDs:
 
 ```bash
 gh project field-list 1 --owner your-org --format json | jq '.fields[] | select(.name == "Component")'
@@ -381,19 +375,19 @@ Labels: `points:1`, `points:2`, `points:3`, `points:5`, `points:8`, `points:13`
      frontend: "Frontend" # Label suffix "frontend" → Option "Frontend"
    ```
 
-4. **Enable debug logging**:
+4. **Check the field on the board**:
    ```bash
-   NIGHTGAUGE_HOOKS_DEBUG=1 claude-plugins/nightgauge/hooks/lib/add-to-project.sh 42
+   gh project item-list 1 --owner your-org --format json | jq '.items[] | select(.content.number == 42)'
    ```
 
 ### Option ID Not Found
 
 If a single_select option ID is not found:
 
-1. Run init script to refresh mappings:
+1. List the field's current options and update the IDs in `config.yaml`:
 
    ```bash
-   scripts/init-nightgauge-config.sh --project 1 --custom-field "Component" --merge
+   gh project field-list 1 --owner your-org --format json | jq '.fields[] | select(.name == "Component")'
    ```
 
 2. Check the project field options match your configuration

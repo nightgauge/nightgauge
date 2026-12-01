@@ -137,6 +137,12 @@ Run the onboarding skills in this order, in the repository being onboarded:
    small repository)
 3. `/nightgauge:issue-create` — file the first issues
 
+To set up the board, fields and labels from the CLI instead of
+`/nightgauge:repo-init`, for a user- or organization-owned repository, follow
+[Set up a board for your repository](PROJECT_SETUP.md#set-up-a-board-for-your-repository).
+A board is optional for single issues: `nightgauge doctor` warns (NGD011) until
+one is linked.
+
 **You type these slash commands yourself.** The onboarding skills are
 user-invoked (`disable-model-invocation`, see the model invocation policy in
 [.claude/rules/skills.md](../.claude/rules/skills.md#model-invocation-policy)):

@@ -502,11 +502,17 @@ config from the origin remote, then link a board with
 
 #### NGD011
 
-**Project owner or number missing.** `project` · `blocker`.
+**No project board linked, or a board with no owner.** `project` · `warning`
+when `project.number` is unset; `blocker` when a number is set without an owner.
 
-The scheduler has no board to poll. Manual `link-project`: set `project.owner`
-and `project.number` in `.nightgauge/config.yaml`, or regenerate the file with
-`nightgauge config init --owner <owner> --project N --force`.
+Single-issue runs need no board; only the autonomous scheduler polls one, so an
+unlinked repository is a warning (doctor exits 1 and skill preflight continues).
+A number without an owner cannot be resolved to a board, so that stays a blocker
+(#3760). Manual `link-project`: set `project.owner` and `project.number` in
+`.nightgauge/config.yaml`, or regenerate the file with
+`nightgauge config init --owner <owner> --project N --force`. To create the
+board, its fields and labels first, follow
+[Set up a board for your repository](PROJECT_SETUP.md#set-up-a-board-for-your-repository).
 
 #### NGD012
 
