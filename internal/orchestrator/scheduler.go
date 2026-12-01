@@ -5455,7 +5455,30 @@ func stageSkillRoots(workspaceRoot, liveRoot string, issueNumber int, runID stri
 		Workspace: snapshot,
 		Bundle:    skillrender.ExecutableBundleRoot(),
 		Override:  os.Getenv(skillrender.SkillsRootEnv),
+		Plugin:    frozenPluginSkillsRoot(workspaceRoot, skillrender.PluginSkillsRoot(), issueNumber, runID),
 	})
+}
+
+// frozenPluginSkillsRoot is the Claude Code plugin's skills tree as it stood at
+// the run's first render (#3755). Claude Code updates the `#stable` clone in
+// place, so the live tree is never handed to a stage: like the workspace root
+// it is snapshotted per run ID and fails closed (omitted) without one. A plugin
+// absent at run start freezes as absent, so a mid-run install cannot add it.
+func frozenPluginSkillsRoot(workspaceRoot, live string, issueNumber int, runID string) string {
+	if runID == "" {
+		return ""
+	}
+	snap, err := runPluginSkillSnapshot(workspaceRoot, live, issueNumber, runID)
+	if err != nil {
+		log.Printf("WARN scheduler: issue #%d: cannot snapshot plugin skills %s for run %s, "+
+			"omitting the plugin skills root: %v", issueNumber, live, runID, err)
+		return ""
+	}
+	dir := filepath.Join(snap, "skills")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) == 0 {
+		return ""
+	}
+	return dir
 }
 
 // refusePreDispatch books a stage the pipeline declines to DISPATCH — the

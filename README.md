@@ -186,6 +186,13 @@ claude plugin install nightgauge@nightgauge-plugins
 /nightgauge:issue-pickup
 ```
 
+The binary finds its stage skills in the plugin's marketplace clone,
+`~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
+`$CLAUDE_CONFIG_DIR` when set), so run `nightgauge doctor` again after the
+install: its `skills` check names the directory it resolved. To use a different
+tree, run `export NIGHTGAUGE_SKILLS_ROOT=<dir>` with `<dir>` containing
+`nightgauge-issue-pickup/SKILL.md`.
+
 `#stable` moves only when a release is published. Updates are manual unless you
 enable auto-update under `/plugin` > Marketplaces. To update, run these and
 restart Claude Code. [Plugin README](claude-plugins/nightgauge/README.md#updates)

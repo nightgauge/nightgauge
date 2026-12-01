@@ -516,6 +516,34 @@ func TestSkillRootsAppliesHostFactsAndTheOverride(t *testing.T) {
 	}
 }
 
+// TestSkillRootsListsTheClaudeMarketplaceTreeLast is #3755's IPC arm: the
+// extension takes its order from `skill roots`, so the plugin's marketplace
+// clone must come back last in both packaged and development order.
+func TestSkillRootsListsTheClaudeMarketplaceTreeLast(t *testing.T) {
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	t.Setenv(skillrender.ClaudeConfigDirEnv, "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	plugin := filepath.Join(home, ".claude", "plugins", "marketplaces",
+		skillrender.PluginMarketplaceName, "skills")
+	if err := os.MkdirAll(plugin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := filepath.EvalSymlinks(plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join("/w", "skills")
+	const bundle = "/ext/dist/skills"
+
+	if got := runRoots(t, "--workspace", "/w", "--bundle", bundle); !slices.Equal(got, []string{bundle, workspace, plugin}) {
+		t.Errorf("packaged order = %v", got)
+	}
+	if got := runRoots(t, "--workspace", "/w", "--bundle", bundle, "--workspace-first"); !slices.Equal(got, []string{workspace, bundle, plugin}) {
+		t.Errorf("development order = %v", got)
+	}
+}
+
 // TestSkillRootsEmitsAnEmptyListNotNull: a host parses `roots` as an array, and
 // a test binary has no bundle beside it.
 func TestSkillRootsEmitsAnEmptyListNotNull(t *testing.T) {

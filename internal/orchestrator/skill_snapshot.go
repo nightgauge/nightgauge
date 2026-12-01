@@ -24,12 +24,12 @@ const skillSnapshotsDir = "skillsnap"
 // plain temp directories still render from a frozen copy.
 var skillSnapshotFallbackBase func() (string, error)
 
-func fallbackSnapshotBase(workspaceRoot string, issueNumber int) (string, error) {
+func fallbackSnapshotBase(kind, workspaceRoot string, issueNumber int) (string, error) {
 	root, err := skillSnapshotFallbackBase()
 	if err != nil {
 		return "", err
 	}
-	base := filepath.Join(root, snapshotKey(workspaceRoot), strconv.Itoa(issueNumber))
+	base := filepath.Join(root, snapshotKey(workspaceRoot), kind, strconv.Itoa(issueNumber))
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", err
 	}
@@ -64,17 +64,40 @@ func snapshotKey(runID string) string {
 // When liveRoot has no skills/ directory the snapshot is an empty skills/, so
 // the absence is frozen too and a later stage cannot introduce skills mid-run.
 func runSkillSnapshot(workspaceRoot, liveRoot string, issueNumber int, runID string) (string, error) {
-	if runID == "" {
-		return "", fmt.Errorf("empty run id")
-	}
-	key := snapshotKey(runID)
 	// Resolve a symlinked skills/ root itself (WalkDir would not descend it);
 	// it is still copied once, so the content is frozen. Symlinks inside the
 	// tree are skipped by copySkillTree.
 	// A worktree with no skills/ at run start is frozen as an empty copy, not
 	// skipped: skipping would let the first render after an earlier stage
 	// created skills/ copy that stage's files into the run's snapshot.
-	src, err := filepath.EvalSymlinks(filepath.Join(liveRoot, "skills"))
+	return snapshotSkillTree(skillSnapshotsDir, workspaceRoot, filepath.Join(liveRoot, "skills"), issueNumber, runID)
+}
+
+// pluginSnapshotsDir holds the per-run copy of the Claude Code marketplace
+// clone's skills tree (#3755). It is separate from skillSnapshotsDir because
+// each directory prunes every snapshot but the current run's.
+const pluginSnapshotsDir = "skillsnap-plugin"
+
+// runPluginSkillSnapshot freezes the plugin's skills tree for runID, as
+// runSkillSnapshot freezes the worktree's: Claude Code updates the `#stable`
+// clone in place, so without it a mid-run update would change what later
+// stages of the same run execute (#2813). pluginSkills is the live tree, or ""
+// when the plugin is not installed, which freezes as an empty tree.
+func runPluginSkillSnapshot(workspaceRoot, pluginSkills string, issueNumber int, runID string) (string, error) {
+	return snapshotSkillTree(pluginSnapshotsDir, workspaceRoot, pluginSkills, issueNumber, runID)
+}
+
+// snapshotSkillTree copies the skills tree at skillsDir ("" or missing: an
+// empty tree) to <checkout>/<kind>/<issue>/<key>/skills once per run.
+func snapshotSkillTree(kind, workspaceRoot, skillsDir string, issueNumber int, runID string) (string, error) {
+	if runID == "" {
+		return "", fmt.Errorf("empty run id")
+	}
+	key := snapshotKey(runID)
+	src, err := "", fmt.Errorf("no skills tree")
+	if skillsDir != "" {
+		src, err = filepath.EvalSymlinks(skillsDir)
+	}
 	if err == nil {
 		if info, statErr := os.Stat(src); statErr != nil || !info.IsDir() {
 			src = ""
@@ -88,9 +111,9 @@ func runSkillSnapshot(workspaceRoot, liveRoot string, issueNumber int, runID str
 	// One directory per issue: concurrent runs of different issues share the
 	// checkout, so neither the copy nor the prune may cross issues (#2813).
 	base, err := layout.CheckoutSubdir(workspaceRoot,
-		filepath.Join(skillSnapshotsDir, strconv.Itoa(issueNumber)))
+		filepath.Join(kind, strconv.Itoa(issueNumber)))
 	if err != nil && skillSnapshotFallbackBase != nil {
-		base, err = fallbackSnapshotBase(workspaceRoot, issueNumber)
+		base, err = fallbackSnapshotBase(kind, workspaceRoot, issueNumber)
 	}
 	if err != nil {
 		return "", err
@@ -276,15 +299,19 @@ func resetSkillSnapshotForRun(workspaceRoot string, issueNumber int, runID strin
 	if runID == "" || issueNumber <= 0 {
 		return
 	}
-	base, ok := skillSnapshotIssueDir(workspaceRoot, issueNumber)
-	if !ok {
-		return
+	// The worktree's and the plugin's trees are reset or adopted together, so a
+	// resumed run keeps both as they stood at run start (#3755).
+	for _, kind := range []string{skillSnapshotsDir, pluginSnapshotsDir} {
+		base, ok := skillSnapshotIssueDir(kind, workspaceRoot, issueNumber)
+		if !ok {
+			continue
+		}
+		if !resumed {
+			_ = removeSnapshotTree(base)
+			continue
+		}
+		adoptSkillSnapshot(base, snapshotKey(runID))
 	}
-	if !resumed {
-		_ = removeSnapshotTree(base)
-		return
-	}
-	adoptSkillSnapshot(base, snapshotKey(runID))
 }
 
 // adoptSkillSnapshot renames the issue's one complete snapshot to key when no
@@ -328,20 +355,22 @@ func dropSkillSnapshot(workspaceRoot string, issueNumber int) {
 	if issueNumber <= 0 {
 		return
 	}
-	if base, ok := skillSnapshotIssueDir(workspaceRoot, issueNumber); ok {
-		_ = removeSnapshotTree(base)
+	for _, kind := range []string{skillSnapshotsDir, pluginSnapshotsDir} {
+		if base, ok := skillSnapshotIssueDir(kind, workspaceRoot, issueNumber); ok {
+			_ = removeSnapshotTree(base)
+		}
 	}
 }
 
 // skillSnapshotIssueDir is issue's snapshot directory, without creating it.
-func skillSnapshotIssueDir(workspaceRoot string, issueNumber int) (string, bool) {
-	sub := filepath.Join(skillSnapshotsDir, strconv.Itoa(issueNumber))
+func skillSnapshotIssueDir(kind, workspaceRoot string, issueNumber int) (string, bool) {
+	sub := filepath.Join(kind, strconv.Itoa(issueNumber))
 	base, err := layout.CheckoutPath(workspaceRoot, sub)
 	if err != nil {
 		if skillSnapshotFallbackBase == nil {
 			return "", false
 		}
-		if base, err = fallbackSnapshotBase(workspaceRoot, issueNumber); err != nil {
+		if base, err = fallbackSnapshotBase(kind, workspaceRoot, issueNumber); err != nil {
 			return "", false
 		}
 	}

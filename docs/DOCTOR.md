@@ -373,9 +373,13 @@ number: see [GO_BINARY.md](GO_BINARY.md#which-bundle-the-hooks-run--vscodes-reco
 **The rendered skills tree was not found.** `skills` · `blocker`.
 
 This binary cannot locate `SKILL.md` for the listed stages, so a run needing them
-fails before dispatch. Manual `install`: install the bundled skills tree beside
-the binary (`<prefix>/bin` next to `<prefix>/skills/`) or point the skills-root
-environment variable the finding names at one.
+fails before dispatch. Manual `install`: run
+`claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable`
+and `claude plugin install nightgauge@nightgauge-plugins`, after which the binary
+searches `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
+`$CLAUDE_CONFIG_DIR` when set); or run `export NIGHTGAUGE_SKILLS_ROOT=<dir>` with
+`<dir>` containing `nightgauge-issue-pickup/SKILL.md`; or install the bundle
+layout (`<prefix>/bin` next to `<prefix>/skills/`).
 
 #### NGD003
 
