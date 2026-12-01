@@ -607,10 +607,11 @@ jobs:
           echo "Working tree clean; GoReleaser validate will pass."
 
       # syft powers the `sboms:` block in .goreleaser.yml (one SPDX SBOM per
-      # archive). GitHub-hosted runners do not ship syft, so install it — pinned
-      # to a SHA — before goreleaser runs, or the SBOM pipe fails.
+      # archive). GitHub-hosted runners do not ship syft, so install it before
+      # goreleaser runs, or the SBOM pipe fails. scripts/install-syft.sh pins
+      # syft by version + sha256 and retries the download (#3668).
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        run: bash scripts/install-syft.sh
 
       # THIRD_PARTY_NOTICES is listed in .goreleaser.yml archives.files, so it
       # must exist at repo root before goreleaser archives. `npm run build` above

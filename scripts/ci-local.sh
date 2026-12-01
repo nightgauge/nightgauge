@@ -647,6 +647,8 @@ REQUIRED_FILES=(
   scripts/test-pr-review.sh
   scripts/install-npm-cli.sh
   scripts/test-install-npm-cli.sh
+  scripts/install-syft.sh
+  scripts/test-install-syft.sh
   .github/scripts/cla-check.test.mjs
   scripts/test-measure-cache-boundary-loss.sh
   scripts/validate-phase-markers.ts
@@ -2544,6 +2546,7 @@ run_step --fast "lock satisfies declared ranges" node scripts/check-lock-satisfi
 run_group "Proposal-artifact validator regression suite" bash scripts/test-validate-proposal-artifact.sh
 run_group "PR-review gate/render regression suite" bash scripts/test-pr-review.sh
 run_group "npm CLI install regression suite" bash scripts/test-install-npm-cli.sh
+run_group "syft install regression suite" bash scripts/test-install-syft.sh
 
 # 5g. CLA gate regression suite (#976) — spawns the real .github/scripts/cla-check.mjs
 #     against a local HTTP stub and pins its bounded retry: a transient 5xx/429

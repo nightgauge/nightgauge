@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A transient GitHub 5xx or network error while installing syft no longer
+  fails a release or RC build: the download is retried with backoff and
+  verified against a pinned sha256, and a persistent failure still fails the
+  job with the download error in the log (#3668).
 - A stage the model provider rejects for billing (Anthropic's `Credit balance
 is too low` / `billing_error`) is now recorded as `provider_billing` instead
   of a crash with "no terminal result envelope". The issue parks without a
