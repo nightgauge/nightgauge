@@ -100,6 +100,7 @@ lock satisfies declared ranges
 Proposal-artifact validator regression suite
 PR-review gate/render regression suite
 npm CLI install regression suite
+syft install regression suite
 CLA gate regression suite
 Cache-boundary measurement smoke
 doctor-app-permission-walkthrough.sh regression suite

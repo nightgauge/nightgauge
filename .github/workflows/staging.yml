@@ -392,9 +392,10 @@ jobs:
 
       # syft powers the `sboms:` block in .goreleaser.yml. The RC dry-run must
       # exercise the exact same SBOM path as the real release, so install syft
-      # (SHA-pinned) here too.
+      # here too. scripts/install-syft.sh pins it by version + sha256 and
+      # retries the download (#3668).
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        run: bash scripts/install-syft.sh
 
       # THIRD_PARTY_NOTICES is listed in .goreleaser.yml archives.files; ensure it
       # exists at repo root before the snapshot archive step (idempotent).
