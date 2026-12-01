@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- The README now carries the one terminal quick start, for macOS and Linux:
+  a single prerequisites table with minimum versions and install commands, a
+  Linux release-tarball install, the `repo` and `project` token scopes with
+  `gh auth refresh -h github.com -s project`, the rule for which issues are
+  picked up, and a link to the issue format. `docs/NIGHTGAUGE_SDLC.md` and
+  `docs/ISSUE_TO_PR_WORKFLOW.md` link to it instead of repeating it (#3759).
+
 ## [0.8.10] - 2026-12-01
 
 ### Added

@@ -83,11 +83,11 @@ set up.
 
 ### 0.1 Required Tools
 
-| Tool                | Purpose             | Installation                            |
-| ------------------- | ------------------- | --------------------------------------- |
-| **GitHub CLI (gh)** | Issue/PR management | `brew install gh` then `gh auth login`  |
-| **Git**             | Version control     | Usually pre-installed                   |
-| **Claude Code**     | AI assistant        | [Install guide](https://claude.ai/code) |
+The tools, their minimum versions and their macOS and Linux install commands are
+in the [README prerequisites table](../README.md#prerequisites). The GitHub token
+needs the `repo` and `project` scopes; see
+[README → Terminal (Claude Code CLI)](../README.md#terminal-claude-code-cli) for
+`gh auth refresh -h github.com -s project`.
 
 **Verify installation:**
 
@@ -100,6 +100,9 @@ git --version
 
 # Check Claude Code
 claude --version
+
+# Check the nightgauge binary and environment
+nightgauge doctor
 ```
 
 ### 0.2 Repository Setup
