@@ -378,8 +378,9 @@ fails before dispatch. Manual `install`: run
 and `claude plugin install nightgauge@nightgauge-plugins`, after which the binary
 searches `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
 `$CLAUDE_CONFIG_DIR` when set); or run `export NIGHTGAUGE_SKILLS_ROOT=<dir>` with
-`<dir>` containing `nightgauge-issue-pickup/SKILL.md`; or install the bundle
-layout (`<prefix>/bin` next to `<prefix>/skills/`).
+`<dir>` containing `nightgauge-issue-pickup/SKILL.md`; or install a bundle
+layout: keep a release archive's `skills/` beside its binary (#3774), or put
+`<prefix>/bin` next to `<prefix>/skills/`.
 
 #### NGD003
 

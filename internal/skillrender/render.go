@@ -241,6 +241,7 @@ func Locate(stage string, roots []string) (string, error) {
 	return "", fmt.Errorf("SKILL.md not found for stage %q (searched roots %s; tried %s). "+
 		"Fix: install the Claude Code plugin (%s, then %s), which this binary then searches "+
 		"at %s; or run `export %s=<dir>` with <dir> containing %s/SKILL.md; "+
+		"or keep a release archive's skills/ beside its nightgauge binary, "+
 		"or install the bundle layout <prefix>/bin/nightgauge beside <prefix>/skills/",
 		stage, strings.Join(roots, ", "), strings.Join(tried, ", "),
 		PluginMarketplaceAddCommand, PluginInstallCommand, pluginSkillsRootDisplay,
@@ -1480,10 +1481,10 @@ func FilterHeadlessTools(tools []string) ([]string, error) {
 // it is listed even when it does not resolve: the operator asked for it, and a
 // typo must show up in the not-found error's search list rather than vanish.
 //
-// THE CLAUDE CODE PLUGIN IS A FOURTH SOURCE (#3755). A release tarball, a
-// `go install` and a plugin-only install have no bundle beside the binary and
-// no skills/ in the user's repository, so every documented terminal install
-// left doctor blocked on NGD002. Installing the plugin from the `#stable`
+// THE CLAUDE CODE PLUGIN IS A FOURTH SOURCE (#3755). A `go install` and a
+// plugin-only install have no bundle beside the binary (a release tarball has
+// shipped one since #3774) and no skills/ in the user's repository, so those
+// terminal installs left doctor blocked on NGD002. Installing the plugin from the `#stable`
 // marketplace clones this repository to
 // <claude-dir>/plugins/marketplaces/nightgauge-plugins/, whose root skills/
 // is exactly the nightgauge-<stage>/SKILL.md layout Locate matches. That
@@ -1517,9 +1518,15 @@ const (
 // ClaudeConfigDirEnv is Claude Code's own override of its ~/.claude directory.
 const ClaudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
 
+// skillsDirName is the directory that holds the skill directories in every
+// layout the binary searches: the release archive and the extension bundle
+// (.goreleaser.yml archives.files, scripts/verify-archive-binaries.sh), a
+// workspace checkout and the plugin's marketplace clone.
+const skillsDirName = "skills"
+
 // pluginSkillsSubpath is the marketplace clone's skills tree relative to the
 // Claude directory; the lookup and the user-facing text both derive from it.
-var pluginSkillsSubpath = []string{"plugins", "marketplaces", PluginMarketplaceName, "skills"}
+var pluginSkillsSubpath = []string{"plugins", "marketplaces", PluginMarketplaceName, skillsDirName}
 
 // pluginSkillsRootDisplay is PluginSkillsRoot's location as a user reads it.
 var pluginSkillsRootDisplay = "~/.claude/" + strings.Join(pluginSkillsSubpath, "/") +
@@ -1605,7 +1612,7 @@ func ResolveRoots(in RootInputs) []string {
 	}
 	workspace := ""
 	if in.Workspace != "" {
-		workspace = filepath.Join(in.Workspace, "skills")
+		workspace = filepath.Join(in.Workspace, skillsDirName)
 	}
 	inferred := []string{in.Bundle, workspace, in.Plugin}
 	if in.WorkspaceFirst {
@@ -1644,10 +1651,17 @@ func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 // "" when there is not one — a plain `go build` output, or a binary installed
 // somewhere without the bundle layout, both of which must keep working.
 //
-// The layout is `<prefix>/bin/nightgauge` beside `<prefix>/skills/`: the
-// extension packages it with prefix `<bundle>/dist`, and a hand install (for
-// example `~/.local/share/<name>/bin` + `~/.local/share/<name>/skills`) uses
-// the same shape, so the tree is the executable's grandparent plus "skills".
+// Two layouts ship a tree, checked in this order:
+//
+//   - Flat, `<dir>/nightgauge` beside `<dir>/skills/`: the release archive and
+//     the Homebrew Caskroom that stages it (#3774), the same shape
+//     internal/shippedfiles reads its payloads from (#3383).
+//   - Prefixed, `<prefix>/bin/nightgauge` beside `<prefix>/skills/`: the
+//     extension packages it with prefix `<bundle>/dist`, and a hand install
+//     (for example `~/.local/share/<name>/bin` + `~/.local/share/<name>/skills`)
+//     uses the same shape. `dist/bin/skills` does not exist, so the flat arm
+//     never shadows it.
+//
 // Symlinks are resolved first — a binary reached through a symlink
 // (a PATH shim, Homebrew) would otherwise compute the root from the link's
 // directory instead of the real bundle's.
@@ -1658,16 +1672,22 @@ func bundleSkillsRoot(exe string) string {
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
-	candidate := filepath.Join(filepath.Dir(filepath.Dir(exe)), "skills")
-	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-		return candidate
+	dir := filepath.Dir(exe)
+	for _, candidate := range []string{
+		filepath.Join(dir, skillsDirName),
+		filepath.Join(filepath.Dir(dir), skillsDirName),
+	} {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
 	}
 	return ""
 }
 
 // BundledClaudePluginDir returns the Claude plugin shipped alongside exe, or ""
-// when there is not one (#2723). It uses bundleSkillsRoot's layout,
-// `<prefix>/bin/nightgauge` beside `<prefix>/claude-plugins/nightgauge`, and
+// when there is not one (#2723). It uses only bundleSkillsRoot's prefixed
+// layout, `<prefix>/bin/nightgauge` beside `<prefix>/claude-plugins/nightgauge`
+// (a release archive ships no claude-plugins/), and
 // resolves symlinks the same way. A directory counts only when it holds
 // hooks/hooks.json: the gates are the reason to load it, and a plugin with no
 // hooks would satisfy the init check with none of them running.

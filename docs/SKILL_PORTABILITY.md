@@ -229,7 +229,8 @@ How the `opencode` adapter
   skills never load.
 - **`_includes` and `_shared` access.** A rendered skill's read directives
   are absolute paths into the skills tree the render resolved
-  (`$NIGHTGAUGE_SKILLS_ROOT`, the bundle's `<prefix>/skills`,
+  (`$NIGHTGAUGE_SKILLS_ROOT`, the bundle's `skills/` beside the binary or
+  `<prefix>/skills`,
   `<workspace>/skills`, or the Claude Code plugin's marketplace clone under
   `~/.claude/plugins/marketplaces/nightgauge-plugins/skills`, in the order
   `nightgauge skill roots` reports for every host), which can lie outside the worktree. The per-run

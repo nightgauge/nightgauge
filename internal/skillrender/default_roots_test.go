@@ -391,3 +391,85 @@ func TestLocateErrorNamesRootsAndFixes(t *testing.T) {
 		}
 	}
 }
+
+// fakeFlatBundle builds the release-archive layout — <dir>/nightgauge beside
+// <dir>/skills/ — and returns the executable path (#3774).
+func fakeFlatBundle(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "nightgauge")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+func realPath(t *testing.T, p string) string {
+	t.Helper()
+	// EvalSymlinks: macOS /var/folders temp dirs resolve through /private.
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// TestBundleSkillsRootFindsTheFlatArchiveTree is the regression for #3774: an
+// extracted release archive (and the Homebrew Caskroom) puts skills/ beside
+// the binary, not one directory above it.
+func TestBundleSkillsRootFindsTheFlatArchiveTree(t *testing.T) {
+	exe := fakeFlatBundle(t)
+	want := realPath(t, filepath.Join(filepath.Dir(exe), "skills"))
+
+	roots := defaultRoots("/repo", exe, "", "")
+
+	if len(roots) != 2 || roots[0] != want {
+		t.Fatalf("roots = %v, want the archive's sibling tree %q first", roots, want)
+	}
+}
+
+// TestBundleSkillsRootPrefersTheSiblingTree pins the order when both layouts
+// exist: the tree beside the binary is the one it shipped with.
+func TestBundleSkillsRootPrefersTheSiblingTree(t *testing.T) {
+	exe := fakeBundle(t, true)
+	sibling := filepath.Join(filepath.Dir(exe), "skills")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := bundleSkillsRoot(exe), realPath(t, sibling); got != want {
+		t.Fatalf("bundleSkillsRoot = %q, want the sibling tree %q", got, want)
+	}
+}
+
+// TestBundleSkillsRootFollowsASymlinkToTheArchive covers the Homebrew shape: a
+// PATH symlink in another directory points at the staged archive's binary.
+func TestBundleSkillsRootFollowsASymlinkToTheArchive(t *testing.T) {
+	exe := fakeFlatBundle(t)
+	link := filepath.Join(t.TempDir(), "nightgauge")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+
+	want := realPath(t, filepath.Join(filepath.Dir(exe), "skills"))
+	if got := bundleSkillsRoot(link); got != want {
+		t.Fatalf("bundleSkillsRoot(link) = %q, want the archive tree %q", got, want)
+	}
+}
+
+// TestBundleSkillsRootSkipsASiblingFile: a regular file named skills beside
+// the binary is not a tree, so the prefixed layout still resolves.
+func TestBundleSkillsRootSkipsASiblingFile(t *testing.T) {
+	exe := fakeBundle(t, true)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(exe), "skills"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	want := realPath(t, filepath.Join(filepath.Dir(filepath.Dir(exe)), "skills"))
+	if got := bundleSkillsRoot(exe); got != want {
+		t.Fatalf("bundleSkillsRoot = %q, want the prefixed tree %q", got, want)
+	}
+}

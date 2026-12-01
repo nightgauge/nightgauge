@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -60,7 +62,7 @@ func archiveLayout(t *testing.T) map[string]goreleaserArchiveFile {
 			t.Errorf("archives[%d] lists no files: the shipped payloads are missing from it", i)
 		}
 		for _, f := range a.Files {
-			matches, err := filepath.Glob(filepath.Join(repoRoot, filepath.FromSlash(f.Src)))
+			matches, err := expandArchiveGlob(f.Src)
 			if err != nil {
 				t.Fatalf("archives[%d] glob %q: %v", i, f.Src, err)
 			}
@@ -86,6 +88,74 @@ func archiveLayout(t *testing.T) map[string]goreleaserArchiveFile {
 		}
 	}
 	return layout
+}
+
+// expandArchiveGlob expands one archives[].files glob against the checkout.
+// filepath.Glob does not recurse, so the one ** form this config uses,
+// `<dir>/**` (every file under <dir>, at any depth), is expanded by walking.
+// Any other ** form is refused rather than modelled: GoReleaser's
+// `<dir>/**/*` skips the files directly in <dir> (#3774 lost
+// skills/README.md that way), and a model that guessed otherwise would pass
+// an archive that lacks them.
+func expandArchiveGlob(src string) ([]string, error) {
+	if !strings.Contains(src, "**") {
+		return filepath.Glob(filepath.Join(repoRoot, filepath.FromSlash(src)))
+	}
+	dir, ok := strings.CutSuffix(src, "/**")
+	if !ok || strings.ContainsAny(dir, "*?[") {
+		return nil, fmt.Errorf("unsupported ** form; write <dir>/** to ship every file under <dir>")
+	}
+	var matches []string
+	err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(dir)), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		matches = append(matches, p)
+		return nil
+	})
+	return matches, err
+}
+
+// TestReleaseArchiveShipsTheSkillsTree (#3774): every release archive carries
+// the repository's skills/ tree at skills/<rel>, the path bundleSkillsRoot
+// reads beside the binary, and nothing under skills/ that the source lacks.
+func TestReleaseArchiveShipsTheSkillsTree(t *testing.T) {
+	layout := archiveLayout(t)
+
+	src := filepath.Join(repoRoot, "skills")
+	want := map[string]bool{}
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(repoRoot, p)
+		if err != nil {
+			return err
+		}
+		want[filepath.ToSlash(rel)] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("HARNESS ERROR: walk %s: %v", src, err)
+	}
+	if len(want) == 0 {
+		t.Fatalf("HARNESS ERROR: no files under %s; the check would check nothing", src)
+	}
+	var missing []string
+	for w := range want {
+		if _, ok := layout[w]; !ok {
+			missing = append(missing, w)
+		}
+	}
+	sort.Strings(missing)
+	for _, w := range missing {
+		t.Errorf("the release archive does not ship %s: add a .goreleaser.yml archives.files entry for skills/", w)
+	}
+	for dst := range layout {
+		if strings.HasPrefix(dst, "skills/") && !want[dst] {
+			t.Errorf("the release archive ships %s, which is not in the repository's skills/", dst)
+		}
+	}
 }
 
 // TestReleaseArchiveShipsTheScriptPayloads (#3383): every release archive
@@ -141,5 +211,24 @@ func TestReleaseArchiveShipsTheScriptPayloads(t *testing.T) {
 		t.Errorf("%s comes from %s, want %s", shippedfiles.PrePushHook, hook.Src, shippedfiles.PrePushHookSource)
 	case hook.Info.Mode != 0o755:
 		t.Errorf("%s ships with mode %o, want 755: the installed hook must be executable", shippedfiles.PrePushHook, hook.Info.Mode)
+	}
+}
+
+// TestExpandArchiveGlobRefusesLossyDoubleStar pins the refusal the skills
+// layout check depends on (#3774): GoReleaser's `<dir>/**/<pattern>` skips the
+// files directly in <dir>, so the model must not accept it.
+func TestExpandArchiveGlobRefusesLossyDoubleStar(t *testing.T) {
+	for _, src := range []string{"skills/**/*", "skills/**/SKILL.md", "*/**"} {
+		if _, err := expandArchiveGlob(src); err == nil {
+			t.Errorf("expandArchiveGlob(%q) = nil error, want a refusal", src)
+		}
+	}
+	matches, err := expandArchiveGlob("skills/**")
+	if err != nil {
+		t.Fatalf("expandArchiveGlob(skills/**): %v", err)
+	}
+	want := filepath.Join(repoRoot, "skills", "README.md")
+	if !slices.Contains(matches, want) {
+		t.Errorf("expandArchiveGlob(skills/**) lacks %s, a file directly in skills/", want)
 	}
 }

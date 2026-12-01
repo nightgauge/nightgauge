@@ -931,20 +931,23 @@ has no ordering of its own to fall back to.
 **The Go-direct path (`nightgauge run`, the scheduler) has no host to ask**, so
 it uses the same resolver with the bundle beside the binary and, on a pipeline
 run, the issue's worktree as the workspace. It searches, in order:
-`$NIGHTGAUGE_SKILLS_ROOT` when set, then `<prefix>/skills`
-beside a binary installed as `<prefix>/bin/nightgauge` (the extension's `dist/`
-layout, or a hand install such as `~/.local/share/<name>/{bin,skills}`), then
-`<workspace>/skills`, then the Claude Code plugin's marketplace clone,
+`$NIGHTGAUGE_SKILLS_ROOT` when set, then the bundle: `skills/` beside the
+binary (an extracted release archive or the Homebrew Caskroom, which ship it
+since #3774), else `<prefix>/skills` beside a binary installed as
+`<prefix>/bin/nightgauge` (the extension's `dist/` layout, or a hand install
+such as `~/.local/share/<name>/{bin,skills}`); then `<workspace>/skills`, then
+the Claude Code plugin's marketplace clone,
 `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
 `$CLAUDE_CONFIG_DIR` when set), when it exists (#3755). An installed build
 therefore runs the skills it shipped, even in a checkout of this repository, and
 the workspace still supplies a skill the bundle lacks (#2718). The marketplace
 clone tracks `#stable`, not the binary, so it is always last: it serves a
-terminal install (release tarball, `go install`) that has no bundle and no
-checkout. A packaged extension searches the same order; an Extension Development
-or Test host searches the override, the workspace, the bundle, then the plugin.
+terminal install with no bundle and no checkout, such as `go install`. A
+packaged extension searches the same order; an Extension Development or Test
+host searches the override, the workspace, the bundle, then the plugin.
 A binary with none of these finds no skills: install the Claude Code plugin, set
-`NIGHTGAUGE_SKILLS_ROOT`, or use the prefix layout (#2220).
+`NIGHTGAUGE_SKILLS_ROOT`, keep a release archive's `skills/` beside its binary
+(#3774), or use the prefix layout (#2220).
 `nightgauge doctor` reports the `skills` check: whether this binary can locate
 every stage's `SKILL.md`, and the roots it searched.
 

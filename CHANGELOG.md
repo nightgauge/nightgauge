@@ -14,6 +14,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **Release tarballs and the Homebrew cask now ship the stage skills**
+  (#3774). Every `nightgauge_<version>_<os>_<arch>.tar.gz` carries `skills/`
+  beside the binary, and the binary finds it there, so on a tarball or Homebrew
+  install `nightgauge run`, the scheduler and `nightgauge doctor` resolve stage
+  skills without the Claude Code plugin or `NIGHTGAUGE_SKILLS_ROOT`, and
+  `nightgauge skill roots` lists that tree first. The release fails when an
+  archive lacks `skills/` or ships a tree other than the tag's.
+
 ### Fixed
 
 - **Test fixtures no longer leave git maintenance writing a pushed-to origin**

@@ -645,9 +645,10 @@ jobs:
 
       # #3064: the archives and the cask must carry the signed bin/ binaries,
       # byte for byte. The draft is not public yet, so failing here keeps an
-      # unsigned archive from ever publishing.
-      - name: Verify archives carry the signed bin/ binaries
-        run: bash scripts/verify-archive-binaries.sh dist bin
+      # unsigned archive from ever publishing. #3774: each archive must also
+      # ship skills/ identical to the tag's, or a tarball install has no stages.
+      - name: Verify archives carry the signed bin/ binaries and skills/
+        run: bash scripts/verify-archive-binaries.sh dist bin skills
 
       # #3091: release binaries ship unstripped (docs/RELEASE_BINARIES.md).
       # Read the packaged bytes, not the flags, and prove every Go binary in

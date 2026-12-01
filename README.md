@@ -136,8 +136,9 @@ go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest
 ```
 
 On Linux (amd64), install the latest release tarball with an authenticated
-`gh` (`gh auth login`). Keep the archive's files together: the binary finds the
-script payloads beside it, and resolves the symlink to get there.
+`gh` (`gh auth login`). Keep the archive's files together: the binary finds its
+stage skills (`skills/`) and script payloads beside it, and resolves the symlink
+to get there.
 
 ```bash
 cd "$(mktemp -d)"
@@ -261,9 +262,11 @@ The terminal path works the same on macOS and Linux. Follow the steps in order.
    /nightgauge:issue-pickup 42
    ```
 
-The binary finds its stage skills in the plugin's marketplace clone,
+A Homebrew or tarball install finds its stage skills in the `skills/` the
+archive ships beside the binary; a `go install` or source build finds them in
+the plugin's marketplace clone,
 `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
-`$CLAUDE_CONFIG_DIR` when set), so run `nightgauge doctor` again after the
+`$CLAUDE_CONFIG_DIR` when set). Either way, run `nightgauge doctor` again after the
 install: its `skills` check names the directory it resolved. To use a different
 tree, run `export NIGHTGAUGE_SKILLS_ROOT=<dir>` with `<dir>` containing
 `nightgauge-issue-pickup/SKILL.md`.

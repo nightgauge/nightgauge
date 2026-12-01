@@ -102,6 +102,12 @@ archives:
         strip_parent: true
         info:
           mode: 0755
+      # The stage skills ship beside the binary at skills/ (#3774), so a
+      # tarball or Homebrew install renders stages without the Claude plugin;
+      # skillrender's bundleSkillsRoot finds them at <exe dir>/skills. No dst
+      # and no strip_parent: each file keeps its repo path. `skills/**`, not
+      # `skills/**/*`: the latter skips the files directly in skills/.
+      - src: skills/**
 
 checksum:
   name_template: checksums.txt

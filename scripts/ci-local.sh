@@ -2271,11 +2271,12 @@ run_group "vt-scan.sh regression suite" \
 run_group "release-scan-gate.sh draft-hold harness" \
   bash scripts/test-release-scan-gate.sh
 
-# 1b2c''. verify-archive-binaries.sh regression suite (#3064) — the check that
-#       release.yml and staging.yml run after GoReleaser, proving each archive
-#       (and so the Homebrew cask) carries the exact bin/ binary the VSIX of
-#       that target bundles: the Developer ID-signed one. Fixture tarballs
-#       cover identical (0), one archive differs (1) and a missing or
+# 1b2c''. verify-archive-binaries.sh regression suite (#3064, #3774) — the
+#       check that release.yml and staging.yml run after GoReleaser, proving
+#       each archive (and so the Homebrew cask) carries the exact bin/ binary
+#       the VSIX of that target bundles (the Developer ID-signed one) and a
+#       skills/ tree identical to the checkout's. Fixture tarballs cover
+#       identical (0), a differing binary or skills/ tree (1) and a missing or
 #       ambiguous input (2, HARNESS ERROR).
 run_group "verify-archive-binaries.sh regression suite" \
   bash scripts/test-verify-archive-binaries.sh
