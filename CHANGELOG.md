@@ -43,6 +43,11 @@ is too low` / `billing_error`) is now recorded as `provider_billing` instead
 
 ### Added
 
+- A stable release cut behind `main` no longer leaves `main` red on the
+  plugin version: after publishing, the release opens (or refreshes) a pull
+  request that bumps the Claude plugin's patch version and records the plugin
+  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
+  and it never fails a release (#3738).
 - The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
   (caffeinate pid), or why not (#3156).
 

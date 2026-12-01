@@ -668,6 +668,8 @@ REQUIRED_FILES=(
   scripts/test-check-changelog.sh
   scripts/check-plugin-version.sh
   scripts/test-check-plugin-version.sh
+  scripts/plugin-version-bump.sh
+  scripts/test-plugin-version-bump.sh
   scripts/check-plugin-install-docs.sh
   scripts/test-check-plugin-install-docs.sh
   scripts/fetch-rc-vsix.sh
@@ -2683,6 +2685,7 @@ run_group "Smart Setup bundles the canonical agent-guidance check" \
 run_group "Changelog gate regression suite" bash scripts/test-check-changelog.sh
 run_group "Changelog names every released tag" bash scripts/check-changelog.sh
 run_group "Plugin version gate regression suite" bash scripts/test-check-plugin-version.sh
+run_group "Plugin version bump decision suite" bash scripts/test-plugin-version-bump.sh
 run_group "Plugin has one version and valid skills" bash scripts/check-plugin-version.sh
 run_group "Plugin version above the last stable tag" bash scripts/check-plugin-version.sh --main-build
 run_group "Plugin install docs gate regression suite" bash scripts/test-check-plugin-install-docs.sh
