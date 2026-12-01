@@ -262,9 +262,8 @@ The terminal path works the same on macOS and Linux. Follow the steps in order.
    /nightgauge:issue-pickup 42
    ```
 
-A Homebrew or tarball install finds its stage skills in the `skills/` the
-archive ships beside the binary; a `go install` or source build finds them in
-the plugin's marketplace clone,
+A Homebrew, tarball, `go install` or source-build install finds its stage
+skills in the plugin's marketplace clone,
 `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
 `$CLAUDE_CONFIG_DIR` when set). Either way, run `nightgauge doctor` again after the
 install: its `skills` check names the directory it resolved. To use a different
