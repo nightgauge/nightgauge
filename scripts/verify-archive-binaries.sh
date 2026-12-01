@@ -45,34 +45,56 @@ GIT_REF="$3"
 git rev-parse --verify --quiet "${GIT_REF}^{commit}" >/dev/null ||
   harness "git ref does not resolve to a commit here: $GIT_REF"
 
-sha256() {
+# sha256_files FILE...: one hasher invocation for every FILE, one
+# `digest  name` line per argument, in argument order.
+sha256_files() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
+    sha256sum -- "$@"
   else
-    shasum -a 256 "$1" | cut -d' ' -f1
+    shasum -a 256 -- "$@"
   fi
 }
+
+sha256() { sha256_files "$1" | cut -d' ' -f1; }
 
 WORK="$(mktemp -d)" || harness "mktemp failed"
 trap 'rm -rf "$WORK"' EXIT
 
 # manifest DIR: one sorted line per file or symlink under DIR/skills —
-# `path<TAB>type<TAB>exec<TAB>digest`. Fails when an entry cannot be hashed.
+# `path<TAB>type<TAB>exec<TAB>digest`. Every regular file is hashed in one
+# batched hasher call; digests map to files by argument order. Fails when an
+# entry cannot be hashed.
 manifest() {
-  local dir="$1" path type exec digest list
+  local dir="$1" path type exec digest list hashes line i=0
+  local -a files=() digests=()
   list="$(mktemp "$WORK/list.XXXXXX")" || return 1
   ( cd "$dir" && find skills \( -type f -o -type l \) -print ) | LC_ALL=C sort >"$list" || return 1
   while IFS= read -r path; do
-      if [[ -L "$dir/$path" ]]; then
-        type=l; exec=-
-        digest="$(readlink "$dir/$path")" || return 1
-      else
-        type=f; exec=-
-        [[ -x "$dir/$path" ]] && exec=x
-        digest="$(sha256 "$dir/$path")" || return 1
-        [[ -n "$digest" ]] || return 1
-      fi
-      printf '%s\t%s\t%s\t%s\n' "$path" "$type" "$exec" "$digest"
+    [[ -L "$dir/$path" ]] || files+=("$path")
+  done <"$list"
+  if (( ${#files[@]} )); then
+    hashes="$(mktemp "$WORK/hash.XXXXXX")" || return 1
+    ( cd "$dir" && sha256_files "${files[@]}" ) >"$hashes" 2>"$WORK/hash.err" || {
+      cat "$WORK/hash.err" >&2; return 1; }
+    while IFS= read -r line; do
+      # Both hashers prefix a line with \ when the name holds \ or a newline.
+      line="${line#\\}"
+      digest="${line%% *}"
+      [[ -n "$digest" ]] || return 1
+      digests+=("$digest")
+    done <"$hashes"
+    (( ${#digests[@]} == ${#files[@]} )) || return 1
+  fi
+  while IFS= read -r path; do
+    if [[ -L "$dir/$path" ]]; then
+      type=l; exec=-
+      digest="$(readlink "$dir/$path")" || return 1
+    else
+      type=f; exec=-
+      [[ -x "$dir/$path" ]] && exec=x
+      digest="${digests[i]}"; i=$(( i + 1 ))
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$path" "$type" "$exec" "$digest"
   done <"$list"
 }
 
