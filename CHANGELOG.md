@@ -14,11 +14,31 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
-### Security
+### Changed
 
-- Updated the transitive `cross-spawn` dependency from 7.0.6 to 7.1.2 to
-  fix GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch
-  files).
+- The README now carries the one terminal quick start, for macOS and Linux:
+  a single prerequisites table with minimum versions and install commands, a
+  Linux release-tarball install, the `repo` and `project` token scopes with
+  `gh auth refresh -h github.com -s project`, the rule for which issues are
+  picked up, and a link to the issue format. `docs/NIGHTGAUGE_SDLC.md` and
+  `docs/ISSUE_TO_PR_WORKFLOW.md` link to it instead of repeating it (#3759).
+
+## [0.8.10] - 2026-12-01
+
+### Added
+
+- A stable release cut behind `main` no longer leaves `main` red on the
+  plugin version: after publishing, the release opens (or refreshes) a pull
+  request that bumps the Claude plugin's patch version and records the plugin
+  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
+  and it never fails a release (#3738).
+- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
+  (caffeinate pid), or why not (#3156).
+
+### Changed
+
+- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
+- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
 
 ### Fixed
 
@@ -55,30 +75,6 @@ is too low` / `billing_error`) is now recorded as `provider_billing` instead
   `nightgauge config init --owner <owner> --project N --force`, and
   `doctor --fix` no longer reports them `blocked`. NGD027 and NGD028 no longer
   name the missing `nightgauge learn report` (#3756).
-
-### Added
-
-- A stable release cut behind `main` no longer leaves `main` red on the
-  plugin version: after publishing, the release opens (or refreshes) a pull
-  request that bumps the Claude plugin's patch version and records the plugin
-  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
-  and it never fails a release (#3738).
-- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
-  (caffeinate pid), or why not (#3156).
-
-### Changed
-
-- The README now carries the one terminal quick start, for macOS and Linux:
-  a single prerequisites table with minimum versions and install commands, a
-  Linux release-tarball install, the `repo` and `project` token scopes with
-  `gh auth refresh -h github.com -s project`, the rule for which issues are
-  picked up, and a link to the issue format. `docs/NIGHTGAUGE_SDLC.md` and
-  `docs/ISSUE_TO_PR_WORKFLOW.md` link to it instead of repeating it (#3759).
-
-- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
-- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
-
-### Fixed
 
 - The release's registry listing checks now wait up to 40 minutes instead of 10,
   so a slow VS Code Marketplace index no longer fails a good release as it did
@@ -125,6 +121,12 @@ is too low` / `billing_error`) is now recorded as `provider_billing` instead
   up from one hour), and decides that from VirusTotal's dates, so a re-run treats a known file
   like the first run did instead of failing it at once. A label still standing on that one
   re-check fails the gate; the scan timeouts grow by two hours to match (#3541).
+
+### Security
+
+- Updated the transitive `cross-spawn` dependency from 7.0.6 to 7.1.2 to
+  fix GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch
+  files).
 
 ## [0.8.9] - 2026-11-29
 
@@ -9853,7 +9855,8 @@ with GitHub Project board integration, dashboard, context file viewer, and
 the first set of commands and settings. Recorded so the extension's changelog
 and this one name the same versions.
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...HEAD
+[0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/nightgauge/nightgauge/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/nightgauge/nightgauge/compare/v0.8.6...v0.8.7
