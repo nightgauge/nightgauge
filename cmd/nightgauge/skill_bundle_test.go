@@ -77,7 +77,7 @@ func TestPreflightSkillBundleExitCodes(t *testing.T) {
 	}
 }
 
-// TestRenderWithoutSkillsRootUsesTheBundle is the #3774 extracted-archive
+// TestRenderWithoutSkillsRootUsesTheBundle is the skills/-beside-the-binary
 // case: no --skills-root and no workspace skills/, so the stage resolves from
 // the tree beside the binary, the first inferred root `skill roots` prints.
 func TestRenderWithoutSkillsRootUsesTheBundle(t *testing.T) {

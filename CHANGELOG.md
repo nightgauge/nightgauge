@@ -23,11 +23,12 @@ changelog, and the release workflow refuses a tag that does not.
 - **`ws` is updated to 8.23.1** (#3792), clearing high-severity advisory
   1251030 that `npm audit` reports for `ws` 8.0.0 to 8.22.2.
 
-### Changed
+### Fixed
 
-- **`scripts/verify-archive-binaries.sh` hashes the bundled `skills/` tree in
-  one hasher call per archive** (#3792) instead of one per file. The manifest
-  it compares is unchanged.
+- **Release archives no longer carry `skills/`** (#3798). VirusTotal's script
+  analysis flagged the rc.11 tarballs that did, so the tarballs and Homebrew
+  cask go back to resolving stage skills from the Claude Code plugin, as
+  through 0.8.9. The release now fails if any archive ships a `skills/` path.
 
 ## [0.8.10] - 2026-12-01
 
@@ -40,19 +41,6 @@ changelog, and the release workflow refuses a tag that does not.
   and it never fails a release (#3738).
 - The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
   (caffeinate pid), or why not (#3156).
-- **Release tarballs and the Homebrew cask now ship the stage skills**
-  (#3774). Every `nightgauge_<version>_<os>_<arch>.tar.gz` carries `skills/`
-  beside the binary, and the binary finds it there, so on a tarball or Homebrew
-  install `nightgauge run`, the scheduler and `nightgauge doctor` resolve stage
-  skills without the Claude Code plugin or `NIGHTGAUGE_SKILLS_ROOT`, and
-  `nightgauge skill roots` lists that tree first. `nightgauge skill render`
-  with no `--skills-root` now searches that same list, so it renders from an
-  extracted archive too. The binary refuses a bundled `skills/` that group or
-  other users can write, or that another user owns, and falls back to the
-  workspace and plugin trees; extract with a umask that keeps it private. The
-  release fails when an archive lacks `skills/` or ships a tree other than the
-  released commit's git tree, compared by path, exec bit and content, so a
-  gitignored file left under `skills/` fails it.
 
 ### Changed
 

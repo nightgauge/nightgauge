@@ -948,8 +948,8 @@ terminal install with no bundle and no checkout, such as `go install`. A
 packaged extension searches the same order; an Extension Development or Test
 host searches the override, the workspace, the bundle, then the plugin.
 A binary with none of these finds no skills: install the Claude Code plugin, set
-`NIGHTGAUGE_SKILLS_ROOT`, keep a release archive's `skills/` beside its binary
-(#3774), or use the prefix layout (#2220).
+`NIGHTGAUGE_SKILLS_ROOT`, put `skills/` beside the binary, or use the prefix
+layout (#2220). Release archives do not ship `skills/` (#3798).
 The bundle is used only when its directory (a symlink's target) is not group-
 or other-writable and is owned by the current user or root (#3774): it outranks
 the workspace, so a binary unpacked into a shared-writable directory must not

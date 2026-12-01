@@ -116,44 +116,22 @@ func expandArchiveGlob(src string) ([]string, error) {
 	return matches, err
 }
 
-// TestReleaseArchiveShipsTheSkillsTree (#3774): every release archive carries
-// the repository's skills/ tree at skills/<rel>, the path bundleSkillsRoot
-// reads beside the binary, and nothing under skills/ that the source lacks.
-func TestReleaseArchiveShipsTheSkillsTree(t *testing.T) {
+// TestReleaseArchiveShipsNoSkills (#3798): no release archive carries a
+// skills/ path. VirusTotal's script analysis flagged the rc.11 tarballs that
+// did; scripts/verify-archive-binaries.sh enforces the same on the built
+// archives.
+func TestReleaseArchiveShipsNoSkills(t *testing.T) {
 	layout := archiveLayout(t)
-
-	src := filepath.Join(repoRoot, "skills")
-	want := map[string]bool{}
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+	if len(layout) == 0 {
+		t.Fatalf("HARNESS ERROR: the archive layout is empty; the check would check nothing")
+	}
+	for dst, f := range layout {
+		if dst == "skills" || strings.HasPrefix(dst, "skills/") {
+			t.Errorf("the release archive ships %s; release archives must not carry skills/ (#3798)", dst)
 		}
-		rel, err := filepath.Rel(repoRoot, p)
-		if err != nil {
-			return err
-		}
-		want[filepath.ToSlash(rel)] = true
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("HARNESS ERROR: walk %s: %v", src, err)
-	}
-	if len(want) == 0 {
-		t.Fatalf("HARNESS ERROR: no files under %s; the check would check nothing", src)
-	}
-	var missing []string
-	for w := range want {
-		if _, ok := layout[w]; !ok {
-			missing = append(missing, w)
-		}
-	}
-	sort.Strings(missing)
-	for _, w := range missing {
-		t.Errorf("the release archive does not ship %s: add a .goreleaser.yml archives.files entry for skills/", w)
-	}
-	for dst := range layout {
-		if strings.HasPrefix(dst, "skills/") && !want[dst] {
-			t.Errorf("the release archive ships %s, which is not in the repository's skills/", dst)
+		// A dst or strip_parent can move a skill file off the skills/ path.
+		if src := path.Clean(f.Src); src == "skills" || strings.HasPrefix(src, "skills/") {
+			t.Errorf("the release archive ships %s from %s; release archives must not carry skills/ (#3798)", dst, f.Src)
 		}
 	}
 }
@@ -214,9 +192,9 @@ func TestReleaseArchiveShipsTheScriptPayloads(t *testing.T) {
 	}
 }
 
-// TestExpandArchiveGlobRefusesLossyDoubleStar pins the refusal the skills
-// layout check depends on (#3774): GoReleaser's `<dir>/**/<pattern>` skips the
-// files directly in <dir>, so the model must not accept it.
+// TestExpandArchiveGlobRefusesLossyDoubleStar pins the archive-glob model's
+// refusal (#3774): GoReleaser's `<dir>/**/<pattern>` skips the files directly
+// in <dir>, so the model must not accept it.
 func TestExpandArchiveGlobRefusesLossyDoubleStar(t *testing.T) {
 	for _, src := range []string{"skills/**/*", "skills/**/SKILL.md", "*/**"} {
 		if _, err := expandArchiveGlob(src); err == nil {

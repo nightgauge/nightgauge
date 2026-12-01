@@ -523,10 +523,10 @@ func TestReleaseWorkflowChecksDWARFBeforeDraftScan(t *testing.T) {
 	}
 }
 
-// TestReleaseWorkflowsVerifyArchiveSkillsAgainstTheCommit pins #3774: the
-// archive check compares skills/ with the built commit's git tree, so both
-// workflows must pass that commit, not a working-tree directory.
-func TestReleaseWorkflowsVerifyArchiveSkillsAgainstTheCommit(t *testing.T) {
+// TestReleaseWorkflowsVerifyArchivesAtTheCommit pins the archive check's call:
+// both workflows pass the built commit, which the script resolves before it
+// checks the archive binaries and rejects any skills/ path (#3798).
+func TestReleaseWorkflowsVerifyArchivesAtTheCommit(t *testing.T) {
 	for _, name := range []string{"release.yml", "staging.yml"} {
 		if !strings.Contains(readWorkflow(t, name), `verify-archive-binaries.sh dist bin "${{ github.sha }}"`) {
 			t.Errorf("%s must run verify-archive-binaries.sh dist bin \"${{ github.sha }}\"", name)

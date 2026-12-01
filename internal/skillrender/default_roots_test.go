@@ -417,9 +417,9 @@ func realPath(t *testing.T, p string) string {
 	return r
 }
 
-// TestBundleSkillsRootFindsTheFlatArchiveTree is the regression for #3774: an
-// extracted release archive (and the Homebrew Caskroom) puts skills/ beside
-// the binary, not one directory above it.
+// TestBundleSkillsRootFindsTheFlatArchiveTree is the regression for #3774: a
+// flat hand install puts skills/ beside the binary, not one directory above
+// it. Release archives no longer ship skills/ (#3798).
 func TestBundleSkillsRootFindsTheFlatArchiveTree(t *testing.T) {
 	exe := fakeFlatBundle(t)
 	want := realPath(t, filepath.Join(filepath.Dir(exe), "skills"))
@@ -445,8 +445,8 @@ func TestBundleSkillsRootPrefersTheSiblingTree(t *testing.T) {
 	}
 }
 
-// TestBundleSkillsRootFollowsASymlinkToTheArchive covers the Homebrew shape: a
-// PATH symlink in another directory points at the staged archive's binary.
+// TestBundleSkillsRootFollowsASymlinkToTheArchive covers a PATH symlink in
+// another directory pointing at a flat install's binary.
 func TestBundleSkillsRootFollowsASymlinkToTheArchive(t *testing.T) {
 	exe := fakeFlatBundle(t)
 	link := filepath.Join(t.TempDir(), "nightgauge")

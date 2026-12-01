@@ -198,8 +198,7 @@ A malformed overlay must never take down a pipeline run.
 Skill LOCATION: --skills-root (repeatable, first match wins) names the trees to
 search. Without it, render searches the list ` + "`nightgauge skill roots`" + ` prints
 for the current checkout: $` + skillrender.SkillsRootEnv + `, the trusted tree beside
-this binary, <git toplevel>/skills, then the Claude Code plugin's clone. So an
-extracted release archive renders from its own skills/.
+this binary, <git toplevel>/skills, then the Claude Code plugin's clone.
 
 Composed text goes to stdout. With --json, the provenance envelope goes to
 stdout instead — resolved keys, the fragments applied in order, the injection

@@ -255,8 +255,7 @@ references (skillRunner.ts L1984–2006) moves into the render step so the outpu
 is directly usable by the spawned agent.
 
 > Amended by #3774: with no `--skills-root`, `render` searches the list
-> `nightgauge skill roots` prints (`skillrender.ResolveRoots`), so a release
-> archive renders from its own `skills/`. An explicit `--skills-root` is
+> `nightgauge skill roots` prints (`skillrender.ResolveRoots`). An explicit `--skills-root` is
 > unchanged.
 
 ### 5. `behavior` block on `ModelDescriptor`, and a preflight gate

@@ -692,8 +692,8 @@ VSIXs bundle them, and GoReleaser copies them over its own build before
 archiving (`hooks.post` in `.goreleaser.yml`; `builder: prebuilt` is GoReleaser
 Pro only), so the archives and the Homebrew cask carry the same bytes. After
 GoReleaser, `scripts/verify-archive-binaries.sh dist bin "${{ github.sha }}"`
-fails the run unless every archive's binary equals its `bin/` binary and every
-archive ships a `skills/` tree identical to that commit's git tree (#3774). A local
+fails the run unless every archive's binary equals its `bin/` binary and no
+archive ships `skills/` (#3798). A local
 `goreleaser release --snapshot --clean` therefore needs `make build-all` first.
 
 ### Why it is worth doing

@@ -241,7 +241,7 @@ func Locate(stage string, roots []string) (string, error) {
 	return "", fmt.Errorf("SKILL.md not found for stage %q (searched roots %s; tried %s). "+
 		"Fix: install the Claude Code plugin (%s, then %s), which this binary then searches "+
 		"at %s; or run `export %s=<dir>` with <dir> containing %s/SKILL.md; "+
-		"or keep a release archive's skills/ beside its nightgauge binary, "+
+		"or put skills/ beside its nightgauge binary, "+
 		"or install the bundle layout <prefix>/bin/nightgauge beside <prefix>/skills/",
 		stage, strings.Join(roots, ", "), strings.Join(tried, ", "),
 		PluginMarketplaceAddCommand, PluginInstallCommand, pluginSkillsRootDisplay,
@@ -1489,8 +1489,8 @@ func FilterHeadlessTools(tools []string) ([]string, error) {
 // typo must show up in the not-found error's search list rather than vanish.
 //
 // THE CLAUDE CODE PLUGIN IS A FOURTH SOURCE (#3755). A `go install` and a
-// plugin-only install have no bundle beside the binary (a release tarball has
-// shipped one since #3774) and no skills/ in the user's repository, so those
+// plugin-only install have no bundle beside the binary (nor does a release
+// tarball, #3798) and no skills/ in the user's repository, so those
 // terminal installs left doctor blocked on NGD002. Installing the plugin from the `#stable`
 // marketplace clones this repository to
 // <claude-dir>/plugins/marketplaces/nightgauge-plugins/, whose root skills/
@@ -1526,9 +1526,8 @@ const (
 const ClaudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
 
 // skillsDirName is the directory that holds the skill directories in every
-// layout the binary searches: the release archive and the extension bundle
-// (.goreleaser.yml archives.files, scripts/verify-archive-binaries.sh), a
-// workspace checkout and the plugin's marketplace clone.
+// layout the binary searches: the extension bundle, a hand-installed flat
+// layout, a workspace checkout and the plugin's marketplace clone.
 const skillsDirName = "skills"
 
 // pluginSkillsSubpath is the marketplace clone's skills tree relative to the
@@ -1660,9 +1659,10 @@ func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 //
 // Two layouts ship a tree, checked in this order:
 //
-//   - Flat, `<dir>/nightgauge` beside `<dir>/skills/`: the release archive and
-//     the Homebrew Caskroom that stages it (#3774), the same shape
-//     internal/shippedfiles reads its payloads from (#3383).
+//   - Flat, `<dir>/nightgauge` beside `<dir>/skills/`: a hand install that
+//     puts skills/ next to the binary, the same shape internal/shippedfiles
+//     reads its payloads from (#3383). Release archives do not ship skills/
+//     (#3798).
 //   - Prefixed, `<prefix>/bin/nightgauge` beside `<prefix>/skills/`: the
 //     extension packages it with prefix `<bundle>/dist`, and a hand install
 //     (for example `~/.local/share/<name>/bin` + `~/.local/share/<name>/skills`)
