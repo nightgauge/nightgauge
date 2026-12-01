@@ -21,8 +21,17 @@ changelog, and the release workflow refuses a tag that does not.
   target, and a link in a group- or other-writable directory, or not owned by
   you or root, is refused so nobody else can retarget it.
 
+## [0.8.10] - 2026-12-01
+
 ### Added
 
+- A stable release cut behind `main` no longer leaves `main` red on the
+  plugin version: after publishing, the release opens (or refreshes) a pull
+  request that bumps the Claude plugin's patch version and records the plugin
+  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
+  and it never fails a release (#3738).
+- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
+  (caffeinate pid), or why not (#3156).
 - **Release tarballs and the Homebrew cask now ship the stage skills**
   (#3774). Every `nightgauge_<version>_<os>_<arch>.tar.gz` carries `skills/`
   beside the binary, and the binary finds it there, so on a tarball or Homebrew
@@ -37,19 +46,10 @@ changelog, and the release workflow refuses a tag that does not.
   released commit's git tree, compared by path, exec bit and content, so a
   gitignored file left under `skills/` fails it.
 
-### Fixed
-
-- **Test fixtures no longer leave git maintenance writing a pushed-to origin**
-  (#3782). A push over the local transport runs `git receive-pack` with
-  `GIT_CONFIG_COUNT` unset, so the environment disarm never reached it and it
-  forked `git maintenance run --auto --detach` in `gittest.ClonedRepo`'s bare
-  origin, failing `t.TempDir` cleanup under load. Every bare repository
-  `gittest.InitRepo` creates now carries the
-  disarm in its own config, and every `ClonedRepo` directory reports any
-  writer that outlives the test.
-
 ### Changed
 
+- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
+- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
 - **`nightgauge doctor` no longer blocks a repository with no board linked**
   (#3760). NGD011 is now a warning when `project.number` is unset, so doctor
   exits 1 and skill preflights continue, matching the README: single issues
@@ -68,23 +68,6 @@ changelog, and the release workflow refuses a tag that does not.
   `gh auth refresh -h github.com -s project`, the rule for which issues are
   picked up, and a link to the issue format. `docs/NIGHTGAUGE_SDLC.md` and
   `docs/ISSUE_TO_PR_WORKFLOW.md` link to it instead of repeating it (#3759).
-
-## [0.8.10] - 2026-12-01
-
-### Added
-
-- A stable release cut behind `main` no longer leaves `main` red on the
-  plugin version: after publishing, the release opens (or refreshes) a pull
-  request that bumps the Claude plugin's patch version and records the plugin
-  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
-  and it never fails a release (#3738).
-- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
-  (caffeinate pid), or why not (#3156).
-
-### Changed
-
-- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
-- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
 
 ### Fixed
 
@@ -167,6 +150,14 @@ is too low` / `billing_error`) is now recorded as `provider_billing` instead
   up from one hour), and decides that from VirusTotal's dates, so a re-run treats a known file
   like the first run did instead of failing it at once. A label still standing on that one
   re-check fails the gate; the scan timeouts grow by two hours to match (#3541).
+- **Test fixtures no longer leave git maintenance writing a pushed-to origin**
+  (#3782). A push over the local transport runs `git receive-pack` with
+  `GIT_CONFIG_COUNT` unset, so the environment disarm never reached it and it
+  forked `git maintenance run --auto --detach` in `gittest.ClonedRepo`'s bare
+  origin, failing `t.TempDir` cleanup under load. Every bare repository
+  `gittest.InitRepo` creates now carries the
+  disarm in its own config, and every `ClonedRepo` directory reports any
+  writer that outlives the test.
 
 ### Security
 
