@@ -146,10 +146,15 @@ scan needs no change.
   path, or an archive with no Go binary.
 - `staging.yml` runs it in the `dry-run` job, which the dispatched RC scan's
   `rc-scan` job needs. `release.yml` runs it before the draft is scanned. Both run it right
-  after `scripts/verify-archive-binaries.sh dist bin skills`, and both fail on
-  exit `1` or `2`. That script also fails an archive that lacks `skills/` at
-  its root or whose `skills/` differs from the tag's (`diff -r`, #3774): the
-  binary renders stages from `<exe dir>/skills`.
+  after `scripts/verify-archive-binaries.sh dist bin "${{ github.sha }}"`, and
+  both fail on exit `1` or `2`. That script also fails an archive that lacks
+  `skills/` at its root or whose `skills/` differs from `skills/` in that
+  commit's git tree (`git archive`, not the working directory, #3774). It
+  compares path, entry type, exec bit and sha256, so a gitignored or untracked
+  file packed from disk is drift. The binary renders stages from
+  `<exe dir>/skills`, and uses that tree only when it is a directory no group
+  or other user can write, owned by the current user or root; otherwise it
+  falls back to the workspace and plugin roots.
   Tests in the same package prove the step's position and that it fails
   closed.
 - The detector's regression tests build a small program for linux/amd64 and

@@ -691,9 +691,9 @@ The signed `bin/` binaries are the only darwin binaries a release ships. The
 VSIXs bundle them, and GoReleaser copies them over its own build before
 archiving (`hooks.post` in `.goreleaser.yml`; `builder: prebuilt` is GoReleaser
 Pro only), so the archives and the Homebrew cask carry the same bytes. After
-GoReleaser, `scripts/verify-archive-binaries.sh dist bin skills` fails the run
-unless every archive's binary equals its `bin/` binary and every archive ships a
-`skills/` tree identical to the tag's (#3774). A local
+GoReleaser, `scripts/verify-archive-binaries.sh dist bin "${{ github.sha }}"`
+fails the run unless every archive's binary equals its `bin/` binary and every
+archive ships a `skills/` tree identical to that commit's git tree (#3774). A local
 `goreleaser release --snapshot --clean` therefore needs `make build-all` first.
 
 ### Why it is worth doing

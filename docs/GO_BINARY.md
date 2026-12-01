@@ -883,14 +883,14 @@ nightgauge skill render --stage pr-merge --model opus --skills-root ./skills \
   --json --include-content
 ```
 
-| Flag                | Meaning                                                             |
-| ------------------- | ------------------------------------------------------------------- |
-| `--stage`           | Pipeline stage to render (required)                                 |
-| `--model`           | Concrete registry id or tier band; empty renders base-only          |
-| `--adapter`         | Selects the provider for tier resolution (`claude`, `codex`, …)     |
-| `--skills-root`     | Directory containing skill directories — **repeatable, first wins** |
-| `--json`            | Emit the provenance envelope instead of the composed text           |
-| `--include-content` | With `--json`, carry the composed text in the envelope's `content`  |
+| Flag                | Meaning                                                            |
+| ------------------- | ------------------------------------------------------------------ |
+| `--stage`           | Pipeline stage to render (required)                                |
+| `--model`           | Concrete registry id or tier band; empty renders base-only         |
+| `--adapter`         | Selects the provider for tier resolution (`claude`, `codex`, …)    |
+| `--skills-root`     | Skill tree to search, **repeatable, first wins**; default below    |
+| `--json`            | Emit the provenance envelope instead of the composed text          |
+| `--include-content` | With `--json`, carry the composed text in the envelope's `content` |
 
 **A missing include is an error.** `skill render` exits non-zero when an
 `<!-- include: -->` target or a phase-include target cannot be read, and names
@@ -903,10 +903,12 @@ merely wasteful — two renders are two filesystem snapshots, so an edit landing
 between them yields tool declarations describing a different document than the
 body. It requires `--json` and refuses without it rather than silently no-opping.
 
-**Skill location is the caller's input to `render`.** `render` owns only parsing,
-expansion, resolution, and composition. Supplying no `--skills-root` is an
-error rather than a guessed default — guessing is how an agent ends up reading
-a stale `~/.codex/skills` copy (#196).
+**`--skills-root` names the trees `render` searches.** Without it, `render`
+searches the list `nightgauge skill roots` prints for the checkout the current
+directory belongs to (#3774): `$NIGHTGAUGE_SKILLS_ROOT`, the trusted bundle
+beside the binary, `<git toplevel>/skills`, then the plugin clone. That is one
+resolver, not a guess, so an extracted release archive renders its own
+`skills/`; a stale `~/.codex/skills` copy is never searched (#196).
 
 **`nightgauge skill roots` answers the list** (#2718). `skillrender.ResolveRoots`
 is the only implementation of the order, and every host uses it:
@@ -948,6 +950,12 @@ host searches the override, the workspace, the bundle, then the plugin.
 A binary with none of these finds no skills: install the Claude Code plugin, set
 `NIGHTGAUGE_SKILLS_ROOT`, keep a release archive's `skills/` beside its binary
 (#3774), or use the prefix layout (#2220).
+The bundle is used only when its directory (a symlink's target) is not group-
+or other-writable and is owned by the current user or root (#3774): it outranks
+the workspace, so a binary unpacked into a shared-writable directory must not
+run a tree someone else planted. The first layout that exists decides; a
+refused flat `skills/` does not fall through to the prefixed one. Extract an
+archive with a private umask (`022` or stricter).
 `nightgauge doctor` reports the `skills` check: whether this binary can locate
 every stage's `SKILL.md`, and the roots it searched.
 
