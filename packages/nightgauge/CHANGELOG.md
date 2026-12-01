@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-01
+
+### Added
+
+- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
+  (caffeinate pid), or why not (#3156).
+
 ### Fixed
 
 - A billing rejection from the model provider is reported as a billing failure
@@ -18,13 +25,6 @@ and this project adheres to
 - Initialize Repository now records a personal-account repository as
   `owner_type: user` instead of `org`. Without a GitHub token it stops and asks
   for the owner type rather than writing a wrong one (#3757).
-
-### Added
-
-- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
-  (caffeinate pid), or why not (#3156).
-
-### Fixed
 
 - A workspace throttle read that fails, for example while the platform restarts, is now retried
   with capped backoff (2 s, 5 s, 15 s, then every 60 s) instead of waiting for the next token
@@ -1782,7 +1782,8 @@ shipped as [0.2.1].
 - Settings for authentication provider, model selection, and paths
 - Settings for notification sounds, volume, and Do Not Disturb respect
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...HEAD
+[0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/nightgauge/nightgauge/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/nightgauge/nightgauge/compare/v0.8.6...v0.8.7
