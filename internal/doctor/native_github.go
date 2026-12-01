@@ -435,7 +435,7 @@ func configInitRemedy(check string) Remedy {
 		checkAgainStep("NGD010"))
 }
 
-// projectLinkRemedy is the manual remedy for an unset project owner or number.
+// projectLinkRemedy is the manual remedy for an unlinked or half-linked board.
 func projectLinkRemedy(check, owner string) Remedy {
 	if owner == "" {
 		owner = "<owner>"
@@ -443,6 +443,7 @@ func projectLinkRemedy(check, owner string) Remedy {
 	return manualRemedy("link-project", "Link this repository to a project board", check,
 		"Set project.owner and project.number in .nightgauge/config.yaml",
 		"Or regenerate the file: `nightgauge config init --owner "+owner+" --project N --force`",
+		"To create a board, its fields and labels first, follow docs/PROJECT_SETUP.md",
 		checkAgainStep("NGD011"))
 }
 
@@ -481,19 +482,33 @@ func configFindings(cfg *config.Config, cfgErr error, cwd string) ([]Finding, st
 		[]string{"no_repo_config"}, configInitRemedy(check))}, "loaded: " + loadedDesc
 }
 
-// projectFindings reports a missing project owner or number as a blocker.
+// projectFindings reports an unlinked board as a warning and a half-set link
+// as a blocker. Single-issue runs need no board; only the autonomous scheduler
+// polls one, and every board-dependent check already treats an unset project
+// as not applicable (#3760). A number without an owner is a misconfiguration.
 func projectFindings(cfg *config.Config, cwd string) ([]Finding, string) {
 	const check, code = "project", "NGD011"
 	if cfg == nil {
 		// The config finding already reports this, with the same remedy.
 		return nil, "not applicable: no configuration (see config)"
 	}
-	if cfg.ProjectNumber == 0 || cfg.Owner == "" {
-		return []Finding{newFinding(check, code, SeverityBlocker,
-			"project number or owner not set in .nightgauge/config.yaml",
-			"the scheduler has no board to poll",
-			map[string]string{"owner": cfg.Owner, "project_number": strconv.Itoa(cfg.ProjectNumber)},
-			[]string{"unset"}, projectLinkRemedy(check, cfg.Owner))}, "project owner or number missing"
+	finding := func(sev Severity, state, title, cause string) []Finding {
+		evidence := map[string]string{"state": state, "owner": cfg.Owner,
+			"project_number": strconv.Itoa(cfg.ProjectNumber)}
+		return []Finding{newFinding(check, code, sev, title, cause, evidence,
+			[]string{state}, projectLinkRemedy(check, cfg.Owner))}
+	}
+	if cfg.ProjectNumber == 0 {
+		f := finding(SeverityWarning, "unlinked",
+			"no project board linked — single-issue runs work; the autonomous scheduler needs a board",
+			"project.number is not set in .nightgauge/config.yaml, so the scheduler has no board to poll")
+		return f, "no project board linked"
+	}
+	if cfg.Owner == "" {
+		f := finding(SeverityBlocker, "owner_missing",
+			"project owner not set in .nightgauge/config.yaml for project "+strconv.Itoa(cfg.ProjectNumber),
+			"a project number without an owner cannot be resolved to a board")
+		return f, "project owner missing"
 	}
 	return nil, fmt.Sprintf("project %d (owner: %s)", cfg.ProjectNumber, cfg.Owner)
 }

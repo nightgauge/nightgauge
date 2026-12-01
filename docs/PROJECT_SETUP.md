@@ -1,44 +1,96 @@
 # GitHub Project Setup
 
-This document describes the GitHub Project configuration for the nightgauge
-repository and how it integrates with the Nightgauge pipeline.
+This page sets up a GitHub Projects board, its fields and the pipeline's labels
+for your repository, then documents the Nightgauge project's own board as a
+reference.
 
-## Quick Start: Auto-Generate Configuration
+## Set up a board for your repository
 
-The fastest way to configure Nightgauge for a new repository is to use the
-auto-generation script. This queries the GitHub Project API and generates all
-required configuration files automatically.
+A board is optional for a first run. Single issues run without one, and
+`nightgauge doctor` reports an unlinked repository as an NGD011 warning, not a
+blocker. The autonomous scheduler polls a board, so link one before you start
+autonomous mode.
 
-```bash
-# Auto-generate configuration (recommended)
-./scripts/init-nightgauge-config.sh --project <number>
+The interactive equivalent is the `/nightgauge:repo-init` skill, which also
+creates the wider label taxonomy (`type:*`, `component:*`). The steps below use
+the CLI only.
 
-# Example: For project #10 in nightgauge organization
-./scripts/init-nightgauge-config.sh --project 10 --owner nightgauge
-```
-
-**What it generates:**
-
-| File                      | Purpose                                                          |
-| ------------------------- | ---------------------------------------------------------------- |
-| `.nightgauge/config.yaml` | Main configuration with project IDs and field option ID mappings |
-
-**Options:**
-
-| Option      | Description                              |
-| ----------- | ---------------------------------------- |
-| `--force`   | Overwrite existing configuration         |
-| `--merge`   | Merge with existing config (default)     |
-| `--dry-run` | Preview changes without writing files    |
-| `--json`    | Output JSON summary (for CI integration) |
-
-**Time savings:** ~15 minutes → <2 minutes per repository.
-
-After generation, verify the configuration:
+### 1. Grant the `project` scope
 
 ```bash
-./scripts/validate-project-config.sh --verify-with-api
+gh auth refresh -s project
 ```
+
+### 2. Write a config with no board linked
+
+```bash
+nightgauge config init --detect
+```
+
+This reads the owner and repository from the `origin` remote, looks up whether
+the owner is a user or an organization, and writes `.nightgauge/config.yaml`
+with no board linked. Single issues run from here; stop now if you do not need
+a board yet.
+
+### 3. Create the board, its fields and the labels
+
+Use the block that matches who owns the repository. `<N>` is the number that
+`gh project create` prints.
+
+User-owned repository (`<user>/<repo>`):
+
+```bash
+gh project create --owner "@me" --title "<title>"
+gh project link <N> --owner "@me" --repo <user>/<repo>
+nightgauge project ensure-fields --number <N> --owner <user> --owner-type user
+nightgauge label ensure --owner <user> --repo <repo>
+```
+
+Organization-owned repository (`<org>/<repo>`):
+
+```bash
+gh project create --owner <org> --title "<title>"
+gh project link <N> --owner <org> --repo <org>/<repo>
+nightgauge project ensure-fields --number <N> --owner <org> --owner-type org
+nightgauge label ensure --owner <org> --repo <repo>
+```
+
+No `nightgauge` verb creates a board or links a repository to one, so those two
+steps use `gh`. `project ensure-fields` creates Status, Priority, Size, Start
+date, Target date and Estimate, and adds any missing options to fields that
+already exist. `label ensure` creates the labels the pipeline reads
+(`pipeline:refined`, `auto-process`, `type:epic`, `owner-action`, `blocked`,
+`approved:architecture`, `pipeline:approved`). Both are idempotent.
+
+### 4. Link the board in the config
+
+```bash
+# User-owned
+nightgauge config init --owner <user> --owner-type user --project <N> --repo <repo> --force
+
+# Organization-owned
+nightgauge config init --owner <org> --owner-type org --project <N> --repo <repo> --force
+```
+
+With `--project`, the verb queries the board once for its ID and its field and
+option IDs and writes them into the config. Run it after `project ensure-fields`
+so those IDs exist. `--force` replaces the file step 2 wrote.
+
+### 5. Optional: add a view
+
+```bash
+nightgauge project view-create --project <N> --owner <owner> --owner-type <user|org> \
+  --name "Ready" --layout board --filter "status:Ready"
+```
+
+### 6. Verify
+
+```bash
+nightgauge doctor
+```
+
+NGD011 clears once `project.owner` and `project.number` are both set. See
+[DOCTOR.md](DOCTOR.md#ngd011) for what each finding means.
 
 ---
 
@@ -54,7 +106,7 @@ preflight:
   environment:
     - name: local-stack
       run: [curl, -sf, http://localhost:3001/health]
-      remedy: "Run ./scripts/dev-up.sh"
+      remedy: "Run docker compose up -d"
 ```
 
 Run `nightgauge preflight environment` to try the checks by hand. See
@@ -63,7 +115,12 @@ Run `nightgauge preflight environment` to try the checks by hand. See
 
 ---
 
-## Overview
+## Reference: the Nightgauge project's own board
+
+The rest of this page describes the board the Nightgauge repository itself
+uses. Treat it as an example of a working setup, not as steps to follow.
+
+### Overview
 
 | Property    | Value                                                |
 | ----------- | ---------------------------------------------------- |
@@ -72,12 +129,12 @@ Run `nightgauge preflight environment` to try the checks by hand. See
 | Purpose     | Track all issues through the development pipeline    |
 | Integration | Nightgauge pipeline skills auto-update project board |
 
-## Views
+### Views
 
 The project uses a minimal set of views optimized for solo or small team
 development.
 
-### Board (Primary)
+#### Board (Primary)
 
 | Property | Value                                            |
 | -------- | ------------------------------------------------ |
@@ -89,7 +146,7 @@ development.
 This is the default view for day-to-day development work. Items flow left to
 right as they progress through the pipeline.
 
-### Roadmap
+#### Roadmap
 
 | Property | Value                               |
 | -------- | ----------------------------------- |
@@ -100,7 +157,7 @@ right as they progress through the pipeline.
 Use this view for understanding the overall project timeline and milestone
 progress. Items are positioned based on their Start date and Target date fields.
 
-### My Items
+#### My Items
 
 | Property | Value                              |
 | -------- | ---------------------------------- |
@@ -112,7 +169,7 @@ progress. Items are positioned based on their Start date and Target date fields.
 A filtered view showing only items assigned to the current user. Useful for
 focusing on your personal work queue.
 
-### Sprint
+#### Sprint
 
 | Property | Value                       |
 | -------- | --------------------------- |
@@ -124,9 +181,9 @@ This view shows only issues assigned to the current sprint, filtering out
 backlog and future work. See [SPRINT_WORKFLOW.md](./SPRINT_WORKFLOW.md) for
 sprint planning guidance.
 
-## Fields
+### Fields
 
-### Built-in Fields
+#### Built-in Fields
 
 | Field               | Type       | Purpose                               |
 | ------------------- | ---------- | ------------------------------------- |
@@ -140,7 +197,7 @@ sprint planning guidance.
 | Parent issue        | Parent     | Epic/parent issue link                |
 | Sub-issues progress | Progress   | Completion % of sub-issues            |
 
-### Custom Fields
+#### Custom Fields
 
 | Field       | Type          | Options                                      | Purpose                 |
 | ----------- | ------------- | -------------------------------------------- | ----------------------- |
@@ -151,7 +208,7 @@ sprint planning guidance.
 | Start date  | Date          | -                                            | When work began         |
 | Target date | Date          | -                                            | Expected completion     |
 
-### Iteration Field
+#### Iteration Field
 
 | Field  | Type      | Purpose                   | Status     |
 | ------ | --------- | ------------------------- | ---------- |
@@ -161,12 +218,12 @@ The Sprint (Iteration) field enables the Sprint view and velocity tracking in
 Insights. See [SPRINT_WORKFLOW.md](./SPRINT_WORKFLOW.md) for configuration
 details.
 
-## Built-in Workflows
+### Built-in Workflows
 
 GitHub Projects v2 built-in workflows handle common status transitions
 automatically, without scripts or GitHub Actions.
 
-### Enabled Workflows (Project #1 — Nightgauge)
+#### Enabled Workflows (Project #1 — Nightgauge)
 
 | Workflow                       | Trigger                              | Action                    |
 | ------------------------------ | ------------------------------------ | ------------------------- |
@@ -179,7 +236,7 @@ automatically, without scripts or GitHub Actions.
 | Auto-archive items             | Item in Done for 14 days             | Archives from board       |
 | Pull request linked to issue   | PR linked to issue                   | Tracks linked PR on board |
 
-### Limitations
+#### Limitations
 
 - **No "Item reopened" workflow** — GitHub does not offer a built-in workflow to
   reset status when an issue is reopened. The pipeline handles this via scripts.
@@ -189,54 +246,54 @@ automatically, without scripts or GitHub Actions.
   Scripts that set Status to "Done" are idempotent with the built-in close→Done
   workflow.
 
-### Also Enabled on Project #2 (Nightgauge Platform)
+#### Also Enabled on Project #2 (Nightgauge Platform)
 
 The same set of workflows is enabled on the platform project board.
 
-## Pipeline Integration
+### Pipeline Integration
 
 The Nightgauge pipeline skills automatically interact with this project:
 
-### /nightgauge:issue-pickup
+#### /nightgauge:issue-pickup
 
 - Moves issue to "In progress" status when picked up
 - Assigns issue to the developer
 
-### /nightgauge:pr-create
+#### /nightgauge:pr-create
 
 - Links PR to issue
 - Updates status to "In review" when PR is created
 
-### /nightgauge:pr-merge
+#### /nightgauge:pr-merge
 
 - Updates status to "Done" after merge
 - Cleans up context files
 
-### Automation
+#### Automation
 
 Issues are automatically added to the project via the **Auto-add to project**
 built-in workflow (see [Built-in Workflows](#built-in-workflows) above).
-Priority and Size fields are set directly via GraphQL at issue creation (by
-`create-sub-issue.sh` or the issue-create workflow).
+Priority and Size fields are set at issue creation by the issue-create workflow,
+or later with `nightgauge project set-field`.
 
-## Priority and Size Fields
+### Priority and Size Fields
 
-Priority and Size are project board fields — not labels. They are set directly
-via GraphQL at issue creation by `create-sub-issue.sh` or the issue-create
-workflow.
+Priority and Size are project board fields — not labels. They are set at issue
+creation by the issue-create workflow, or later with `nightgauge project
+set-field`.
 
 **Labels are for classification** (`type:*`, `component:*`). **Board fields are
 for project management** (Priority, Size, Status).
 
-The `add-to-project.sh` script adds issues to the project board but does not map
-labels to Priority/Size fields. The `issue-pickup` skill reads Priority/Size
+`nightgauge project add <issue>` adds an issue to the project board but does not
+map labels to Priority/Size fields. The `issue-pickup` skill reads Priority/Size
 from board fields first, with a label fallback for legacy issues only.
 
-## Insights
+### Insights
 
 The project uses GitHub Insights for velocity and progress tracking.
 
-### Configured Charts
+#### Configured Charts
 
 | Chart               | Type    | Purpose                               | Field    |
 | ------------------- | ------- | ------------------------------------- | -------- |
@@ -244,11 +301,11 @@ The project uses GitHub Insights for velocity and progress tracking.
 | Velocity Trend      | Line    | Points completed per sprint over time | Estimate |
 | Status Distribution | Pie     | Work breakdown by status              | Status   |
 
-### Configuring Insights Charts
+#### Configuring Insights Charts
 
 These charts should be configured manually in the GitHub Project UI.
 
-#### Burn-up Chart
+##### Burn-up Chart
 
 1. Go to Project → Insights → New chart
 2. Select "Burn up" chart type
@@ -258,7 +315,7 @@ These charts should be configured manually in the GitHub Project UI.
 6. Name: "Burn-up by Sprint"
 7. Save chart
 
-#### Velocity Chart
+##### Velocity Chart
 
 1. Go to Project → Insights → New chart
 2. Select "Line" chart type
@@ -268,7 +325,7 @@ These charts should be configured manually in the GitHub Project UI.
 6. Name: "Velocity Trend"
 7. Save chart
 
-#### Status Distribution
+##### Status Distribution
 
 1. Go to Project → Insights → New chart
 2. Select "Pie" chart type
@@ -276,7 +333,7 @@ These charts should be configured manually in the GitHub Project UI.
 4. Name: "Status Distribution"
 5. Save chart
 
-### Interpreting Charts
+#### Interpreting Charts
 
 See [ESTIMATION.md](./ESTIMATION.md) for detailed guidance on:
 
@@ -284,13 +341,13 @@ See [ESTIMATION.md](./ESTIMATION.md) for detailed guidance on:
 - Using burn-up charts to detect scope creep
 - Capacity planning with velocity data
 
-## Multi-Project Configuration
+### Multi-Project Configuration
 
 For organizations that need to sync issues to multiple GitHub Projects (e.g.,
 engineering board, QA board, and leadership dashboard), Nightgauge supports
 a `projects:` array configuration.
 
-### When to Use Multi-Project Mode
+#### When to Use Multi-Project Mode
 
 | Scenario                       | Use Multi-Project? |
 | ------------------------------ | ------------------ |
@@ -299,7 +356,7 @@ a `projects:` array configuration.
 | Different views for leadership | Yes                |
 | QA and engineering boards      | Yes                |
 
-### Configuration
+#### Configuration
 
 Add a `projects:` array to `.nightgauge/config.yaml`:
 
@@ -322,7 +379,7 @@ projects:
     sync_filter: "priority:critical OR priority:high"
 ```
 
-### sync_filter Expressions
+#### sync_filter Expressions
 
 The `sync_filter` field uses boolean expressions to control which issues sync:
 
@@ -333,14 +390,14 @@ The `sync_filter` field uses boolean expressions to control which issues sync:
 | `NOT status:done`                              | Exclude completed items            |
 | `(type:feature OR type:bug) AND priority:high` | High priority features/bugs        |
 
-### Default Project
+#### Default Project
 
 One project must be marked `default: true` for reverse sync (project fields →
 labels). When you change a field in the default project, it syncs back to issue
 labels. Non-default projects receive label changes but don't trigger reverse
 sync.
 
-### Dashboard Integration
+#### Dashboard Integration
 
 When multi-project mode is active, the VSCode dashboard shows:
 
@@ -348,7 +405,7 @@ When multi-project mode is active, the VSCode dashboard shows:
 - **Aggregate view** - Combined counts across all projects
 - **Project-specific issue lists** - Filtered by the selected project
 
-### Backward Compatibility
+#### Backward Compatibility
 
 Existing single `project:` configurations continue to work unchanged. When both
 `project:` and `projects:` are present, the `projects:` array takes precedence.
@@ -358,7 +415,7 @@ complete schema reference.
 
 ---
 
-## Best Practices
+### Best Practices
 
 1. **Keep Status Updated**: Move items through columns as work progresses
 2. **Set Dates**: Use Start date and Target date for roadmap accuracy
@@ -366,7 +423,7 @@ complete schema reference.
 4. **Use My Items**: Start your day by checking your personal view
 5. **Link PRs**: Always link PRs to issues for automatic status updates
 
-## Removed Views
+### Removed Views
 
 The following views were removed to reduce clutter:
 

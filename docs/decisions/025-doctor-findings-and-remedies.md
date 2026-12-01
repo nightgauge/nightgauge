@@ -87,7 +87,7 @@ follows. `NGD000` is reserved for "check could not complete" (timeout or interna
 | NGD008 | `github_api_budget`      | warning      | Ledger budget near exhaustion                         |
 | NGD009 | `github_identity`        | info         | Identity summary (#2091)                              |
 | NGD010 | `config`                 | blocker      | `.nightgauge/config.yaml` invalid                     |
-| NGD011 | `project`                | blocker      | Project owner or number missing                       |
+| NGD011 | `project`                | warning      | No board linked; `blocker` when owner missing (#3760) |
 | NGD012 | `project_mapping`        | blocker      | Never printed today                                   |
 | NGD013 | `board_population`       | blocker      | Failed or empty board read (#2091)                    |
 | NGD014 | `complexity_model`       | warning      | Remedy: `outcome init`                                |

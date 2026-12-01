@@ -1321,14 +1321,14 @@ export NIGHTGAUGE_PROJECT_AUTO_DATES=true
   Target date missing
 - `/nightgauge-pr-merge` - Status set to "Done" by built-in workflow on
   close
-- Pipeline stages - Status field updates via `sync-project-status.sh`
+- Pipeline stages - Status field updates via `nightgauge project sync-status`
 
 **Note:** GitHub Project board fields (Status, Priority, Size) are the source of
 truth for project management. The pipeline writes directly to project fields via
 GraphQL — no `status:*` labels are used. Priority and Size are set directly as
-board fields at issue creation (by `create-sub-issue.sh` or the issue-create
-workflow) — `add-to-project.sh` adds issues to the board but does not map labels
-to Priority/Size fields. Labels are for classification (`type:*`,
+board fields at issue creation (by the issue-create workflow, or later with
+`nightgauge project set-field`) — `nightgauge project add` adds issues to the
+board but does not map labels to Priority/Size fields. Labels are for classification (`type:*`,
 `component:*`).
 
 #### project.sprint
@@ -1452,10 +1452,11 @@ project:
 
 **Discovery:**
 
-Use the init script to discover custom field IDs:
+List the board's fields with `gh` and copy the field and option IDs:
 
 ```bash
-scripts/init-nightgauge-config.sh --project 10 --custom-field "Component"
+gh project field-list 10 --owner <owner> --format json \
+  | jq '.fields[] | select(.name == "Component")'
 ```
 
 **Label Prefix Rules:**
@@ -1464,10 +1465,8 @@ scripts/init-nightgauge-config.sh --project 10 --custom-field "Component"
 - Cannot use reserved prefixes: `priority`, `size`
 - Recommend lowercase with hyphens (e.g., `story-points`)
 
-**Used by:**
-
-- `add-to-project.sh` - Syncs custom field labels to project fields
-- `init-nightgauge-config.sh` - Discovers custom field IDs and options
+**Used by:** no `nightgauge` command applies `custom_fields` mappings today;
+see [CUSTOM_FIELDS.md](CUSTOM_FIELDS.md#label--field-sync).
 
 ---
 
@@ -1603,7 +1602,6 @@ the primary board for status reads and dashboard display.
 1. Only one project can have `default: true`
 2. If no project is marked as default, the first project in the array is used
 3. The default project is the source of truth for the VSCode extension dashboard
-4. All configured projects receive issue additions from `add-to-project.sh`
 
 **Example:**
 
@@ -1620,8 +1618,6 @@ projects:
 
 **Used by:**
 
-- `add-to-project.sh` - Adds issues to all matching projects
-- `sync-project-status.sh` - Updates Status field across all projects
 - `ProjectBoardService.ts` - Dashboard project selector and aggregation
 
 **Dashboard Integration:**
@@ -5665,7 +5661,6 @@ export NIGHTGAUGE_AUTOMATION_DRY_RUN=true
 
 **Used by:**
 
-- `sync-project-status.sh` - Invokes automations after project field updates
 - `AutomationService.ts` - VSCode extension integration
 
 ---
