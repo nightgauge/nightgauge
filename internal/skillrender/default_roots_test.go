@@ -40,7 +40,7 @@ func TestDefaultRootsListsTheBundleTree(t *testing.T) {
 	exe := fakeBundle(t, true)
 	bundleSkills := filepath.Join(filepath.Dir(filepath.Dir(exe)), "skills")
 
-	roots := defaultRoots("/repo", exe, "")
+	roots := defaultRoots("/repo", exe, "", "")
 
 	if len(roots) != 2 {
 		t.Fatalf("roots = %v, want the bundle tree and the workspace tree", roots)
@@ -64,7 +64,7 @@ func TestDefaultRootsListsTheBundleTree(t *testing.T) {
 func TestDefaultRootsOmitsAMissingBundleTree(t *testing.T) {
 	exe := fakeBundle(t, false)
 
-	roots := defaultRoots("/repo", exe, "")
+	roots := defaultRoots("/repo", exe, "", "")
 
 	if len(roots) != 1 {
 		t.Fatalf("roots = %v, want only the workspace tree when no bundle exists", roots)
@@ -74,7 +74,7 @@ func TestDefaultRootsOmitsAMissingBundleTree(t *testing.T) {
 // TestDefaultRootsSurvivesAnUnknownExecutable pins the degenerate arm:
 // os.Executable can fail, and a render must still search the workspace.
 func TestDefaultRootsSurvivesAnUnknownExecutable(t *testing.T) {
-	roots := defaultRoots("/repo", "", "")
+	roots := defaultRoots("/repo", "", "", "")
 
 	if len(roots) != 1 || roots[0] != filepath.Join("/repo", "skills") {
 		t.Fatalf("roots = %v, want just the workspace tree", roots)
@@ -83,12 +83,13 @@ func TestDefaultRootsSurvivesAnUnknownExecutable(t *testing.T) {
 
 // rootOrderVector is one case of skill-root-order.json, which the extension's
 // host facts reach through `nightgauge skill roots`. Want lists the tokens
-// override, bundle and workspace.
+// override, bundle, workspace and plugin.
 type rootOrderVector struct {
 	Name        string   `json:"name"`
 	Mode        string   `json:"mode"`
 	Override    bool     `json:"override"`
 	Bundle      bool     `json:"bundle"`
+	Plugin      bool     `json:"plugin"`
 	NoWorkspace bool     `json:"no_workspace"`
 	Want        []string `json:"want"`
 }
@@ -109,13 +110,16 @@ func rootOrderVectors(t *testing.T) []rootOrderVector {
 }
 
 // TestResolveRootsMatchesTheVectors pins #2718's order for every host: override,
-// bundle, workspace, with the last two swapped for a development host.
+// bundle, workspace, with the bundle and workspace swapped for a development
+// host, and the Claude Code plugin tree last in both (#3755).
 func TestResolveRootsMatchesTheVectors(t *testing.T) {
 	const override, bundle = "/operator/skills", "/ext/dist/skills"
+	const plugin = "/home/u/.claude/plugins/marketplaces/nightgauge-plugins/skills"
 	tokens := map[string]string{
 		"override":  override,
 		"bundle":    bundle,
 		"workspace": filepath.Join("/repo", "skills"),
+		"plugin":    plugin,
 	}
 	modes := map[string]int{}
 	for _, v := range rootOrderVectors(t) {
@@ -130,6 +134,9 @@ func TestResolveRootsMatchesTheVectors(t *testing.T) {
 			}
 			if v.Bundle {
 				in.Bundle = bundle
+			}
+			if v.Plugin {
+				in.Plugin = plugin
 			}
 			want := make([]string, 0, len(v.Want))
 			for _, token := range v.Want {
@@ -198,7 +205,7 @@ func TestLocateFallsBackToTheWorkspace(t *testing.T) {
 	onlyWorkspace := write(filepath.Join(workspace, "skills"), "issue-pickup")
 	write(filepath.Join(workspace, "skills"), "feature-dev")
 	bundled := write(bundle, "feature-dev")
-	roots := defaultRoots(workspace, exe, "")
+	roots := defaultRoots(workspace, exe, "", "")
 
 	got, err := Locate("issue-pickup", roots)
 	if err != nil {
@@ -225,11 +232,11 @@ func TestLocateFallsBackToTheWorkspace(t *testing.T) {
 // when it does not exist, so a typo shows in the not-found error.
 func TestDefaultRootsKeepsAMissingOverride(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nope")
-	roots := defaultRoots("/repo", "", "  "+missing+" ")
+	roots := defaultRoots("/repo", "", "  "+missing+" ", "")
 	if len(roots) != 2 || roots[0] != missing {
 		t.Fatalf("roots = %v, want %q and the workspace tree", roots, missing)
 	}
-	if got := defaultRoots("/repo", "", "   "); len(got) != 1 {
+	if got := defaultRoots("/repo", "", "   ", ""); len(got) != 1 {
 		t.Fatalf("blank override: roots = %v, want only the workspace tree", got)
 	}
 }
@@ -262,8 +269,106 @@ func TestDefaultRootsReadsTheEnvOverride(t *testing.T) {
 	}
 }
 
+// writeMarketplaceTree lays out the Claude Code `#stable` marketplace clone
+// under claudeDir — plugins/marketplaces/nightgauge-plugins/skills/
+// nightgauge-<stage>/SKILL.md for every stage — and returns its skills dir.
+func writeMarketplaceTree(t *testing.T, claudeDir string) string {
+	t.Helper()
+	skills := filepath.Join(claudeDir, "plugins", "marketplaces", PluginMarketplaceName, "skills")
+	for _, dir := range StageSkillDirs {
+		if err := os.MkdirAll(filepath.Join(skills, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skills, dir, "SKILL.md"), []byte("# s\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return skills
+}
+
+// TestDefaultRootsFindsTheClaudeMarketplaceTree is #3755: a terminal install
+// with only the Claude Code plugin — no bundle beside the binary, no override,
+// no skills/ in the repository — must resolve every stage from the plugin's
+// marketplace clone.
+func TestDefaultRootsFindsTheClaudeMarketplaceTree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(SkillsRootEnv, "")
+	workspace := t.TempDir() // a repository with no skills/ tree
+
+	for stage := range StageSkillDirs {
+		if _, err := Locate(stage, DefaultRoots(workspace)); err == nil {
+			t.Fatalf("stage %q resolved before the plugin was installed; the test cannot go red", stage)
+		}
+	}
+
+	skills := writeMarketplaceTree(t, filepath.Join(home, ".claude"))
+	want, err := filepath.EvalSymlinks(skills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := DefaultRoots(workspace)
+	if roots[len(roots)-1] != want {
+		t.Fatalf("DefaultRoots = %v, want the marketplace tree %q last", roots, want)
+	}
+	for stage, dir := range StageSkillDirs {
+		got, err := Locate(stage, roots)
+		if err != nil {
+			t.Errorf("Locate(%q): %v", stage, err)
+			continue
+		}
+		if got != filepath.Join(want, dir, "SKILL.md") {
+			t.Errorf("Locate(%q) = %q, want it from the marketplace tree", stage, got)
+		}
+	}
+}
+
+// TestPluginSkillsRootFollowsClaudeConfigDir: Claude Code puts its plugins
+// under $CLAUDE_CONFIG_DIR when set, so ~/.claude is not consulted then, and a
+// missing tree is never listed.
+func TestPluginSkillsRootFollowsClaudeConfigDir(t *testing.T) {
+	home, configDir := t.TempDir(), t.TempDir()
+	homeWant, err := filepath.EvalSymlinks(writeMarketplaceTree(t, filepath.Join(home, ".claude")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromConfig := writeMarketplaceTree(t, configDir)
+	want, err := filepath.EvalSymlinks(fromConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pluginSkillsRoot(configDir, home); got != want {
+		t.Errorf("pluginSkillsRoot with CLAUDE_CONFIG_DIR = %q, want %q", got, want)
+	}
+	if got := pluginSkillsRoot("", t.TempDir()); got != "" {
+		t.Errorf("pluginSkillsRoot with no marketplace tree = %q, want \"\"", got)
+	}
+	if got := pluginSkillsRoot(t.TempDir(), home); got != "" {
+		t.Errorf("CLAUDE_CONFIG_DIR without a tree fell back to ~/.claude: %q", got)
+	}
+	if got := pluginSkillsRoot("  ", home); got != homeWant {
+		t.Errorf("whitespace CLAUDE_CONFIG_DIR = %q, want the ~/.claude tree %q", got, homeWant)
+	}
+	fileHome := t.TempDir()
+	notDir := filepath.Join(append([]string{fileHome, ".claude"}, pluginSkillsSubpath...)...)
+	if err := os.MkdirAll(filepath.Dir(notDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := pluginSkillsRoot("", fileHome); got != "" {
+		t.Errorf("a regular file at the skills path = %q, want \"\"", got)
+	}
+	if got := pluginSkillsRoot("", ""); got != "" {
+		t.Errorf("pluginSkillsRoot with no home = %q, want \"\"", got)
+	}
+}
+
 // TestLocateErrorNamesRootsAndFixes pins the not-found text: every searched
-// root, and both remedies (bundle layout, NIGHTGAUGE_SKILLS_ROOT).
+// root, and the runnable remedies (plugin install commands, an export of
+// NIGHTGAUGE_SKILLS_ROOT, the bundle layout) — #3755.
 func TestLocateErrorNamesRootsAndFixes(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	_, err := Locate("issue-pickup", []string{a, b})
@@ -275,8 +380,11 @@ func TestLocateErrorNamesRootsAndFixes(t *testing.T) {
 		`SKILL.md not found for stage "issue-pickup"`,
 		"searched roots " + a + ", " + b,
 		"<prefix>/bin/nightgauge beside <prefix>/skills/",
-		SkillsRootEnv,
+		"export " + SkillsRootEnv + "=<dir>",
 		"nightgauge-issue-pickup/SKILL.md",
+		"claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable",
+		"claude plugin install nightgauge@nightgauge-plugins",
+		"plugins/marketplaces/nightgauge-plugins/skills",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q lacks %q", msg, want)

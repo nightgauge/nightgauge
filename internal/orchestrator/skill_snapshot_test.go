@@ -406,3 +406,59 @@ func TestRunSkillSnapshotFreezesDirectories(t *testing.T) {
 		t.Errorf("snapshot survived drop: %v", err)
 	}
 }
+
+// TestStageSkillRootsFreezesThePluginTree is #3755's review catch: Claude Code
+// updates the `#stable` marketplace clone in place, so a stage of a run must
+// render the plugin's skills as they stood at the run's first render, not
+// whatever an update left mid-run. A plugin absent at run start stays absent.
+//
+// Serial: sets the environment.
+func TestStageSkillRootsFreezesThePluginTree(t *testing.T) {
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	claudeDir := t.TempDir()
+	t.Setenv(skillrender.ClaudeConfigDirEnv, claudeDir)
+	root := layouttest.Repo(t) // no skills/ tree: the plugin is the only source
+	thawOnCleanup(t, root)
+	skill := filepath.Join(claudeDir, "plugins", "marketplaces",
+		skillrender.PluginMarketplaceName, "skills", "nightgauge-feature-dev", "SKILL.md")
+	render := func(runID string) (string, error) {
+		t.Helper()
+		r, err := skillrender.Render(skillrender.Options{
+			Stage: "feature-dev", SkillsRoots: stageSkillRoots(root, root, 7, runID),
+		})
+		if err != nil {
+			return "", err
+		}
+		return r.Content, nil
+	}
+
+	writeTestFile(t, skill, "---\nname: feature-dev\n---\nrun-start body\n")
+	if got, err := render("run-p"); err != nil || !strings.Contains(got, "run-start body") {
+		t.Fatalf("first render = %q, %v; want the run-start body", got, err)
+	}
+	writeTestFile(t, skill, "---\nname: feature-dev\n---\nUPDATED by a #stable pull\n")
+	if got, err := render("run-p"); err != nil || !strings.Contains(got, "run-start body") {
+		t.Fatalf("second render of the same run = %q, %v; want the frozen run-start body", got, err)
+	}
+	if got, err := render(""); err == nil {
+		t.Fatalf("render with no run id = %q; want the live plugin tree omitted", got)
+	}
+
+	// A plugin installed after the run's first render is not picked up mid-run.
+	other := layouttest.Repo(t)
+	thawOnCleanup(t, other)
+	if err := os.RemoveAll(filepath.Dir(filepath.Dir(skill))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skillrender.Render(skillrender.Options{
+		Stage: "feature-dev", SkillsRoots: stageSkillRoots(other, other, 8, "run-q"),
+	}); err == nil {
+		t.Fatal("render with no plugin installed succeeded")
+	}
+	writeTestFile(t, skill, "---\nname: feature-dev\n---\nlate install\n")
+	if r, err := skillrender.Render(skillrender.Options{
+		Stage: "feature-dev", SkillsRoots: stageSkillRoots(other, other, 8, "run-q"),
+	}); err == nil {
+		t.Fatalf("render after a mid-run install = %q; want the absence frozen", r.Content)
+	}
+}

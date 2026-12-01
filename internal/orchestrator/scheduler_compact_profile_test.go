@@ -209,6 +209,7 @@ func dispatchedSnapshotRoots(t *testing.T, root string, issue int) []string {
 		Workspace: filepath.Join(base, entries[0].Name()),
 		Bundle:    skillrender.ExecutableBundleRoot(),
 		Override:  os.Getenv(skillrender.SkillsRootEnv),
+		Plugin:    skillrender.PluginSkillsRoot(),
 	})
 }
 

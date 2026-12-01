@@ -53,8 +53,10 @@ func skillRootsCmd() *cobra.Command {
 		Short:        "List the skills trees a host searches, first match wins",
 		SilenceUsage: true,
 		Long: `List skills roots in search order: $` + skillrender.SkillsRootEnv + `, then the build's
-bundle, then <workspace>/skills. --workspace-first swaps the last two, for an
-Extension Development or Test host.
+bundle, then <workspace>/skills, then the Claude Code plugin's marketplace clone
+(` + skillrender.PluginSkillsRootDisplay() + `) when it exists.
+--workspace-first swaps the bundle and the workspace, for an Extension
+Development or Test host.
 
 --bundle replaces the tree found beside this binary. The extension passes it
 because its self-healed path is a fact the binary cannot see, and its binary
@@ -69,6 +71,7 @@ may come from PATH. The override is read only from the environment.`,
 				Workspace:      workspace,
 				Bundle:         bundleRoot,
 				Override:       os.Getenv(skillrender.SkillsRootEnv),
+				Plugin:         skillrender.PluginSkillsRoot(),
 				WorkspaceFirst: workspaceFirst,
 			})
 			if roots == nil {

@@ -36,6 +36,23 @@
     "want": ["bundle"]
   },
   {
+    "name": "production-all-roots-and-plugin",
+    "mode": "production",
+    "override": true,
+    "bundle": true,
+    "plugin": true,
+    "want": ["override", "bundle", "workspace", "plugin"]
+  },
+  {
+    "name": "production-plugin-only",
+    "mode": "production",
+    "override": false,
+    "bundle": false,
+    "plugin": true,
+    "no_workspace": true,
+    "want": ["plugin"]
+  },
+  {
     "name": "development-all-roots",
     "mode": "development",
     "override": true,
@@ -48,5 +65,13 @@
     "override": false,
     "bundle": true,
     "want": ["workspace", "bundle"]
+  },
+  {
+    "name": "development-all-roots-and-plugin",
+    "mode": "development",
+    "override": true,
+    "bundle": true,
+    "plugin": true,
+    "want": ["override", "workspace", "bundle", "plugin"]
   }
 ]

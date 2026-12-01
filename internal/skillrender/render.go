@@ -239,9 +239,12 @@ func Locate(stage string, roots []string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("SKILL.md not found for stage %q (searched roots %s; tried %s). "+
-		"Fix: install the bundle layout <prefix>/bin/nightgauge beside <prefix>/skills/, "+
-		"or set %s to a directory containing %s/SKILL.md",
-		stage, strings.Join(roots, ", "), strings.Join(tried, ", "), SkillsRootEnv, dir)
+		"Fix: install the Claude Code plugin (%s, then %s), which this binary then searches "+
+		"at %s; or run `export %s=<dir>` with <dir> containing %s/SKILL.md; "+
+		"or install the bundle layout <prefix>/bin/nightgauge beside <prefix>/skills/",
+		stage, strings.Join(roots, ", "), strings.Join(tried, ", "),
+		PluginMarketplaceAddCommand, PluginInstallCommand, pluginSkillsRootDisplay,
+		SkillsRootEnv, dir)
 }
 
 // opencodeHostAdapter is the one adapter whose model string is not a plain
@@ -1477,13 +1480,85 @@ func FilterHeadlessTools(tools []string) ([]string, error) {
 // it is listed even when it does not resolve: the operator asked for it, and a
 // typo must show up in the not-found error's search list rather than vanish.
 //
+// THE CLAUDE CODE PLUGIN IS A FOURTH SOURCE (#3755). A release tarball, a
+// `go install` and a plugin-only install have no bundle beside the binary and
+// no skills/ in the user's repository, so every documented terminal install
+// left doctor blocked on NGD002. Installing the plugin from the `#stable`
+// marketplace clones this repository to
+// <claude-dir>/plugins/marketplaces/nightgauge-plugins/, whose root skills/
+// is exactly the nightgauge-<stage>/SKILL.md layout Locate matches. That
+// clone is listed only when it exists, like the bundle, and ranked last: it
+// tracks `#stable` rather than this binary, so it fills the gap when nothing
+// else resolves and never replaces a build's own skills or a checkout's.
+//
 // The order itself lives in ResolveRoots, which every host shares.
 func DefaultRoots(workspaceRoot string) []string {
 	exe, err := os.Executable()
 	if err != nil {
 		exe = ""
 	}
-	return defaultRoots(workspaceRoot, exe, os.Getenv(SkillsRootEnv))
+	return defaultRoots(workspaceRoot, exe, os.Getenv(SkillsRootEnv), PluginSkillsRoot())
+}
+
+// PluginMarketplaceName is the marketplace name the `#stable` install
+// registers (.claude-plugin/marketplace.json), and so the directory Claude
+// Code clones it into under <claude-dir>/plugins/marketplaces/.
+const PluginMarketplaceName = "nightgauge-plugins"
+
+// PluginMarketplaceAddCommand and PluginInstallCommand are the terminal
+// commands that install the Claude Code plugin, and with it the skills tree
+// PluginSkillsRoot finds. Remedies quote them verbatim so a user can paste them.
+const (
+	PluginMarketplaceAddCommand = "claude plugin marketplace add " +
+		"https://github.com/nightgauge/nightgauge.git#stable"
+	PluginInstallCommand = "claude plugin install nightgauge@" + PluginMarketplaceName
+)
+
+// ClaudeConfigDirEnv is Claude Code's own override of its ~/.claude directory.
+const ClaudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
+
+// pluginSkillsSubpath is the marketplace clone's skills tree relative to the
+// Claude directory; the lookup and the user-facing text both derive from it.
+var pluginSkillsSubpath = []string{"plugins", "marketplaces", PluginMarketplaceName, "skills"}
+
+// pluginSkillsRootDisplay is PluginSkillsRoot's location as a user reads it.
+var pluginSkillsRootDisplay = "~/.claude/" + strings.Join(pluginSkillsSubpath, "/") +
+	" (under $" + ClaudeConfigDirEnv + " when set)"
+
+// PluginSkillsRootDisplay returns where PluginSkillsRoot looks, for messages
+// that must name the directory whether or not it exists.
+func PluginSkillsRootDisplay() string { return pluginSkillsRootDisplay }
+
+// PluginSkillsRoot is the Claude Code marketplace clone's skills tree, or ""
+// when it does not exist. The Claude directory follows Claude Code's own rule:
+// $CLAUDE_CONFIG_DIR when set, else ~/.claude.
+func PluginSkillsRoot() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	return pluginSkillsRoot(os.Getenv(ClaudeConfigDirEnv), home)
+}
+
+// pluginSkillsRoot is PluginSkillsRoot with its environment injected.
+// Symlinks are resolved like bundleSkillsRoot's, so the root Locate returns
+// paths under is the real tree.
+func pluginSkillsRoot(claudeConfigDir, home string) string {
+	claudeDir := strings.TrimSpace(claudeConfigDir)
+	if claudeDir == "" {
+		if home == "" {
+			return ""
+		}
+		claudeDir = filepath.Join(home, ".claude")
+	}
+	candidate := filepath.Join(append([]string{claudeDir}, pluginSkillsSubpath...)...)
+	if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+		candidate = resolved
+	}
+	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		return candidate
+	}
+	return ""
 }
 
 // SkillsRootEnv is the environment variable naming an explicit skills tree:
@@ -1501,6 +1576,9 @@ type RootInputs struct {
 	Bundle string
 	// Override is the operator's explicit tree, SkillsRootEnv.
 	Override string
+	// Plugin is the Claude Code marketplace clone's skills tree,
+	// PluginSkillsRoot. It is always ranked last. Empty omits the root.
+	Plugin string
 	// WorkspaceFirst ranks the workspace ahead of the bundle, for an Extension
 	// Development or Test host: testing the checkout is why those hosts exist.
 	WorkspaceFirst bool
@@ -1516,6 +1594,10 @@ type RootInputs struct {
 // the bundle lacks still resolves. A contributor testing a live tree sets
 // SkillsRootEnv. The override is listed even when it does not exist, so a typo
 // shows in the not-found error.
+//
+// THE PLUGIN COMES LAST, IN EVERY MODE (#3755). The Claude Code marketplace
+// clone tracks `#stable`, not this build, so it only resolves a stage nothing
+// above it holds: the terminal install with no bundle and no checkout.
 func ResolveRoots(in RootInputs) []string {
 	var roots []string
 	if override := strings.TrimSpace(in.Override); override != "" {
@@ -1525,9 +1607,9 @@ func ResolveRoots(in RootInputs) []string {
 	if in.Workspace != "" {
 		workspace = filepath.Join(in.Workspace, "skills")
 	}
-	inferred := []string{in.Bundle, workspace}
+	inferred := []string{in.Bundle, workspace, in.Plugin}
 	if in.WorkspaceFirst {
-		inferred = []string{workspace, in.Bundle}
+		inferred = []string{workspace, in.Bundle, in.Plugin}
 	}
 	for _, root := range inferred {
 		if root != "" {
@@ -1546,13 +1628,15 @@ func ExecutableBundleRoot() string {
 	return bundleSkillsRoot(exe)
 }
 
-// defaultRoots is DefaultRoots with the executable path and the override
-// injected, so every arm is testable without a real bundle or environment.
-func defaultRoots(workspaceRoot, exe, override string) []string {
+// defaultRoots is DefaultRoots with the executable path, the override and the
+// plugin root injected, so every arm is testable without a real bundle,
+// environment or Claude Code install.
+func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 	return ResolveRoots(RootInputs{
 		Workspace: workspaceRoot,
 		Bundle:    bundleSkillsRoot(exe),
 		Override:  override,
+		Plugin:    plugin,
 	})
 }
 

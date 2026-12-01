@@ -14,8 +14,23 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Security
+
+- Updated the transitive `cross-spawn` dependency from 7.0.6 to 7.1.2 to
+  fix GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch
+  files).
+
 ### Fixed
 
+- A terminal install (release tarball, `go install`, Claude Code plugin) no
+  longer leaves `nightgauge doctor` blocked on NGD002 with no way forward. The
+  binary now also searches the Claude Code plugin's marketplace clone,
+  `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
+  `$CLAUDE_CONFIG_DIR` when set), after every other skills root. The NGD002 fix
+  and the missing-skill error now name the `claude plugin` install commands and
+  `export NIGHTGAUGE_SKILLS_ROOT=<dir>`. A pipeline run freezes the plugin's
+  skills at its first stage, so a `#stable` update mid-run cannot change what
+  later stages of that run execute.
 - A transient GitHub 5xx or network error while installing syft no longer
   fails a release or RC build: the download is retried with backoff and
   verified against a pinned sha256, and a persistent failure still fails the

@@ -52,7 +52,14 @@ func TestCheckSkillsRootWarnsWithRootsAndRemedy(t *testing.T) {
 		t.Fatalf("no finding (detail %q); want a warning", detail)
 	}
 	warning := findingsText(fs)
-	for _, want := range []string{"issue-pickup", a, b, "<prefix>/skills/", skillrender.SkillsRootEnv} {
+	for _, want := range []string{
+		"issue-pickup", a, b, "<prefix>/skills/",
+		// #3755: the remedy names commands a user can paste, not a layout.
+		"claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable",
+		"claude plugin install nightgauge@nightgauge-plugins",
+		"export " + skillrender.SkillsRootEnv + "=",
+		"plugins/marketplaces/nightgauge-plugins/skills",
+	} {
 		if !strings.Contains(warning, want) {
 			t.Errorf("warning %q lacks %q", warning, want)
 		}
@@ -73,6 +80,36 @@ func TestCheckSkillsRootReadsTheEnvOverride(t *testing.T) {
 
 	if fs, _ := skillsRootFindings(t.TempDir()); len(fs) != 0 {
 		t.Fatalf("with %s set: %s", skillrender.SkillsRootEnv, findingsText(fs))
+	}
+}
+
+// TestCheckSkillsRootFindsTheClaudeMarketplaceTree is #3755: a terminal install
+// with only the Claude Code plugin, no NIGHTGAUGE_SKILLS_ROOT, no bundle and no
+// skills/ in the repository, must not block on NGD002.
+func TestCheckSkillsRootFindsTheClaudeMarketplaceTree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	marketplace := filepath.Join(home, ".claude", "plugins", "marketplaces",
+		skillrender.PluginMarketplaceName, "skills")
+
+	if fs, _ := skillsRootFindings(t.TempDir()); len(fs) == 0 {
+		t.Fatal("no finding before the plugin is installed; the test cannot go red")
+	}
+
+	var all []string
+	for stage := range skillrender.StageSkillDirs {
+		all = append(all, stage)
+	}
+	writeSkills(t, marketplace, all...)
+
+	fs, detail := skillsRootFindings(t.TempDir())
+	if len(fs) != 0 {
+		t.Fatalf("with the marketplace tree installed: %s", findingsText(fs))
+	}
+	if !strings.Contains(detail, filepath.Join("marketplaces", skillrender.PluginMarketplaceName, "skills")) {
+		t.Errorf("detail %q does not name the marketplace tree", detail)
 	}
 }
 

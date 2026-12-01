@@ -65,6 +65,13 @@ func Isolate() (cleanup func()) {
 		fmt.Fprintf(os.Stderr, "hometest: could not set HOME: %v\n", err)
 		os.Exit(1)
 	}
+	// Claude Code's config dir outranks HOME (#3755): the skills resolver
+	// reads the plugin's marketplace clone from it, so an operator's export
+	// would leak a real skills tree into tests that pin exact root lists.
+	if err := os.Unsetenv("CLAUDE_CONFIG_DIR"); err != nil {
+		fmt.Fprintf(os.Stderr, "hometest: could not unset CLAUDE_CONFIG_DIR: %v\n", err)
+		os.Exit(1)
+	}
 	if err := os.Setenv("NIGHTGAUGE_STATE_HOME", filepath.Join(dir, "state")); err != nil {
 		fmt.Fprintf(os.Stderr, "hometest: could not set NIGHTGAUGE_STATE_HOME: %v\n", err)
 		os.Exit(1)
