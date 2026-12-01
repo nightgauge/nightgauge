@@ -143,6 +143,21 @@ To set up the board, fields and labels from the CLI instead of
 A board is optional for single issues: `nightgauge doctor` warns (NGD011) until
 one is linked.
 
+**Non-interactive onboarding path.** For an agent or a terminal-only setup,
+`nightgauge config init --detect` writes `.nightgauge/config.yaml` without the
+slash commands:
+
+```bash
+nightgauge config init --detect [--owner-type org|user] [--out <path>] [--force] [--json]
+```
+
+It takes the owner and repository from the `origin` remote and writes the config
+with no GitHub Project linked. Pass `--owner-type` when offline or
+unauthenticated: without it the owner's account type is looked up on GitHub,
+and the command writes nothing if that fails. Labels, fields and the board
+still come from `/nightgauge:repo-init` or the CLI board setup above. Flags are in
+[GO_BINARY.md](GO_BINARY.md#configuration).
+
 **You type these slash commands yourself.** The onboarding skills are
 user-invoked (`disable-model-invocation`, see the model invocation policy in
 [.claude/rules/skills.md](../.claude/rules/skills.md#model-invocation-policy)):
