@@ -898,7 +898,7 @@ jobs:
           [ -n "$PLUGIN_BUMP_PR_TOKEN" ] ||
             warn "the PLUGIN_BUMP_PR_TOKEN secret is not set in the production environment, so no bump PR was checked or opened."
           BRANCH="$(bash scripts/plugin-version-bump.sh branch)"
-          OPEN_PR="$(GH_TOKEN="$PLUGIN_BUMP_PR_TOKEN" gh pr list -R "$REPO" --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')" ||
+          OPEN_PR="$(GH_TOKEN="$PLUGIN_BUMP_PR_TOKEN" gh pr list -R "$REPO" --head "$BRANCH" --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" ||
             warn "cannot look up an open $BRANCH pull request."
           DECISION="$(bash scripts/plugin-version-bump.sh decide --tag "$TAG" ${OPEN_PR:+--open-pr "$OPEN_PR"})" ||
             warn "plugin-version-bump.sh decide did not reach a bump decision (see the log above)."
