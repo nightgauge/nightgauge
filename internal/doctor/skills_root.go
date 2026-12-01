@@ -66,6 +66,7 @@ func skillsRootFindingsIn(roots []string) ([]Finding, string) {
 				"`; this binary then searches "+skillrender.PluginSkillsRootDisplay(),
 			"Or run `export "+skillrender.SkillsRootEnv+"=<dir>`, where <dir> contains "+
 				example+"/SKILL.md and its sibling stage skills",
+			"Or keep a release archive's skills/ beside its nightgauge binary",
 			"Or install the bundle layout <prefix>/bin/nightgauge beside <prefix>/skills/"))}, "stage skills missing"
 }
 

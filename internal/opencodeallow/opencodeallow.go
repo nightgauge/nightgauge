@@ -80,12 +80,13 @@ const EnvIncludeCacheDir = "NIGHTGAUGE_OPENCODE_INCLUDE_CACHE_DIR"
 
 // SkillsRootOf is the skills tree the dispatched skill was located in
 // (#2191): the directory CONTAINING the skill directories, which a render
-// resolved from $NIGHTGAUGE_SKILLS_ROOT, the bundle's <prefix>/skills or
-// <workspace>/skills. A rendered skill's read directives are rewritten to
-// absolute paths into this whole tree (skills/_shared/..., sibling
-// includes), not only the stage's own directory, so this is what a read must
-// reach. skillrender.Locate matches <root>/<dir>/SKILL.md or <root>/<dir>.md,
-// so it is the skill's grandparent for a SKILL.md and its parent otherwise.
+// resolved from $NIGHTGAUGE_SKILLS_ROOT, the bundle (skills/ beside the
+// binary, or <prefix>/skills) or <workspace>/skills. A rendered skill's read
+// directives are rewritten to absolute paths into this whole tree
+// (skills/_shared/..., sibling includes), not only the stage's own
+// directory, so this is what a read must reach. skillrender.Locate matches
+// <root>/<dir>/SKILL.md or <root>/<dir>.md, so it is the skill's grandparent
+// for a SKILL.md and its parent otherwise.
 // "" for no skill path. The tree is read-only: the adapter denies
 // edits under it.
 func SkillsRootOf(skillPath string) string {

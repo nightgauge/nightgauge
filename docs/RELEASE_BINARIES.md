@@ -146,7 +146,10 @@ scan needs no change.
   path, or an archive with no Go binary.
 - `staging.yml` runs it in the `dry-run` job, which the dispatched RC scan's
   `rc-scan` job needs. `release.yml` runs it before the draft is scanned. Both run it right
-  after `scripts/verify-archive-binaries.sh`, and both fail on exit `1` or `2`.
+  after `scripts/verify-archive-binaries.sh dist bin skills`, and both fail on
+  exit `1` or `2`. That script also fails an archive that lacks `skills/` at
+  its root or whose `skills/` differs from the tag's (`diff -r`, #3774): the
+  binary renders stages from `<exe dir>/skills`.
   Tests in the same package prove the step's position and that it fails
   closed.
 - The detector's regression tests build a small program for linux/amd64 and
