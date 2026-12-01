@@ -31,84 +31,35 @@ lifecycle:
 
 ---
 
-## Quick Start (5 Minutes)
+## Quick Start
 
-### Prerequisites
+The terminal quick start lives in one place:
+[README → Terminal (Claude Code CLI)](../README.md#terminal-claude-code-cli). It
+covers, in order, the [prerequisites](../README.md#prerequisites) with minimum
+versions and macOS and Linux install commands, the GitHub token scopes, the
+binary and plugin install, `nightgauge doctor`, the optional board config, the issue
+format, the rule for which issues are picked up, and the first run. This guide
+does not repeat those steps, so the two cannot drift.
 
-| Tool                 | Purpose                     | Install                                               |
-| -------------------- | --------------------------- | ----------------------------------------------------- |
-| **GitHub CLI (gh)**  | Issue/PR management         | `brew install gh` then `gh auth login`                |
-| **Claude Code**      | AI assistant                | [claude.ai/code](https://claude.ai/code)              |
-| **OpenAI Codex CLI** | AI assistant (beta adapter) | [OpenAI Codex docs](https://platform.openai.com/docs) |
-| **Git**              | Version control             | Usually pre-installed                                 |
-
-### Step 1: Create `.nightgauge/config.yaml`
-
-Create this file in your repository:
-
-```yaml
-# .nightgauge/config.yaml - Minimal configuration
-project:
-  number: 10 # Your GitHub Project number (from URL)
-```
-
-### Step 2A: Install Nightgauge Plugin (Claude Code)
+After `/nightgauge:issue-pickup <N>`, the remaining stages run in this order:
 
 ```bash
-# Add the marketplace
-claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable
-
-# Install the Nightgauge plugin
-claude plugin install nightgauge@nightgauge-plugins
-```
-
-### Step 2B: Codex CLI Setup (Beta)
-
-```bash
-# Build Nightgauge SDK CLI output once
-npm run -w @nightgauge/sdk build
-```
-
-Run stages through the unified stage runner:
-
-```bash
-scripts/run-stage.sh codex issue-pickup 42
-scripts/run-stage.sh codex feature-planning 42
-scripts/run-stage.sh codex feature-dev 42
-scripts/run-stage.sh codex feature-validate 42
-scripts/run-stage.sh codex pr-create 42
-scripts/run-stage.sh codex pr-merge 42
-```
-
-### Step 3: Run Your First Pipeline
-
-Choose one CLI path:
-
-Claude Code:
-
-```bash
-# Pick up an existing issue (or create one first)
-/nightgauge:issue-pickup 42
-
-# Design the implementation
 /nightgauge:feature-planning
-
-# Implement the feature
 /nightgauge:feature-dev
-
-# Validate the implementation
 /nightgauge:feature-validate
-
-# Create the pull request
 /nightgauge:pr-create
-
-# Merge after review
 /nightgauge:pr-merge
 ```
 
-Codex CLI (beta):
+### Codex CLI (Beta) from a clone
+
+The Codex stage runner needs a clone of `nightgauge/nightgauge` and Node.js 24.
+From the repository root, install dependencies and build the SDK CLI once, then
+run each stage:
 
 ```bash
+npm ci
+npm run -w @nightgauge/sdk build
 scripts/run-stage.sh codex issue-pickup 42
 scripts/run-stage.sh codex feature-planning 42
 scripts/run-stage.sh codex feature-dev 42
@@ -116,8 +67,6 @@ scripts/run-stage.sh codex feature-validate 42
 scripts/run-stage.sh codex pr-create 42
 scripts/run-stage.sh codex pr-merge 42
 ```
-
-That's it. The pipeline guides you through each step.
 
 ### Codex Beta Limitations
 

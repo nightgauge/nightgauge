@@ -93,16 +93,28 @@ implementations and commercial plans are outside this repository. See
 ## Prerequisites
 
 Have these in place before installing — the pipeline orchestrates tools you
-already use rather than replacing them:
+already use rather than replacing them. This is the one prerequisites list; the
+other guides link here.
 
-| Requirement                                                               | Needed for                                                                                                 |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Claude Code** (or another supported adapter)                            | Stage execution — bring your own subscription/keys; nothing is proxied                                     |
-| **`nightgauge` binary** ([install](#install-the-binary))                  | Required: skills and hooks call it. The VSCode extension bundles a copy; terminal use needs an install     |
-| **git** + **gh CLI** (authenticated)                                      | Branching, PRs, issue operations                                                                           |
-| **A GitHub repository with issues**                                       | The pipeline's unit of work                                                                                |
-| **GitHub Projects v2 board** (+ `.nightgauge/config.yaml` pointing at it) | The autonomous scheduler and board-driven views — without a board you can still run single issues manually |
-| **Node.js ≥ 24** (pinned in `.nvmrc`)                                     | VSCode extension and SDK builds                                                                            |
+| Tool                    | Minimum        | macOS                                             | Linux (Ubuntu 24.04+)                                             | Needed for                                                                    |
+| ----------------------- | -------------- | ------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **`nightgauge` binary** | latest release | `brew install --cask nightgauge/tap/nightgauge`   | [Release tarball](#install-the-binary)                            | Required: skills and hooks call it. The VSCode extension bundles a copy       |
+| **git**                 | 2.43 (tested)  | `xcode-select --install`                          | `sudo apt install git`                                            | Branching and commits                                                         |
+| **gh CLI**              | 2.45 (tested)  | `brew install gh`                                 | `sudo apt install gh`                                             | Issues, PRs and the project board ([token scopes](#terminal-claude-code-cli)) |
+| **Claude Code**         | 2.1.223        | `curl -fsSL https://claude.ai/install.sh \| bash` | `curl -fsSL https://claude.ai/install.sh \| bash`                 | Stage execution — bring your own subscription/keys; nothing is proxied        |
+| **Go**                  | 1.27.4         | `brew install go`                                 | [go.dev/dl](https://go.dev/dl/) (distribution packages are older) | Only for `go install` or a source build                                       |
+| **Node.js**             | 24             | `brew install node@24`                            | `nvm install 24` ([nvm](https://github.com/nvm-sh/nvm))           | Only for SDK and extension builds and the Codex adapter                       |
+
+Claude Code, Go and Node.js minimums are the floors the code enforces
+(`internal/adaptercompat/manifests/claude-headless.json`, `go.mod`, `.nvmrc`).
+git and gh have no enforced floor; their column is the oldest version tested,
+from Ubuntu 24.04 and Homebrew. Claude Code also installs with
+`npm install -g @anthropic-ai/claude-code`, and other
+[adapters](#adapters) can replace it.
+
+You also need **a GitHub repository with issues**, the pipeline's unit of work.
+A **GitHub Projects v2 board**, with `.nightgauge/config.yaml` pointing at it,
+drives the autonomous scheduler and board views; single issues run without one.
 
 **Platform support:** macOS is the primary end-to-end tested platform. Packaged
 Linux amd64 CLI and VSIX binaries are tested on Debian and Alpine; live
@@ -116,9 +128,25 @@ without it a slash command fails at its first `nightgauge` call.
 
 ```bash
 brew install --cask nightgauge/tap/nightgauge    # macOS
-# or, with Go 1.27+ and $GOPATH/bin on PATH:
+# or, with Go 1.27.4+ and $GOPATH/bin on PATH:
 go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest
 ```
+
+On Linux (amd64), install the latest release tarball with an authenticated
+`gh` (`gh auth login`). Keep the archive's files together: the binary finds the
+script payloads beside it, and resolves the symlink to get there.
+
+```bash
+cd "$(mktemp -d)"
+gh release download --repo nightgauge/nightgauge \
+  --pattern '*_linux_amd64.tar.gz' --pattern checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+mkdir -p ~/.local/share/nightgauge ~/.local/bin
+tar -xzf nightgauge_*_linux_amd64.tar.gz -C ~/.local/share/nightgauge
+ln -sf ~/.local/share/nightgauge/nightgauge ~/.local/bin/nightgauge
+```
+
+Put `~/.local/bin` on `PATH` if it is not already.
 
 Or build it from source:
 
@@ -164,27 +192,68 @@ for extension development and intentionally produces a non-release build.
   [Slack](docs/SLACK_INTEGRATION.md) or
   [Mattermost](docs/MATTERMOST_INTEGRATION.md)
 
-<details>
-<summary><strong>Other ways to run it: Claude Code CLI, Grok Build, Codex CLI, Copilot CLI, local models</strong></summary>
+### Terminal (Claude Code CLI)
 
-### Claude Code CLI (Alternative)
+The terminal path works the same on macOS and Linux. Follow the steps in order.
 
-For terminal-based workflows, first [install the binary](#install-the-binary),
-then the Nightgauge plugin:
+1. **Install the prerequisites** from the [table above](#prerequisites).
 
-```bash
-# Confirm the binary is installed
-nightgauge doctor
+2. **Authenticate GitHub with the right scopes.** The pipeline's token needs
+   `repo` and `project`; `nightgauge doctor` also warns without `read:org`
+   ([NGD006](docs/DOCTOR.md#ngd006)). A default `gh auth login` grants `repo`
+   and `read:org` but not `project`, so add it:
 
-# Add the marketplace
-claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable
+   ```bash
+   gh auth login
+   gh auth refresh -h github.com -s project
+   gh auth status    # the token scopes line should list project
+   ```
 
-# Install the Nightgauge plugin
-claude plugin install nightgauge@nightgauge-plugins
+3. **[Install the binary](#install-the-binary).** On Linux the release
+   download uses the `gh` login from step 2.
 
-# Start the pipeline
-/nightgauge:issue-pickup
-```
+4. **Install the Claude Code plugin** and confirm the binary is found:
+
+   ```bash
+   # Confirm the binary is installed
+   nightgauge doctor
+
+   # Add the marketplace
+   claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable
+
+   # Install the Nightgauge plugin
+   claude plugin install nightgauge@nightgauge-plugins
+   ```
+
+5. **Check the environment** with `nightgauge doctor` again. It exits 0 when
+   healthy, 1 with warnings and 2 when broken, and names each failing check.
+
+6. **Point at your board (optional).** Only the scheduler and board views need
+   it; single issues run without it. In the target repository:
+
+   ```yaml
+   # .nightgauge/config.yaml
+   project:
+     number: 10 # your GitHub Project number, from its URL
+   ```
+
+7. **Write an issue in the expected format**, with a `## Acceptance Criteria`
+   checklist the stages verify against. See
+   [Issue Structure](docs/ISSUE_TO_PR_WORKFLOW.md#12-issue-structure-automatic).
+
+8. **Know which issues are picked up.** The pipeline works an issue only when a
+   user with write access or higher authored it, or applied the
+   `pipeline:approved` label after its last edit (label approval needs a
+   `github_auth.app` installation, and any later edit voids it). Other issues are
+   skipped. See [trusted_bots](docs/CONFIGURATION.md#trusted_bots) and the
+   [eligibility gate](docs/AUTONOMOUS_ORCHESTRATOR.md#eligibility-gate-270-2130).
+
+9. **Run the first stage.** Start `claude` in the repository and pick up an
+   issue; each stage hands off to the next:
+
+   ```bash
+   /nightgauge:issue-pickup 42
+   ```
 
 The binary finds its stage skills in the plugin's marketplace clone,
 `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
@@ -202,6 +271,9 @@ covers moving an older install.
 claude plugin marketplace update nightgauge-plugins
 claude plugin update nightgauge@nightgauge-plugins
 ```
+
+<details>
+<summary><strong>Other ways to run it: Grok Build, Codex CLI, Copilot CLI, local models</strong></summary>
 
 ### Grok Build TUI
 
@@ -236,10 +308,12 @@ $nightgauge-pr-create 42
 $nightgauge-pr-merge 42
 ```
 
-Run stages directly with the unified stage runner:
+Run stages directly with the unified stage runner. This path needs a clone of
+this repository and Node.js 24:
 
 ```bash
-# Build the SDK CLI once (from repo root)
+# Install dependencies and build the SDK CLI once (from repo root)
+npm ci
 npm run -w @nightgauge/sdk build
 
 # Run core pipeline stages — scripts/run-stage.sh <adapter> <stage> <issue>

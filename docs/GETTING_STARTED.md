@@ -5,6 +5,9 @@ coding assistant.
 
 ## Prerequisites
 
+Minimum versions and macOS and Linux install commands for each tool are in the
+[README prerequisites table](../README.md#prerequisites).
+
 - Git access to this repository
 - One of the supported AI coding assistants:
   - Claude Code
@@ -23,7 +26,7 @@ and binary-backed hooks do nothing without it.
 
 ```bash
 brew install --cask nightgauge/tap/nightgauge    # macOS
-# or, with Go 1.27+ and $GOPATH/bin on PATH:
+# or, with Go 1.27.4+ and $GOPATH/bin on PATH:
 go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest
 ```
 
