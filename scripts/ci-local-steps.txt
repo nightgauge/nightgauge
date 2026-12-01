@@ -130,6 +130,7 @@ Smart Setup bundles the canonical agent-guidance check
 Changelog gate regression suite
 Changelog names every released tag
 Plugin version gate regression suite
+Plugin version bump decision suite
 Plugin has one version and valid skills
 Plugin version above the last stable tag
 Plugin install docs gate regression suite

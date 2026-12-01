@@ -21,7 +21,7 @@
 # draft and fails the run; the report is on the draft and in the run's
 # artifacts (docs/GIT_WORKFLOW.md step 9a).
 #
-# Four jobs:
+# Five jobs:
 #   state       Is the release absent, a draft, or already published?
 #   release     Absent or draft only: build, draft, attach, scan, publish. It
 #               never runs against a published release, so a re-run cannot
@@ -33,8 +33,12 @@
 #               release's VSIXs (#2151), requires the release to be published
 #               and scan-clean, and publishes to the VS Code Marketplace and
 #               Open VSX.
+#   plugin-bump After `channels`: opens the plugin version bump PR when main
+#               is red on check-plugin-version.sh --main-build because this tag
+#               was cut behind it (#3738). Needs PLUGIN_BUMP_PR_TOKEN; never
+#               fails the release.
 # `channels` and `registries` are idempotent, so a re-run of a published
-# release runs those two alone.
+# release runs those two alone (and plugin-bump, which refreshes its own PR).
 #
 # Version is derived from the tag itself (not commit count).
 # The Go binary and VSIX share the same version string.
@@ -853,3 +857,76 @@ jobs:
     with:
       registries: both
     secrets: inherit
+
+  # #3738: a stable tag cut on a release candidate older than main leaves main
+  # red on check-plugin-version.sh --main-build (plugin files changed after the
+  # tag, plugin.json still at the tag's version). After the channels move, this
+  # opens the patch bump PR, or refreshes the open one, from origin/main. The
+  # decision is scripts/plugin-version-bump.sh, tested offline; this job only
+  # looks up the open PR, pushes and calls gh.
+  #
+  # It never changes the release outcome: continue-on-error, every failure is a
+  # warning, and no job needs it (scripts/test-release-channel-wiring.sh).
+  # PLUGIN_BUMP_PR_TOKEN, a fine-grained PAT on this repository with Contents
+  # and Pull requests read/write, opens the PR, because a PR opened with
+  # github.token runs no CI. Without it the job warns and does nothing.
+  plugin-bump:
+    needs: [state, release, channels]
+    if: ${{ !cancelled() && needs.state.result == 'success' && (needs.release.result == 'success' || (needs.release.result == 'skipped' && needs.state.outputs.published == 'true')) && needs.channels.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Open or refresh the plugin version bump PR
+        env:
+          PLUGIN_BUMP_PR_TOKEN: ${{ secrets.PLUGIN_BUMP_PR_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          warn() { echo "::warning::plugin-bump: $1 Remedy: bump claude-plugins/nightgauge/.claude-plugin/plugin.json by hand (docs/GIT_WORKFLOW.md § Changelog)."; exit 0; }
+          [ -n "$PLUGIN_BUMP_PR_TOKEN" ] ||
+            warn "the PLUGIN_BUMP_PR_TOKEN secret is not set in the production environment, so no bump PR was checked or opened."
+          BRANCH="$(bash scripts/plugin-version-bump.sh branch)"
+          OPEN_PR="$(GH_TOKEN="$PLUGIN_BUMP_PR_TOKEN" gh pr list -R "$REPO" --head "$BRANCH" --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" ||
+            warn "cannot look up an open $BRANCH pull request."
+          DECISION="$(bash scripts/plugin-version-bump.sh decide --tag "$TAG" ${OPEN_PR:+--open-pr "$OPEN_PR"})" ||
+            warn "plugin-version-bump.sh decide did not reach a bump decision (see the log above)."
+          echo "plugin-bump: $DECISION"
+          case "$DECISION" in
+            not-needed) exit 0 ;;
+            stale) echo "::notice::plugin-bump: a newer stable tag than $TAG exists; its release run proposes any bump."; exit 0 ;;
+          esac
+          VERSION="$(bash scripts/plugin-version-bump.sh apply --tag "$TAG")" ||
+            warn "plugin-version-bump.sh apply failed (see the log above)."
+          TITLE="$(git log -1 --format=%s)"
+          # The credential helper reads the token from the environment, so it
+          # is in no argv, URL or .git/config.
+          # shellcheck disable=SC2016 # expanded by the helper, not here
+          git -c credential.helper= \
+            -c credential.helper='!f() { echo username=x-access-token; echo "password=$PLUGIN_BUMP_PR_TOKEN"; }; f' \
+            push --force --quiet "https://github.com/${REPO}.git" "HEAD:refs/heads/$BRANCH" ||
+            warn "cannot push $BRANCH."
+          BODY="$(printf '%s\n\n%s\n\n%s\n' \
+            "Plugin files changed on main after $TAG was cut, and plugin.json still carried $TAG's version, so \`check-plugin-version.sh --main-build\` fails on main and installed plugins would receive nothing." \
+            "This bumps the plugin to $VERSION and records the changes under \`## [Unreleased]\`. Opened by release.yml's plugin-bump job (#3738)." \
+            "$(git log -1 --format=%b)")"
+          if [ "$DECISION" = "update" ]; then
+            GH_TOKEN="$PLUGIN_BUMP_PR_TOKEN" gh pr edit "$OPEN_PR" -R "$REPO" --title "$TITLE" --body "$BODY" ||
+              warn "cannot update pull request #$OPEN_PR."
+            echo "::notice::plugin-bump: refreshed #$OPEN_PR to plugin $VERSION"
+          else
+            URL="$(GH_TOKEN="$PLUGIN_BUMP_PR_TOKEN" gh pr create -R "$REPO" --base main --head "$BRANCH" --title "$TITLE" --body "$BODY")" ||
+              warn "cannot open the bump pull request."
+            echo "::notice::plugin-bump: opened $URL"
+          fi

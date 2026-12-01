@@ -6,7 +6,8 @@
 # `channels` job, the preflight requires every publish credential, and both
 # workflows verify the registry tokens with the one shared script. It also
 # asserts that staging.yml scans an RC with VirusTotal only when dispatched on
-# it, and that release.yml still requires that scan's record (#3213).
+# it, and that release.yml still requires that scan's record (#3213), and
+# that the plugin-bump job cannot change the release outcome (#3738).
 #
 # Exit codes: 0 every assertion held; 1 an assertion failed; 2 HARNESS ERROR
 # (the check could not run, so it asserted nothing).
@@ -64,6 +65,29 @@ check "registries runs under the channels condition" "$CHANNELS_IF" \
   "$(q '.jobs.registries.if' "$RELEASE")"
 check "registries needs what channels needs" \
   "$(q '.jobs.channels.needs | @json' "$RELEASE")" "$(q '.jobs.registries.needs | @json' "$RELEASE")"
+
+# release.yml: the plugin-bump job (#3738) opens the plugin version bump PR
+# after the channels move and can never change the release outcome.
+check "plugin-bump job exists" "true" "$(q '.jobs | has("plugin-bump")' "$RELEASE")"
+check "plugin-bump continues on error" "true" "$(q '.jobs.plugin-bump.continue-on-error' "$RELEASE")"
+check "plugin-bump runs after channels" "true" \
+  "$(q '.jobs.plugin-bump.needs | any_c(. == "channels")' "$RELEASE")"
+check "no job needs plugin-bump" "0" \
+  "$(q '[.jobs[] | select((.needs // []) | (. == "plugin-bump" or (tag == "!!seq" and any_c(. == "plugin-bump"))))] | length' "$RELEASE")"
+CHANNELS_COND="${CHANNELS_IF#\$\{\{ }"
+CHANNELS_COND="${CHANNELS_COND% \}\}}"
+check "plugin-bump runs under the channels condition" "true" \
+  "$(BUMP_IF="$(q '.jobs.plugin-bump.if' "$RELEASE")"; grep -qF -- "$CHANNELS_COND" <<<"$BUMP_IF" && echo true || echo false)"
+BUMP_RUN="$(q '.jobs.plugin-bump.steps[] | select(.run != null) | .run' "$RELEASE")"
+BUMP_ENV="$(q '.jobs.plugin-bump.steps[] | select(.env != null) | .env | to_entries | .[].value' "$RELEASE")"
+check "plugin-bump uses PLUGIN_BUMP_PR_TOKEN" "true" \
+  "$(grep -qF 'secrets.PLUGIN_BUMP_PR_TOKEN' <<<"$BUMP_ENV" && echo true || echo false)"
+check "plugin-bump never uses github.token or GITHUB_TOKEN" "0" \
+  "$(printf '%s\n%s\n' "$BUMP_RUN" "$BUMP_ENV" | grep -cE 'github\.token|GITHUB_TOKEN')"
+check "plugin-bump decides with plugin-version-bump.sh" "true" \
+  "$(grep -qF 'scripts/plugin-version-bump.sh decide' <<<"$BUMP_RUN" && echo true || echo false)"
+check "plugin-bump keeps checkout credentials out of .git/config" "false" \
+  "$(q '.jobs.plugin-bump.steps[] | select(.uses != null) | .with.persist-credentials' "$RELEASE")"
 
 # release.yml: every publish credential is checked before the draft.
 PREFLIGHT='.jobs.release.steps[] | select(.id == "preflight")'

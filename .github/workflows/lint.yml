@@ -72,6 +72,9 @@ jobs:
       # proves the gate can go red.
       - name: Plugin version gate self-test
         run: bash scripts/test-check-plugin-version.sh
+      # #3738: the decisions release.yml's plugin-bump job acts on.
+      - name: Plugin version bump decision suite
+        run: bash scripts/test-plugin-version-bump.sh
       - name: Plugin has one version and valid skills
         run: bash scripts/check-plugin-version.sh
       # #3014: judge this merge commit under the synthetic tag main-build.yml

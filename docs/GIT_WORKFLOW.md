@@ -1214,7 +1214,9 @@ Environments are configured in each repository's Settings → Environments:
   behind it and a dispatch from a branch is
   refused before a runner is assigned. It holds `VT_API_KEY`,
   `HOMEBREW_TAP_GITHUB_TOKEN`, `VSCE_PAT` and `OVSX_PAT`; a release without any
-  of them fails its preflight. No required reviewer
+  of them fails its preflight. It also holds the optional
+  `PLUGIN_BUMP_PR_TOKEN` (see [Changelog](#changelog)); without it the
+  release's `plugin-bump` job warns, and the release still succeeds. No required reviewer
   (single maintainer); add one when there is a second.
 - There is no `staging` environment. In `staging.yml` only `rc-scan` binds to
   `production`, to read `VT_API_KEY`; the dry-run job stays unbound.
@@ -1268,6 +1270,31 @@ the same rule.
 3. `bash scripts/check-changelog.sh --tag vX.Y.Z` and
    `bash scripts/check-plugin-version.sh --tag vX.Y.Z` must exit 0 locally.
 4. Merge that PR, verify `main`'s own run is green, then tag.
+
+**A tag cut behind `main` gets its plugin bump PR from the release.** When a
+stable tag is cut on a release candidate older than `main`, plugin files may
+have changed on `main` after the tag while `plugin.json` still carries the
+tag's version, so `check-plugin-version.sh --main-build` turns `main` red.
+After the channels move, `release.yml`'s `plugin-bump` job runs
+`scripts/plugin-version-bump.sh decide --tag vX.Y.Z` on `origin/main`. When a
+bump is needed, `plugin-version-bump.sh apply` bumps the patch version, adds a
+`### Changed` entry under `[Unreleased]` naming every commit that changed the
+plugin since the tag, and the job opens a pull request from
+`chore/plugin-version-bump-after-release`, or refreshes the one already open.
+It opens nothing when the gate passes. It also opens nothing when a newer
+stable tag exists: `main` is judged against that tag, so its own release run
+proposes any bump, and this run reports a notice that needs no action.
+
+- The job needs the `PLUGIN_BUMP_PR_TOKEN` secret in the `production`
+  environment: a fine-grained PAT on this repository with Contents and Pull
+  requests read/write. A pull request opened with `github.token` runs no CI,
+  so the job never falls back to it. Without the secret it warns and does
+  nothing.
+- It never changes the release outcome: it is `continue-on-error`, each
+  failure is a warning annotation, and no job depends on it.
+- The bump PR merges like any other. If the job warned, do the bump by hand:
+  raise the patch version in `plugin.json`, add the `### Changed` entry, and
+  check that `bash scripts/check-plugin-version.sh --main-build` exits 0.
 
 The new section's compare links (`compare/vX.Y.Z...HEAD`, `compare/vPREV...vX.Y.Z`)
 404 until the tag exists — that is the ordering, not a mistake — so
