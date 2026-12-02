@@ -53,7 +53,9 @@ github.com/nightgauge/nightgauge/internal/orchestrator/recovery TestRealGit_Syml
 github.com/nightgauge/nightgauge/internal/orchestrator/recovery TestSkillWriter_ConflictEnumerationIsShellPortable
 
 # bash runs packages/nightgauge/scripts/bundle-marketplace.sh, which rsyncs the
-# whole skills tree.
+# whole skills tree and copies the OpenCode plugin and pre-push hook.
+github.com/nightgauge/nightgauge/cmd/release-dwarf-check TestVSIXBundleShipsTheScriptPayloads
+github.com/nightgauge/nightgauge/cmd/release-dwarf-check TestVSIXPayloadCheckRejectsADriftedBundle
 github.com/nightgauge/nightgauge/internal/skillrender TestBundleShipsEverySkillFile
 github.com/nightgauge/nightgauge/internal/skillrender TestBundledSkillsExistOnDisk
 github.com/nightgauge/nightgauge/internal/skillrender TestEverySkillPathInABundleRenderExists
