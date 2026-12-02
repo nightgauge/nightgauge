@@ -26,6 +26,8 @@ import { promisify } from "node:util";
 import * as fs from "node:fs/promises";
 import { assertValidBranchName } from "./BranchNameValidator";
 import { rememberWorktreeMainRoot } from "./adaptiveBudgetLoader";
+import { AsyncMutex } from "./asyncMutex";
+import { gitCommonDir } from "./localGitExclude";
 import {
   goWorktreeDirName,
   LEGACY_GO_WORKTREE_BASE,
@@ -35,6 +37,24 @@ import {
 const execAsync = promisify(exec);
 // #2884: avoid sync subprocess — blocks the VSCode extension host event loop.
 const execFileAsync = promisify(execFile);
+
+/**
+ * One lock per clone, keyed by its absolute git common directory (#3809).
+ * Module scope because each concurrent slot has its own WorktreeManager, and
+ * every worktree of a clone shares its `core.hooksPath`: two overlapping
+ * read-install-restore sequences could read husky's value as the "before" or
+ * restore before the other's husky write, leaving the push guard off.
+ */
+const cloneHooksLocks = new Map<string, AsyncMutex>();
+
+function cloneHooksLock(key: string): AsyncMutex {
+  let lock = cloneHooksLocks.get(key);
+  if (!lock) {
+    lock = new AsyncMutex();
+    cloneHooksLocks.set(key, lock);
+  }
+  return lock;
+}
 
 /**
  * Information about an active worktree
@@ -483,7 +503,9 @@ export class WorktreeManager {
    * Public so a caller that serializes `create()` (concurrent dispatch, to
    * avoid .git/config lock contention) can create with `npmInstall: false`
    * and install outside its serialized section, so installs overlap across
-   * slots. `onlyIfMissing` skips a reused worktree whose install completed;
+   * slots of different clones. Installs of one clone run one at a time,
+   * because each reads, lets `prepare` rewrite, and restores the hooks path
+   * every worktree of the clone shares (#3809). `onlyIfMissing` skips a reused worktree whose install completed;
    * `signal` kills the install when the run is stopped.
    */
   async installDependencies(
@@ -500,30 +522,35 @@ export class WorktreeManager {
     const alreadyInstalled =
       opts.onlyIfMissing === true && (await this.installIsCurrent(worktreePath));
     if (hasPackageJson && !alreadyInstalled) {
-      // The install runs the checkout's `prepare` script, which can rewrite
-      // the hooks path of the whole clone (#2389): see keepCloneHooksPath.
-      const hooksPathBefore = await this.readCloneHooksPath(worktreePath);
-      const hasLockfile = await pathExists(path.join(worktreePath, "package-lock.json"));
-      const installCmd = hasLockfile ? "npm ci --prefer-offline" : "npm install --prefer-offline";
-      try {
-        await execAsync(installCmd, {
-          cwd: worktreePath,
-          timeout: installTimeout,
-          ...(opts.signal ? { signal: opts.signal } : {}),
-        });
-      } catch (error) {
-        // Non-fatal: the install may fail due to engine mismatch (e.g. VSCode's
-        // bundled Node vs project's required version) or a lockfile out of
-        // sync with package.json. The pipeline agent runs with the user's full
-        // shell (nvm) and can install deps itself, so name the remedy.
-        console.warn(
-          `[WorktreeManager] dependency install (${installCmd}) failed in worktree ${worktreePath} ` +
-            `for issue #${issueNumber} (non-fatal); run \`${installCmd}\` in ${worktreePath} ` +
-            `before format/lint/test: ${error instanceof Error ? error.message : "Unknown error"}`
-        );
-      }
-      // Also after a failed install: `prepare` may have run before it failed.
-      await this.keepCloneHooksPath(worktreePath, hooksPathBefore, issueNumber);
+      const lockKey = (await gitCommonDir(worktreePath)) ?? path.resolve(this.repoRoot);
+      await cloneHooksLock(lockKey).runExclusive(async () => {
+        // A stop that arrived while waiting for the clone's lock installs nothing.
+        if (opts.signal?.aborted === true) return;
+        // The install runs the checkout's `prepare` script, which can rewrite
+        // the hooks path of the whole clone (#2389): see keepCloneHooksPath.
+        const hooksPathBefore = await this.readCloneHooksPath(worktreePath);
+        const hasLockfile = await pathExists(path.join(worktreePath, "package-lock.json"));
+        const installCmd = hasLockfile ? "npm ci --prefer-offline" : "npm install --prefer-offline";
+        try {
+          await execAsync(installCmd, {
+            cwd: worktreePath,
+            timeout: installTimeout,
+            ...(opts.signal ? { signal: opts.signal } : {}),
+          });
+        } catch (error) {
+          // Non-fatal: the install may fail due to engine mismatch (e.g. VSCode's
+          // bundled Node vs project's required version) or a lockfile out of
+          // sync with package.json. The pipeline agent runs with the user's full
+          // shell (nvm) and can install deps itself, so name the remedy.
+          console.warn(
+            `[WorktreeManager] dependency install (${installCmd}) failed in worktree ${worktreePath} ` +
+              `for issue #${issueNumber} (non-fatal); run \`${installCmd}\` in ${worktreePath} ` +
+              `before format/lint/test: ${error instanceof Error ? error.message : "Unknown error"}`
+          );
+        }
+        // Also after a failed install: `prepare` may have run before it failed.
+        await this.keepCloneHooksPath(worktreePath, hooksPathBefore, issueNumber);
+      });
     }
 
     // Run Flutter codegen if this is a Flutter project that uses .g.dart parts.
