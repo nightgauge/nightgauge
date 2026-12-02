@@ -25,6 +25,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Security
 
+- **Overlapping slot installs of one clone no longer turn the publication push
+  guard off.** Each install reads the clone's `core.hooksPath`, lets husky
+  rewrite it, and puts the absolute guard path back; two concurrent installs
+  could interleave so the guard path was never restored. Installs of one clone
+  now run one at a time; installs of different clones still overlap (#3809).
+
 - **The bundled skills tree beside the binary is read from the directory that
   was trust-checked** (#3793). A `skills` symlink now resolves to its judged
   target, and a link in a group- or other-writable directory, or not owned by

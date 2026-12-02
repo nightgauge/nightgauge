@@ -790,6 +790,110 @@ describe("WorktreeManager", () => {
         )
       ).toBe(false);
     });
+
+    // #3809: concurrent slot installs of one clone, each through its own manager.
+    describe("overlapping installs (#3809)", () => {
+      const WT_A = "/wt/a";
+      const WT_B = "/wt/b";
+
+      function deferred() {
+        let resolve!: () => void;
+        const promise = new Promise<void>((r) => (resolve = r));
+        return { promise, resolve };
+      }
+
+      /** A fake clone: one shared hooks path; npm sets husky's then waits. */
+      function fakeClones(commonDirOf: (cwd: string) => string) {
+        const values = new Map<string, string>();
+        const events: string[] = [];
+        const gates = new Map([
+          [WT_A, deferred()],
+          [WT_B, deferred()],
+        ]);
+        const npmStarted = new Map([
+          [WT_A, deferred()],
+          [WT_B, deferred()],
+        ]);
+        execAsyncMock.mockImplementation(async (cmd: string, o: { cwd: string }) => {
+          if (cmd.startsWith("npm ")) {
+            events.push(`npm:${o.cwd}`);
+            values.set(commonDirOf(o.cwd), ".husky/_");
+            npmStarted.get(o.cwd)!.resolve();
+            await gates.get(o.cwd)!.promise;
+          }
+          return { stdout: "", stderr: "" };
+        });
+        execFileAsyncMock.mockImplementation(
+          async (_f: string, args: string[], o: { cwd: string }) => {
+            const key = commonDirOf(o.cwd);
+            if (args.join(" ") === "rev-parse --path-format=absolute --git-common-dir") {
+              return { stdout: `${key}\n`, stderr: "" };
+            }
+            if (isRead(args)) {
+              return { stdout: `${values.get(key) ?? ""}\n`, stderr: "" };
+            }
+            if (isWrite(args)) {
+              events.push(`restore:${o.cwd}`);
+              values.set(key, args[3]);
+            }
+            return { stdout: "", stderr: "" };
+          }
+        );
+        return { values, events, gates, npmStarted };
+      }
+
+      const tick = () => new Promise((r) => setTimeout(r, 10));
+
+      it("runs one clone's installs one at a time and leaves the absolute path", async () => {
+        const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const clone = fakeClones(() => "/repo/.git");
+        clone.values.set("/repo/.git", INSTALLED);
+        const a = new WorktreeManager(repoRoot, { resolveBase: async () => BASE });
+        const b = new WorktreeManager(repoRoot, { resolveBase: async () => BASE });
+
+        const pa = a.installDependencies(WT_A, 1);
+        await clone.npmStarted.get(WT_A)!.promise;
+        const pb = b.installDependencies(WT_B, 2);
+        await tick();
+        // B waits for A's restore before reading or installing.
+        expect(clone.events).toEqual([`npm:${WT_A}`]);
+        clone.gates.get(WT_A)!.resolve();
+        await clone.npmStarted.get(WT_B)!.promise;
+        clone.gates.get(WT_B)!.resolve();
+        await Promise.all([pa, pb]);
+
+        expect(clone.events).toEqual([
+          `npm:${WT_A}`,
+          `restore:${WT_A}`,
+          `npm:${WT_B}`,
+          `restore:${WT_B}`,
+        ]);
+        expect(clone.values.get("/repo/.git")).toBe(INSTALLED);
+        const warned = warnSpy.mock.calls
+          .map(([m]) => String(m))
+          .filter((m) => m.includes("#2389"));
+        expect(warned).toHaveLength(2);
+        expect(warned[0]).toContain(`put '${INSTALLED}' back (#2389).`);
+        warnSpy.mockRestore();
+      });
+
+      it("does not block installs of different clones", async () => {
+        const clone = fakeClones((cwd) => (cwd === WT_A ? "/one/.git" : "/two/.git"));
+        const a = new WorktreeManager("/one", { resolveBase: async () => BASE });
+        const b = new WorktreeManager("/two", { resolveBase: async () => BASE });
+
+        const pa = a.installDependencies(WT_A, 1);
+        const pb = b.installDependencies(WT_B, 2);
+        await Promise.all([
+          clone.npmStarted.get(WT_A)!.promise,
+          clone.npmStarted.get(WT_B)!.promise,
+        ]);
+        clone.gates.get(WT_A)!.resolve();
+        clone.gates.get(WT_B)!.resolve();
+        await Promise.all([pa, pb]);
+        expect(clone.events.slice(0, 2).sort()).toEqual([`npm:${WT_A}`, `npm:${WT_B}`]);
+      });
+    });
   });
 
   describe("cleanup", () => {
