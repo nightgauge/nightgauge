@@ -28,9 +28,10 @@ The `pr-merge` pipeline stage runs in one of two modes:
 
 The post-stage checkpoint (`Scheduler.verifyPRMerged` on the Go-auto path,
 `verifyPostMergeState` on the TS/IPC path) runs after either path and is the
-**single fail-closed authority** on whether the merge landed: it asserts
-`state == MERGED` **and** that the linked issue closed, names the specific
-blocker when it did not, and halts the pipeline on failure (#4070). See
+**single fail-closed authority** on whether the merge landed: it requires
+`state == MERGED`, or a landed merge-queue merge it verifies itself (#3253),
+names the specific blocker when neither holds, and halts the pipeline on
+failure (#4070). See
 [Post-stage gate](#post-stage-gate) below.
 
 ## When the deterministic path runs
@@ -267,8 +268,14 @@ on core, #2225). The runner therefore:
    books the merge (`merge-queue: merged`) with the merge-group commit. The
    stage's backstop re-runs the same compare after the wait. A removal with
    failed merge-group checks is never treated as landed, and a compare that
-   cannot be read keeps `merge-queue-failed`. The post-stage checkpoint still
-   confirms `MERGED` afterwards. None of these fall through to the LLM
+   cannot be read keeps `merge-queue-failed`. The stage records the
+   merge-group commit, and `verifyPRMerged` re-checks it without trusting the
+   stage: a PR reading `MERGED` passes; a PR still reading `OPEN` passes only
+   when the scheduler's own `MergeGroupOnBase` compare finds that commit on the
+   base; a `CLOSED` PR, a commit off the base or an unreadable compare fails
+   closed. Once accepted, the post-merge hook's verifier
+   (`landedQueuePRVerifier`) reads the PR as `MERGED`, so the issue close and
+   board roll-up proceed. None of these fall through to the LLM
    skill: the scheduler fails the stage, and the failure reason carries the
    failing merge-group checks for CI-failure handling and retro. A rate limit
    still defers exactly as below.
@@ -690,20 +697,31 @@ ships in #3264.
 ### `verifyPRMerged` — the single fail-closed MERGED authority (#2843, #4070)
 
 `Scheduler.verifyPRMerged` (Go) is the **sole** authority on whether pr-merge
-actually landed. It runs in `runPipeline` after **every** pr-merge attempt —
-deterministic or LLM — "regardless of which path produced the result". No
-other code path may report merge success: the deterministic runner only ever
-returns `PathMerged` after observing `MERGED` itself, and a post-verify
-_failure_ now punts (see #4070 note above) so this checkpoint is unavoidable.
+actually landed. It runs through `verifyPRMergeForStage` after **every**
+pr-merge attempt — deterministic or LLM, on the normal success tail and on the
+budget-shipped fast-advance — "regardless of which path produced the result".
+No other code path may report merge success. The deterministic runner returns
+`PathMerged` after observing `MERGED` itself, with one exception: a landed
+merge-queue merge (`merge-queue: merged`) booked while the PR still reads
+`OPEN`, which this checkpoint re-verifies (step 3). A post-verify _failure_
+punts (see #4070 note above), so this checkpoint is unavoidable.
 
 Its fail-closed contract:
 
 1. Parse the PR URL from runtime (`PrUrl`). Empty URL / nil client → trust the
    upstream result (test/mock seams; defense-in-depth, not the only gate).
-2. `GetPR`. When `state == MERGED`, **additionally assert the linked issue is
-   CLOSED** (`GetIssue`) — a merged-but-issue-still-OPEN state is a phantom
-   success and fails closed naming the open issue.
-3. When `state != MERGED`, classify and **name the precise blocker**, reusing
+2. `GetPR`. When `state == MERGED`, pass. It also reads the linked issue
+   (`GetIssue`); a still-OPEN issue is only logged, because the post-merge
+   path (`checkEpicCompletion` → `EvaluatePostMerge` → `CloseIssue`) owns the
+   close and runs after this checkpoint.
+3. When `state != MERGED` and the stage recorded a landed merge-queue merge
+   for the PR (`acceptLandedQueueMerge`, #3253), pass only when the PR reads
+   `OPEN` and the scheduler's own `MergeGroupOnBase` compare finds the recorded
+   merge-group commit on the base. A `CLOSED` PR, a commit off the base or an
+   unreadable compare drops the record and falls through to step 4. An
+   accepted record is kept as verified, so `landedQueuePRVerifier` reads the PR
+   as `MERGED` for the post-merge hook.
+4. Otherwise classify and **name the precise blocker**, reusing
    the deterministic runner's reason vocabulary so telemetry buckets are
    identical across both paths:
    - `mergeable == CONFLICTING` → `not-mergeable: CONFLICTING`
@@ -712,7 +730,7 @@ Its fail-closed contract:
    - `reviewStatus ∈ {REVIEW_REQUIRED, CHANGES_REQUESTED}` →
      `review-not-approved: <status>`
    - otherwise → `unflipped (state=<state>)`
-4. Return `(false, "<blocker>")`. The scheduler routes that reason verbatim
+5. Return `(false, "<blocker>")`. The scheduler routes that reason verbatim
    into `runtime.SetStageError` **and** the `stage_error` telemetry `Metadata`,
    then returns before `pipelineSuccess = true`. The deferred failure block
    records `outcome=failed` and reverts the sub-issue board status to **Ready**
@@ -724,7 +742,7 @@ Its fail-closed contract:
 (eventual consistency, transient API failure) must **not** flap the pipeline
 into a hard failure — it is treated as inconclusive (log + trust the upstream
 MERGED signal), matching the empty-URL / nil-client tolerance. Only an
-_observed_ non-MERGED PR or an _observed_ still-OPEN linked issue fails closed.
+_observed_ non-MERGED PR that is not a verified landed queue merge fails closed.
 `MergeStateStatus` is fetched on the PR (added to the GraphQL selection in
 #4070) precisely so this classifier can distinguish a clean-but-unflipped PR
 from one blocked by a dirty/behind/blocked merge state.
