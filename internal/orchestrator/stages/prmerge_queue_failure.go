@@ -73,6 +73,18 @@ type MergeGroupVerdict struct {
 	StepNumber int
 }
 
+// StepRef is a step a merge-group job ran, as the step classifier sees it.
+type StepRef struct {
+	// Job is the job's check-run name.
+	Job string
+	// Name is GitHub's rendered step name.
+	Name string
+	// Position is the step's 1-based position among the workflow's own
+	// steps in the job (GitHub's step number less its own leading steps);
+	// 0 when unknown.
+	Position int
+}
+
 // ClassifyMergeGroupFailure classifies a removal from its failed jobs' step
 // results. kind names what a step does (StepKinds).
 //
@@ -95,7 +107,7 @@ type MergeGroupVerdict struct {
 // Across jobs, any code job makes the removal code; otherwise it is
 // infrastructure only when every non-neutral job is; otherwise it is
 // unclassified.
-func ClassifyMergeGroupFailure(jobs []MergeGroupJobResult, kind func(step string) ci.StepKind) MergeGroupVerdict {
+func ClassifyMergeGroupFailure(jobs []MergeGroupJobResult, kind func(StepRef) ci.StepKind) MergeGroupVerdict {
 	if len(jobs) == 0 || kind == nil {
 		return MergeGroupVerdict{Class: MergeGroupUnclassified}
 	}
@@ -125,7 +137,7 @@ func ClassifyMergeGroupFailure(jobs []MergeGroupJobResult, kind func(step string
 
 // classifyMergeGroupJob classifies one job. neutral is true for a job that
 // failed only by cancellation.
-func classifyMergeGroupJob(job MergeGroupJobResult, kind func(string) ci.StepKind) (MergeGroupVerdict, bool) {
+func classifyMergeGroupJob(job MergeGroupJobResult, kind func(StepRef) ci.StepKind) (MergeGroupVerdict, bool) {
 	unclassified := MergeGroupVerdict{Class: MergeGroupUnclassified}
 	failed, cancelled := -1, false
 	for i, s := range job.Steps {
@@ -145,14 +157,31 @@ func classifyMergeGroupJob(job MergeGroupJobResult, kind func(string) ci.StepKin
 	if job.Steps[failed].Name == "" {
 		return unclassified, false
 	}
+	// GitHub numbers its own leading steps ("Set up job", "Initialize
+	// containers" for a container job, and "Pre <action>" for an action with a
+	// pre: hook) before the workflow's (#3205).
+	leading := 0
+	for _, s := range job.Steps {
+		if s.Name != "Set up job" && s.Name != "Initialize containers" && !strings.HasPrefix(s.Name, "Pre ") {
+			break
+		}
+		leading++
+	}
+	ref := func(s github.WorkflowRunStep) StepRef {
+		pos := 0
+		if s.Number > leading {
+			pos = s.Number - leading
+		}
+		return StepRef{Job: job.Check, Name: s.Name, Position: pos}
+	}
 	v := MergeGroupVerdict{Job: job.Check, JobID: job.JobID, RunID: job.RunID, Step: job.Steps[failed].Name, StepNumber: job.Steps[failed].Number}
-	if kind(job.Steps[failed].Name) != ci.StepSetup {
+	if kind(ref(job.Steps[failed])) != ci.StepSetup {
 		v.Class = MergeGroupCode
 		return v, false
 	}
 	checkAfter := false
 	for _, s := range job.Steps[failed+1:] {
-		if kind(s.Name) != ci.StepCheck {
+		if kind(ref(s)) != ci.StepCheck {
 			continue
 		}
 		checkAfter = true
@@ -169,8 +198,15 @@ func classifyMergeGroupJob(job MergeGroupJobResult, kind func(string) ci.StepKin
 
 // StepKinds builds the step classifier from the repository's workflow steps
 // (ci.ListWorkflowSteps), each classified by ci.ClassifyRunBlock against the
-// repository's discovered commands (ci.DiscoverCommands). A step a
-// job ran is looked up by its rendered name:
+// repository's discovered commands (ci.DiscoverCommands).
+//
+// A step a job ran whose rendered name begins "Run " (GitHub's name for an
+// unnamed step) is first looked up by its job and position. This applies only
+// when the workflow step at that position is unnamed, and matches the job
+// exactly or with a trailing " (...)" matrix suffix dropped. GitHub may render
+// the command differently from the YAML, so the position is exact where the
+// name is not (#3205). Otherwise, or on a miss, a step is looked up by its
+// rendered name:
 //   - a named step by its name, or by the part before any ${{ }} expression
 //     in it, or with a trailing parenthetical dropped (a name GitHub rendered
 //     with a suffix the workflow no longer carries);
@@ -179,11 +215,17 @@ func classifyMergeGroupJob(job MergeGroupJobResult, kind func(string) ci.StepKin
 //   - GitHub's own "Set up job", "Complete job" and "Post ..." steps are
 //     setup.
 //
-// A name two steps share with different kinds is other. A step not found is
-// other, which ClassifyMergeGroupFailure treats as code. It returns nil when
-// no check step is known, which leaves every removal unclassified.
-func StepKinds(steps []ci.WorkflowStep, discovered []string) func(step string) ci.StepKind {
+// A name, or a job and position, that two steps share with different kinds
+// is other. A step not found is other, which ClassifyMergeGroupFailure treats
+// as code. It returns nil when no check step is known, which leaves every
+// removal unclassified.
+func StepKinds(steps []ci.WorkflowStep, discovered []string) func(StepRef) ci.StepKind {
 	names := map[string]ci.StepKind{}
+	type jobPos struct {
+		job string
+		pos int
+	}
+	byPos := map[jobPos]ci.StepKind{}
 	type prefixed struct {
 		prefix string
 		kind   ci.StepKind
@@ -200,6 +242,14 @@ func StepKinds(steps []ci.WorkflowStep, discovered []string) func(step string) c
 		k := ci.ClassifyStep(st.Uses, st.Run, discovered)
 		if k == ci.StepCheck {
 			anyCheck = true
+		}
+		if st.Name == "" && st.Position > 0 && !strings.Contains(st.Job, "${{") {
+			key := jobPos{st.Job, st.Position}
+			if prev, ok := byPos[key]; ok && prev != k {
+				byPos[key] = ci.StepOther
+			} else {
+				byPos[key] = k
+			}
 		}
 		switch {
 		case strings.Contains(st.Name, "${{"):
@@ -229,18 +279,33 @@ func StepKinds(steps []ci.WorkflowStep, discovered []string) func(step string) c
 		}
 		return "", false
 	}
-	return func(step string) ci.StepKind {
+	stripParen := func(s string) string {
+		if i := strings.LastIndex(s, " ("); i > 0 && strings.HasSuffix(s, ")") {
+			return s[:i]
+		}
+		return s
+	}
+	return func(ref StepRef) ci.StepKind {
+		step := ref.Name
 		switch {
 		case step == "":
 			return ci.StepOther
 		case step == "Set up job" || step == "Complete job" || strings.HasPrefix(step, "Post "):
 			return ci.StepSetup
 		}
+		if strings.HasPrefix(step, "Run ") && ref.Position > 0 {
+			if k, ok := byPos[jobPos{ref.Job, ref.Position}]; ok {
+				return k
+			}
+			if k, ok := byPos[jobPos{stripParen(ref.Job), ref.Position}]; ok {
+				return k
+			}
+		}
 		if k, ok := lookup(step); ok {
 			return k
 		}
-		if i := strings.LastIndex(step, " ("); i > 0 && strings.HasSuffix(step, ")") {
-			if k, ok := lookup(step[:i]); ok {
+		if base := stripParen(step); base != step {
+			if k, ok := lookup(base); ok {
 				return k
 			}
 		}
@@ -249,7 +314,7 @@ func StepKinds(steps []ci.WorkflowStep, discovered []string) func(step string) c
 }
 
 // discoverStepKinds is the runner's default step classifier source.
-func discoverStepKinds(ctx context.Context, workdir string) (func(string) ci.StepKind, error) {
+func discoverStepKinds(ctx context.Context, workdir string) (func(StepRef) ci.StepKind, error) {
 	if workdir == "" {
 		return nil, fmt.Errorf("no workdir to read CI workflows in")
 	}

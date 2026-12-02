@@ -25,6 +25,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A merge-queue removal in an unnamed workflow step is recognised as the
+  repository's own check** (#3205). The step is matched by its job and its
+  position in the job, so a command GitHub renders differently from the YAML
+  (an evaluated `${{ }}` expression) no longer falls through as unrecognised.
 - **OpenCode session hooks get the same 15-second spawn bound as the gates**
   (#3169). Under heavy load, compaction context re-injection and skill-usage
   telemetry could time out at 5 seconds and silently drop.

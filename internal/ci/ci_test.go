@@ -588,6 +588,9 @@ func TestListWorkflowSteps_KeepsEveryStepOfPRWorkflows(t *testing.T) {
 	if got[1].Job != "Go build & test" || got[1].Name != "Test" || ClassifyRunBlock(got[1].Run, nil) != StepCheck {
 		t.Errorf("runner-bound multi-line test step not kept: %+v", got[1])
 	}
+	if got[0].Position != 1 || got[1].Position != 2 {
+		t.Errorf("positions = %d, %d, want 1, 2 (the N of \"<job> step N\")", got[0].Position, got[1].Position)
+	}
 }
 
 func TestFallbackCommands_FlutterAnalyze(t *testing.T) {
