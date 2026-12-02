@@ -14,6 +14,18 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-01
+
+### Added
+
+- A stable release cut behind `main` no longer leaves `main` red on the
+  plugin version: after publishing, the release opens (or refreshes) a pull
+  request that bumps the Claude plugin's patch version and records the plugin
+  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
+  and it never fails a release (#3738).
+- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
+  (caffeinate pid), or why not (#3156).
+
 ### Changed
 
 - **Concurrent-dispatch slot worktrees now install dependencies.** A slot
@@ -23,20 +35,26 @@ changelog, and the release workflow refuses a tag that does not.
   install stays non-fatal, and its warning names the command to run and the
   worktree path (#3804).
 
-### Security
+- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
+- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
+- **`nightgauge doctor` no longer blocks a repository with no board linked**
+  (#3760). NGD011 is now a warning when `project.number` is unset, so doctor
+  exits 1 and skill preflights continue, matching the README: single issues
+  run without a board, and only the autonomous scheduler needs one. A project
+  number with no owner is still a blocker. `docs/PROJECT_SETUP.md` now opens
+  with "Set up a board for your repository": `gh project create` and
+  `gh project link`, then `nightgauge project ensure-fields`,
+  `nightgauge label ensure` and `nightgauge config init --project`, for user-
+  and organization-owned repositories. The setup docs no longer link scripts
+  that do not exist (`init-nightgauge-config.sh`,
+  `validate-project-config.sh`, `add-to-project.sh`).
 
-- **Overlapping slot installs of one clone no longer turn the publication push
-  guard off.** Each install reads the clone's `core.hooksPath`, lets husky
-  rewrite it, and puts the absolute guard path back; two concurrent installs
-  could interleave so the guard path was never restored. Installs of one clone
-  now run one at a time; installs of different clones still overlap (#3809).
-
-- **The bundled skills tree beside the binary is read from the directory that
-  was trust-checked** (#3793). A `skills` symlink now resolves to its judged
-  target, and a link in a group- or other-writable directory, or not owned by
-  you or root, is refused so nobody else can retarget it.
-- **`ws` is updated to 8.23.1** (#3792), clearing high-severity advisory
-  1251030 that `npm audit` reports for `ws` 8.0.0 to 8.22.2.
+- The README now carries the one terminal quick start, for macOS and Linux:
+  a single prerequisites table with minimum versions and install commands, a
+  Linux release-tarball install, the `repo` and `project` token scopes with
+  `gh auth refresh -h github.com -s project`, the rule for which issues are
+  picked up, and a link to the issue format. `docs/NIGHTGAUGE_SDLC.md` and
+  `docs/ISSUE_TO_PR_WORKFLOW.md` link to it instead of repeating it (#3759).
 
 ### Fixed
 
@@ -86,43 +104,6 @@ changelog, and the release workflow refuses a tag that does not.
   analysis flagged the rc.11 tarballs that did, so the tarballs and Homebrew
   cask go back to resolving stage skills from the Claude Code plugin, as
   through 0.8.9. The release now fails if any archive ships a `skills/` path.
-
-## [0.8.10] - 2026-12-01
-
-### Added
-
-- A stable release cut behind `main` no longer leaves `main` red on the
-  plugin version: after publishing, the release opens (or refreshes) a pull
-  request that bumps the Claude plugin's patch version and records the plugin
-  changes merged since the tag. It needs the `PLUGIN_BUMP_PR_TOKEN` secret,
-  and it never fails a release (#3738).
-- The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
-  (caffeinate pid), or why not (#3156).
-
-### Changed
-
-- `npm run build` no longer rewrites `packages/nightgauge/package.json` when its generated contributions are already in sync with the manifest; `generate:contributions` writes the file only when they differ (#3150).
-- The Claude plugin's version is now 1.29.5, because the feature-validate skill changed after 0.8.9: it now judges jest and pytest named tests from the gate log, not only Go test lines (#2963). Without the bump, `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every 0.8.10 release candidate, and installed plugins would not receive the change.
-- **`nightgauge doctor` no longer blocks a repository with no board linked**
-  (#3760). NGD011 is now a warning when `project.number` is unset, so doctor
-  exits 1 and skill preflights continue, matching the README: single issues
-  run without a board, and only the autonomous scheduler needs one. A project
-  number with no owner is still a blocker. `docs/PROJECT_SETUP.md` now opens
-  with "Set up a board for your repository": `gh project create` and
-  `gh project link`, then `nightgauge project ensure-fields`,
-  `nightgauge label ensure` and `nightgauge config init --project`, for user-
-  and organization-owned repositories. The setup docs no longer link scripts
-  that do not exist (`init-nightgauge-config.sh`,
-  `validate-project-config.sh`, `add-to-project.sh`).
-
-- The README now carries the one terminal quick start, for macOS and Linux:
-  a single prerequisites table with minimum versions and install commands, a
-  Linux release-tarball install, the `repo` and `project` token scopes with
-  `gh auth refresh -h github.com -s project`, the rule for which issues are
-  picked up, and a link to the issue format. `docs/NIGHTGAUGE_SDLC.md` and
-  `docs/ISSUE_TO_PR_WORKFLOW.md` link to it instead of repeating it (#3759).
-
-### Fixed
 
 - A terminal install (release tarball, `go install`, Claude Code plugin) no
   longer leaves `nightgauge doctor` blocked on NGD002 with no way forward. The
@@ -213,6 +194,19 @@ is too low` / `billing_error`) is now recorded as `provider_billing` instead
   writer that outlives the test.
 
 ### Security
+
+- **Overlapping slot installs of one clone no longer turn the publication push
+  guard off.** Each install reads the clone's `core.hooksPath`, lets husky
+  rewrite it, and puts the absolute guard path back; two concurrent installs
+  could interleave so the guard path was never restored. Installs of one clone
+  now run one at a time; installs of different clones still overlap (#3809).
+
+- **The bundled skills tree beside the binary is read from the directory that
+  was trust-checked** (#3793). A `skills` symlink now resolves to its judged
+  target, and a link in a group- or other-writable directory, or not owned by
+  you or root, is refused so nobody else can retarget it.
+- **`ws` is updated to 8.23.1** (#3792), clearing high-severity advisory
+  1251030 that `npm audit` reports for `ws` 8.0.0 to 8.22.2.
 
 - Updated the transitive `cross-spawn` dependency from 7.0.6 to 7.1.2 to
   fix GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch
