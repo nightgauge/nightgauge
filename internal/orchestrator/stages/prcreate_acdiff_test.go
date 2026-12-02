@@ -3055,3 +3055,48 @@ func TestVerifyACAgainstDiff_JestPytestNamedTests(t *testing.T) {
 		}
 	}
 }
+
+// Regression (#3811): a path marked `-diff` in .gitattributes, and a file
+// git sniffs as binary, must still yield their added lines to both collectors.
+func TestCollectACDiff_DiffAttributeReadAsText(t *testing.T) {
+	dir := t.TempDir()
+	gitOut(t, dir, "init", "-q", "-b", "main")
+	gitOut(t, dir, "config", "user.email", "test@example.com")
+	gitOut(t, dir, "config", "user.name", "Test")
+	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	writeFile(t, dir, ".gitattributes", "package-lock.json -diff\n")
+	writeFile(t, dir, "package-lock.json", "{\n  \"name\": \"x\"\n}\n")
+	writeFile(t, dir, "blob.bin", "old\n")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "base")
+	gitOut(t, dir, "checkout", "-q", "-b", "fix/3811")
+	writeFile(t, dir, "package-lock.json", "{\n  \"name\": \"x\",\n  \"lockfileVersion\": 3\n}\n")
+	writeFile(t, dir, "blob.bin", "new\x00bytes\nwanted line\n")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "change")
+
+	const want = `  "lockfileVersion": 3`
+	hasLine := func(f *ACFileDiff, line string) bool {
+		if f == nil {
+			return false
+		}
+		for _, l := range f.Added {
+			if l.Text == line {
+				return true
+			}
+		}
+		return false
+	}
+	r, err := CollectACDiffRange(context.Background(), dir, "main", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, files := range map[string]map[string]*ACFileDiff{"worktree": collect(t, dir).Files, "range": r.Files} {
+		if f := files["package-lock.json"]; !hasLine(f, want) {
+			t.Errorf("%s: package-lock.json = %+v, want added line %q", name, f, want)
+		}
+		if f := files["blob.bin"]; !hasLine(f, "wanted line") {
+			t.Errorf("%s: blob.bin = %+v, want added line %q", name, f, "wanted line")
+		}
+	}
+}

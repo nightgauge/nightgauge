@@ -34,6 +34,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The pr-create criteria check reads `-diff` files as text** (#3811). A path
+  marked `-diff` or `binary` in `.gitattributes`, such as `package-lock.json`,
+  or a file git detects as binary, used to reach the check with no lines, so
+  every criterion about its contents was booked unmet. Both diff collectors
+  now pass `--text`.
+
 - **A merge-queue wait no longer books a landed merge as failed, and it stops
   for a closed issue** (#3253). When the PR leaves the queue without failed
   checks but its merge-group commit is already on the base branch, pr-merge

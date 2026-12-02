@@ -227,8 +227,9 @@ func CollectACDiff(ctx context.Context, workdir, base string) (*ACDiff, error) {
 	if mergeBase == "" {
 		return nil, fmt.Errorf("resolve merge base of %q: %w", base, lastErr)
 	}
+	// --text: a `-diff`/`binary` attribute or sniffed-binary path must still yield lines (#3811).
 	out, err := git("diff", "--unified=0", "--no-color", "--no-ext-diff",
-		"--src-prefix=a/", "--dst-prefix=b/", "-M", mergeBase)
+		"--text", "--src-prefix=a/", "--dst-prefix=b/", "-M", mergeBase)
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s: %w", mergeBase, err)
 	}
@@ -3674,8 +3675,9 @@ func CollectACDiffRange(ctx context.Context, workdir, from, to string) (*ACDiff,
 			return nil, fmt.Errorf("revision %s is not a commit in %s: %w", rev, workdir, err)
 		}
 	}
+	// --text: a `-diff`/`binary` attribute or sniffed-binary path must still yield lines (#3811).
 	out, err := git("diff", "--unified=0", "--no-color", "--no-ext-diff",
-		"--src-prefix=a/", "--dst-prefix=b/", "-M", from, to)
+		"--text", "--src-prefix=a/", "--dst-prefix=b/", "-M", from, to)
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s %s: %w", from, to, err)
 	}
