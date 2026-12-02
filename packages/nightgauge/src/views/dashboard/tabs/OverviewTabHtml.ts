@@ -233,12 +233,17 @@ function renderQueuedCard(item: QueuedCardData): string {
   const repo = queuedRepoShort
     ? `<span class="slot-queued-repo slot-card-repo-${escapeHtml(slotCardRepoColorClass(queuedRepoShort))}" title="${escapeHtml(item.repoName ?? "")}">${escapeHtml(queuedRepoShort)}</span>`
     : "";
+  // #3291: a dropped item is never dispatched — say so, and why.
+  const isDropped = item.status === "dropped";
+  const dropped = isDropped
+    ? `<span class="slot-queued-dropped" title="${escapeHtml(item.dropReason ?? "")}">⊘ Dropped${item.dropReason ? `: ${escapeHtml(item.dropReason)}` : ""}</span>`
+    : "";
   const epic = item.epicNumber
     ? `<span class="slot-queued-epic">Epic #${item.epicNumber}</span>`
     : "";
 
   return `
-    <li class="slot-queued-card${item.isBlocked ? " blocked" : ""}">
+    <li class="slot-queued-card${item.isBlocked ? " blocked" : ""}${isDropped ? " dropped" : ""}">
       <div class="slot-queued-position">#${item.position}</div>
       <div class="slot-queued-body">
         <div class="slot-queued-title">
@@ -250,6 +255,7 @@ function renderQueuedCard(item: QueuedCardData): string {
           ${repo}
           ${epic}
           ${blockerSummary}
+          ${dropped}
         </div>
       </div>
     </li>
@@ -282,7 +288,11 @@ function getPipelineSlotsHtml(view: PipelineSlotsViewData | null): string {
   const slotCards = slots.map(renderSlotCard).join("");
   const queuedItems = queued.map(renderQueuedCard).join("");
 
-  const headerStatus = `${slots.length} running · ${queued.length} queued`;
+  // #3291: dropped items never run, so they must not inflate "queued".
+  const droppedCount = queued.filter((q) => q.status === "dropped").length;
+  const headerStatus =
+    `${slots.length} running · ${queued.length - droppedCount} queued` +
+    (droppedCount > 0 ? ` · ${droppedCount} dropped` : "");
 
   return `
     <div class="pipeline-slots">
@@ -1029,6 +1039,14 @@ export function getOverviewTabStyles(): string {
     }
 
     .slot-queued-blocker {
+      color: var(--vscode-editorWarning-foreground);
+    }
+
+    .slot-queued-card.dropped {
+      opacity: 0.6;
+    }
+
+    .slot-queued-dropped {
       color: var(--vscode-editorWarning-foreground);
     }
   `;
