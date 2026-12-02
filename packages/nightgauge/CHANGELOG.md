@@ -9,23 +9,6 @@ and this project adheres to
 
 ## [Unreleased]
 
-### Changed
-
-- **Concurrent-dispatch slot worktrees now install dependencies.** A slot
-  worktree used to start without `node_modules`, so format, lint, tests and the
-  gate failed or the agent spent turns installing. The install uses `npm ci`
-  when a `package-lock.json` exists, so it never rewrites the lockfile. A failed
-  install stays non-fatal, and its warning names the command to run and the
-  worktree path (#3804).
-
-### Security
-
-- **Overlapping slot installs of one clone no longer turn the publication push
-  guard off.** Each install reads the clone's `core.hooksPath`, lets husky
-  rewrite it, and puts the absolute guard path back; two concurrent installs
-  could interleave so the guard path was never restored. Installs of one clone
-  now run one at a time; installs of different clones still overlap (#3809).
-
 ## [0.8.10] - 2026-12-01
 
 ### Added
@@ -53,6 +36,23 @@ and this project adheres to
 - Grok setup in the VS Code extension now removes a `nightgauge` marketplace whose local
   directory an extension upgrade deleted, as the shell installer does, and reinstalls the
   plugin from the stable copy. A live marketplace is never removed (#3050).
+
+### Changed
+
+- **Concurrent-dispatch slot worktrees now install dependencies.** A slot
+  worktree used to start without `node_modules`, so format, lint, tests and the
+  gate failed or the agent spent turns installing. The install uses `npm ci`
+  when a `package-lock.json` exists, so it never rewrites the lockfile. A failed
+  install stays non-fatal, and its warning names the command to run and the
+  worktree path (#3804).
+
+### Security
+
+- **Overlapping slot installs of one clone no longer turn the publication push
+  guard off.** Each install reads the clone's `core.hooksPath`, lets husky
+  rewrite it, and puts the absolute guard path back; two concurrent installs
+  could interleave so the guard path was never restored. Installs of one clone
+  now run one at a time; installs of different clones still overlap (#3809).
 
 ## [0.8.9] - 2026-11-29
 
