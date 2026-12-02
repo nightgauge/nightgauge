@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -49,6 +50,10 @@ func formatRunCmd() *cobra.Command {
 
 			result, err := formatpkg.RunFormat(cmd.Context(), workdir, formatpkg.Options{Base: base})
 			if err != nil {
+				if errors.Is(err, formatpkg.ErrFormatterMissing) {
+					// Environment, not code: name the missing command and its remedy.
+					return fmt.Errorf("format run: environment: %w", err)
+				}
 				return fmt.Errorf("format run: %w", err)
 			}
 
