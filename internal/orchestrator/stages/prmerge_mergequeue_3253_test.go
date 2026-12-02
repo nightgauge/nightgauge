@@ -152,15 +152,22 @@ func TestRun_MergeQueueDequeuedLandedOnBase_IsMerged(t *testing.T) {
 	}
 }
 
-// B4: a removal whose commit is not on the base stays merge-queue-failed.
+// B4: a check-less removal whose commit is not on the base stays
+// merge-queue-failed after one compare and is never re-enqueued.
 func TestRun_MergeQueueDequeuedNotOnBase_IsRefused(t *testing.T) {
 	r, g := newLandedRemoval(t, removal(), false)
-	res, _ := r.Run(context.Background(), 7, "", "")
+	res, err := r.Run(context.Background(), 7, "", "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
 	if res.Path != PathRefused || !strings.HasPrefix(res.Reason, ReasonMergeQueueFailed) {
 		t.Fatalf("got %+v, want merge-queue-failed", res)
 	}
-	if g.baseCalls != 1 {
-		t.Errorf("baseCalls=%d, want 1", g.baseCalls)
+	if g.baseCalls != 1 || g.gotOID != "abc" {
+		t.Errorf("baseCalls=%d oid=%q, want one compare of the removal's merge-group commit", g.baseCalls, g.gotOID)
+	}
+	if g.queueCalls != 1 {
+		t.Errorf("queueCalls=%d, want 1: a genuine dequeue is never re-enqueued", g.queueCalls)
 	}
 }
 
@@ -174,15 +181,27 @@ func TestRun_MergeQueueDequeuedCompareError_IsRefused(t *testing.T) {
 	}
 }
 
-// B4: a removal with failed merge-group checks never consults the base.
+// B4: a removal with failed merge-group checks never consults the base (here
+// the base would say landed), is refused naming the check and is never
+// re-enqueued.
 func TestRun_MergeQueueFailedChecksRemoval_BaseNotConsulted(t *testing.T) {
-	r, g := newLandedRemoval(t, removal(goTestJob(t)), true)
-	res, _ := r.Run(context.Background(), 7, "", "")
-	if res.Path == PathMerged {
-		t.Fatalf("got %+v, a red merge group is never booked as merged", res)
+	job := goTestJob(t)
+	r, g := newLandedRemoval(t, removal(job), true)
+	res, err := r.Run(context.Background(), 7, "", "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Path != PathRefused || !strings.HasPrefix(res.Reason, ReasonMergeQueueFailed) {
+		t.Fatalf("got %+v, a red merge group is refused as merge-queue-failed", res)
+	}
+	if !strings.Contains(res.Reason, job.Check) {
+		t.Errorf("reason %q does not name the failed check %q", res.Reason, job.Check)
 	}
 	if g.baseCalls != 0 {
 		t.Errorf("baseCalls=%d, want 0", g.baseCalls)
+	}
+	if g.queueCalls != 1 {
+		t.Errorf("queueCalls=%d, want 1: a code failure is never re-enqueued", g.queueCalls)
 	}
 }
 
