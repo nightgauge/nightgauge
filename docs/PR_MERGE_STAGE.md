@@ -257,7 +257,18 @@ on core, #2225). The runner therefore:
    `merge-queue: merged`. Removal from the queue, an `UNMERGEABLE` entry on a
    `CONFLICTING` PR or a closed PR → `Path: "refused"`, reason `merge-queue-failed: …` naming the
    failing check runs and statuses on the merge-group commit. An expired
-   budget → `merge-queue-timeout: …`. None of these fall through to the LLM
+   budget → `merge-queue-timeout: …`.
+
+   A removal without failed checks is first checked against the base branch
+   (#3253): GitHub can report a merged PR as `OPEN` for minutes after its
+   entry is gone. When the merge-group commit is the base head or one of its
+   ancestors (`baseRef.compare(headRef: <oid>)` reads `IDENTICAL` or
+   `BEHIND`), the wait keeps polling up to 5 minutes for `MERGED` and then
+   books the merge (`merge-queue: merged`) with the merge-group commit. The
+   stage's backstop re-runs the same compare after the wait. A removal with
+   failed merge-group checks is never treated as landed, and a compare that
+   cannot be read keeps `merge-queue-failed`. The post-stage checkpoint still
+   confirms `MERGED` afterwards. None of these fall through to the LLM
    skill: the scheduler fails the stage, and the failure reason carries the
    failing merge-group checks for CI-failure handling and retro. A rate limit
    still defers exactly as below.
@@ -272,6 +283,13 @@ on core, #2225). The runner therefore:
    findings are filed and the wait continues. A failed review read never holds.
    If the merge group lands before the dequeue, the merge stands. Only the
    pipeline's wait re-checks; `nightgauge pr merge N` does not.
+
+   Ahead of the review re-check, each queued poll also re-reads the issue
+   state (#3253). `refuseClosedIssue` (#3151) runs only before a direct merge
+   or an enqueue, so a PR resumed already in the queue, or one whose issue was
+   closed during the wait, used to merge. When the issue reads `CLOSED` and the
+   PR body still closes it, the PR is dequeued and refused with
+   `issue-closed`; a `Refs #N` body keeps waiting. A failed read never holds.
 
 5. **Routes a queue-side conflict** (#2611). When the queue reports the PR
    unmergeable, the runner re-reads its mergeability, polling while GitHub
@@ -427,30 +445,31 @@ LLM path.
 
 ### Failure modes
 
-| Reason                                      | Cause                                                                           | What happens                                          |
-| ------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `no-pr-context-file`                        | `pr-{N}.json` missing (pr-create did not write it)                              | Punt → LLM                                            |
-| `pr-context-invalid-json`                   | Corrupted pr-{N}.json                                                           | Punt → LLM                                            |
-| `pr-context-missing-pr-number`              | pr-{N}.json present but `pr_number` is empty/zero                               | Punt → LLM                                            |
-| `gh-unavailable`                            | `gh` CLI not on PATH                                                            | Punt → LLM                                            |
-| `rate-limited`                              | GitHub or `gh` rate limit                                                       | Defer → cooldown (ADR-006)                            |
-| `unexpected-error: …`                       | Anything else from `gh`                                                         | Punt → LLM                                            |
-| `merge-call-failed: …`                      | Pre-flight passed but `gh pr merge` returned non-zero                           | Punt → LLM                                            |
-| `not-mergeable`                             | `mergeable != MERGEABLE`                                                        | Punt → LLM                                            |
-| `dirty-merge-state`                         | `mergeStateStatus != CLEAN`                                                     | Punt → LLM                                            |
-| `failed-ci-checks: <name>`                  | At least one `FAILURE` or `ERROR` check                                         | Punt → LLM                                            |
-| `review-not-approved: …`                    | `REVIEW_REQUIRED` or `CHANGES_REQUESTED`                                        | Punt → LLM                                            |
-| `merge-ec-timeout: …`                       | Merge call succeeded but post-merge re-fetch errored or never observed `MERGED` | Punt → LLM (see #4070)                                |
-| `merge-queue-failed: merge conflict with …` | Queued PR removed because it conflicts with its base                            | Changelog union, else conflict recovery → feature-dev |
-| `merge-queue-failed: …`                     | Queued PR removed from the merge queue (failed group, unmergeable, closed)      | Stage fails, no LLM                                   |
-| `merge-queue-timeout: …`                    | Queued PR not merged within `pipeline.merge_queue.wait_timeout`                 | Stage fails, no LLM                                   |
-| `review-fix-needed: …`                      | A hold finding, with fix rounds left                                            | Punt → LLM, one fix round                             |
-| `review-round-cap: …`                       | A hold finding after `MaxReviewFixRounds`                                       | Stage fails, no LLM                                   |
-| `review-fix-in-progress`                    | A fix round is open                                                             | Stage fails, no LLM                                   |
-| `review-unparseable: …`                     | A review comment did not parse                                                  | Stage fails, no LLM                                   |
-| `review-filing-failed: …`                   | An open finding could not become an issue                                       | Stage fails, no LLM                                   |
-| `review-read-failed: …`                     | The review or its ledger could not be read                                      | Punt → LLM                                            |
-| `merge-queue-enqueue-failed: …`             | `enqueuePullRequest` returned an error                                          | Stage fails, no LLM                                   |
+| Reason                                      | Cause                                                                                                                                                              | What happens                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| `no-pr-context-file`                        | `pr-{N}.json` missing (pr-create did not write it)                                                                                                                 | Punt → LLM                                            |
+| `pr-context-invalid-json`                   | Corrupted pr-{N}.json                                                                                                                                              | Punt → LLM                                            |
+| `pr-context-missing-pr-number`              | pr-{N}.json present but `pr_number` is empty/zero                                                                                                                  | Punt → LLM                                            |
+| `gh-unavailable`                            | `gh` CLI not on PATH                                                                                                                                               | Punt → LLM                                            |
+| `rate-limited`                              | GitHub or `gh` rate limit                                                                                                                                          | Defer → cooldown (ADR-006)                            |
+| `unexpected-error: …`                       | Anything else from `gh`                                                                                                                                            | Punt → LLM                                            |
+| `merge-call-failed: …`                      | Pre-flight passed but `gh pr merge` returned non-zero                                                                                                              | Punt → LLM                                            |
+| `not-mergeable`                             | `mergeable != MERGEABLE`                                                                                                                                           | Punt → LLM                                            |
+| `dirty-merge-state`                         | `mergeStateStatus != CLEAN`                                                                                                                                        | Punt → LLM                                            |
+| `failed-ci-checks: <name>`                  | At least one `FAILURE` or `ERROR` check                                                                                                                            | Punt → LLM                                            |
+| `review-not-approved: …`                    | `REVIEW_REQUIRED` or `CHANGES_REQUESTED`                                                                                                                           | Punt → LLM                                            |
+| `merge-ec-timeout: …`                       | Merge call succeeded but post-merge re-fetch errored or never observed `MERGED`                                                                                    | Punt → LLM (see #4070)                                |
+| `merge-queue-failed: merge conflict with …` | Queued PR removed because it conflicts with its base                                                                                                               | Changelog union, else conflict recovery → feature-dev |
+| `merge-queue-failed: …`                     | Queued PR removed from the merge queue (failed group, unmergeable, closed); a check-less removal whose merge-group commit is on the base is merged instead (#3253) | Stage fails, no LLM                                   |
+| `issue-closed`                              | Issue closed before the merge or while queued, and the PR body closes it                                                                                           | Refused; a queued PR is dequeued first                |
+| `merge-queue-timeout: …`                    | Queued PR not merged within `pipeline.merge_queue.wait_timeout`                                                                                                    | Stage fails, no LLM                                   |
+| `review-fix-needed: …`                      | A hold finding, with fix rounds left                                                                                                                               | Punt → LLM, one fix round                             |
+| `review-round-cap: …`                       | A hold finding after `MaxReviewFixRounds`                                                                                                                          | Stage fails, no LLM                                   |
+| `review-fix-in-progress`                    | A fix round is open                                                                                                                                                | Stage fails, no LLM                                   |
+| `review-unparseable: …`                     | A review comment did not parse                                                                                                                                     | Stage fails, no LLM                                   |
+| `review-filing-failed: …`                   | An open finding could not become an issue                                                                                                                          | Stage fails, no LLM                                   |
+| `review-read-failed: …`                     | The review or its ledger could not be read                                                                                                                         | Punt → LLM                                            |
+| `merge-queue-enqueue-failed: …`             | `enqueuePullRequest` returned an error                                                                                                                             | Stage fails, no LLM                                   |
 
 > **#4070 — no self-reported merge on post-verify failure.** The deterministic
 > runner used to return `PathMerged` when the post-merge re-fetch _errored_

@@ -341,6 +341,16 @@ type mergeQueueClient interface {
 	EnqueueAndWait(ctx context.Context, status github.MergeQueueStatus, opts github.MergeQueueWaitOptions) (github.MergeQueueStatus, error)
 }
 
+// mergeGroupBaseChecker is implemented by merge-queue clients that can tell
+// whether a merge-group commit is on the PR's base branch (#3253). A client
+// without it keeps the PR-state backstop alone.
+type mergeGroupBaseChecker interface {
+	MergeGroupOnBase(ctx context.Context, prID, oid string) (bool, error)
+}
+
+// queuePollHook is the shape of github.MergeQueueWaitOptions.OnPoll.
+type queuePollHook = func(context.Context, github.MergeQueueStatus) error
+
 // mergeGroupJobReader is implemented by merge-queue clients that can read a
 // merge-group job's steps and its plain-text log (#3198). A client without it
 // leaves every merge-group removal unclassified.
@@ -859,17 +869,94 @@ func (r *DeterministicRunner) detectMergeQueue(ctx context.Context, gh ghClient,
 // GitHub can report a merged PR as OPEN and outside the queue for a read after
 // its entry is gone; the merge, not that read, is the outcome. A failed
 // re-read, or one cut short by ctx, keeps the original error.
+//
+// A check-less removal whose merge-group commit is on the base branch is also
+// the merge (#3253), even while the PR still reads OPEN: the status is
+// returned with LandedOnBase. A removal with failed checks never is, and a
+// compare that cannot be read keeps the original error.
 func (r *DeterministicRunner) queueMergedAfterAll(ctx context.Context, mq mergeQueueClient, prNumber int, err error) (github.MergeQueueStatus, bool) {
 	var qe *github.MergeQueueError
 	if err == nil || !errors.As(err, &qe) || ctx.Err() != nil {
 		return github.MergeQueueStatus{}, false
 	}
 	st, rerr := mq.MergeQueueStatus(ctx, prNumber)
-	if rerr != nil || st.State != "MERGED" {
+	if rerr != nil {
 		return github.MergeQueueStatus{}, false
 	}
-	log.Printf("pr-merge: PR #%d queue wait ended %s but the PR reads MERGED; booking the merge", prNumber, qe.Kind)
+	if st.State == "MERGED" {
+		log.Printf("pr-merge: PR #%d queue wait ended %s but the PR reads MERGED; booking the merge", prNumber, qe.Kind)
+		return st, true
+	}
+	bc, ok := mq.(mergeGroupBaseChecker)
+	if !ok || st.State != "OPEN" || st.PRID == "" || qe.Kind != github.MergeQueueDequeued || len(qe.FailedChecks) > 0 || qe.EntryHeadOID == "" {
+		return github.MergeQueueStatus{}, false
+	}
+	on, cerr := bc.MergeGroupOnBase(ctx, st.PRID, qe.EntryHeadOID)
+	if cerr != nil {
+		log.Printf("pr-merge: could not compare PR #%d merge-group commit %s with its base, keeping the dequeue: %v", prNumber, qe.EntryHeadOID, cerr)
+		return github.MergeQueueStatus{}, false
+	}
+	if !on {
+		return github.MergeQueueStatus{}, false
+	}
+	log.Printf("pr-merge: PR #%d reads OPEN after its queue entry went, but merge-group commit %s is on %s; booking the merge", prNumber, qe.EntryHeadOID, st.BaseRef)
+	st.LandedOnBase = true
+	st.MergeCommitOID = qe.EntryHeadOID
+	st.EntryHeadOID = qe.EntryHeadOID
 	return st, true
+}
+
+// queueClosedIssueHold is the hold the queue-wait closed-issue check returns
+// (#3253): the issue was closed while the PR sat in the queue and the PR body
+// still closes it.
+type queueClosedIssueHold struct{ issueNumber int }
+
+func (h *queueClosedIssueHold) Error() string {
+	return fmt.Sprintf("issue #%d was closed while its PR was queued", h.issueNumber)
+}
+
+// queueClosedIssueCheck returns the merge-queue poll hook that enforces
+// refuseClosedIssue (#3151) while the PR is queued (#3253), or nil for a
+// client that cannot read issue state and PR bodies. It covers a PR resumed
+// already in the queue, which never passed the pre-enqueue check, and an issue
+// closed during the wait. It fails open exactly as refuseClosedIssue does.
+func (r *DeterministicRunner) queueClosedIssueCheck(gh ghClient, workdir string, issueNumber, prNumber int, snap PRViewSnapshot) queuePollHook {
+	if issueNumber <= 0 {
+		return nil
+	}
+	if _, ok := gh.(issueStateClient); !ok {
+		return nil
+	}
+	if _, ok := gh.(prBodyClient); !ok {
+		return nil
+	}
+	return func(ctx context.Context, _ github.MergeQueueStatus) error {
+		if r.refuseClosedIssue(ctx, gh, workdir, issueNumber, prNumber, snap) != nil {
+			return &queueClosedIssueHold{issueNumber: issueNumber}
+		}
+		return nil
+	}
+}
+
+// composeOnPoll runs each non-nil poll hook in order; the first hold wins.
+func composeOnPoll(hooks ...queuePollHook) queuePollHook {
+	var set []queuePollHook
+	for _, h := range hooks {
+		if h != nil {
+			set = append(set, h)
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, st github.MergeQueueStatus) error {
+		for _, h := range set {
+			if hold := h(ctx, st); hold != nil {
+				return hold
+			}
+		}
+		return nil
+	}
 }
 
 // awaitMergeQueue enqueues the PR (unless already queued) and waits for the
@@ -889,7 +976,14 @@ func (r *DeterministicRunner) queueMergedAfterAll(ctx context.Context, mq mergeQ
 // While the PR is queued, a review comment newer than reviewSeen is
 // re-evaluated on each poll (#2834); a hold dequeues the PR and stops with the
 // enqueue gate's result. reviewSeen is zero on the resume path, so a PR
-// re-entered mid-queue has its existing review evaluated once.
+// re-entered mid-queue has its existing review evaluated once. Ahead of the
+// review, each poll refuses a PR whose issue was closed while it waited and
+// whose body still closes it (#3253), as refuseClosedIssue does before an
+// enqueue.
+//
+// A wait that ends with the merge-group commit on the base branch
+// (LandedOnBase) is the merge (#3253), even when the PR has not yet read
+// MERGED.
 //
 // The wait after the PR reaches the queue is recorded for issueNumber
 // (#2770), the same record `nightgauge pr merge --issue` writes, so a
@@ -903,7 +997,10 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 		opts.OnQueued = func(github.MergeQueueStatus) { begin() }
 		defer end()
 	}
-	if hook := r.queueReviewRecheck(gh, workdir, issueNumber, prNumber, reviewSeen); hook != nil {
+	if hook := composeOnPoll(
+		r.queueClosedIssueCheck(gh, workdir, issueNumber, prNumber, snap),
+		r.queueReviewRecheck(gh, workdir, issueNumber, prNumber, reviewSeen),
+	); hook != nil {
 		opts.OnPoll = hook
 	}
 	var final github.MergeQueueStatus
@@ -954,7 +1051,7 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 		// retries was infrastructure, and nothing since says otherwise.
 		return r.queueInfraInterrupted(ph, prNumber, final, snap, *lastInfra, reenqueues, ctx.Err())
 	}
-	if err == nil && final.State == "MERGED" {
+	if err == nil && (final.State == "MERGED" || final.LandedOnBase) {
 		ph.complete("merge")
 		ph.skipOffPath()
 		return PRMergeResult{
@@ -969,6 +1066,7 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 	res := PRMergeResult{Path: PathRefused, PRNumber: prNumber, PRState: queueState(final, snap)}
 	var qe *github.MergeQueueError
 	var hold *queueReviewHold
+	var closedHold *queueClosedIssueHold
 	switch {
 	case err == nil:
 		res.Reason = fmt.Sprintf("%s: queue wait ended in state %s", ReasonMergeQueueFailed, final.State)
@@ -976,6 +1074,10 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 		// Rate limits defer, exactly as on the direct path.
 		res.Path = PathPunt
 		res.Reason = ReasonRateLimited
+	case errors.As(err, &qe) && qe.Kind == github.MergeQueueHeld && errors.As(err, &closedHold):
+		// The issue was closed while the PR was queued (#3253): the PR was
+		// dequeued, and the refusal is the one the direct path returns.
+		res.Reason = ReasonIssueClosed
 	case errors.As(err, &qe) && qe.Kind == github.MergeQueueHeld && errors.As(err, &hold):
 		// A review posted while queued (#2834): stop as the enqueue gate does.
 		res.Path, res.Reason = hold.out.Path, hold.out.Reason
@@ -2025,6 +2127,12 @@ func (c *execGhClient) ReviewComment(ctx context.Context, prNumber int) (ReviewC
 // the repository resolved by gh from the working directory.
 func (c *execGhClient) MergeQueueStatus(ctx context.Context, prNumber int) (github.MergeQueueStatus, error) {
 	return github.NewMergeQueue(c.graphQL).StatusByNumber(ctx, "{owner}", "{repo}", prNumber)
+}
+
+// MergeGroupOnBase implements mergeGroupBaseChecker (#3253): it compares the
+// PR's base branch with the merge-group commit over `gh api graphql`.
+func (c *execGhClient) MergeGroupOnBase(ctx context.Context, prID, oid string) (bool, error) {
+	return github.NewMergeQueue(c.graphQL).MergeGroupOnBase(ctx, prID, oid)
 }
 
 // EnqueueAndWait implements mergeQueueClient: the GraphQL enqueuePullRequest

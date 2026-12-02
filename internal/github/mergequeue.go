@@ -54,6 +54,14 @@ const (
 // on the first read by Wait, so only a check-less removal pays the extra poll.
 const mergeQueueDequeueConfirmPolls = 2
 
+// mergeQueueLandedWait is how long Wait keeps polling for MERGED once a
+// check-less removal's merge-group commit is on the base branch (#3253). On PR
+// #3526 the commit was already the base head and every merge-group check had
+// passed, yet the PR read MERGED only 104 s after its entry was gone. The base
+// branch's ancestry, not the PR's eventually consistent state, decides the
+// outcome; this bound only gives the state a chance to catch up.
+const mergeQueueLandedWait = 5 * time.Minute
+
 // MergeableUnknown is GitHub's "I have not computed this yet" answer for a
 // pull request's `mergeable` field. It is returned for the first seconds after
 // a push or a PR creation.
@@ -205,6 +213,10 @@ type MergeQueueStatus struct {
 	MergeStateStatus string
 	HeadOID          string
 	ChecksState      string
+	// LandedOnBase is true when the merge-group commit (EntryHeadOID) is on
+	// the base branch though the PR has not yet read MERGED (#3253). The
+	// merge happened; MergeCommitOID then names the merge-group commit.
+	LandedOnBase bool
 }
 
 // Merge-queue failure kinds carried on MergeQueueError.
@@ -344,6 +356,11 @@ const dequeuePullRequestMutation = `mutation($id: ID!) { dequeuePullRequest(inpu
 const enqueuePullRequestMutation = `mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { state position } } }`
 
 const mergeGroupChecksQuery = `query($id: ID!, $oid: GitObjectID!) { node(id: $id) { ... on PullRequest { baseRepository { object(oid: $oid) { ... on Commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion databaseId checkSuite { workflowRun { databaseId } } } ... on StatusContext { context state } } } } } } } } } }`
+
+// mergeGroupCompareQuery compares the PR's base branch with a merge-group
+// commit (#3253). Comparison status is base...oid: IDENTICAL or BEHIND means
+// oid is the base head or one of its ancestors, that is, it landed.
+const mergeGroupCompareQuery = `query($id: ID!, $oid: String!) { node(id: $id) { ... on PullRequest { baseRef { compare(headRef: $oid) { status } } } } }`
 
 type mqPRNode struct {
 	ID                  string `json:"id"`
@@ -649,6 +666,37 @@ func notReadyDetail(st MergeQueueStatus) string {
 	return "checks " + strings.ToLower(st.ChecksState)
 }
 
+// MergeGroupOnBase reports whether the merge-group commit oid is on the PR's
+// base branch: the base head or one of its ancestors (#3253). A read error or
+// a missing base ref returns false with the error, so a caller that cannot
+// decide keeps treating the removal as a dequeue.
+func (q *MergeQueue) MergeGroupOnBase(ctx context.Context, prID, oid string) (bool, error) {
+	body, err := q.do(ctx, mergeGroupCompareQuery, map[string]any{"id": prID, "oid": oid})
+	if err != nil {
+		return false, fmt.Errorf("merge-group compare: %w", err)
+	}
+	var data struct {
+		Node *struct {
+			BaseRef *struct {
+				Compare *struct {
+					Status string `json:"status"`
+				} `json:"compare"`
+			} `json:"baseRef"`
+		} `json:"node"`
+	}
+	if err := decodeGraphQL(body, &data); err != nil {
+		return false, fmt.Errorf("merge-group compare: %w", err)
+	}
+	if data.Node == nil || data.Node.BaseRef == nil || data.Node.BaseRef.Compare == nil {
+		return false, fmt.Errorf("merge-group compare: no base ref comparison for %s", shortOID(oid))
+	}
+	switch data.Node.BaseRef.Compare.Status {
+	case "IDENTICAL", "BEHIND":
+		return true, nil
+	}
+	return false, nil
+}
+
 // FailedMergeGroupChecks returns the names of the checks that failed on the
 // merge-group commit oid, sorted. Pending and passing checks are omitted.
 func (q *MergeQueue) FailedMergeGroupChecks(ctx context.Context, prID, oid string) ([]string, error) {
@@ -772,6 +820,10 @@ func ClassifyMergeQueue(st MergeQueueStatus, seenEntry bool, absentPolls, grace 
 // (#2611): when GitHub removes it, a CONFLICTING PR fails with
 // MergeQueueUnmergeable, a MERGEABLE PR is re-enqueued, and an UNKNOWN one
 // stays pending. The deadline bounds the whole wait.
+//
+// A check-less removal whose merge-group commit is on the base branch is a
+// merge, not a dequeue (#3253): Wait keeps polling up to mergeQueueLandedWait
+// for MERGED and then returns the status with LandedOnBase and a nil error.
 func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueStatus, opts MergeQueueWaitOptions) (MergeQueueStatus, error) {
 	opts = opts.withDefaults().onQueuedOnce()
 	deadline := q.now().Add(opts.Timeout)
@@ -784,6 +836,19 @@ func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueSt
 	absent := 0
 	blockedUnmergeable := false
 	var lastErr error
+	// onBaseOID is the merge-group commit found on the base branch; landedSince
+	// is when that was first seen. A commit on the base cannot leave it without
+	// a force push, so the compare is not repeated for the same commit.
+	onBaseOID := ""
+	var landedSince time.Time
+	landed := func(st MergeQueueStatus) MergeQueueStatus {
+		st.LandedOnBase = true
+		st.MergeCommitOID = onBaseOID
+		st.EntryHeadOID = onBaseOID
+		log.Printf("merge queue: PR #%d reads %s outside the queue, but merge-group commit %s is on %s; booking the merge",
+			st.Number, st.State, shortOID(onBaseOID), st.BaseRef)
+		return st
+	}
 	for {
 		st, err := q.StatusByID(ctx, prID)
 		if err != nil {
@@ -820,6 +885,8 @@ func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueSt
 					}
 					seenEntry = true
 					absent = 0
+					// Back in the queue: a re-queue, not a merge.
+					landedSince = time.Time{}
 					blockedUnmergeable = st.EntryState == "UNMERGEABLE" && st.Mergeable != "CONFLICTING"
 					if opts.OnPoll != nil {
 						if hold := opts.OnPoll(ctx, st); hold != nil {
@@ -848,6 +915,16 @@ func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueSt
 					}
 				}
 				outcome, kind := ClassifyMergeQueue(st, seenEntry, absent, opts.DequeueGrace)
+				if outcome == MergeQueueFailed && kind == MergeQueueDequeued && seenEntry && headOID != "" &&
+					q.mergeGroupLanded(ctx, prID, st.Number, headOID, &onBaseOID) {
+					if landedSince.IsZero() {
+						landedSince = q.now()
+					}
+					if !q.now().Before(landedSince.Add(mergeQueueLandedWait)) {
+						return landed(st), nil
+					}
+					outcome = MergeQueuePending
+				}
 				switch outcome {
 				case MergeQueueMerged:
 					return st, nil
@@ -857,12 +934,33 @@ func (q *MergeQueue) Wait(ctx context.Context, prID string, initial MergeQueueSt
 			}
 		}
 		if !q.now().Add(opts.PollInterval).Before(deadline) {
+			if !landedSince.IsZero() {
+				return landed(last), nil
+			}
 			return last, q.failure(ctx, prID, last.Number, MergeQueueTimeout, headOID, lastErr)
 		}
 		if err := q.sleep(ctx, opts.PollInterval); err != nil {
 			return last, &MergeQueueError{PRNumber: last.Number, Kind: MergeQueueTimeout, EntryHeadOID: headOID, Cause: err}
 		}
 	}
+}
+
+// mergeGroupLanded reports whether oid is on the PR's base branch, recording
+// it in *onBaseOID once it is. A read error is logged and reads as not landed,
+// which keeps the dequeue verdict.
+func (q *MergeQueue) mergeGroupLanded(ctx context.Context, prID string, number int, oid string, onBaseOID *string) bool {
+	if *onBaseOID == oid {
+		return true
+	}
+	on, err := q.MergeGroupOnBase(ctx, prID, oid)
+	if err != nil {
+		log.Printf("merge queue: could not compare merge-group commit %s of PR #%d with its base: %v", shortOID(oid), number, err)
+		return false
+	}
+	if on {
+		*onBaseOID = oid
+	}
+	return on
 }
 
 func (q *MergeQueue) failure(ctx context.Context, prID string, number int, kind, headOID string, cause error) error {
