@@ -52,7 +52,7 @@ import path from "node:path";
 // one falsely denies tool calls under load: 5000ms timed out (spawnSync
 // ETIMEDOUT) in TestExperimentalToolIDsClassified under -race at load avg ~42
 // (#3025).
-const SPAWN_TIMEOUT_MS = 15000;
+export const SPAWN_TIMEOUT_MS = 15000;
 
 // MARKER prefixes a careful-gate denial (#1635, unchanged).
 const MARKER = "[nightgauge-gate:careful]";

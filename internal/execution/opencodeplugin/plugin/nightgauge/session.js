@@ -44,7 +44,15 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { gateCwd } from "./gates.js";
 
-const SPAWN_TIMEOUT_MS = 5000;
+// SPAWN_TIMEOUT_MS bounds every runHook spawn. It matches gates.js's 15000 ms
+// (#3025), which was raised after 5000 ms timed out under -race at load avg
+// ~42. Measured for #3169 (20 runs each, 4x-cores `yes` load, 1-min load avg
+// 8.8-10.5): `hook inject-context` p50 124 ms, max 512 ms; `hook skill-usage`
+// p50 48 ms, max 52 ms. 15000 ms leaves ~30x headroom over that max for the
+// heavier load #3025 saw. These spawns are async and fail open: a longer bound
+// only delays one awaited hook whose verb has already hung, while a short one
+// silently drops compaction context and skill-usage telemetry under load.
+export const SPAWN_TIMEOUT_MS = 15000;
 
 // EVENTS_MAX_BYTES mirrors opencodeplugin.eventsMaxBytes (events.go): once
 // the events file reaches this size, one "truncated" line is appended and

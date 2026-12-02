@@ -716,10 +716,11 @@ func TestChildSessionEventsAreTaggedChild(t *testing.T) {
 
 // TestEventIdleAndPermissionHandlersReturnQuicklyWithAHungHook is the direct
 // regression test for the #1641 CI slowdown (one `hook stop-verify` call
-// blocking a full SPAWN_TIMEOUT_MS=5000ms of opencode's single-threaded
-// event loop). NIGHTGAUGE_BIN here points at a shim that sleeps 3s (well
-// under SPAWN_TIMEOUT_MS, so it completes on its own rather than being
-// killed by the bound) before appending to a marker file and exiting 0.
+// historically blocking the then-5000ms spawn bound of opencode's
+// single-threaded event loop; stop-verify is now spawned detached, outside
+// SPAWN_TIMEOUT_MS). NIGHTGAUGE_BIN here points at a shim that sleeps 3s
+// (well under the current SPAWN_TIMEOUT_MS of 15000ms, so it completes on its
+// own rather than being killed by the bound) before appending to a marker file and exiting 0.
 // Against session.js's own original synchronous spawnSync, both
 // event(session.execution.succeeded) (-> `hook stop-verify`) and event(permission.asked)
 // (-> `hook notify`) block for the full 3s the shim sleeps, because
