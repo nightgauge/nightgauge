@@ -19,7 +19,11 @@ type landedFake struct {
 	compareErr    error
 	compares      int
 	failedChecks  []string
-	clock         time.Time
+	// emptyCheckReads is how many merge-group check reads come back empty
+	// before failedChecks are reported (checks that register late).
+	emptyCheckReads int
+	checkReads      int
+	clock           time.Time
 }
 
 func (f *landedFake) queue() *MergeQueue {
@@ -37,7 +41,11 @@ func (f *landedFake) queue() *MergeQueue {
 			data = map[string]any{"node": map[string]any{"baseRef": map[string]any{"compare": map[string]any{"status": f.compareStatus}}}}
 		case strings.Contains(query, "contexts("):
 			nodes := []any{}
+			f.checkReads++
 			for _, c := range f.failedChecks {
+				if f.checkReads <= f.emptyCheckReads {
+					break
+				}
 				nodes = append(nodes, map[string]any{"__typename": "CheckRun", "name": c, "conclusion": "FAILURE"})
 			}
 			data = map[string]any{"node": map[string]any{"baseRepository": map[string]any{"object": map[string]any{
@@ -140,7 +148,40 @@ func TestWait_NotOnBase_GenuineDequeue(t *testing.T) {
 			if f.reads != 1+mergeQueueDequeueConfirmPolls {
 				t.Errorf("reads = %d, want %d", f.reads, 1+mergeQueueDequeueConfirmPolls)
 			}
+			if len(qe.FailedChecks) != 0 {
+				t.Errorf("FailedChecks = %v, want none for a check-less dequeue", qe.FailedChecks)
+			}
 		})
+	}
+}
+
+// B4: a genuine dequeue — the merge-group commit is not on the base and the
+// PR never reads MERGED — fails as MergeQueueDequeued only after exactly
+// mergeQueueDequeueConfirmPolls absent reads, naming the failed checks that
+// registered by then, and is never booked as landed.
+func TestWait_GenuineDequeue_ConfirmPollsAndFailedChecksNamed(t *testing.T) {
+	f := &landedFake{compareStatus: "DIVERGED", failedChecks: []string{"go-test"}, emptyCheckReads: 1,
+		statuses: []map[string]any{queuedNode(), goneNode(), goneNode(), goneNode(), goneNode()}}
+	st, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	var qe *MergeQueueError
+	if !errors.As(err, &qe) || qe.Kind != MergeQueueDequeued {
+		t.Fatalf("err = %v, want MergeQueueDequeued", err)
+	}
+	if f.reads != 1+mergeQueueDequeueConfirmPolls {
+		t.Errorf("reads = %d, want %d: one queued read then exactly %d absent reads",
+			f.reads, 1+mergeQueueDequeueConfirmPolls, mergeQueueDequeueConfirmPolls)
+	}
+	if len(qe.FailedChecks) != 1 || qe.FailedChecks[0] != "go-test" {
+		t.Errorf("FailedChecks = %v, want [go-test] named", qe.FailedChecks)
+	}
+	if qe.EntryHeadOID != testMergeGroupOID {
+		t.Errorf("EntryHeadOID = %q, want %s", qe.EntryHeadOID, testMergeGroupOID)
+	}
+	if st.LandedOnBase || st.State == "MERGED" {
+		t.Errorf("status = %+v, want an OPEN PR that is not landed", st)
+	}
+	if f.compares < 1 {
+		t.Errorf("compares = %d, want the base consulted before booking the dequeue", f.compares)
 	}
 }
 

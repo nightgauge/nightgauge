@@ -68,9 +68,13 @@ changelog, and the release workflow refuses a tag that does not.
   for a closed issue** (#3253). When the PR leaves the queue without failed
   checks but its merge-group commit is already on the base branch, pr-merge
   books the merge, even while GitHub still reports the PR as open. It waits up
-  to five minutes for the PR to read merged first. A PR whose issue is closed
-  while it is queued, including one resumed mid-queue, is dequeued and refused
-  as `issue-closed` when its body still closes the issue.
+  to five minutes for the PR to read merged first. The run then takes the
+  normal merged path, closing the issue or recording partial delivery and
+  rolling up the board: the scheduler accepts a PR that still reads open only
+  after its own check finds the merge-group commit on the base branch. A PR
+  whose issue is closed while it is queued, including one resumed mid-queue,
+  is dequeued and refused as `issue-closed` when its body still closes the
+  issue.
 
 - **An RC whose first-sight `!ml` re-check did not finish is re-judged by
   lookup instead of failing forever** (#3803). `vt-scan.sh` now ends such a

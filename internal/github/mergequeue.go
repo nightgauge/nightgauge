@@ -1068,3 +1068,10 @@ func (q *MergeQueue) EnqueueAndWait(ctx context.Context, status MergeQueueStatus
 	}
 	return q.Wait(ctx, status.PRID, status, opts)
 }
+
+// MergeGroupOnBase is MergeQueue.MergeGroupOnBase over this service's client.
+// The scheduler uses it to re-check a queue merge the pr-merge stage booked
+// while the PR still read OPEN (#3253), rather than trusting the stage.
+func (s *PRService) MergeGroupOnBase(ctx context.Context, prID, oid string) (bool, error) {
+	return NewMergeQueue(s.client.queryRaw).MergeGroupOnBase(ctx, prID, oid)
+}

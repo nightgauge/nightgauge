@@ -147,6 +147,9 @@ func TestRun_MergeQueueDequeuedLandedOnBase_IsMerged(t *testing.T) {
 	if g.queueCalls != 1 || g.baseCalls != 1 || g.gotOID != "abc" {
 		t.Errorf("queueCalls=%d baseCalls=%d oid=%q, want one wait and one compare of abc", g.queueCalls, g.baseCalls, g.gotOID)
 	}
+	if !res.LandedOnBase || res.MergeCommitOID != "abc" {
+		t.Errorf("LandedOnBase=%v MergeCommitOID=%q, want the landed commit abc handed to the scheduler", res.LandedOnBase, res.MergeCommitOID)
+	}
 }
 
 // B4: a removal whose commit is not on the base stays merge-queue-failed.
@@ -196,6 +199,26 @@ func TestRun_MergeQueueWaitLandedOnBase_IsMerged(t *testing.T) {
 	}
 	if res.Path != PathMerged || res.PRState != "MERGED" || res.Reason != ReasonMergeQueueMerged {
 		t.Fatalf("got %+v, want the merge booked", res)
+	}
+	if !res.LandedOnBase || res.MergeCommitOID != "abc" {
+		t.Errorf("LandedOnBase=%v MergeCommitOID=%q, want the landed commit abc handed to the scheduler", res.LandedOnBase, res.MergeCommitOID)
+	}
+}
+
+// A queue merge the PR reads as MERGED carries no landed commit: the
+// scheduler's own MERGED read decides it (#3253).
+func TestRun_MergeQueueMerged_NotLanded(t *testing.T) {
+	q := &queueGh{
+		fakeGh: fakeGh{preMerge: cleanOpen},
+		status: github.MergeQueueStatus{PRID: "PR_1", State: "OPEN", QueueRequired: true, BaseRef: "main"},
+		final:  github.MergeQueueStatus{State: "MERGED", MergeCommitOID: "squash1"},
+	}
+	res, err := newQueueRunner(q).Run(context.Background(), 7, "", "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Path != PathMerged || res.LandedOnBase || res.MergeCommitOID != "" {
+		t.Fatalf("got %+v, want a MERGED queue merge without a landed commit", res)
 	}
 }
 
