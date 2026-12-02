@@ -16,9 +16,13 @@ import type { BlockingIssue } from "../services/ProjectBoardService";
  * `paused` (Issue #3001): item was waiting behind a pipeline that hit a terminal
  * failure. The reason is in `QueueItem.pausedReason`. Resumes only via explicit
  * operator action — never auto-resumes when `pipeline.failure_mode = "halt"`.
+ *
+ * `dropped` (Issue #3278, #3291): the Go scheduler marked the item as never
+ * dispatchable (e.g. its issue closed) instead of deleting it. Dispatch skips
+ * it; the reason is in `QueueItem.dropReason`. `queue add` re-queues it.
  */
 export type QueueItemStatus =
-  "pending" | "ready" | "processing" | "completed" | "failed" | "paused";
+  "pending" | "ready" | "processing" | "completed" | "failed" | "paused" | "dropped";
 
 /**
  * Why a queue item was paused. Discriminated `kind` so future paused reasons
@@ -106,6 +110,8 @@ export interface QueueItem {
   position: number;
   /** Current status of this queue item */
   status: QueueItemStatus;
+  /** Why the scheduler dropped this item — set only when status === "dropped" (#3291). */
+  dropReason?: string;
   /** Timestamp when added to queue */
   addedAt: string;
   /** Labels from the issue (for priority/context) */
