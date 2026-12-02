@@ -26,6 +26,18 @@
 # requires before promoting the RC. Scanning every RC spent the free key's
 # 500 requests/day on RCs that were never promoted. Main builds are never
 # scanned.
+#
+# When that scan exits with its first-sight Microsoft !ml re-check still
+# pending (report status ml-recheck-pending, #3803), re-judge it by lookup:
+#
+#   gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>
+#
+# naming the dispatched run whose scan left the re-check pending. That run
+# builds nothing: it downloads the named run's artifacts and report and passes
+# the report to vt-scan.sh as --prior-report, which refuses any file set but the
+# report's before its first request and sends no new reanalysis for the listed
+# files. It is limited to 60 minutes, and only a clean re-judge uploads
+# rc-margin-scan-<tag>. Until one does, the RC commit reads red.
 name: Staging (RC dry-run)
 
 on:
@@ -34,6 +46,12 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
   # The VirusTotal scan of the RC chosen for release: dispatch on its tag ref.
   workflow_dispatch:
+    inputs:
+      rejudge-run:
+        description: "Re-judge by lookup: id of this RC's dispatched staging run whose VirusTotal scan ended ml-recheck-pending (default: build and scan)"
+        type: string
+        required: false
+        default: ""
   workflow_call:
     inputs:
       version:
@@ -76,6 +94,9 @@ jobs:
     # runner such as macos-14-xlarge, which is billed even on public repos.
     # Do not copy this pattern into a private repository without re-checking.
     runs-on: macos-latest
+    # A lookup re-judge (#3803) builds nothing: it scans the named run's
+    # artifacts. Under push and workflow_call the input is absent.
+    if: ${{ !inputs.rejudge-run }}
     # 45, not 30: a dispatched scan run also builds and signs the margin
     # binaries at three more version strings (#3192).
     timeout-minutes: 45
@@ -503,8 +524,10 @@ jobs:
     needs: dry-run
     # A dispatch only; dry-run has already refused one on anything but an RC
     # tag. Under workflow_call (main-build.yml) github.event_name is the
-    # caller's `push`, so a main build never reaches this job.
-    if: github.event_name == 'workflow_dispatch'
+    # caller's `push`, so a main build never reaches this job. A lookup
+    # re-judge (#3803) skips dry-run, so this job admits a skipped dry-run only
+    # with rejudge-run set, and checks the RC tag itself.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.dry-run.result == 'success' || (needs.dry-run.result == 'skipped' && inputs.rejudge-run != '')) }}
     # VT_API_KEY lives only in the production environment (#3070). Its
     # deployment policy admits v* tag refs, so RC tags (v0.8.3-rc.1) qualify;
     # the dispatch guard keeps this job off any branch ref.
@@ -517,17 +540,76 @@ jobs:
     # VT_ML_RECHECK_DELAY, 180 minutes from the file's first submission
     # (#3541), plus the re-check batch's VT_ML_RECHECK_TIMEOUT (60 minutes,
     # #3519), so the scan's own exit 2 fires before the job is cancelled.
-    timeout-minutes: 340
+    # A lookup re-judge sends one lookup per file and never sleeps or waits on
+    # a reanalysis: 60 minutes (#3803).
+    timeout-minutes: ${{ inputs.rejudge-run != '' && 60 || 340 }}
+    permissions:
+      contents: read
+      # A re-judge reads the named run and downloads its artifacts.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # One tag for every step: dry-run's output, or on a re-judge (dry-run
+      # skipped) the dispatched ref, which must be an RC tag.
+      - name: Resolve the RC tag
+        id: tag
+        env:
+          BUILT_TAG: ${{ needs.dry-run.outputs.tag }}
+          REF: ${{ github.ref }}
+          REJUDGE_RUN: ${{ inputs.rejudge-run }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REJUDGE_RUN" ]; then
+            echo "tag=$BUILT_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Neither input is echoed: a dispatch input can hold a newline,
+          # which would start a workflow command of its own.
+          if [[ ! "$REF" =~ ^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+)$ ]]; then
+            echo "::error::a re-judge runs on the RC's tag only: gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>"
+            exit 1
+          fi
+          TAG="${BASH_REMATCH[1]}"
+          [[ "$REJUDGE_RUN" =~ ^[0-9]{1,20}$ ]] || { echo "::error::rejudge-run is not a numeric run id"; exit 1; }
+          [ -n "$TAG" ] || { echo "::error::could not read the RC tag from the ref"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # The named run must be this RC's own dispatched staging run at this
+      # commit, so its artifacts are the RC being re-judged.
+      - name: Verify the run being re-judged
+        if: inputs.rejudge-run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REJUDGE_RUN: ${{ inputs.rejudge-run }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          RUN="$(gh api "repos/$REPO/actions/runs/$REJUDGE_RUN")"
+          WHY="$(jq -r --arg sha "$SHA" --arg tag "$TAG" '
+            [ (if .path == ".github/workflows/staging.yml" then empty else "workflow \(.path)" end),
+              (if .event == "workflow_dispatch" then empty else "event \(.event)" end),
+              (if .head_sha == $sha then empty else "commit \(.head_sha)" end),
+              (if .head_branch == $tag then empty else "ref \(.head_branch)" end),
+              (if .status == "completed" then empty else "status \(.status)" end)
+            ] | join(", ")' <<<"$RUN")"
+          if [ -n "$WHY" ]; then
+            echo "::error::run $REJUDGE_RUN is not a completed dispatched staging.yml run of $TAG at $SHA ($WHY); nothing was scanned"
+            exit 1
+          fi
+
       - name: Download RC artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: rc-artifacts-${{ needs.dry-run.outputs.tag }}
+          name: rc-artifacts-${{ steps.tag.outputs.tag }}
           path: ${{ runner.temp }}/rc
+          # A re-judge reads the named run's; otherwise this run's.
+          run-id: ${{ inputs.rejudge-run }}
+          github-token: ${{ inputs.rejudge-run != '' && github.token || '' }}
 
       # The margin builds (#3192, docs/RELEASE_BINARIES.md): the RC's shipped
       # binaries at three neighbouring version strings. They are scanned with
@@ -535,8 +617,20 @@ jobs:
       - name: Download margin scan inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: rc-margin-${{ needs.dry-run.outputs.tag }}
+          name: rc-margin-${{ steps.tag.outputs.tag }}
           path: ${{ runner.temp }}/margin
+          run-id: ${{ inputs.rejudge-run }}
+          github-token: ${{ inputs.rejudge-run != '' && github.token || '' }}
+
+      # The report whose ml_recheck_pending the re-judge decides by lookup.
+      - name: Download the report being re-judged
+        if: inputs.rejudge-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vt-scan-report-rc
+          path: ${{ runner.temp }}/prior
+          run-id: ${{ inputs.rejudge-run }}
+          github-token: ${{ github.token }}
 
       - name: Scan every archive and VSIX
         env:
@@ -550,6 +644,7 @@ jobs:
           # is a HARNESS ERROR; the day's 500 keep room for a second RC and a
           # release (#3202).
           VT_MAX_REQUESTS: "160"
+          REJUDGE_RUN: ${{ inputs.rejudge-run }}
         run: |
           set -euo pipefail
           if [ -z "${VT_API_KEY:-}" ]; then
@@ -565,8 +660,15 @@ jobs:
             ls -R "$RUNNER_TEMP/margin"
             exit 1
           }
+          # A re-judge: vt-scan.sh refuses any file set but the prior
+          # report's before its first request, and sends no new reanalysis
+          # for the re-checks that report left pending (#3803).
+          PRIOR=()
+          if [ -n "$REJUDGE_RUN" ]; then
+            PRIOR=(--prior-report "$RUNNER_TEMP/prior/vt-scan-report-rc.json")
+          fi
           bash scripts/release-scan-gate.sh local \
-            --report "$RUNNER_TEMP/vt-scan-report-rc.json" "${FILES[@]}" "${MARGIN[@]}"
+            --report "$RUNNER_TEMP/vt-scan-report-rc.json" ${PRIOR[@]+"${PRIOR[@]}"} "${FILES[@]}" "${MARGIN[@]}"
           # The record artifact roots at the upload paths' common ancestor, so
           # the manifest must sit beside the report: release-rc-margin-check.sh
           # reads both from the artifact's top level.
@@ -578,7 +680,7 @@ jobs:
       - name: Upload the margin scan record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rc-margin-scan-${{ needs.dry-run.outputs.tag }}
+          name: rc-margin-scan-${{ steps.tag.outputs.tag }}
           path: |
             ${{ runner.temp }}/margin-manifest.txt
             ${{ runner.temp }}/vt-scan-report-rc.json

@@ -25,6 +25,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **An RC whose first-sight `!ml` re-check did not finish is re-judged by
+  lookup instead of failing forever** (#3803). `vt-scan.sh` now ends such a
+  scan with status `ml-recheck-pending` and records each outstanding file.
+  `gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>`
+  scans that run's artifacts again without rebuilding, in at most 60 minutes:
+  it checks the file set before any VirusTotal request, sends no new
+  reanalysis for the recorded files, and judges their current reports. A file
+  whose re-check has not landed 24 hours after its first submission
+  (`VT_ML_RECHECK_DEADLINE`) fails as `ml-recheck-expired`. Only a clean re-judge records the RC as releasable.
+
 - **`nightgauge format run` names a missing formatter** (#3214). In a worktree
   without `node_modules`, it now reports `formatter "prettier" is not installed`
   and the `npm ci` remedy instead of a bare `exit status 127`; a formatter that

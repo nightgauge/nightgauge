@@ -17,6 +17,10 @@
 #
 # rc-scan uploads that artifact only after a clean scan of the RC's files and
 # its margin builds (scripts/release-margin-builds.sh), and keeps it 90 days.
+# When that scan ended with a first-sight !ml re-check still pending, a lookup
+# re-judge (gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<id>,
+# #3803) is a later dispatched run on the same tag, so it is the latest run
+# read here; it uploads the artifact only when the re-judge is clean.
 # An expired artifact fails the release: cut a new RC on the commit. There is
 # no override. See docs/RELEASE_BINARIES.md.
 #

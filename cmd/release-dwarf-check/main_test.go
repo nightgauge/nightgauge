@@ -651,8 +651,14 @@ func TestRCScanScansMarginBinaries(t *testing.T) {
 	if !strings.Contains(wf[scanStart:scanEnd], "needs: dry-run") {
 		t.Fatalf("staging.yml rc-scan no longer needs dry-run, so it cannot read the margin builds")
 	}
+	// One tag for every step (#3803): dry-run's output on a first scan, the RC
+	// tag ref on a re-judge, where dry-run is skipped and has no output.
+	tagStep, tagAt := stepBlock(t, wf, "Resolve the RC tag")
+	if tagAt < scanStart || tagAt > scanEnd || !strings.Contains(tagStep, "BUILT_TAG: ${{ needs.dry-run.outputs.tag }}") {
+		t.Errorf("staging.yml rc-scan does not resolve its tag from dry-run's output:\n%s", tagStep)
+	}
 	dl, dlAt := stepBlock(t, wf, marginDownloadName)
-	if dlAt < scanStart || dlAt > scanEnd || !strings.Contains(dl, "name: rc-margin-${{ needs.dry-run.outputs.tag }}") {
+	if dlAt < tagAt || dlAt > scanEnd || !strings.Contains(dl, "name: rc-margin-${{ steps.tag.outputs.tag }}") {
 		t.Errorf("staging.yml rc-scan does not download rc-margin-<tag>:\n%s", dl)
 	}
 	scan, scanAt := stepBlock(t, wf, rcScanStepName)
@@ -676,7 +682,7 @@ func TestRCScanScansMarginBinaries(t *testing.T) {
 	if recAt < scanAt || recAt > scanEnd {
 		t.Errorf("staging.yml %q must follow the scan inside rc-scan", marginRecordName)
 	}
-	for _, want := range []string{"name: rc-margin-scan-${{ needs.dry-run.outputs.tag }}", "margin-manifest.txt",
+	for _, want := range []string{"name: rc-margin-scan-${{ steps.tag.outputs.tag }}", "margin-manifest.txt",
 		"retention-days: 90", "if-no-files-found: error"} {
 		if !strings.Contains(rec, want) {
 			t.Errorf("staging.yml %q lacks %q:\n%s", marginRecordName, want, rec)

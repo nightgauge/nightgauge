@@ -141,7 +141,76 @@ DISPATCH="github.event_name == 'workflow_dispatch'"
 check "staging is dispatchable" "true" "$(q '.on | has("workflow_dispatch")' "$STAGING")"
 check "staging still runs on an RC tag push" "true" \
   "$(q '.on.push.tags | any_c(. == "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+")' "$STAGING")"
-check "rc-scan runs only when dispatched" "$DISPATCH" "$(q '.jobs.rc-scan.if' "$STAGING")"
+# A lookup re-judge (#3803) skips dry-run, so rc-scan's guard is wider than
+# the bare dispatch check: it keeps that check, and admits a skipped dry-run
+# only with rejudge-run set.
+RC_SCAN_IF="$(q '.jobs.rc-scan.if' "$STAGING")"
+RC_SCAN_GUARDED=false
+case "$RC_SCAN_IF" in
+  *'!cancelled()'*"&& $DISPATCH &&"*"needs.dry-run.result == 'success' || (needs.dry-run.result == 'skipped' && inputs.rejudge-run != '')"*)
+    RC_SCAN_GUARDED=true ;;
+esac
+check "rc-scan runs only when dispatched, after a build or as a re-judge" "true" "$RC_SCAN_GUARDED"
+check "rc-scan keeps its job name" "VirusTotal scan of the RC" "$(q '.jobs.rc-scan.name' "$STAGING")"
+check "staging's dispatch takes a rejudge-run input defaulting to empty" "string:" \
+  "$(q '.on.workflow_dispatch.inputs.rejudge-run | .type + ":" + .default' "$STAGING")"
+# shellcheck disable=SC2016 # literal GitHub expressions, not shell ones
+check "dry-run builds nothing on a re-judge" '${{ !inputs.rejudge-run }}' "$(q '.jobs.dry-run.if' "$STAGING")"
+# shellcheck disable=SC2016
+check "a re-judge's scan is limited to 60 minutes" "\${{ inputs.rejudge-run != '' && 60 || 340 }}" \
+  "$(q '.jobs.rc-scan.timeout-minutes' "$STAGING")"
+# shellcheck disable=SC2016
+check "the re-judge passes the prior report to the scan" "1" \
+  "$(q '.jobs.rc-scan.steps[] | select(.name == "Scan every archive and VSIX") | .run' "$STAGING" \
+    | grep -c 'PRIOR=(--prior-report "$RUNNER_TEMP/prior/vt-scan-report-rc.json")')"
+# shellcheck disable=SC2016
+check "the re-judge downloads the named run's artifacts and report" "3" \
+  "$(q '[.jobs.rc-scan.steps[] | select(.with.run-id == "${{ inputs.rejudge-run }}")] | length' "$STAGING")"
+check "only a clean scan uploads the margin scan record" "null" \
+  "$(q '.jobs.rc-scan.steps[] | select(.name == "Upload the margin scan record") | .if' "$STAGING")"
+# The steps in order, one "name|uses" each: the verify step precedes every download.
+STEP_ORDER="$(q '.jobs.rc-scan.steps[] | (.name // "") + "|" + (.uses // "")' "$STAGING" |
+  awk -F'|' '$1 == "Verify the run being re-judged" { v = NR } $2 ~ /download-artifact/ && !d { d = NR }
+    END { print (v && d && v < d) ? "true" : "false" }')"
+check "the named run is verified, on a re-judge only, before any download" \
+  "inputs.rejudge-run != '':true" \
+  "$(q '.jobs.rc-scan.steps[] | select(.name == "Verify the run being re-judged") | .if' "$STAGING"):$STEP_ORDER"
+
+# The re-judge's two inline guards run here, so their logic can go red.
+step_run() { q ".jobs.rc-scan.steps[] | select(.name == \"$1\") | .run" "$STAGING"; }
+TAG_STEP="$(step_run "Resolve the RC tag")"
+VERIFY_STEP="$(step_run "Verify the run being re-judged")"
+GUARD="$(mktemp -d)"
+tag_of() {
+  : >"$GUARD/out"
+  env "$@" GITHUB_OUTPUT="$GUARD/out" bash -c "$TAG_STEP" >/dev/null 2>&1
+  echo "$?:$(sed -n 's/^tag=//p' "$GUARD/out")"
+}
+check "a build's scan takes dry-run's tag" "0:v1.2.3-rc.4" \
+  "$(tag_of BUILT_TAG=v1.2.3-rc.4 REF=refs/tags/v1.2.3-rc.4 REJUDGE_RUN=)"
+check "a re-judge reads the tag from its RC tag ref" "0:v1.2.3-rc.4" \
+  "$(tag_of BUILT_TAG= REF=refs/tags/v1.2.3-rc.4 REJUDGE_RUN=123)"
+check "a re-judge on a branch is refused" "1:" "$(tag_of BUILT_TAG= REF=refs/heads/main REJUDGE_RUN=123)"
+check "a re-judge naming no numeric run is refused" "1:" \
+  "$(tag_of BUILT_TAG= REF=refs/tags/v1.2.3-rc.4 "REJUDGE_RUN=12 3")"
+mkdir -p "$GUARD/bin"
+printf '#!/bin/sh\ncat "$GUARD_RUN"\n' >"$GUARD/bin/gh"
+chmod +x "$GUARD/bin/gh"
+RUN_SHA=1111111111111111111111111111111111111111
+verify_run() {
+  printf '%s\n' "$1" >"$GUARD/run.json"
+  GUARD_RUN="$GUARD/run.json" PATH="$GUARD/bin:$PATH" GH_TOKEN=x REPO=acme/widget REJUDGE_RUN=42 \
+    SHA="$RUN_SHA" TAG=v1.2.3-rc.4 bash -c "$VERIFY_STEP" >/dev/null 2>&1
+  echo "$?"
+}
+GOOD_RUN='{"path":".github/workflows/staging.yml","event":"workflow_dispatch","head_sha":"'"$RUN_SHA"'","head_branch":"v1.2.3-rc.4","status":"completed"}'
+check "the RC's own completed dispatched run is accepted" "0" "$(verify_run "$GOOD_RUN")"
+for bad in 'head_sha:"2222222222222222222222222222222222222222"' 'head_branch:"v1.2.3-rc.5"' \
+  'event:"push"' 'status:"in_progress"' 'path:".github/workflows/release.yml"'; do
+  check "a named run with another ${bad%%:*} is refused" "1" \
+    "$(verify_run "$(jq -c ". + {${bad}}" <<<"$GOOD_RUN")")"
+done
+rm -rf "$GUARD"
 for step in "Build the margin scan binaries (docs/RELEASE_BINARIES.md)" "Upload margin scan inputs"; do
   check "'$step' runs only when dispatched" "$DISPATCH" \
     "$(q ".jobs.dry-run.steps[] | select(.name == \"$step\") | .if" "$STAGING")"
