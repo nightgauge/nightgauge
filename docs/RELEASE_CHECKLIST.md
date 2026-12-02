@@ -638,7 +638,10 @@ That run rebuilds the RC and its margin builds, and runs the `rc-scan` job
 (#3064). It runs `scripts/release-scan-gate.sh local` over every `.vsix` and
 `.tar.gz`, which unpacks and collects them exactly as `scan` does for a draft
 and publishes nothing, plus the margin binaries. A finding fails the run and
-the RC is not promoted; read `vt-scan-report-rc` from the run. A dispatch on a
+the RC is not promoted; read `vt-scan-report-rc` from the run. If that
+report's status is `ml-recheck-pending`, re-judge it by lookup with
+`gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>`
+([RELEASE_BINARIES.md](RELEASE_BINARIES.md#first-sight-findings-3398)). A dispatch on a
 branch, or on anything but an RC tag, fails before it builds. Scanning every
 RC spent the free key's daily quota on RCs that were never promoted.
 

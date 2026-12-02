@@ -226,7 +226,46 @@ deadline, `VT_ML_RECHECK_TIMEOUT` (default 3600 seconds) after the last
 reanalysis request, and every report that arrives by then is judged by every
 rule. A finding that persists in any of them fails the scan (exit 1).
 Otherwise a re-check that missed the deadline is exit 2, one HARNESS ERROR
-naming every such file.
+naming every such file, and the report's status is `ml-recheck-pending`. Its
+`ml_recheck_pending` lists each such file: path, sha256,
+`first_submission_date`, due time, deadline, first-sight findings and when its
+reanalysis was requested.
+
+**The lookup re-judge (#3803).** A re-run of that scan would find the same
+first-sight report, request a new reanalysis and wait the same hour, so it
+could fail the same way forever. Re-judge it by lookup instead, naming the
+dispatched staging run whose scan ended `ml-recheck-pending`:
+
+```bash
+gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>
+```
+
+That run builds nothing. Its scan job, still named `VirusTotal scan of the RC`
+and limited to 60 minutes, checks that the named run is a completed dispatched
+staging run of this RC tag at the same commit, downloads its `rc-artifacts`, `rc-margin` and
+`vt-scan-report-rc`, and passes that report to `vt-scan.sh --prior-report`.
+Before its first request vt-scan refuses any file set but the one the report
+covers (exit 2, naming the missing and extra sha256s). Each listed file is then
+looked up once, with no new reanalysis. Its lookup must carry the
+`first_submission_date` the report recorded, or the scan exits 2: it is not the
+file that was first seen.
+
+- a report dated at or after the file's due time is judged by every rule; a
+  standing `!ml` label fails the scan (exit 1);
+- an older report, before `first_submission_date + VT_ML_RECHECK_DEADLINE`
+  (default 86400 seconds), is exit 2 with status `ml-recheck-pending`, naming
+  the file and that deadline: dispatch the re-judge again later, naming the
+  same original run;
+- an older report past that deadline is exit 2 with status
+  `ml-recheck-expired`: the RC is not released; cut a new one.
+
+Only a clean re-judge uploads `rc-margin-scan-<tag>`, and
+`release-rc-margin-check.sh` reads the latest dispatched run on the tag, so it
+sees the re-judge. Until a re-judge passes, the RC commit reads red in
+`scripts/post-merge-check.sh`: its latest `VirusTotal scan of the RC` check is
+the failed one. No flag or variable yields exit 0 without a judged report for
+every file. A report with any other status (an older `error`) cannot be
+re-judged; dispatch a normal scan.
 
 A Microsoft `!ml`-only report dated at or after its due time is not deferred:
 the measured window has passed. A report fresh enough to reuse fails at once

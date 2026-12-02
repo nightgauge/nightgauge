@@ -24,6 +24,8 @@
 #                 Nothing is uploaded or published. staging.yml runs it over a
 #                 release candidate's archives and VSIXs, so a flagged build
 #                 fails the RC instead of reaching the soak.
+#                 With --prior-report, vt-scan.sh re-judges the first-sight !ml
+#                 re-checks that report left pending by lookup alone (#3803).
 #
 # The scan reads the draft's own downloaded bytes, never local build outputs:
 # what is scanned is exactly what a user will download.
@@ -34,6 +36,8 @@
 # Options:
 #   -R, --repo OWNER/REPO  scan/verify: repository. Default: $GITHUB_REPOSITORY.
 #   --report PATH          scan/local: also keep the report here (run artifact).
+#   --prior-report PATH    local: an earlier vt-scan report with status
+#                          ml-recheck-pending, passed to vt-scan.sh --prior-report.
 #
 # Environment: VT_API_KEY (scan, local), plus vt-scan.sh's optional VT_* settings.
 #
@@ -49,12 +53,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPORT_ASSET="vt-scan-report.json"
 
 USAGE="usage: release-scan-gate.sh scan|verify <tag> [-R OWNER/REPO] [--report PATH]
-       release-scan-gate.sh local [--report PATH] FILE..."
+       release-scan-gate.sh local [--report PATH] [--prior-report PATH] FILE..."
 MODE="${1:-}"
 [ $# -gt 0 ] && shift
 TAG=""
 REPO="${GITHUB_REPOSITORY:-}"
 KEEP_REPORT=""
+PRIOR_REPORT=""
 LOCAL_FILES=()
 
 harness() { echo "HARNESS ERROR: release-scan-gate: $*" >&2; exit 2; }
@@ -79,11 +84,17 @@ local)
   while [ $# -gt 0 ]; do
     case "$1" in
     --report) [ $# -ge 2 ] || harness "$1 needs a value"; KEEP_REPORT="$2"; shift 2 ;;
+    --prior-report) [ $# -ge 2 ] || harness "$1 needs a value"; PRIOR_REPORT="$2"; shift 2 ;;
     -*) harness "unknown argument '$1'" ;;
     *) LOCAL_FILES+=("$1"); shift ;;
     esac
   done
   [ "${#LOCAL_FILES[@]}" -gt 0 ] || harness "local: no files given: a scan of nothing is not a clean scan"
+  if [ -n "$PRIOR_REPORT" ]; then
+    # The scan runs from its own directory, so the path is made absolute here.
+    [ -f "$PRIOR_REPORT" ] && [ -r "$PRIOR_REPORT" ] || harness "local: prior report $PRIOR_REPORT is not a readable file"
+    PRIOR_REPORT="$(cd "$(dirname "$PRIOR_REPORT")" && pwd)/$(basename "$PRIOR_REPORT")"
+  fi
   ;;
 *) harness "$USAGE" ;;
 esac
@@ -171,7 +182,9 @@ REPORT="$WORK/$REPORT_ASSET"
 run_vt_scan() {
   local f files=()
   while IFS= read -r f; do files+=("$f"); done <"$LIST"
-  bash "$SCRIPT_DIR/vt-scan.sh" --report "$REPORT" "${files[@]}"
+  local prior=()
+  [ -z "${PRIOR_REPORT:-}" ] || prior=(--prior-report "$PRIOR_REPORT")
+  bash "$SCRIPT_DIR/vt-scan.sh" --report "$REPORT" ${prior[@]+"${prior[@]}"} "${files[@]}"
   SCAN_RC=$?
   if [ -n "$KEEP_REPORT" ] && [ -f "$REPORT" ]; then
     cp "$REPORT" "$KEEP_REPORT" || echo "::warning::could not keep the report at $KEEP_REPORT" >&2

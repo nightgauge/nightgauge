@@ -263,6 +263,45 @@ check "the coverage failure names the version" "0" "$?"
 FX_DIR="$(fixture nomanifest)"; rm "$FX_DIR/artifact-42/margin-manifest.txt"; : >"$FX_DIR/artifact-42/other"
 check "an artifact without a manifest fails" "1" "$(gate "$FX_DIR")"
 
+# #3803: a first scan whose !ml re-check was still pending fails (exit 2, no
+# record), and a later lookup re-judge is a new dispatched run on the same tag.
+# rejudge_fixture NAME CONCLUSION: run 42 failed with no record; run 44 is the
+# re-judge, with rc-scan CONCLUSION and a record only when it succeeded.
+rejudge_fixture() {
+  local d
+  d="$(fixture "$1")"
+  sed -i.bak 's/"VirusTotal scan of the RC","conclusion":"success"/"VirusTotal scan of the RC","conclusion":"failure"/' "$d/jobs-42.json"
+  echo '{"artifacts":[{"name":"vt-scan-report-rc","expired":false}]}' >"$d/artifacts-42.json"
+  rm -r "$d/artifact-42"
+  cat >"$d/runs-workflow_dispatch.json" <<JSON
+{"workflow_runs":[{"id":41,"run_number":7,"head_branch":"v0.8.6-rc.4"},
+ {"id":42,"run_number":8,"head_branch":"v0.8.6-rc.4"},
+ {"id":43,"run_number":9,"head_branch":"main"},
+ {"id":44,"run_number":10,"head_branch":"v0.8.6-rc.4"}]}
+JSON
+  echo "{\"jobs\":[{\"name\":\"Build all artifacts (no publish)\",\"conclusion\":\"skipped\"},{\"name\":\"VirusTotal scan of the RC\",\"conclusion\":\"$2\"}]}" >"$d/jobs-44.json"
+  if [ "$2" = success ]; then
+    echo '{"artifacts":[{"name":"rc-margin-scan-v0.8.6-rc.4","expired":false},{"name":"vt-scan-report-rc","expired":false}]}' >"$d/artifacts-44.json"
+    mkdir -p "$d/artifact-44"
+    printf '0.8.6 a x\n0.8.6-rc.5 b y\n0.8.7-rc.1 c z\n' >"$d/artifact-44/margin-manifest.txt"
+  else
+    echo '{"artifacts":[{"name":"vt-scan-report-rc","expired":false}]}' >"$d/artifacts-44.json"
+  fi
+  echo "$d"
+}
+FX_DIR="$(rejudge_fixture rejudged success)"
+check "a failed first scan plus a clean re-judge passes" "0" "$(gate "$FX_DIR")"
+check "the pass names the re-judge run" "1" "$(grep -c 'OK: v0.8.6-rc.4 .* run 44' "$TMP/gate.log")"
+FX_DIR="$(rejudge_fixture norejudge success)"
+sed -i.bak '/"id":44/d; s/"head_branch":"main"},/"head_branch":"main"}]}/' "$FX_DIR/runs-workflow_dispatch.json"
+check "a failed first scan with no re-judge fails" "1" "$(gate "$FX_DIR")"
+grep -q "staging run 42 is 'failure'" "$TMP/gate.log"
+check "the no-re-judge failure names the failed scan run" "0" "$?"
+FX_DIR="$(rejudge_fixture rejudgefinding failure)"
+check "a failed first scan plus a re-judge with a finding fails" "1" "$(gate "$FX_DIR")"
+grep -q "staging run 44 is 'failure'" "$TMP/gate.log"
+check "the re-judge failure names the re-judge run" "0" "$?"
+
 FX_DIR="$(fixture ghdown)"; : >"$FX_DIR/fail"
 check "a gh error is a HARNESS ERROR" "2" "$(gate "$FX_DIR")"
 grep -q "HARNESS ERROR" "$TMP/gate.log"

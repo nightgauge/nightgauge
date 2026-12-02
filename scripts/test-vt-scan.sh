@@ -675,7 +675,7 @@ expect "a slow re-check beside a clean one -> exit 2 naming the slow file" 2 "HA
 recheck_posts_before_polls 2 &&
   ! grep -qF "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $MLSLOW ($MLSLOW_SHA), " <<<"$OUT" &&
   grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLFIRST ($MLFIRST_SHA)" <<<"$OUT" &&
-  jq -e --arg f "$MLFIRST" '.status == "error" and (.judged_on_reanalysis | length) == 1
+  jq -e --arg f "$MLFIRST" '.status == "ml-recheck-pending" and (.judged_on_reanalysis | length) == 1
     and .judged_on_reanalysis[0].file == $f
     and ([.files[] | select(.file == $f)][0] | .source == "reanalysed-after-ml" and (.findings | length) == 0)' \
     "$REPORT" >/dev/null &&
@@ -818,6 +818,178 @@ expect "two known in-window !ml files -> exit 0" 0 "every file clean"
   ok "two pending files: one sleep to the latest due time, then one reanalysis each before any poll" ||
   bad "latest due: out $OUT, requests $(tr '\n' ' ' <"$STATE/requests.log")"
 seed_reset
+
+# 19-rejudge (#3803): a re-check that did not complete leaves the scan at
+# status ml-recheck-pending with a record of each outstanding file. A lookup
+# re-judge given that report (--prior-report) decides each listed file by one
+# lookup and never requests a new reanalysis of it.
+RJ_ENV=(VT_MIN_INTERVAL=1 VT_POLL_MAX_INTERVAL=1 VT_ML_RECHECK_DELAY=1 "VT_ML_RECHECK_TIMEOUT=$ML_BATCH_TIMEOUT")
+PRIOR="$WORK/prior.json"
+sha_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# rejudge_first FILE...: a first scan in a new VirusTotal whose every re-check
+# stalls; its report is kept as $PRIOR.
+rejudge_first() {
+  local f
+  for f in "$@"; do touch "$STATE/recheck-never-complete-$(sha_of "$f")"; done
+  scan "${RJ_ENV[@]}" -- "$@"
+  cp "$REPORT" "$PRIOR" 2>/dev/null || rm -f "$PRIOR"
+}
+no_requests() { [ ! -s "$STATE/requests.log" ]; }
+RJ1="$(art rj-clean.bin 'payload VT-STUB-MS-ML-FIRST rejudge clean')"
+RJ1_SHA="$(sha_of "$RJ1")"
+rejudge_first "$RJ1"
+expect "an incomplete re-check -> exit 2, status ml-recheck-pending" 2 "HARNESS ERROR: first-sight !ml re-check did not complete"
+jq -e --arg f "$RJ1" --arg s "$RJ1_SHA" '.status == "ml-recheck-pending" and (.ml_recheck_pending | length) == 1
+  and (.ml_recheck_pending[0] | .file == $f and .sha256 == $s
+    and ((.due | fromdateiso8601) - (.first_submission_date | fromdateiso8601)) == 1
+    and ((.deadline | fromdateiso8601) - (.first_submission_date | fromdateiso8601)) == 86400
+    and (.reanalysis_requested_at | fromdateiso8601) >= (.due | fromdateiso8601)
+    and (.first_sight_at | type) == "string"
+    and .first_sight_findings == ["engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"])' "$REPORT" >/dev/null &&
+  ok "ml_recheck_pending records path, sha256, first_submission_date, due, deadline, findings and request time" ||
+  bad "pending record: $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+# The reanalysis completes later: the re-judge's lookup reads it.
+rm -f "$STATE/recheck-never-complete-$RJ1_SHA"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJ1"
+expect "re-judge: the listed file's report is now due and clean -> exit 0" 0 "every file clean"
+[ "$(analyse_posts "$RJ1_SHA")" = 0 ] && [ ! -s "$STATE/uploads.log" ] &&
+  [ "$(jq -r '.requests_by_class | "\(.lookup) \(.reanalysis) \(.poll)"' "$REPORT")" = "1 0 0" ] &&
+  jq -e '.files[0].source == "reanalysed-after-ml" and (.judged_on_reanalysis | length) == 1
+    and .ml_recheck_pending == [] and .status == "clean"' "$REPORT" >/dev/null &&
+  ok "re-judge clean: one lookup, zero POST /files/{sha}/analyse, judged as the re-check" ||
+  bad "re-judge clean: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, requests_by_class, files}' "$REPORT" 2>/dev/null)"
+
+RJ2="$(art rj-keep.bin 'payload VT-STUB-MS-ML rejudge keep')"
+RJ2_SHA="$(sha_of "$RJ2")"
+rejudge_first "$RJ2"
+expect "a persisting !ml whose re-check stalled -> exit 2 first" 2 "HARNESS ERROR: first-sight !ml re-check did not complete"
+rm -f "$STATE/recheck-never-complete-$RJ2_SHA"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJ2"
+expect "re-judge: a standing !ml label on the due report -> exit 1" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
+[ "$(analyse_posts "$RJ2_SHA")" = 0 ] && [ "$(report_status)" = "findings" ] &&
+  ok "re-judge with a finding: judged by every rule, zero reanalysis requests" ||
+  bad "re-judge finding: requests $(tr '\n' ' ' <"$STATE/requests.log"), status $(report_status)"
+
+RJ3="$(art rj-wait.bin 'payload VT-STUB-MS-ML-FIRST rejudge wait')"
+RJ3_SHA="$(sha_of "$RJ3")"
+rejudge_first "$RJ3"
+# The reanalysis has still not completed: the report predates its due time.
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJ3"
+expect "re-judge: the report still predates its due time -> exit 2 naming file and deadline" 2 \
+  "HARNESS ERROR: first-sight !ml re-check still pending: $RJ3 ($RJ3_SHA): report of"
+grep -qF "$(jq -r '.ml_recheck_pending[0].deadline' "$PRIOR")" <<<"$OUT" && [ "$(analyse_posts "$RJ3_SHA")" = 0 ] &&
+  jq -e --slurpfile p "$PRIOR" '.status == "ml-recheck-pending"
+    and .ml_recheck_pending == $p[0].ml_recheck_pending' "$REPORT" >/dev/null &&
+  ok "re-judge still pending: deadline named, no reanalysis, the same record carried forward" ||
+  bad "re-judge pending: out $OUT, report $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+KEEP_VT=1 scan "${RJ_ENV[@]}" VT_ML_RECHECK_DEADLINE=1 -- --prior-report "$PRIOR" "$RJ3"
+expect "re-judge past VT_ML_RECHECK_DEADLINE -> exit 2, expired" 2 "HARNESS ERROR: first-sight !ml re-check expired"
+[ "$(report_status)" = "ml-recheck-expired" ] && [ "$(analyse_posts "$RJ3_SHA")" = 0 ] &&
+  ok "re-judge expired: status ml-recheck-expired, no reanalysis" ||
+  bad "re-judge expired: status $(report_status), requests $(tr '\n' ' ' <"$STATE/requests.log")"
+rm -f "$STATE/recheck-never-complete-$RJ3_SHA"
+
+# A pending file the prior report does not list gets the normal one re-check.
+RJA="$(art rj-a.bin 'payload VT-STUB-MS-ML-FIRST rejudge a')"
+RJB="$(art rj-b.bin 'payload VT-STUB-MS-ML-FIRST rejudge b')"
+RJA_SHA="$(sha_of "$RJA")"
+RJB_SHA="$(sha_of "$RJB")"
+rejudge_first "$RJA" "$RJB"
+jq --arg s "$RJB_SHA" '.files += [{sha256: $s}] | .ml_recheck_pending |= map(select(.sha256 != $s))' \
+  "$PRIOR" >"$PRIOR.tmp" && mv "$PRIOR.tmp" "$PRIOR"
+rm -f "$STATE/recheck-never-complete-$RJA_SHA"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJA" "$RJB"
+expect "re-judge: an unlisted pending file is re-checked as usual" 2 "did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $RJB ($RJB_SHA)"
+[ "$(analyse_posts "$RJA_SHA")" = 0 ] && [ "$(analyse_posts "$RJB_SHA")" = 1 ] &&
+  jq -e --arg a "$RJA_SHA" --arg b "$RJB_SHA" '.status == "ml-recheck-pending"
+    and [.ml_recheck_pending[].sha256] == [$b]
+    and ([.files[] | select(.sha256 == $a)][0].source == "reanalysed-after-ml")' "$REPORT" >/dev/null &&
+  ok "re-judge: the listed file gets no POST, the unlisted pending one exactly one" ||
+  bad "unlisted pending: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+rm -f "$STATE/recheck-never-complete-$RJB_SHA"
+
+# Every refusal of the prior report comes before the first request.
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJA"
+expect "re-judge: a file of the prior report missing -> exit 2" 2 "missing [$RJB_SHA], extra []"
+no_requests && ok "missing file: nothing sent" || bad "missing file: $(tr '\n' ' ' <"$STATE/requests.log")"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJA" "$RJB" "$CLEAN"
+expect "re-judge: an extra file -> exit 2" 2 "missing [], extra [$CLEAN_SHA]"
+no_requests && ok "extra file: nothing sent" || bad "extra file: $(tr '\n' ' ' <"$STATE/requests.log")"
+jq '.status = "error"' "$PRIOR" >"$WORK/prior-error.json"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-error.json" "$RJA" "$RJB"
+expect "re-judge: a prior report not ml-recheck-pending -> exit 2" 2 "has status 'error', not ml-recheck-pending"
+no_requests && ok "prior status: nothing sent" || bad "prior status: $(tr '\n' ' ' <"$STATE/requests.log")"
+jq '.ml_recheck_pending = []' "$PRIOR" >"$WORK/prior-empty.json"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-empty.json" "$RJA" "$RJB"
+expect "re-judge: an empty ml_recheck_pending -> exit 2" 2 "has no ml_recheck_pending entries"
+no_requests && ok "empty record: nothing sent" || bad "empty record: $(tr '\n' ' ' <"$STATE/requests.log")"
+printf 'not json' >"$WORK/prior-garbled.json"
+for p in "$WORK/prior-garbled.json" "$WORK/prior-absent.json"; do
+  KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$p" "$RJA" "$RJB"
+  expect "re-judge: unreadable prior report $(basename "$p") -> exit 2" 2 "HARNESS ERROR: --prior-report $p"
+  no_requests && ok "unreadable prior report: nothing sent" || bad "unreadable prior: $(tr '\n' ' ' <"$STATE/requests.log")"
+done
+# The lookup must carry the first_submission_date the prior report recorded.
+jq '.ml_recheck_pending[0].first_submission_date = "2000-01-01T00:00:00Z"' "$PRIOR" >"$WORK/prior-first.json"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-first.json" "$RJA" "$RJB"
+expect "re-judge: another first_submission_date -> exit 2" 2 "the prior report recorded"
+[ "$(analyse_posts "$RJA_SHA")" = 0 ] && [ "$(analyse_posts "$RJB_SHA")" = 0 ] && [ "$(report_status)" = "error" ] &&
+  ok "another first_submission_date: nothing reanalysed, status error" ||
+  bad "first_submission_date mismatch: status $(report_status), requests $(tr '\n' ' ' <"$STATE/requests.log")"
+jq '.tool = "other.sh"' "$PRIOR" >"$WORK/prior-tool.json"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-tool.json" "$RJA" "$RJB"
+expect "re-judge: a report from another tool -> exit 2" 2 "is not a vt-scan.sh report"
+no_requests && ok "another tool: nothing sent" || bad "another tool: $(tr '\n' ' ' <"$STATE/requests.log")"
+for shape in '.sha256 = "abc"' '.first_sight_findings = "x"' '.due = "yesterday"'; do
+  jq ".ml_recheck_pending[0] |= ($shape)" "$PRIOR" >"$WORK/prior-shape.json"
+  KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-shape.json" "$RJA" "$RJB"
+  expect "re-judge: an ml_recheck_pending entry with $shape -> exit 2" 2 "has no ml_recheck_pending entries in the shape"
+  no_requests && ok "entry $shape: nothing sent" || bad "entry $shape: $(tr '\n' ' ' <"$STATE/requests.log")"
+done
+# A listed file still pending beside an unlisted one whose new re-check stalls.
+touch "$STATE/recheck-never-complete-$RJA_SHA" "$STATE/recheck-never-complete-$RJB_SHA"
+rejudge_first "$RJA" "$RJB"
+jq --arg s "$RJB_SHA" '.files += [{sha256: $s}] | .ml_recheck_pending |= map(select(.sha256 != $s))' \
+  "$PRIOR" >"$PRIOR.tmp" && mv "$PRIOR.tmp" "$PRIOR"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJA" "$RJB"
+expect "re-judge: listed still pending and unlisted stalled -> exit 2, one line naming both" 2 \
+  "of the last reanalysis request: $RJB ($RJB_SHA)"
+grep -qF "first-sight !ml re-check still pending: $RJA ($RJA_SHA)" <<<"$OUT" &&
+  [ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] &&
+  jq -e --arg a "$RJA_SHA" --arg b "$RJB_SHA" '.status == "ml-recheck-pending"
+    and ([.ml_recheck_pending[].sha256] | sort) == ([$a, $b] | sort)' "$REPORT" >/dev/null &&
+  ok "combined pending: both named, both recorded" ||
+  bad "combined pending: out $OUT, report $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+# A finding beside a still-pending listed file: the finding wins (exit 1).
+RJK="$(art rj-k.bin 'payload VT-STUB-MALICIOUS rejudge k')"
+RJK_SHA="$(sha_of "$RJK")"
+jq --arg s "$RJK_SHA" '.files += [{sha256: $s}]' "$PRIOR" >"$WORK/prior-k.json"
+rm -f "$STATE/recheck-never-complete-$RJB_SHA"
+KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-k.json" "$RJA" "$RJB" "$RJK"
+expect "re-judge: a finding beside a still-pending listed file -> exit 1" 1 "engine StubEngineA: malicious Stub.Forced.Detection"
+grep -qF "first-sight !ml re-check still pending: $RJA ($RJA_SHA)" <<<"$OUT" &&
+  [ "$(analyse_posts "$RJA_SHA")" = 0 ] &&
+  jq -e --arg a "$RJA_SHA" '.status == "findings" and [.ml_recheck_pending[].sha256] == [$a]' "$REPORT" >/dev/null &&
+  ok "finding beside a pending file: the finding wins, the pending file is still named and recorded" ||
+  bad "finding beside pending: out $OUT, report $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+rm -f "$STATE/recheck-never-complete-$RJA_SHA"
+# release-scan-gate.sh local passes --prior-report on, from any directory.
+gate_local() {
+  OUT="$(cd "$WORK" && env VT_API_KEY="$KEY" VT_MIN_INTERVAL=0 VT_API_BASE="$BASE" \
+    bash "$SCRIPT_DIR/release-scan-gate.sh" local "$@" 2>&1)"
+  RC=$?
+  printf '%s\n' "$OUT" >>"$ALL_OUT"
+}
+rm -f "$STATE/requests.log"
+gate_local --prior-report prior-error.json "$RJA"
+expect "gate local: a relative --prior-report reaches vt-scan" 2 "prior-error.json has status 'error', not ml-recheck-pending"
+no_requests && ok "gate local prior: nothing sent" || bad "gate local prior: $(tr '\n' ' ' <"$STATE/requests.log")"
+gate_local --prior-report absent.json "$RJA"
+expect "gate local: a missing --prior-report -> exit 2" 2 "is not a readable file"
+gate_local "$RJA" --prior-report
+expect "gate local: --prior-report with no value -> exit 2" 2 "--prior-report needs a value"
+scan VT_ML_RECHECK_DEADLINE=1d -- "$CLEAN"
+expect "VT_ML_RECHECK_DEADLINE not in seconds -> exit 2" 2 "HARNESS ERROR: VT_ML_RECHECK_DEADLINE"
 
 # 20. The request budget stops the run before it sends past VT_MAX_REQUESTS.
 scan VT_MAX_REQUESTS=2 -- "$CLEAN"
