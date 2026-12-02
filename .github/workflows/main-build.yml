@@ -49,6 +49,14 @@ jobs:
 
   build:
     needs: version
+    # A called workflow's jobs get at most what the caller grants, and GitHub
+    # refuses to start the whole run (startup_failure, no jobs) when one asks
+    # for more, even a job that would be skipped. staging.yml's scan job reads
+    # Actions for a lookup re-judge (#3803), so grant it here too.
+    # scripts/test-release-channel-wiring.sh asserts this stays a superset.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/staging.yml
     with:
       version: ${{ needs.version.outputs.version }}
