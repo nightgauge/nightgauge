@@ -563,11 +563,14 @@ review-request workarounds.
 
 ### Worktree has no `node_modules` → build fails
 
-`.worktrees/issue-N` often ships empty → `Cannot find module @anthropic-ai/sdk`;
-`npm install` 404s on the private `@nightgauge/shared-types` without
-`NODE_AUTH_TOKEN`. Fix: symlink the canonical `node_modules` (root + per-pkg)
-and add the symlink paths to `git rev-parse --git-path info/exclude` so
-`git add -A` skips them.
+Extension concurrent-dispatch slot worktrees install dependencies (`npm ci`
+with a lockfile, else `npm install`) before any stage runs (#3804), so there a
+missing `node_modules` means that install failed. Worktrees the Go issue-pickup
+path creates (`EnsureWorktree`) get no install; use the remedy below. The `[WorktreeManager] dependency install (...) failed`
+warning names the command to run and the worktree path. A private package can
+404 without `NODE_AUTH_TOKEN`; then symlink the canonical `node_modules`
+(root + per-pkg) and add the symlink paths to
+`git rev-parse --git-path info/exclude` so `git add -A` skips them.
 
 ### Binary staleness — check `dist/bin/` only
 

@@ -74,6 +74,8 @@ describe("WorktreeManager", () => {
     execAsyncMock.mockResolvedValue({ stdout: "", stderr: "" });
     execFileAsyncMock.mockResolvedValue({ stdout: "", stderr: "" });
     execFileSyncMock.mockReturnValue(Buffer.from(""));
+    fsMock.stat.mockReset();
+    fsMock.stat.mockResolvedValue({ size: 0 });
   });
 
   describe("getWorktreePath / resolveWorktreePath (#2038)", () => {
@@ -157,9 +159,9 @@ describe("WorktreeManager", () => {
         ],
         expect.objectContaining({ cwd: repoRoot })
       );
-      // npm install via execAsync
+      // lockfile present (fs.access resolves) → npm ci via execAsync (#3804)
       expect(execAsyncMock).toHaveBeenCalledWith(
-        "npm install --prefer-offline",
+        "npm ci --prefer-offline",
         expect.objectContaining({ cwd: "/state/worktrees/abc123def456/repo-issue-42" })
       );
 
@@ -253,15 +255,91 @@ describe("WorktreeManager", () => {
       await manager.create(42, "feat/42-test", { npmInstall: false });
 
       const npmCalls = execAsyncMock.mock.calls.filter(
-        ([cmd]: unknown[]) => typeof cmd === "string" && cmd.includes("npm install")
+        ([cmd]: unknown[]) =>
+          typeof cmd === "string" && (cmd.startsWith("npm ") || cmd.includes("npm ci"))
       );
       expect(npmCalls).toHaveLength(0);
+    });
+
+    it("installs with npm ci when the worktree has a package-lock.json (#3804)", async () => {
+      fsMock.access.mockResolvedValue(undefined);
+      await manager.create(42, "feat/42-test");
+      const cmds = execAsyncMock.mock.calls.map(([c]: unknown[]) => c);
+      expect(cmds).toContain("npm ci --prefer-offline");
+      expect(cmds).not.toContain("npm install --prefer-offline");
+    });
+
+    it("installDependencies with onlyIfMissing skips a completed, current install", async () => {
+      fsMock.stat.mockImplementation((p: string) =>
+        Promise.resolve({ size: 0, mtimeMs: String(p).includes("node_modules") ? 200 : 100 })
+      );
+      await manager.installDependencies("/wt", 42, { onlyIfMissing: true });
+      expect(execAsyncMock.mock.calls.some(([c]: unknown[]) => String(c).startsWith("npm "))).toBe(
+        false
+      );
+    });
+
+    it("installDependencies passes its abort signal to the install (#3804)", async () => {
+      fsMock.access.mockResolvedValue(undefined);
+      const ac = new AbortController();
+      await manager.installDependencies("/wt", 42, { signal: ac.signal });
+      expect(execAsyncMock).toHaveBeenCalledWith(
+        "npm ci --prefer-offline",
+        expect.objectContaining({ cwd: "/wt", signal: ac.signal })
+      );
+    });
+
+    it("installDependencies with onlyIfMissing reinstalls when the lockfile is newer", async () => {
+      fsMock.stat.mockImplementation((p: string) =>
+        Promise.resolve({ size: 0, mtimeMs: String(p).includes("node_modules") ? 100 : 200 })
+      );
+      await manager.installDependencies("/wt", 42, { onlyIfMissing: true });
+      expect(execAsyncMock).toHaveBeenCalledWith(
+        "npm ci --prefer-offline",
+        expect.objectContaining({ cwd: "/wt" })
+      );
+    });
+
+    it("installDependencies with onlyIfMissing installs over an interrupted install", async () => {
+      // node_modules exists but npm never wrote .package-lock.json into it.
+      fsMock.stat.mockImplementation((p: string) =>
+        String(p).endsWith(".package-lock.json")
+          ? Promise.reject(new Error("ENOENT"))
+          : Promise.resolve({ size: 0, mtimeMs: 100 })
+      );
+      try {
+        await manager.installDependencies("/wt", 42, { onlyIfMissing: true });
+        expect(execAsyncMock).toHaveBeenCalledWith(
+          "npm ci --prefer-offline",
+          expect.objectContaining({ cwd: "/wt" })
+        );
+      } finally {
+        fsMock.access.mockReset();
+        fsMock.access.mockResolvedValue(undefined);
+      }
+    });
+
+    it("installs with npm install when no package-lock.json exists (#3804)", async () => {
+      fsMock.access.mockImplementation((p: string) =>
+        String(p).endsWith("package-lock.json")
+          ? Promise.reject(new Error("ENOENT"))
+          : Promise.resolve(undefined)
+      );
+      try {
+        await manager.create(42, "feat/42-test");
+        const cmds = execAsyncMock.mock.calls.map(([c]: unknown[]) => c);
+        expect(cmds).toContain("npm install --prefer-offline");
+        expect(cmds).not.toContain("npm ci --prefer-offline");
+      } finally {
+        fsMock.access.mockReset();
+        fsMock.access.mockResolvedValue(undefined);
+      }
     });
 
     it("continues worktree creation when npm install fails (non-fatal)", async () => {
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       execAsyncMock.mockImplementation((cmd: string) => {
-        if (cmd.includes("npm install")) {
+        if (cmd.startsWith("npm ")) {
           return Promise.reject(new Error("npm ERR! EBADENGINE"));
         }
         return Promise.resolve({ stdout: "", stderr: "" });
@@ -270,7 +348,12 @@ describe("WorktreeManager", () => {
       const result = await manager.create(42, "feat/42-test");
 
       expect(result.path).toBe("/state/worktrees/abc123def456/repo-issue-42");
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("npm install failed"));
+      const msg = String(
+        warnSpy.mock.calls.find(([m]) => String(m).includes("dependency install"))?.[0]
+      );
+      expect(msg).toContain("npm ci --prefer-offline");
+      expect(msg).toContain("/state/worktrees/abc123def456/repo-issue-42");
+      expect(msg).toContain("before format/lint/test");
       warnSpy.mockRestore();
     });
 
@@ -606,7 +689,7 @@ describe("WorktreeManager", () => {
     ) {
       let installed = false;
       execAsyncMock.mockImplementation((cmd: string) => {
-        if (cmd.includes("npm install")) {
+        if (cmd.startsWith("npm ")) {
           installed = true;
           if (installFails) return Promise.reject(new Error("npm ERR! code 1"));
         }
@@ -638,7 +721,7 @@ describe("WorktreeManager", () => {
       ]);
       // After the install, which would otherwise undo it.
       const install = execAsyncMock.mock.calls.findIndex(([cmd]: any[]) =>
-        String(cmd).includes("npm install")
+        String(cmd).startsWith("npm ")
       );
       const write = execFileAsyncMock.mock.calls.findIndex(([, args]: any[]) => isWrite(args));
       expect(execFileAsyncMock.mock.invocationCallOrder[write]).toBeGreaterThan(

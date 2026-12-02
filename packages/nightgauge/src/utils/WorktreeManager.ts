@@ -54,7 +54,11 @@ export interface WorktreeInfo {
  * Options for worktree creation
  */
 export interface WorktreeCreateOptions {
-  /** Run npm install after creating the worktree (default: true) */
+  /**
+   * Install dependencies after creating the worktree (default: true). Uses
+   * `npm ci` when the worktree has a package-lock.json, so the install never
+   * rewrites the lockfile; `npm install` otherwise (#3804).
+   */
   npmInstall?: boolean;
   /** Timeout for npm install in ms (default: 300000 / 5 minutes) */
   npmInstallTimeout?: number;
@@ -71,6 +75,14 @@ export interface WorktreeCreateOptions {
 }
 
 const DEFAULT_NPM_INSTALL_TIMEOUT = 300_000; // 5 minutes
+
+/** Whether a path exists. */
+function pathExists(p: string): Promise<boolean> {
+  return fs
+    .access(p)
+    .then(() => true)
+    .catch(() => false);
+}
 
 /**
  * The extension's pre-#2038 in-tree worktree directory. Worktrees still there
@@ -429,43 +441,8 @@ export class WorktreeManager {
       }
     }
 
-    // Run npm install if requested AND the project has a package.json.
-    // Non-Node.js projects (e.g. Flutter/Dart) won't have one.
-    const hasPackageJson = await fs
-      .access(path.join(worktreePath, "package.json"))
-      .then(() => true)
-      .catch(() => false);
-    if (shouldInstall && hasPackageJson) {
-      // The install runs the checkout's `prepare` script, which can rewrite
-      // the hooks path of the whole clone (#2389): see keepCloneHooksPath.
-      const hooksPathBefore = await this.readCloneHooksPath(worktreePath);
-      try {
-        await execAsync("npm install --prefer-offline", {
-          cwd: worktreePath,
-          timeout: installTimeout,
-        });
-      } catch (error) {
-        // Non-fatal: npm install may fail due to engine mismatch (e.g. VSCode's
-        // bundled Node vs project's required version). The pipeline agent runs
-        // with the user's full shell (nvm) and can install deps itself.
-
-        console.warn(
-          `[WorktreeManager] npm install failed in worktree for issue #${issueNumber} (non-fatal): ${
-            error instanceof Error ? error.message : "Unknown error"
-          }`
-        );
-      }
-      // Also after a failed install: `prepare` may have run before it failed.
-      await this.keepCloneHooksPath(worktreePath, hooksPathBefore, issueNumber);
-    }
-
-    // Run Flutter codegen if this is a Flutter project that uses .g.dart parts.
-    // Without this, sub-issue worktrees ship whatever .g.dart files were
-    // committed — often stale relative to the current schema — and tests
-    // written by feature-dev fail with "Undefined class" errors for generated
-    // companions (Drift tables, Riverpod providers, etc.).
     if (shouldInstall) {
-      await this.runFlutterCodegen(worktreePath, issueNumber, installTimeout);
+      await this.installDependencies(worktreePath, issueNumber, { timeout: installTimeout });
     }
 
     return {
@@ -494,6 +471,81 @@ export class WorktreeManager {
       // install it puts nothing back, and after it the value read before is
       // written again, which changes nothing if the install left it alone.
       return "";
+    }
+  }
+
+  /**
+   * Install a worktree's dependencies: `npm ci` when it has a
+   * package-lock.json (never rewrites the lockfile), `npm install` otherwise,
+   * then Flutter codegen. Non-fatal: a failure warns with the command to run
+   * and the worktree path (#3804).
+   *
+   * Public so a caller that serializes `create()` (concurrent dispatch, to
+   * avoid .git/config lock contention) can create with `npmInstall: false`
+   * and install outside its serialized section, so installs overlap across
+   * slots. `onlyIfMissing` skips a reused worktree whose install completed;
+   * `signal` kills the install when the run is stopped.
+   */
+  async installDependencies(
+    worktreePath: string,
+    issueNumber: number,
+    opts: { timeout?: number; onlyIfMissing?: boolean; signal?: AbortSignal } = {}
+  ): Promise<void> {
+    const installTimeout = opts.timeout ?? DEFAULT_NPM_INSTALL_TIMEOUT;
+    // Non-Node.js projects (e.g. Flutter/Dart) have no package.json.
+    const hasPackageJson = await pathExists(path.join(worktreePath, "package.json"));
+    // npm writes node_modules/.package-lock.json only when an install
+    // completes, so an interrupted `npm ci` (timeout, stop) is not mistaken for
+    // an installed tree; a lockfile newer than it (a merged base) reinstalls.
+    const alreadyInstalled =
+      opts.onlyIfMissing === true && (await this.installIsCurrent(worktreePath));
+    if (hasPackageJson && !alreadyInstalled) {
+      // The install runs the checkout's `prepare` script, which can rewrite
+      // the hooks path of the whole clone (#2389): see keepCloneHooksPath.
+      const hooksPathBefore = await this.readCloneHooksPath(worktreePath);
+      const hasLockfile = await pathExists(path.join(worktreePath, "package-lock.json"));
+      const installCmd = hasLockfile ? "npm ci --prefer-offline" : "npm install --prefer-offline";
+      try {
+        await execAsync(installCmd, {
+          cwd: worktreePath,
+          timeout: installTimeout,
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+      } catch (error) {
+        // Non-fatal: the install may fail due to engine mismatch (e.g. VSCode's
+        // bundled Node vs project's required version) or a lockfile out of
+        // sync with package.json. The pipeline agent runs with the user's full
+        // shell (nvm) and can install deps itself, so name the remedy.
+        console.warn(
+          `[WorktreeManager] dependency install (${installCmd}) failed in worktree ${worktreePath} ` +
+            `for issue #${issueNumber} (non-fatal); run \`${installCmd}\` in ${worktreePath} ` +
+            `before format/lint/test: ${error instanceof Error ? error.message : "Unknown error"}`
+        );
+      }
+      // Also after a failed install: `prepare` may have run before it failed.
+      await this.keepCloneHooksPath(worktreePath, hooksPathBefore, issueNumber);
+    }
+
+    // Run Flutter codegen if this is a Flutter project that uses .g.dart parts.
+    // Without this, sub-issue worktrees ship whatever .g.dart files were
+    // committed — often stale relative to the current schema — and tests
+    // written by feature-dev fail with "Undefined class" errors for generated
+    // companions (Drift tables, Riverpod providers, etc.).
+    if (!alreadyInstalled && opts.signal?.aborted !== true) {
+      await this.runFlutterCodegen(worktreePath, issueNumber, installTimeout);
+    }
+  }
+
+  /** Whether a completed npm install exists and is not older than the lockfile. */
+  private async installIsCurrent(worktreePath: string): Promise<boolean> {
+    try {
+      const marker = await fs.stat(path.join(worktreePath, "node_modules", ".package-lock.json"));
+      const lock = await fs
+        .stat(path.join(worktreePath, "package-lock.json"))
+        .catch(() => undefined);
+      return lock === undefined || lock.mtimeMs <= marker.mtimeMs;
+    } catch {
+      return false;
     }
   }
 
@@ -534,7 +586,7 @@ export class WorktreeManager {
     );
     if (!exists) return;
     const replaced =
-      `npm install in the worktree for issue #${issueNumber} set the clone's ` +
+      `the dependency install in the worktree for issue #${issueNumber} set the clone's ` +
       `core.hooksPath to ${after === "" ? "nothing" : `'${after}'`}`;
     try {
       await execFileAsync("git", ["config", "--local", "core.hooksPath", before], {
