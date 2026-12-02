@@ -48,6 +48,13 @@ function getStatusIcon(status: QueueItemStatus): vscode.ThemeIcon {
     // to distinguish from "blocked" (red lock) and "ready" (green).
     case "paused":
       return new vscode.ThemeIcon("debug-pause", new vscode.ThemeColor("charts.orange"));
+    // Issue #3291: dropped = the scheduler will never dispatch this item.
+    // circle-slash in warning yellow, distinct from failed (red) and paused.
+    case "dropped":
+      return new vscode.ThemeIcon(
+        "circle-slash",
+        new vscode.ThemeColor("problemsWarningIcon.foreground")
+      );
     case "pending":
     default:
       return new vscode.ThemeIcon("clock", new vscode.ThemeColor("charts.blue"));
@@ -141,6 +148,14 @@ export class QueuedIssueTreeItem extends BaseTreeItem {
             }`,
           ]
         : []),
+      // Issue #3291 — surface the drop reason for screen reader users.
+      ...(this.queueItem.status === "dropped"
+        ? [
+            this.queueItem.dropReason
+              ? `Dropped from the queue: ${this.queueItem.dropReason}.`
+              : "Dropped from the queue.",
+          ]
+        : []),
     ];
 
     // Add keyboard hints based on status
@@ -208,6 +223,11 @@ export class QueuedIssueTreeItem extends BaseTreeItem {
       parts.push(label);
     }
 
+    // Issue #3291 — dropped item: show why the scheduler skips it.
+    if (item.status === "dropped") {
+      parts.push(item.dropReason ? `dropped: ${item.dropReason}` : "dropped");
+    }
+
     parts.push(`Position ${item.position}`);
 
     return parts.join(" · ");
@@ -273,6 +293,15 @@ export class QueuedIssueTreeItem extends BaseTreeItem {
         }
         text += `\nThis issue carries a label listed in \`autonomous.exclude_labels\` — work only a person can do, so the scheduler holds it instead of claiming a slot. Nothing resumes it automatically: remove the label and re-queue the issue, or discard the item.\n\n`;
       }
+    }
+
+    // Issue #3291 — dropped items: the scheduler never dispatches them.
+    if (item.status === "dropped") {
+      text += `**⊘ Dropped**\n\n`;
+      if (item.dropReason) {
+        text += `Reason: ${escapeMarkdown(item.dropReason)}\n`;
+      }
+      text += `\nDispatch skips this item. Re-queue with \`nightgauge queue add\`, or remove it.\n\n`;
     }
 
     text +=

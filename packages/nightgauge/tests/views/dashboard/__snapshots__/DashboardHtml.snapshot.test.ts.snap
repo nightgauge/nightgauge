@@ -839,6 +839,14 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
     .slot-queued-blocker {
       color: var(--vscode-editorWarning-foreground);
     }
+
+    .slot-queued-card.dropped {
+      opacity: 0.6;
+    }
+
+    .slot-queued-dropped {
+      color: var(--vscode-editorWarning-foreground);
+    }
 .adapter-status-bar {
       display: flex;
       align-items: center;
@@ -7565,6 +7573,14 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
     }
 
     .slot-queued-blocker {
+      color: var(--vscode-editorWarning-foreground);
+    }
+
+    .slot-queued-card.dropped {
+      opacity: 0.6;
+    }
+
+    .slot-queued-dropped {
       color: var(--vscode-editorWarning-foreground);
     }
 .adapter-status-bar {
@@ -14343,6 +14359,14 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
     .slot-queued-blocker {
       color: var(--vscode-editorWarning-foreground);
     }
+
+    .slot-queued-card.dropped {
+      opacity: 0.6;
+    }
+
+    .slot-queued-dropped {
+      color: var(--vscode-editorWarning-foreground);
+    }
 .adapter-status-bar {
       display: flex;
       align-items: center;
@@ -20962,6 +20986,14 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
     }
 
     .slot-queued-blocker {
+      color: var(--vscode-editorWarning-foreground);
+    }
+
+    .slot-queued-card.dropped {
+      opacity: 0.6;
+    }
+
+    .slot-queued-dropped {
       color: var(--vscode-editorWarning-foreground);
     }
 .adapter-status-bar {

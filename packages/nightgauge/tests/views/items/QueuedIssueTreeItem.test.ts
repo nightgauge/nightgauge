@@ -375,4 +375,42 @@ describe("QueuedIssueTreeItem", () => {
       expect(item.contextValue).toBe("queuedIssue.processing");
     });
   });
+
+  describe("dropped (Issue #3291)", () => {
+    const dropped = (dropReason?: string) =>
+      new QueuedIssueTreeItem(
+        createMockQueueItem({ issueNumber: 3291, position: 2, status: "dropped", dropReason })
+      );
+
+    it("uses the circle-slash icon, not the pending clock", () => {
+      expect((dropped("issue closed").iconPath as any).id).toBe("circle-slash");
+    });
+
+    it("shows the drop reason in the description", () => {
+      expect(dropped("issue closed").description).toContain("dropped: issue closed");
+    });
+
+    it("escapes the drop reason in the tooltip", () => {
+      const tooltip = (dropped("closed *by* [bot]").tooltip as any).value as string;
+      expect(tooltip).toContain("Dropped");
+      expect(tooltip).toContain("Reason: closed \\*by\\* \\[bot\\]");
+      expect(tooltip).toContain("nightgauge queue add");
+    });
+
+    it("renders dropped with no reason", () => {
+      const item = dropped();
+      expect(item.description).toContain("dropped");
+      expect(item.description).not.toContain("dropped:");
+      expect((item.tooltip as any).value).not.toContain("Reason:");
+      expect(item.accessibilityInformation?.label).toContain("Dropped from the queue.");
+    });
+
+    it("names the reason for screen readers and sets the context value", () => {
+      const item = dropped("issue closed");
+      expect(item.accessibilityInformation?.label).toContain(
+        "Dropped from the queue: issue closed."
+      );
+      expect(item.contextValue).toBe("queuedIssue.dropped");
+    });
+  });
 });

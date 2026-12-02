@@ -93,7 +93,9 @@ export interface QueuedCardData {
   issueNumber: number;
   title: string;
   position: number;
-  status: "pending" | "ready" | "processing" | "failed" | "paused";
+  status: "pending" | "ready" | "processing" | "failed" | "paused" | "dropped";
+  /** Why the scheduler dropped this card — populated only when status === "dropped" (#3291). */
+  dropReason?: string;
   isBlocked: boolean;
   blockerCount: number;
   blockerNumbers: number[];

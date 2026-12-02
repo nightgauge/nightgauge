@@ -32,6 +32,7 @@ import type {
   QueuedCardData,
 } from "./SlotCardTypes";
 import { slotCardStatus } from "./SlotCardTypes";
+import { toQueuedCardData } from "./queuedCardData";
 import type { QueueState, ActiveSlot } from "../../types/queue";
 import type { UsageLimitsService } from "../../services/UsageLimitsService";
 import type { AdapterUsageService } from "../../services/usage/AdapterUsageService";
@@ -1176,29 +1177,7 @@ export class Dashboard implements vscode.Disposable {
     const activeIssueNumbers = new Set(activeSlots.map((s) => s.issueNumber));
     const queued: QueuedCardData[] = (queueState?.items ?? [])
       .filter((item) => !activeIssueNumbers.has(item.issueNumber))
-      .map((item) => {
-        const labels = item.labels ?? [];
-        const priorityLabel = labels.find((l) => /^P[012]$/.test(l)) as
-          "P0" | "P1" | "P2" | undefined;
-        const blockers = (item.blockedBy ?? []).filter((b) => b.state === "OPEN");
-        return {
-          issueNumber: item.issueNumber,
-          title: item.title,
-          position: item.position,
-          status: item.status === "completed" ? "ready" : item.status,
-          isBlocked: blockers.length > 0,
-          blockerCount: blockers.length,
-          blockerNumbers: blockers.map((b) => b.number),
-          labels,
-          priority: priorityLabel,
-          repoName: item.repoName,
-          epicNumber: item.epicNumber,
-          addedAt: item.addedAt,
-          // Issue #3001 — surface paused-reason so the slot card can render
-          // the paused-clock indicator and tooltip.
-          pausedReason: item.pausedReason,
-        };
-      });
+      .map(toQueuedCardData);
 
     return {
       maxConcurrent: this.maxConcurrent,
