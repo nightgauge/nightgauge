@@ -184,6 +184,10 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 			qs.directMerge++
 			qs.mergeInput, _ = req.Variables["input"].(map[string]any)
 			data = map[string]any{"mergePullRequest": map[string]any{"pullRequest": map[string]any{"mergeCommit": map[string]any{"oid": "direct123"}}}}
+		case strings.Contains(req.Query, "compare(headRef"):
+			// The merge-group commit is never on the base here, so a
+			// removal stays a dequeue (#3253).
+			data = map[string]any{"node": map[string]any{"baseRef": map[string]any{"compare": map[string]any{"status": "DIVERGED"}}}}
 		case strings.Contains(req.Query, "contexts("):
 			data = map[string]any{"node": map[string]any{"baseRepository": map[string]any{"object": map[string]any{
 				"statusCheckRollup": map[string]any{"contexts": map[string]any{"nodes": qs.checks}}}}}}

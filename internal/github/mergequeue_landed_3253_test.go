@@ -1,0 +1,211 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// landedFake scripts the merge-queue wait for #3253 over a fake clock: status
+// reads in order (the last repeats), a scripted base-branch compare and the
+// merge-group checks.
+type landedFake struct {
+	statuses      []map[string]any
+	reads         int
+	compareStatus string // IDENTICAL, BEHIND, AHEAD, DIVERGED
+	compareErr    error
+	compares      int
+	failedChecks  []string
+	clock         time.Time
+}
+
+func (f *landedFake) queue() *MergeQueue {
+	q := NewMergeQueue(func(_ context.Context, query string, vars map[string]any) ([]byte, error) {
+		var data any
+		switch {
+		case strings.Contains(query, "compare(headRef"):
+			f.compares++
+			if vars["oid"] != testMergeGroupOID {
+				return nil, errors.New("compare asked for the wrong commit")
+			}
+			if f.compareErr != nil {
+				return nil, f.compareErr
+			}
+			data = map[string]any{"node": map[string]any{"baseRef": map[string]any{"compare": map[string]any{"status": f.compareStatus}}}}
+		case strings.Contains(query, "contexts("):
+			nodes := []any{}
+			for _, c := range f.failedChecks {
+				nodes = append(nodes, map[string]any{"__typename": "CheckRun", "name": c, "conclusion": "FAILURE"})
+			}
+			data = map[string]any{"node": map[string]any{"baseRepository": map[string]any{"object": map[string]any{
+				"statusCheckRollup": map[string]any{"contexts": map[string]any{"nodes": nodes}}}}}}
+		case strings.Contains(query, "dequeuePullRequest"):
+			data = map[string]any{"dequeuePullRequest": map[string]any{}}
+		default:
+			i := f.reads
+			if i >= len(f.statuses) {
+				i = len(f.statuses) - 1
+			}
+			f.reads++
+			data = map[string]any{"node": f.statuses[i]}
+		}
+		return json.Marshal(map[string]any{"data": data})
+	})
+	f.clock = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	q.now = func() time.Time { return f.clock }
+	q.sleep = func(_ context.Context, d time.Duration) error { f.clock = f.clock.Add(d); return nil }
+	return q
+}
+
+const testMergeGroupOID = "8d39899d0000"
+
+func queuedNode() map[string]any {
+	return prNode("OPEN", true, true, entry("AWAITING_CHECKS", testMergeGroupOID), "")
+}
+func goneNode() map[string]any { return prNode("OPEN", true, false, nil, "") }
+
+func landedOpts() MergeQueueWaitOptions {
+	return MergeQueueWaitOptions{Timeout: 90 * time.Minute, PollInterval: 30 * time.Second}
+}
+
+// B3: the #3526 replay. The entry is gone, the PR reads OPEN for well over the
+// two-read confirmation, and the merge-group commit is main's head. The wait
+// must not book a dequeue; the later MERGED read is the outcome.
+func TestWait_LandedOnBase_WaitsOutStaleOpenUntilMerged(t *testing.T) {
+	f := &landedFake{compareStatus: "IDENTICAL", statuses: []map[string]any{
+		queuedNode(),
+		goneNode(), goneNode(), goneNode(), goneNode(), goneNode(),
+		prNode("MERGED", true, false, nil, "squash1"),
+	}}
+	q := f.queue()
+	start := f.clock
+	st, err := q.Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	if err != nil {
+		t.Fatalf("Wait: %v, want the merge (the commit is on main)", err)
+	}
+	if st.State != "MERGED" || st.MergeCommitOID != "squash1" || st.LandedOnBase {
+		t.Errorf("status = %+v, want MERGED squash1 without LandedOnBase", st)
+	}
+	if elapsed := f.clock.Sub(start); elapsed < 2*time.Minute {
+		t.Errorf("elapsed %s, want the stale OPEN reads (>= 2m) waited out", elapsed)
+	}
+	if f.compares != 1 {
+		t.Errorf("compares = %d, want 1 (a landed commit is not re-compared)", f.compares)
+	}
+}
+
+// B1: landed, but the PR never reads MERGED within mergeQueueLandedWait: the
+// wait books the merge with the merge-group commit, never a failure.
+func TestWait_LandedOnBase_NeverMerged_BooksLandedAfterBound(t *testing.T) {
+	f := &landedFake{compareStatus: "BEHIND", statuses: []map[string]any{queuedNode(), goneNode()}}
+	q := f.queue()
+	start := f.clock
+	st, err := q.Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	if err != nil {
+		t.Fatalf("Wait: %v, want a nil error for a landed merge group", err)
+	}
+	if !st.LandedOnBase || st.MergeCommitOID != testMergeGroupOID {
+		t.Errorf("status = %+v, want LandedOnBase with MergeCommitOID %s", st, testMergeGroupOID)
+	}
+	if elapsed := f.clock.Sub(start); elapsed < mergeQueueLandedWait {
+		t.Errorf("elapsed %s, want at least %s of polling for MERGED", elapsed, mergeQueueLandedWait)
+	}
+}
+
+// A landed wait that meets the overall deadline still books the merge.
+func TestWait_LandedOnBase_DeadlineBooksLanded(t *testing.T) {
+	f := &landedFake{compareStatus: "IDENTICAL", statuses: []map[string]any{queuedNode(), goneNode()}}
+	opts := landedOpts()
+	opts.Timeout = 2 * time.Minute
+	st, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, opts)
+	if err != nil || !st.LandedOnBase {
+		t.Fatalf("st=%+v err=%v, want LandedOnBase with a nil error at the deadline", st, err)
+	}
+}
+
+// B4: a genuine check-less dequeue (commit not on the base) still fails after
+// exactly mergeQueueDequeueConfirmPolls absent reads.
+func TestWait_NotOnBase_GenuineDequeue(t *testing.T) {
+	for _, status := range []string{"DIVERGED", "AHEAD"} {
+		t.Run(status, func(t *testing.T) {
+			f := &landedFake{compareStatus: status, statuses: []map[string]any{queuedNode(), goneNode(), goneNode(), goneNode()}}
+			_, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+			var qe *MergeQueueError
+			if !errors.As(err, &qe) || qe.Kind != MergeQueueDequeued {
+				t.Fatalf("err = %v, want MergeQueueDequeued", err)
+			}
+			if f.reads != 1+mergeQueueDequeueConfirmPolls {
+				t.Errorf("reads = %d, want %d", f.reads, 1+mergeQueueDequeueConfirmPolls)
+			}
+		})
+	}
+}
+
+// B4: failed merge-group checks short-circuit on the first absent read and the
+// base is never compared, so a red group is never booked as landed.
+func TestWait_FailedChecks_NeverCompared(t *testing.T) {
+	f := &landedFake{compareStatus: "IDENTICAL", failedChecks: []string{"test"},
+		statuses: []map[string]any{queuedNode(), goneNode()}}
+	_, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	var qe *MergeQueueError
+	if !errors.As(err, &qe) || qe.Kind != MergeQueueDequeued || len(qe.FailedChecks) != 1 {
+		t.Fatalf("err = %v, want MergeQueueDequeued naming the failed check", err)
+	}
+	if f.compares != 0 {
+		t.Errorf("compares = %d, want 0", f.compares)
+	}
+}
+
+// A compare that cannot be read keeps the dequeue verdict (fail closed).
+func TestWait_CompareError_KeepsDequeue(t *testing.T) {
+	f := &landedFake{compareErr: errors.New("HTTP 502"), statuses: []map[string]any{queuedNode(), goneNode(), goneNode()}}
+	_, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	var qe *MergeQueueError
+	if !errors.As(err, &qe) || qe.Kind != MergeQueueDequeued {
+		t.Fatalf("err = %v, want MergeQueueDequeued", err)
+	}
+	if f.compares < 1 {
+		t.Errorf("compares = %d, want the compare tried before keeping the dequeue", f.compares)
+	}
+}
+
+// A re-queue after the landed sighting resets the landed clock: the bound runs
+// from the second removal, not the first.
+func TestWait_Requeue_ClearsLanded(t *testing.T) {
+	// Reads every 30 s: landed from the third read (60 s), still OPEN through
+	// 300 s, re-queued at 330 s, landed again from 390 s.
+	statuses := []map[string]any{queuedNode()}
+	for i := 0; i < 10; i++ {
+		statuses = append(statuses, goneNode())
+	}
+	statuses = append(statuses, queuedNode(), goneNode())
+	f := &landedFake{compareStatus: "IDENTICAL", statuses: statuses}
+	q := f.queue()
+	start := f.clock
+	st, err := q.Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	if err != nil || !st.LandedOnBase {
+		t.Fatalf("st=%+v err=%v, want LandedOnBase", st, err)
+	}
+	if want := 390*time.Second + mergeQueueLandedWait; f.clock.Sub(start) < want {
+		t.Errorf("elapsed %s, want >= %s: the re-queue must restart the landed bound", f.clock.Sub(start), want)
+	}
+}
+
+func TestMergeGroupOnBase_Statuses(t *testing.T) {
+	for status, want := range map[string]bool{"IDENTICAL": true, "BEHIND": true, "AHEAD": false, "DIVERGED": false} {
+		f := &landedFake{compareStatus: status}
+		got, err := f.queue().MergeGroupOnBase(context.Background(), "PR_1", testMergeGroupOID)
+		if err != nil || got != want {
+			t.Errorf("%s: got %v err %v, want %v", status, got, err, want)
+		}
+	}
+	q := NewMergeQueue(func(context.Context, string, map[string]any) ([]byte, error) {
+		return []byte(`{"data":{"node":{"baseRef":null}}}`), nil
+	})
+	if on, err := q.MergeGroupOnBase(context.Background(), "PR_1", testMergeGroupOID); on || err == nil {
+		t.Errorf("null baseRef: on=%v err=%v, want false with an error", on, err)
+	}
+}
