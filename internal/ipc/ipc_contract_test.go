@@ -491,10 +491,13 @@ func TestContract_Board_RegisteredSurvivesExhaustedQuota(t *testing.T) {
 		}
 	})
 
-	start := time.Now()
-
 	h := newIpcTestHarness(t)
 	h.awaitReady()
+
+	// Time the request alone. The subprocess's start-up is not what this
+	// bound guards, and under a loaded gate (parallel shards, -race) it
+	// alone can exceed 2s; a gate that sleeps on quota state waits minutes.
+	start := time.Now()
 
 	id := h.sendRequest("board.list", map[string]interface{}{
 		"owner": "test-org", "projectNumber": 1,

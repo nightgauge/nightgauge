@@ -259,6 +259,28 @@ for REG in marketplace:VSCE_PAT open-vsx:OVSX_PAT; do
 done
 rm -rf "$STUB"
 
+# main-build.yml calls staging.yml (workflow_call). A called job asking for a
+# permission the caller does not grant fails the whole run at startup, with no
+# jobs and no check runs, so main reads red with nothing to inspect.
+MAIN_BUILD="${MAIN_BUILD_WORKFLOW:-$ROOT/.github/workflows/main-build.yml}"
+if [ -f "$MAIN_BUILD" ]; then
+  GRANT="$(yq -o=json -I=0 '(.jobs.build.permissions // .permissions // {})' "$MAIN_BUILD" 2>/dev/null)"
+  for JOB in $(q '.jobs | keys | .[]' "$STAGING"); do
+    for PERM in $(q ".jobs[\"$JOB\"].permissions // {} | keys | .[]" "$STAGING"); do
+      WANT="$(q ".jobs[\"$JOB\"].permissions[\"$PERM\"]" "$STAGING")"
+      HAVE="$(jq -r --arg p "$PERM" '.[$p] // "none"' <<<"$GRANT")"
+      OK=false
+      case "$WANT:$HAVE" in
+        none:*|read:read|read:write|write:write) OK=true ;;
+      esac
+      check "main-build.yml grants staging.yml job $JOB its $PERM: $WANT" "true" "$OK"
+    done
+  done
+else
+  echo "FAIL: $MAIN_BUILD does not exist"
+  FAIL=$((FAIL + 1))
+fi
+
 echo ""
 echo "Release channel wiring: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

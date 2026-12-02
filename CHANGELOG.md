@@ -44,6 +44,12 @@ changelog, and the release workflow refuses a tag that does not.
   whose re-check has not landed 24 hours after its first submission
   (`VT_ML_RECHECK_DEADLINE`) fails as `ml-recheck-expired`. Only a clean re-judge records the RC as releasable.
 
+- **The main build starts again** (#3803). The lookup re-judge gave
+  `staging.yml`'s scan job `actions: read`, which `main-build.yml` did not
+  grant when calling it, so every main build failed at startup with no jobs.
+  The caller now grants it, and `test-release-channel-wiring.sh` checks that
+  `main-build.yml` grants every permission a `staging.yml` job asks for.
+
 - **`nightgauge format run` names a missing formatter** (#3214). In a worktree
   without `node_modules`, it now reports `formatter "prettier" is not installed`
   and the `npm ci` remedy instead of a bare `exit status 127`; a formatter that
