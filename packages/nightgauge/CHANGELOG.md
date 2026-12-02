@@ -9,17 +9,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-01
+
 ### Added
 
 - The queue tree and the dashboard's Up next list now show items the scheduler
   dropped (#3291): a circle-slash icon, the drop reason in the description and
   tooltip, a dimmed card with a "Dropped" chip, and a separate dropped count in
   the Pipeline Slots header. Previously a dropped item looked pending.
-
-## [0.8.10] - 2026-12-01
-
-### Added
-
 - The autonomous status panel now shows whether the scheduler holds its macOS sleep assertion
   (caffeinate pid), or why not (#3156).
 

@@ -14,24 +14,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-01
+
 ### Added
 
 - The queue tree and the dashboard's Up next list now show items the scheduler
   dropped (#3291): a circle-slash icon, the drop reason in the description and
   tooltip, a dimmed card with a "Dropped" chip, and a separate dropped count in
   the Pipeline Slots header. Previously a dropped item looked pending.
-
-### Changed
-
-- A failed VS Code host smoke job in CI now uploads its whole kept scratch
-  directory, not only transcripts and demo events, as
-  `vscode-host-scratch-attempt-<n>` (kept 7 days), so a merge-group failure
-  can be diagnosed from the run's artifacts. A passing run uploads nothing (#3281).
-
-## [0.8.10] - 2026-12-01
-
-### Added
-
 - A stable release cut behind `main` no longer leaves `main` red on the
   plugin version: after publishing, the release opens (or refreshes) a pull
   request that bumps the Claude plugin's patch version and records the plugin
@@ -42,6 +32,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- A failed VS Code host smoke job in CI now uploads its whole kept scratch
+  directory, not only transcripts and demo events, as
+  `vscode-host-scratch-attempt-<n>` (kept 7 days), so a merge-group failure
+  can be diagnosed from the run's artifacts. A passing run uploads nothing (#3281).
 - **Concurrent-dispatch slot worktrees now install dependencies.** A slot
   worktree used to start without `node_modules`, so format, lint, tests and the
   gate failed or the agent spent turns installing. The install uses `npm ci`
