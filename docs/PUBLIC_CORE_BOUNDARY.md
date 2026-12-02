@@ -160,9 +160,9 @@ nothing done afterwards takes the content back. So a `pre-push` hook runs
 `scripts/install-publication-push-hook.sh`, which points `core.hooksPath` at a
 hook directory in the clone's shared git directory (`npm run setup-hooks` does
 the same). Every worktree of the clone then runs the guard on every push,
-including a worktree where `npm install` never ran, such as one the pipeline
-creates. It runs whatever the worktree has checked out, and the guard it runs
-is the copy installed beside the hook, not the worktree's own: an orphan
+including a worktree where no dependency install ever ran. It runs whatever
+the worktree has checked out, and the guard it runs is the copy installed
+beside the hook, not the worktree's own: an orphan
 branch, another repository's history or an old commit has no guard or an older
 one, and a guard being edited would judge its own pushes. The copy each
 `npm install` installs is the public `main`'s, as the clone last fetched it
@@ -279,8 +279,9 @@ A client-side hook narrows the window, but it does not close it:
   where the publication hook is not installed.
 - A clone where `npm install` never ran has no hook at all. An `npm install` in
   a checkout older than the installer puts husky's relative hooks path back
-  for the whole clone. The pipeline runs `npm install` in every worktree it
-  creates or reuses, including one on a branch older than the installer, and
+  for the whole clone. The pipeline runs a dependency install (`npm ci` with a
+  lockfile, else `npm install`) in every worktree it creates or reuses,
+  including one on a branch older than the installer, and
   then puts the hook directory back. An `npm install` run by hand, or by an
   agent, in such a checkout is not covered. Coverage is then husky's alone: a
   worktree whose own `npm install` ran in a current checkout runs the guard

@@ -9,6 +9,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **Concurrent-dispatch slot worktrees now install dependencies.** A slot
+  worktree used to start without `node_modules`, so format, lint, tests and the
+  gate failed or the agent spent turns installing. The install uses `npm ci`
+  when a `package-lock.json` exists, so it never rewrites the lockfile. A failed
+  install stays non-fatal, and its warning names the command to run and the
+  worktree path (#3804).
+
 ## [0.8.10] - 2026-12-01
 
 ### Added

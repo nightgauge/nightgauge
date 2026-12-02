@@ -417,6 +417,8 @@ interface PipelineSlot {
    * read in the slot completion handler.
    */
   userCancelled?: boolean;
+  /** Aborts the pre-run dependency install (#3804); set while it runs. */
+  installAbort?: AbortController;
   /**
    * THE CLAIM on this run's single terminal outcome (#307). Exactly one of
    * `runSlotPipeline` and the abort deadline's `bookForceClearedSlot` may fire
@@ -2003,6 +2005,8 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     const maxWorktreeRetries = 2;
     for (let attempt = 1; attempt <= maxWorktreeRetries; attempt++) {
       try {
+        // Dependencies install in runSlotPipeline (#3804), outside the
+        // serialized fill so installs overlap across slots.
         worktree = await slotWorktreeManager.create(item.issueNumber, branchName, {
           npmInstall: false,
           ...(baseBranch ? { baseBranch } : {}),
@@ -2287,6 +2291,27 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
       slotsBeforeRun: this.slots.size,
     });
 
+    // Install the slot worktree's dependencies before any stage runs (#3804):
+    // without node_modules, format, lint, test and the gate fail or cost the
+    // agent turns. Here, not in create(): fillSlots serializes worktree
+    // creation, and an install there would delay every later slot. Non-fatal;
+    // a reused worktree keeps the node_modules it has.
+    slot.installAbort = new AbortController();
+    try {
+      await slot.worktreeManager.installDependencies(slot.worktree.path, slot.issueNumber, {
+        onlyIfMissing: true,
+        signal: slot.installAbort.signal,
+      });
+    } catch (error) {
+      this.logger.warn("Dependency install failed for slot worktree (non-fatal)", {
+        issueNumber: slot.issueNumber,
+        worktree: slot.worktree.path,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      slot.installAbort = undefined;
+    }
+
     // Pre-initialize pipeline state with the real issue title from the queue
     // item so that HeadlessOrchestrator.runPipeline() finds existing state and
     // skips its placeholder initialization (`Issue #NNN`). This ensures the
@@ -2309,55 +2334,85 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     }
 
     try {
-      const result = await slot.orchestrator.runPipeline(
-        slot.issueNumber,
-        {
-          onStageStart: (stage) => {
-            slot.currentStage = stage;
-            this.emitSlotsChanged();
-            this.callbacks.onSlotStageChanged?.(slot.index, slot.issueNumber, stage, slot.repo);
-          },
-          // #1055: the slot never wired onStageComplete, so nothing closed a
-          // stage's phases on the concurrent path. onStageComplete is already
-          // declared on PipelineCallbacks and already fires on every success and
-          // failure path, so no orchestrator change is needed.
-          onStageComplete: (stage) => {
-            this.callbacks.onSlotStageCompleted?.(slot.index, slot.issueNumber, stage, slot.repo);
-          },
-          onStdout: (stage, data) => {
-            this.callbacks.onSlotOutput?.(slot.index, slot.issueNumber, data, stage, slot.repo);
-          },
-          onPhaseStart: (stage, name, index, total) => {
-            this.callbacks.onSlotPhaseStart?.(
-              slot.index,
-              slot.issueNumber,
-              stage,
-              name,
-              index,
-              total,
-              slot.repo
-            );
-          },
-          onStderr: (stage, data) => {
-            // Apply the same keyword-based classification as streamOutputHandler
-            // so informational stderr lines (e.g. "[skillRunner] Stage: ...",
-            // "[PRE-FLIGHT] cost estimate") don't appear as [ERROR] in the output.
-            for (const line of data.split("\n")) {
-              if (!line.trim()) continue;
-              const lower = line.toLowerCase();
-              const isError = lower.includes("error") || lower.includes("failed");
-              if (isError) {
-                this.callbacks.onSlotError?.(slot.index, slot.issueNumber, line, stage, slot.repo);
-              } else {
-                this.callbacks.onSlotOutput?.(slot.index, slot.issueNumber, line, stage, slot.repo);
-              }
-            }
-          },
-        },
-        undefined,
-        // #1656: a remote run request's pin, or undefined for every other run.
-        slot.requestedPin
-      );
+      // A stop, abort or cancel that landed during the install above found no
+      // run to abort (#3804): honour it here instead of running every stage.
+      const stoppedDuringInstall =
+        slot.userCancelled === true || this.isShuttingDown || this.isForceCleared(slot);
+      const result: PipelineRunResult = stoppedDuringInstall
+        ? {
+            success: false,
+            completedStages: [],
+            skippedStages: [],
+            deferredStages: [],
+            error: new Error("Pipeline stopped before its first stage (during dependency install)"),
+            totalDurationMs: Date.now() - startMs,
+          }
+        : await slot.orchestrator.runPipeline(
+            slot.issueNumber,
+            {
+              onStageStart: (stage) => {
+                slot.currentStage = stage;
+                this.emitSlotsChanged();
+                this.callbacks.onSlotStageChanged?.(slot.index, slot.issueNumber, stage, slot.repo);
+              },
+              // #1055: the slot never wired onStageComplete, so nothing closed a
+              // stage's phases on the concurrent path. onStageComplete is already
+              // declared on PipelineCallbacks and already fires on every success and
+              // failure path, so no orchestrator change is needed.
+              onStageComplete: (stage) => {
+                this.callbacks.onSlotStageCompleted?.(
+                  slot.index,
+                  slot.issueNumber,
+                  stage,
+                  slot.repo
+                );
+              },
+              onStdout: (stage, data) => {
+                this.callbacks.onSlotOutput?.(slot.index, slot.issueNumber, data, stage, slot.repo);
+              },
+              onPhaseStart: (stage, name, index, total) => {
+                this.callbacks.onSlotPhaseStart?.(
+                  slot.index,
+                  slot.issueNumber,
+                  stage,
+                  name,
+                  index,
+                  total,
+                  slot.repo
+                );
+              },
+              onStderr: (stage, data) => {
+                // Apply the same keyword-based classification as streamOutputHandler
+                // so informational stderr lines (e.g. "[skillRunner] Stage: ...",
+                // "[PRE-FLIGHT] cost estimate") don't appear as [ERROR] in the output.
+                for (const line of data.split("\n")) {
+                  if (!line.trim()) continue;
+                  const lower = line.toLowerCase();
+                  const isError = lower.includes("error") || lower.includes("failed");
+                  if (isError) {
+                    this.callbacks.onSlotError?.(
+                      slot.index,
+                      slot.issueNumber,
+                      line,
+                      stage,
+                      slot.repo
+                    );
+                  } else {
+                    this.callbacks.onSlotOutput?.(
+                      slot.index,
+                      slot.issueNumber,
+                      line,
+                      stage,
+                      slot.repo
+                    );
+                  }
+                }
+              },
+            },
+            undefined,
+            // #1656: a remote run request's pin, or undefined for every other run.
+            slot.requestedPin
+          );
 
       pipelineResult = result;
       pipelineSucceeded = result.success;
@@ -3921,6 +3976,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     for (const slot of this.slots.values()) {
       try {
         slot.userCancelled = true;
+        slot.installAbort?.abort();
         slot.orchestrator.stop();
       } catch {
         // Best effort
@@ -4453,6 +4509,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     // process is killed (#1848); the kill follows whether or not Go answers.
     void this.notifyGoOperatorStop(slot.repo, issueNumber).then(() => {
       try {
+        slot.installAbort?.abort();
         slot.orchestrator.stop();
       } catch (err) {
         this.logger.error("abortSlot: stopping the slot's orchestrator failed", {
@@ -5136,6 +5193,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     if (slot) {
       slot.userCancelled = true;
       await this.notifyGoOperatorStop(slot.repo, slot.issueNumber);
+      slot.installAbort?.abort();
       await slot.orchestrator.gracefulStop(10_000);
       return "applied";
     }
@@ -5438,6 +5496,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     // Kill all active orchestrators
     for (const slot of this.slots.values()) {
       try {
+        slot.installAbort?.abort();
         slot.orchestrator.stop();
       } catch {
         // Best effort

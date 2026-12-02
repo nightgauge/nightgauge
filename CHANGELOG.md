@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **Concurrent-dispatch slot worktrees now install dependencies.** A slot
+  worktree used to start without `node_modules`, so format, lint, tests and the
+  gate failed or the agent spent turns installing. The install uses `npm ci`
+  when a `package-lock.json` exists, so it never rewrites the lockfile. A failed
+  install stays non-fatal, and its warning names the command to run and the
+  worktree path (#3804).
+
 ### Security
 
 - **The bundled skills tree beside the binary is read from the directory that
