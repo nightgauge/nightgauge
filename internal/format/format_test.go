@@ -2,8 +2,12 @@ package format
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -129,5 +133,147 @@ func TestRunFormat_GoModProject(t *testing.T) {
 	}
 	if result.Formatter != "go fmt" {
 		t.Errorf("expected formatter=go fmt, got %s", result.Formatter)
+	}
+}
+
+func writePkg(t *testing.T, dir, script string) {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"scripts": map[string]string{"format": script}})
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeBin(t *testing.T, dir, name, body string) {
+	t.Helper()
+	bin := filepath.Join(dir, "node_modules", ".bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunFormat_NPMFormatterMissing_NamesCommand(t *testing.T) {
+	dir := t.TempDir()
+	writePkg(t, dir, "ng-absent-fmt-3214 --write .")
+	res, err := RunFormat(context.Background(), dir, Options{})
+	if !errors.Is(err, ErrFormatterMissing) {
+		t.Fatalf("want ErrFormatterMissing, got %v", err)
+	}
+	var mfe *MissingFormatterError
+	if !errors.As(err, &mfe) || mfe.Command != "ng-absent-fmt-3214" {
+		t.Fatalf("want command named, got %#v", err)
+	}
+	if !strings.Contains(err.Error(), `"ng-absent-fmt-3214"`) || !strings.Contains(err.Error(), "npm ci") {
+		t.Errorf("message must name command and npm ci: %q", err)
+	}
+	if res.Ran {
+		t.Error("npm must not be invoked when the formatter is missing")
+	}
+}
+
+func TestFormatScriptCommand_SkipsAssignments(t *testing.T) {
+	dir := t.TempDir()
+	writePkg(t, dir, "NODE_OPTIONS=--x FOO=1 prettier --write .")
+	if got := formatScriptCommand(dir); got != "prettier" {
+		t.Errorf("got %q, want prettier", got)
+	}
+	writePkg(t, dir, "npx prettier --write .")
+	if got := formatScriptCommand(dir); got != "" {
+		t.Errorf("npx-led script should not be checked, got %q", got)
+	}
+}
+
+func TestCommandAvailable_AncestorNodeModules(t *testing.T) {
+	root := t.TempDir()
+	writeBin(t, root, "ng-fmt-3214", "exit 0")
+	sub := filepath.Join(root, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !commandAvailable(sub, "ng-fmt-3214") {
+		t.Error("expected ancestor node_modules/.bin to count")
+	}
+	if commandAvailable(sub, "ng-absent-fmt-3214") {
+		t.Error("absent command reported available")
+	}
+}
+
+func TestRunFormat_NPMFormatterPresent_Runs(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm not on PATH")
+	}
+	dir := t.TempDir()
+	writePkg(t, dir, "ng-fmt-3214")
+	writeBin(t, dir, "ng-fmt-3214", "echo formatted")
+	res, err := RunFormat(context.Background(), dir, Options{})
+	if err != nil || !res.Ran {
+		t.Fatalf("want successful run, got ran=%v err=%v", res.Ran, err)
+	}
+	if res.Formatter != "npm run format" || !strings.Contains(res.Output, "formatted") {
+		t.Errorf("want npm run format output, got %+v", res)
+	}
+}
+
+func TestRunFormat_NPMFormatterFails_NotMissing(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm not on PATH")
+	}
+	dir := t.TempDir()
+	writePkg(t, dir, "ng-fmt-3214")
+	writeBin(t, dir, "ng-fmt-3214", "echo boom; exit 2")
+	_, err := RunFormat(context.Background(), dir, Options{})
+	if err == nil || errors.Is(err, ErrFormatterMissing) {
+		t.Fatalf("want a plain failure, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "npm run format failed") || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("want failure with output, got %q", err)
+	}
+}
+
+func TestRunFormat_NPMExit127_WrappedAsMissing(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm not on PATH")
+	}
+	dir := t.TempDir()
+	writePkg(t, dir, "ng-fmt-3214 && ng-absent-later-3214")
+	writeBin(t, dir, "ng-fmt-3214", "exit 0")
+	_, err := RunFormat(context.Background(), dir, Options{})
+	var mfe *MissingFormatterError
+	if !errors.As(err, &mfe) || mfe.Command != "" {
+		t.Fatalf("exit 127 must map to MissingFormatterError without a command, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "exit 127") || !strings.Contains(err.Error(), "npm ci") {
+		t.Errorf("message must say exit 127 and npm ci: %q", err)
+	}
+}
+
+func TestFormatScriptCommand_BailsOutOnUncheckable(t *testing.T) {
+	for _, script := range []string{"", "$(npm bin)/prettier", `"prettier" .`, "a|b", "cd pkg && prettier", `F$X=1 prettier`} {
+		dir := t.TempDir()
+		writePkg(t, dir, script)
+		if got := formatScriptCommand(dir); got != "" {
+			t.Errorf("script %q: got %q, want \"\"", script, got)
+		}
+	}
+	if got := formatScriptCommand(t.TempDir()); got != "" {
+		t.Errorf("missing package.json: got %q", got)
+	}
+}
+
+func TestCommandAvailable_PathAndLookPath(t *testing.T) {
+	dir := t.TempDir()
+	writeBin(t, dir, "ng-fmt-3214", "exit 0")
+	if !commandAvailable(dir, "./node_modules/.bin/ng-fmt-3214") {
+		t.Error("relative path under workdir not found")
+	}
+	if !commandAvailable(t.TempDir(), filepath.Join(dir, "node_modules", ".bin", "ng-fmt-3214")) {
+		t.Error("absolute path not found")
+	}
+	t.Setenv("PATH", filepath.Join(dir, "node_modules", ".bin"))
+	if !commandAvailable(t.TempDir(), "ng-fmt-3214") {
+		t.Error("command on PATH not found")
 	}
 }

@@ -25,6 +25,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`nightgauge format run` names a missing formatter** (#3214). In a worktree
+  without `node_modules`, it now reports `formatter "prettier" is not installed`
+  and the `npm ci` remedy instead of a bare `exit status 127`; a formatter that
+  ran and failed reports `npm run format failed` with its output.
+
 - **A merge-queue removal in an unnamed workflow step is recognised as the
   repository's own check** (#3205). The step is matched by its job and its
   position in the job, so a command GitHub renders differently from the YAML

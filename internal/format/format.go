@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,10 +34,13 @@ type Options struct {
 // RunFormat detects the project formatter in workdir and runs it.
 // Detection order: npm format → .prettierrc* → dprint.json → go.mod → pubspec.yaml.
 // The Dart path formats only the branch's changed files outside analyzer.exclude.
+// On the npm path, a format-script command that is not installed returns a
+// *MissingFormatterError (errors.Is ErrFormatterMissing), with Ran=false when
+// detected before npm runs.
 func RunFormat(ctx context.Context, workdir string, opts Options) (FormatResult, error) {
 	switch {
 	case hasPkgScript(workdir, "format"):
-		return run(ctx, workdir, "npm run format", "npm", "run", "format")
+		return runNPMFormat(ctx, workdir)
 
 	case hasPrettierConfig(workdir):
 		return run(ctx, workdir, "npx prettier", "npx", "prettier", "--write", ".")
@@ -89,18 +94,31 @@ func runMulti(ctx context.Context, workdir, formatterName string, cmds [][]strin
 }
 
 func hasPkgScript(workdir, script string) bool {
+	scripts, data, err := readPkgScripts(workdir)
+	if data == nil {
+		return false
+	}
+	if err != nil {
+		return strings.Contains(string(data), `"`+script+`"`)
+	}
+	_, ok := scripts[script]
+	return ok
+}
+
+// readPkgScripts returns package.json's scripts, the raw bytes (nil when the
+// file is unreadable) and any JSON decode error.
+func readPkgScripts(workdir string) (map[string]string, []byte, error) {
 	data, err := os.ReadFile(filepath.Join(workdir, "package.json"))
 	if err != nil {
-		return false
+		return nil, nil, err
 	}
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
 	}
 	if err := json.Unmarshal(data, &pkg); err != nil {
-		return strings.Contains(string(data), `"`+script+`"`)
+		return nil, data, err
 	}
-	_, ok := pkg.Scripts[script]
-	return ok
+	return pkg.Scripts, data, nil
 }
 
 func hasPrettierConfig(workdir string) bool {
@@ -130,4 +148,113 @@ func runCmd(ctx context.Context, workdir string, name string, args ...string) (s
 	cmd.Stderr = &buf
 	err := cmd.Run()
 	return buf.String(), err
+}
+
+// ErrFormatterMissing is the sentinel every MissingFormatterError matches with
+// errors.Is: the project's formatter is not installed, so nothing was formatted.
+var ErrFormatterMissing = errors.New("formatter is not installed")
+
+// MissingFormatterError reports that `npm run format` cannot run because the
+// command its script invokes is absent (typically node_modules was never
+// installed). Command is empty when only the shell's exit 127 identified it.
+type MissingFormatterError struct {
+	Runner  string // the formatter path that needed the command: "npm run format"
+	Command string // the missing command; "" when only exit 127 identified it
+	Workdir string // where to run the install remedy
+}
+
+func (e *MissingFormatterError) Error() string {
+	if e.Command == "" {
+		return fmt.Sprintf("a command in the %s script is not installed (exit 127); "+
+			"run `npm ci` in %s and retry", e.Runner, e.Workdir)
+	}
+	return fmt.Sprintf("formatter %q is not installed (%s needs it in node_modules/.bin); "+
+		"run `npm ci` in %s and retry", e.Command, e.Runner, e.Workdir)
+}
+
+// Is makes errors.Is(err, ErrFormatterMissing) true.
+func (e *MissingFormatterError) Is(target error) bool { return target == ErrFormatterMissing }
+
+// notInNodeModulesBin are commands npm itself supplies, plus shell builtins a script may
+// start with; none of them lives in node_modules/.bin.
+var notInNodeModulesBin = map[string]bool{
+	"npm": true, "npx": true, "node": true, "cd": true, "echo": true,
+	"exit": true, "true": true, "false": true, "test": true, "[": true,
+	"export": true, "set": true, ":": true, "exec": true,
+}
+
+const (
+	npmFormatName       = "npm run format"
+	exitCommandNotFound = 127 // sh: command not found
+)
+
+// runNPMFormat runs the package.json format script after checking that the
+// command it starts with is installed, so a missing node_modules reports the
+// command and the remedy instead of a bare exit status 127.
+func runNPMFormat(ctx context.Context, workdir string) (FormatResult, error) {
+	ts := time.Now().UTC().Format(time.RFC3339)
+	if c := formatScriptCommand(workdir); c != "" && !commandAvailable(workdir, c) {
+		return FormatResult{Ran: false, Formatter: npmFormatName, Timestamp: ts},
+			&MissingFormatterError{Runner: npmFormatName, Command: c, Workdir: workdir}
+	}
+	res, err := run(ctx, workdir, npmFormatName, "npm", "run", "format")
+	if err == nil {
+		return res, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == exitCommandNotFound {
+		return res, &MissingFormatterError{Runner: npmFormatName, Workdir: workdir}
+	}
+	out := strings.TrimSpace(res.Output)
+	if out != "" {
+		return res, fmt.Errorf("%s failed: %w\n%s", npmFormatName, err, out)
+	}
+	return res, fmt.Errorf("%s failed: %w", npmFormatName, err)
+}
+
+// formatScriptCommand returns the first command of scripts.format, skipping
+// leading VAR=value assignments; "" when there is none to check.
+func formatScriptCommand(workdir string) string {
+	scripts, _, err := readPkgScripts(workdir)
+	if err != nil {
+		return ""
+	}
+	for _, tok := range strings.Fields(scripts["format"]) {
+		if i := strings.Index(tok, "="); i > 0 && !strings.ContainsAny(tok[:i], "/\"'$") {
+			continue
+		}
+		if strings.ContainsAny(tok, "\"'$`(){}|&;<>") || notInNodeModulesBin[tok] {
+			return ""
+		}
+		return tok
+	}
+	return ""
+}
+
+// commandAvailable reports whether npm would find cmd: in node_modules/.bin of
+// workdir or any ancestor (npm prepends those to PATH), or on PATH itself.
+func commandAvailable(workdir, cmd string) bool {
+	if strings.Contains(cmd, "/") {
+		p := cmd
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(workdir, p)
+		}
+		return fileExists(p)
+	}
+	dir, err := filepath.Abs(workdir)
+	if err != nil {
+		dir = workdir
+	}
+	for {
+		if fileExists(filepath.Join(dir, "node_modules", ".bin", cmd)) {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	_, err = exec.LookPath(cmd)
+	return err == nil
 }

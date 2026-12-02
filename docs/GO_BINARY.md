@@ -4333,6 +4333,20 @@ nightgauge format run --base main
 }
 ```
 
+**Missing formatter**: on the npm path, the first command of `scripts.format`
+must be in `node_modules/.bin` (of the workdir or an ancestor) or on `PATH`.
+When it is not, `format run` exits 1 without invoking npm and names the command
+and the remedy:
+
+```text
+format run: environment: formatter "prettier" is not installed (npm run format needs it in node_modules/.bin); run `npm ci` in <dir> and retry
+```
+
+A later command in the script that exits 127 gets the same prefix and remedy:
+`a command in the npm run format script is not installed (exit 127)`. A
+formatter that ran and failed reports `npm run format failed: <status>` and its
+output.
+
 ---
 
 ### E2E Operations
