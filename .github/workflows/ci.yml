@@ -642,22 +642,36 @@ jobs:
         # (#2747) at a known path, so a merge-group failure's renderer and
         # webview logs can be downloaded instead of guessed at (#3662).
         # TMPDIR puts the launcher's scratch (os.tmpdir() + nightgauge-host-,
-        # launch.ts) under runner.temp too; the upload paths below name both.
+        # launch.ts) under runner.temp too, so the failure upload below can find it.
         env:
           CI_LOCAL_STEP_LOG: ${{ runner.temp }}/vscode-host.log
           TMPDIR: ${{ runner.temp }}
         run: xvfb-run --auto-servernum npm run -w packages/nightgauge test:host
-      - name: Upload VSCode host window logs
+      # On failure, upload the whole kept scratch dir (transcripts,
+      # demo-events.jsonl, ipc-stub.jsonl, user-data-*/logs, chromium.log,
+      # workspaces, state and agent homes) plus the copied window logs (#3281).
+      # The empty --extensions-dir isolation dir and Chromium caches say nothing
+      # about a failure, so they stay out. The workspaces and homes are mostly
+      # dot-paths (.nightgauge, .claude), hence include-hidden-files; they are
+      # test fixtures and fake homes, never real credentials. `ignore` because
+      # the step also runs when Install or Build fails, before any scratch
+      # exists. A pass uploads nothing. internal/ci pins this step.
+      - name: Upload VSCode host scratch and window logs
         if: ${{ failure() && needs.changes.outputs.run_heavy != 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vscode-host-window-logs
+          name: vscode-host-scratch-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/vscode-host.vscode-logs
-            ${{ runner.temp }}/nightgauge-host-*/transcript-*.txt
-            ${{ runner.temp }}/nightgauge-host-*/demo-events.jsonl
-          if-no-files-found: warn
-          retention-days: 14
+            ${{ runner.temp }}/nightgauge-host-*
+            !${{ runner.temp }}/nightgauge-host-*/extensions
+            !${{ runner.temp }}/nightgauge-host-*/**/CachedData
+            !${{ runner.temp }}/nightgauge-host-*/**/Cache
+            !${{ runner.temp }}/nightgauge-host-*/**/Code Cache
+            !${{ runner.temp }}/nightgauge-host-*/**/GPUCache
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Security & license gates. Runs on every PR, including forks — a fork cannot
   # ship a vulnerable stdlib or a copyleft/proprietary dependency into a release
