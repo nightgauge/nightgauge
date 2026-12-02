@@ -959,6 +959,12 @@ type Scheduler struct {
 	endpointSlots *endpointLedger
 
 	client *gh.Client
+	// landedQueueMerges holds, by repoIssueKey(repo, PR number), the
+	// merge-group commit of a queue merge the deterministic pr-merge stage
+	// booked while the PR still read OPEN (#3253). verifyPRMerged re-checks it
+	// on every call and marks it verified; the post-merge hook's PR verifier
+	// then reads that PR as MERGED.
+	landedQueueMerges sync.Map // string -> landedQueueMerge
 	// closingMergeReader overrides the forge read ResolveRerunTarget makes
 	// (#3081); nil reads through s.client. Tests set it.
 	closingMergeReader ClosingMergeReader
@@ -12294,8 +12300,10 @@ func getAnomalyFloorUSD(workspaceRoot string) float64 {
 // Returns (true, "") on confirmed merge (with the linked issue CLOSED, or when
 // the issue-state check is inconclusive) or when verification isn't applicable
 // (no PR URL recorded, or no GitHub client wired — test scheduler path).
-// Returns (false, reason) when the PR URL is known but the PR is not MERGED, or
-// when it is MERGED but the linked issue is still OPEN.
+// Returns (false, reason) when the PR URL is known but the PR is not MERGED,
+// unless it reads OPEN as a landed queue merge the pr-merge stage recorded and
+// the scheduler's own compare finds its merge-group commit on the base branch
+// (#3253, acceptLandedQueueMerge): that merge happened, so it returns true.
 //
 // Inconclusive-on-transient-error policy: a GetPR/GetIssue error (GitHub
 // eventual-consistency, transient API failure) must NOT flap the pipeline into
@@ -12327,9 +12335,14 @@ func (s *Scheduler) verifyPRMerged(ctx context.Context, prURL string, issueNumbe
 		return true, ""
 	}
 	if pr.State != "MERGED" {
+		if s.acceptLandedQueueMerge(ctx, prSvc, pr, owner+"/"+repoName, number) {
+			return true, ""
+		}
 		blocker := classifyMergeBlocker(pr)
 		return false, fmt.Sprintf("PR %s/%s#%d not merged — %s", owner, repoName, number, blocker)
 	}
+	// MERGED is authoritative; a landed queue merge recorded for it is done.
+	s.landedQueueMerges.Delete(repoIssueKey(owner+"/"+repoName, number))
 
 	// PR is MERGED — this is the authoritative success signal and the fail-closed
 	// guard against phantom success (a non-MERGED PR returned above with a named
@@ -12353,6 +12366,84 @@ func (s *Scheduler) verifyPRMerged(ctx context.Context, prURL string, issueNumbe
 		}
 	}
 	return true, ""
+}
+
+// landedQueueMerge is the merge-group commit oid of a queue merge the
+// pr-merge stage booked while its PR still read OPEN (#3253). verified is set
+// once verifyPRMerged's own compare found oid on the base branch.
+type landedQueueMerge struct {
+	oid      string
+	verified bool
+}
+
+// recordLandedQueueMerge keeps a landed queue merge of PR prNumber in repo for
+// verifyPRMerged to re-check (#3253).
+func (s *Scheduler) recordLandedQueueMerge(repo string, prNumber int, oid string) {
+	s.landedQueueMerges.Store(repoIssueKey(repo, prNumber), landedQueueMerge{oid: oid})
+}
+
+// acceptLandedQueueMerge decides a PR that does not read MERGED against the
+// landed queue merge recorded for it (#3253). It never trusts the stage: the
+// PR must read OPEN, and the scheduler's own compare must find the recorded
+// merge-group commit on the base branch. A compare it cannot read, a commit
+// off the base or a CLOSED PR keeps the not-merged verdict (#4070) and drops
+// the record. An accepted record stays, marked verified, so a later
+// verification re-checks it rather than failing a merge that landed, and the
+// post-merge hook's verifier reads the PR as MERGED.
+func (s *Scheduler) acceptLandedQueueMerge(ctx context.Context, prSvc *gh.PRService, pr *types.PullRequest, repo string, number int) bool {
+	key := repoIssueKey(repo, number)
+	v, ok := s.landedQueueMerges.Load(key)
+	if !ok {
+		return false
+	}
+	landed := v.(landedQueueMerge)
+	if pr.State != "OPEN" || landed.oid == "" || pr.NodeID == "" {
+		log.Printf("verifyPRMerged: PR %s#%d reads %s with landed merge-group commit %q (node %q) recorded — not merged",
+			repo, number, pr.State, landed.oid, pr.NodeID)
+		s.landedQueueMerges.Delete(key)
+		return false
+	}
+	on, err := prSvc.MergeGroupOnBase(ctx, pr.NodeID, landed.oid)
+	if err != nil {
+		log.Printf("verifyPRMerged: PR %s#%d reads OPEN and comparing its merge-group commit %s with %s failed (%v) — not merged",
+			repo, number, landed.oid, pr.BaseRef, err)
+		s.landedQueueMerges.Delete(key)
+		return false
+	}
+	if !on {
+		log.Printf("verifyPRMerged: PR %s#%d reads OPEN and its merge-group commit %s is not on %s — not merged",
+			repo, number, landed.oid, pr.BaseRef)
+		s.landedQueueMerges.Delete(key)
+		return false
+	}
+	log.Printf("verifyPRMerged: merge-group commit %s is on %s; PR %s#%d still reads OPEN — booking the merge (#3253)",
+		landed.oid, pr.BaseRef, repo, number)
+	landed.verified = true
+	s.landedQueueMerges.Store(key, landed)
+	return true
+}
+
+// landedQueueVerified reports whether verifyPRMerged accepted PR prNumber in
+// repo as a landed queue merge (#3253).
+func (s *Scheduler) landedQueueVerified(repo string, prNumber int) bool {
+	v, ok := s.landedQueueMerges.Load(repoIssueKey(repo, prNumber))
+	return ok && v.(landedQueueMerge).verified
+}
+
+// landedQueuePRVerifier is the post-merge hook's PR verifier. It reads a PR
+// verifyPRMerged accepted as a landed queue merge as MERGED (#3253), which
+// the hook requires before it closes the issue or rolls up the board, and
+// passes every other read to the embedded service.
+type landedQueuePRVerifier struct {
+	*gh.PRService
+	sched *Scheduler
+}
+
+func (v landedQueuePRVerifier) GetPRState(ctx context.Context, owner, repo string, prNumber int) (string, error) {
+	if v.sched.landedQueueVerified(owner+"/"+repo, prNumber) {
+		return "MERGED", nil
+	}
+	return v.PRService.GetPRState(ctx, owner, repo, prNumber)
 }
 
 // verifyPRMergeForStage runs the post-stage MERGED verification for a pr-merge
@@ -12617,6 +12708,13 @@ func (s *Scheduler) tryDeterministicPRMerge(
 	}
 	if detErr == nil && detResult.Path == pmstages.PathMerged {
 		runtime.SetMergedPR(detResult.PRNumber)
+		if detResult.LandedOnBase && detResult.MergeCommitOID != "" && detResult.PRNumber > 0 {
+			// The PR may still read OPEN: verifyPRMerged re-checks this commit
+			// against the base before taking the merged path (#3253).
+			s.recordLandedQueueMerge(item.Repo, detResult.PRNumber, detResult.MergeCommitOID)
+			log.Printf("#%d: PR #%d merge-group commit %s landed on the base while the PR reads OPEN; verification will re-check it (#3253)",
+				item.Number, detResult.PRNumber, detResult.MergeCommitOID)
+		}
 		if detResult.Reason == pmstages.ReasonAlreadyMerged {
 			runtime.SetMergeNoOp()
 		}

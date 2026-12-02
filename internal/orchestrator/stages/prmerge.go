@@ -204,6 +204,13 @@ type PRMergeResult struct {
 	// merge leaves the issue open. PartialDeliveryReason says why.
 	PartialDelivery       bool
 	PartialDeliveryReason string
+	// LandedOnBase is set on a PathMerged queue merge whose merge-group
+	// commit is on the base branch while the PR still did not read MERGED
+	// (#3253); PRState is then the booked "MERGED", not the state observed.
+	// MergeCommitOID names that commit so the scheduler can re-check it before
+	// taking the merged path; neither is set when the PR reads MERGED.
+	LandedOnBase   bool
+	MergeCommitOID string
 }
 
 // PartialDeliveryACUncovered is the PartialDeliveryReason when the issue has
@@ -906,6 +913,15 @@ func (r *DeterministicRunner) queueMergedAfterAll(ctx context.Context, mq mergeQ
 	return st, true
 }
 
+// landedCommit is the merge-group commit of a queue merge booked while the
+// PR did not yet read MERGED (#3253), or "" for a PR that reads MERGED.
+func landedCommit(landed bool, st github.MergeQueueStatus) string {
+	if !landed {
+		return ""
+	}
+	return st.MergeCommitOID
+}
+
 // queueClosedIssueHold is the hold the queue-wait closed-issue check returns
 // (#3253): the issue was closed while the PR sat in the queue and the PR body
 // still closes it.
@@ -1052,14 +1068,19 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 		return r.queueInfraInterrupted(ph, prNumber, final, snap, *lastInfra, reenqueues, ctx.Err())
 	}
 	if err == nil && (final.State == "MERGED" || final.LandedOnBase) {
+		// A PR that does not read MERGED here reached this branch through
+		// LandedOnBase: hand its merge-group commit to the scheduler (#3253).
+		landed := final.State != "MERGED"
 		ph.complete("merge")
 		ph.skipOffPath()
 		return PRMergeResult{
-			Path:        PathMerged,
-			PRNumber:    prNumber,
-			PRState:     "MERGED",
-			Reason:      ReasonMergeQueueMerged,
-			HeadRefName: snap.HeadRefName,
+			Path:           PathMerged,
+			PRNumber:       prNumber,
+			PRState:        "MERGED",
+			Reason:         ReasonMergeQueueMerged,
+			HeadRefName:    snap.HeadRefName,
+			LandedOnBase:   landed,
+			MergeCommitOID: landedCommit(landed, final),
 		}
 	}
 	ph.supersedeInFlight()

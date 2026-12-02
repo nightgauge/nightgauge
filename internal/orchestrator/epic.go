@@ -34,7 +34,7 @@ func (s *Scheduler) checkEpicCompletion(ctx context.Context, item types.BoardIte
 	var prVerifier hooks.PRVerifier
 	var boardSvc hooks.BoardSyncer
 	if s.client != nil {
-		prVerifier = gh.NewPRService(s.client)
+		prVerifier = landedQueuePRVerifier{PRService: gh.NewPRService(s.client), sched: s}
 		if s.projectNumber > 0 {
 			// Through boardcache.WrapProject, so moving the issue to Done drops
 			// the daemon's open snapshot for this board (no-op without a cache).
