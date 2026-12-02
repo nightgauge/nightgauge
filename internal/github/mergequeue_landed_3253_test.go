@@ -185,6 +185,37 @@ func TestWait_GenuineDequeue_ConfirmPollsAndFailedChecksNamed(t *testing.T) {
 	}
 }
 
+// B4: the confirm count restarts when the PR goes back into the queue. One
+// absent read, a re-queue, then the absent reads that follow: only the
+// mergeQueueDequeueConfirmPolls consecutive absent reads after the last
+// queued read book the dequeue, naming the checks registered by then.
+func TestWait_GenuineDequeue_RequeueRestartsConfirmPolls(t *testing.T) {
+	prefix := []map[string]any{queuedNode(), goneNode(), queuedNode()}
+	statuses := append([]map[string]any{}, prefix...)
+	for i := 0; i < mergeQueueDequeueConfirmPolls; i++ {
+		statuses = append(statuses, goneNode())
+	}
+	// The first absent read after each queued read reads the checks; both
+	// come back empty, so only the confirm read at the dequeue names go-test.
+	const queuedToAbsent = 2
+	f := &landedFake{compareStatus: "DIVERGED", failedChecks: []string{"go-test"}, emptyCheckReads: queuedToAbsent, statuses: statuses}
+	_, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	var qe *MergeQueueError
+	if !errors.As(err, &qe) || qe.Kind != MergeQueueDequeued {
+		t.Fatalf("err = %v, want MergeQueueDequeued", err)
+	}
+	if want := len(prefix) + mergeQueueDequeueConfirmPolls; f.reads != want {
+		t.Errorf("reads = %d, want %d: the absent read before the re-queue must not count toward the %d confirm polls",
+			f.reads, want, mergeQueueDequeueConfirmPolls)
+	}
+	if len(qe.FailedChecks) != 1 || qe.FailedChecks[0] != "go-test" {
+		t.Errorf("FailedChecks = %v, want [go-test] named", qe.FailedChecks)
+	}
+	if qe.EntryHeadOID != testMergeGroupOID {
+		t.Errorf("EntryHeadOID = %q, want %s", qe.EntryHeadOID, testMergeGroupOID)
+	}
+}
+
 // B4: failed merge-group checks short-circuit on the first absent read and the
 // base is never compared, so a red group is never booked as landed.
 func TestWait_FailedChecks_NeverCompared(t *testing.T) {
