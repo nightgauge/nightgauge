@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- A failed VS Code host smoke job in CI now uploads its whole kept scratch
+  directory, not only transcripts and demo events, as
+  `vscode-host-scratch-attempt-<n>` (kept 7 days), so a merge-group failure
+  can be diagnosed from the run's artifacts. A passing run uploads nothing (#3281).
+
 ## [0.8.10] - 2026-12-01
 
 ### Added

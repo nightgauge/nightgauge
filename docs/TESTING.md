@@ -268,8 +268,13 @@ Implementation notes that are load-bearing rather than incidental:
    (`$TMPDIR/nightgauge-host-*`) is removed after a passing run and kept, with
    its path printed, after a failing one. In CI the `vscode-host` job sets
    `CI_LOCAL_STEP_LOG` and `TMPDIR` under `runner.temp` and, on failure,
-   uploads those logs with the scratch transcripts and `demo-events.jsonl` as
-   the `vscode-host-window-logs` artifact (14 days, #3662).
+   uploads those logs with the whole kept scratch dir (transcripts,
+   `demo-events.jsonl`, `ipc-stub.jsonl`, window logs, workspaces and homes,
+   hidden paths included, minus the empty isolated extensions dir and Chromium
+   caches) as the
+   `vscode-host-scratch-attempt-<n>` artifact, kept 7 days and listed under
+   Artifacts on the failed run's Summary page (#3662, #3281). A passing run
+   uploads nothing.
    Each window also runs with `ELECTRON_ENABLE_LOGGING=1` and
    `ELECTRON_LOG_FILE=<user-data>/chromium.log`, and that file is copied to
    `<window>-attempt-<n>/chromium.log` (#3701). It holds the renderer's and
