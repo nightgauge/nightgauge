@@ -25,6 +25,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **OpenCode session hooks get the same 15-second spawn bound as the gates**
+  (#3169). Under heavy load, compaction context re-injection and skill-usage
+  telemetry could time out at 5 seconds and silently drop.
 - **Release archives no longer carry `skills/`** (#3798). VirusTotal's script
   analysis flagged the rc.11 tarballs that did, so the tarballs and Homebrew
   cask go back to resolving stage skills from the Claude Code plugin, as

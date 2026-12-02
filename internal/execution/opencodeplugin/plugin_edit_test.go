@@ -875,3 +875,46 @@ func TestEditHookMatchesRealModelCaptureArgumentShape(t *testing.T) {
 		t.Errorf("spawned verbs = %v, want %v against the real-model capture's absolute filePath", got, want)
 	}
 }
+
+// nodeSpawnTimeoutsDriver reads session.js's and gates.js's exported
+// SPAWN_TIMEOUT_MS so the bound is pinned without waiting out a timeout.
+const nodeSpawnTimeoutsDriver = `
+import { pathToFileURL } from "node:url";
+const session = await import(pathToFileURL(process.env.NG_SESSION_PATH).href);
+const gates = await import(pathToFileURL(process.env.NG_GATES_PATH).href);
+process.stdout.write(JSON.stringify({
+  session: session.SPAWN_TIMEOUT_MS,
+  gates: gates.SPAWN_TIMEOUT_MS,
+}));
+`
+
+// TestSessionSpawnTimeoutMatchesGates pins session.js's hook spawn bound at
+// the measured 15000 ms (#3169), aligned with gates.js's (#3025); at 5000 ms
+// compaction context and skill-usage telemetry were dropped under load.
+func TestSessionSpawnTimeoutMatchesGates(t *testing.T) {
+	node := requireNode(t)
+	_, editPath := editJSPath(t)
+	dir := filepath.Dir(editPath)
+	driver := writeGatesDriver(t, nodeSpawnTimeoutsDriver)
+	cmd := exec.Command(node, driver)
+	cmd.Env = append(os.Environ(),
+		"NG_SESSION_PATH="+filepath.Join(dir, "session.js"),
+		"NG_GATES_PATH="+filepath.Join(dir, "gates.js"))
+	out, err := cmd.Output()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("node harness failed: %v\nstderr:\n%s", err, ee.Stderr)
+		}
+		t.Fatalf("node harness failed: %v", err)
+	}
+	var got map[string]int
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("node harness printed non-JSON: %s (%v)", out, err)
+	}
+	if got["session"] != 15000 {
+		t.Errorf("session.js SPAWN_TIMEOUT_MS = %d, want 15000", got["session"])
+	}
+	if got["session"] != got["gates"] {
+		t.Errorf("session.js SPAWN_TIMEOUT_MS = %d, gates.js = %d; want equal", got["session"], got["gates"])
+	}
+}
