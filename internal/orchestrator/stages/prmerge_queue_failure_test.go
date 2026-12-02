@@ -18,7 +18,7 @@ import (
 
 // stepKinds is the step classifier built from this repository's own
 // workflows, so a change to ci.yml that this classifier cannot read fails here.
-func stepKinds(t *testing.T) func(string) ci.StepKind {
+func stepKinds(t *testing.T) func(StepRef) ci.StepKind {
 	t.Helper()
 	root := repoRoot(t)
 	disc, err := ci.DiscoverCommands(context.Background(), root, "")
@@ -217,7 +217,7 @@ func TestStepKinds_RepositoryWorkflows(t *testing.T) {
 		"No such step": ci.StepOther,
 		"":             ci.StepOther,
 	} {
-		if got := kind(step); got != want {
+		if got := kind(StepRef{Name: step}); got != want {
 			t.Errorf("kind(%q) = %q, want %q", step, got, want)
 		}
 	}
@@ -243,12 +243,63 @@ func TestStepKinds_NamesAndExpressions(t *testing.T) {
 		"Unit":                                 ci.StepCheck,
 		"Run golangci/golangci-lint-action@v6": ci.StepOther, // an action may run a check
 	} {
-		if got := kind(step); got != want {
+		if got := kind(StepRef{Name: step}); got != want {
 			t.Errorf("kind(%q) = %q, want %q", step, got, want)
 		}
 	}
 	if StepKinds([]ci.WorkflowStep{{Name: "Install", Run: "npm ci"}, {Uses: "golangci/golangci-lint-action@v6"}}, nil) != nil {
 		t.Error("a step set with no check must yield no classifier")
+	}
+}
+
+// An unnamed step GitHub renders differently from its YAML is matched by its
+// job and position (#3205).
+func TestStepKinds_UnnamedStepByPosition(t *testing.T) {
+	kind := StepKinds([]ci.WorkflowStep{
+		{Job: "Build", Uses: "actions/checkout@v4", Position: 1},
+		{Job: "Build", Uses: "actions/setup-go@v5", Position: 2},
+		{Job: "Build", Run: "go test ${{ matrix.pkg }}", Position: 3},
+		{Job: "Build", Name: "Lint", Run: "golangci-lint run", Position: 4},
+		{Workflow: "a.yml", Job: "Dup", Run: "go test ./...", Position: 1},
+		{Workflow: "b.yml", Job: "Dup", Uses: "actions/setup-go@v5", Position: 1},
+		{Job: "${{ matrix.name }}", Run: "go test ./...", Position: 1},
+	}, []string{"go test ./..."})
+	const rendered = "Run go test ./internal/ci"
+	for _, tc := range []struct {
+		name string
+		ref  StepRef
+		want ci.StepKind
+	}{
+		{"unnamed check by position", StepRef{"Build", rendered, 3}, ci.StepCheck},
+		{"matrix job suffix", StepRef{"Build (ubuntu)", rendered, 3}, ci.StepCheck},
+		{"setup action at the position", StepRef{"Build", rendered, 2}, ci.StepSetup},
+		{"no workflow step at the position", StepRef{"Build", rendered, 9}, ci.StepOther},
+		{"unknown position", StepRef{"Build", rendered, 0}, ci.StepOther},
+		{"other job", StepRef{"Deploy", rendered, 3}, ci.StepOther},
+		{"a named step matches by name at any position", StepRef{"Build", "Lint", 3}, ci.StepCheck},
+		{"a non-Run name ignores the position", StepRef{"Build", "Lint", 2}, ci.StepCheck},
+		{"conflicting kinds at one position", StepRef{"Dup", rendered, 1}, ci.StepOther},
+		{"an expression job name is not indexed", StepRef{"${{ matrix.name }}", rendered, 1}, ci.StepOther},
+	} {
+		if got := kind(tc.ref); got != tc.want {
+			t.Errorf("%s: kind(%+v) = %q, want %q", tc.name, tc.ref, got, tc.want)
+		}
+	}
+	job := MergeGroupJobResult{Check: "Build", Steps: steps(
+		"Set up job=success", "Run actions/checkout@v4=success", "Run actions/setup-go@v5=success",
+		rendered+"=failure", "Lint=skipped", "Complete job=success")}
+	if got := ClassifyMergeGroupFailure([]MergeGroupJobResult{job}, kind); got.Class != MergeGroupCode || got.Step != rendered || got.StepNumber != 4 {
+		t.Errorf("got %+v, want code at %q (number 4)", got, rendered)
+	}
+	// A setup failure leaves the unnamed check unrun: infrastructure only if
+	// that check resolves by position, after GitHub's leading steps.
+	for _, lead := range [][]string{{"Set up job=success"}, {"Set up job=success", "Initialize containers=success"}, {"Set up job=success", "Pre Run actions/cache@v4=success"}} {
+		spec := append(append([]string(nil), lead...), "Run actions/checkout@v4=success",
+			"Run actions/setup-go@v5=failure", rendered+"=skipped", "Complete job=success")
+		job := MergeGroupJobResult{Check: "Build", Steps: steps(spec...)}
+		if got := ClassifyMergeGroupFailure([]MergeGroupJobResult{job}, kind); got.Class != MergeGroupInfra {
+			t.Errorf("leading %v: got %+v, want infrastructure", lead, got)
+		}
 	}
 }
 
@@ -331,7 +382,7 @@ func newRemovalRunner(t *testing.T, q *removalQueueGh) (*DeterministicRunner, *[
 	r := newQueueRunner(&q.queueGh)
 	r.gh = q
 	kind := stepKinds(t)
-	r.stepKinds = func(context.Context, string) (func(string) ci.StepKind, error) { return kind, nil }
+	r.stepKinds = func(context.Context, string) (func(StepRef) ci.StepKind, error) { return kind, nil }
 	var slept []time.Duration
 	r.queueSleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
 	return r, &slept
@@ -480,7 +531,7 @@ func TestRun_MergeQueueUnclassifiedRemoval_KeepsTodaysReason(t *testing.T) {
 func TestRun_MergeQueueRemoval_DiscoveryFailureIsUnclassified(t *testing.T) {
 	q := &removalQueueGh{outcomes: []error{removal(playwrightSetupJob(t))}}
 	r, _ := newRemovalRunner(t, q)
-	r.stepKinds = func(context.Context, string) (func(string) ci.StepKind, error) {
+	r.stepKinds = func(context.Context, string) (func(StepRef) ci.StepKind, error) {
 		return nil, errors.New("no workflows")
 	}
 	res, _ := r.Run(context.Background(), 7, "", "")

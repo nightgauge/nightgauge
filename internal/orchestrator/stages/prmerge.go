@@ -490,7 +490,7 @@ type DeterministicRunner struct {
 	// stepKinds classifies the workflow steps a merge-group job ran: check,
 	// setup or other (#3198). nil, an error or a nil classifier leaves a removal
 	// unclassified.
-	stepKinds func(ctx context.Context, workdir string) (func(string) ci.StepKind, error)
+	stepKinds func(ctx context.Context, workdir string) (func(StepRef) ci.StepKind, error)
 }
 
 // SetReviewFiling wires the filer the enqueue gate uses for open findings.

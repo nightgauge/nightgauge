@@ -231,7 +231,8 @@ func parseWorkflowChecks(wfPath string, requirePR bool) []Check {
 
 // WorkflowStep is one step of a workflow job as written: its job's display
 // name (the job key when it has none), the step's name, its run: block and
-// its uses: action.
+// its uses: action. Position is the step's 1-based position in its job, the
+// N of DiscoverCommands' "<job> step N" (#3205).
 // Unlike DiscoverCommands it keeps every step, including runner-bound ones a
 // developer machine cannot run, because it answers a different question: what
 // the steps of a CI job were (#3198).
@@ -241,6 +242,7 @@ type WorkflowStep struct {
 	Name     string
 	Run      string
 	Uses     string
+	Position int
 }
 
 // ListWorkflowSteps returns every step of every job in workdir's
@@ -274,8 +276,8 @@ func ListWorkflowSteps(workdir string) []WorkflowStep {
 			if jobName == "" {
 				jobName = k
 			}
-			for _, st := range job.Steps {
-				out = append(out, WorkflowStep{Workflow: filepath.Base(p), Job: jobName, Name: st.Name, Run: st.Run, Uses: st.Uses})
+			for i, st := range job.Steps {
+				out = append(out, WorkflowStep{Workflow: filepath.Base(p), Job: jobName, Name: st.Name, Run: st.Run, Uses: st.Uses, Position: i + 1})
 			}
 		}
 	}
