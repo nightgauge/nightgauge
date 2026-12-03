@@ -151,7 +151,7 @@ func attentionListCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output requests as JSON")
-	cmd.Flags().BoolVar(&all, "all", false, "Include resolved/expired requests")
+	cmd.Flags().BoolVar(&all, "all", false, "Include resolved/expired requests still in the store (30-day retention)")
 	cmd.Flags().StringVar(&repo, "repo", "", "Filter to a single owner/name repo")
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Project root (default: current working directory)")
 	return cmd

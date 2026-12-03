@@ -686,8 +686,11 @@ override, as `config.MachineConfigDir` already does for config.
 > not one per machine: two workspace daemons on one machine must not resolve, expire or upload
 > each other's cards (ADR-019), and separate directories keep that boundary with no per-card
 > owner field. The store migrates an older build's `CHECKOUT/attention/` into the workspace store
-> on first open, under the store lock, and removes it; a failed migration is reported and retried
-> on the next open without closing the store. `attention/` is no longer a per-checkout entry. The
+> on first open, under the store lock, and removes it; a failed migration is reported without
+> closing the store and retried on a backoff (1 minute doubling to 1 hour, #3494) persisted in the
+> store's `migrate-backoff` file, so no open waits on a source that keeps failing. The store
+> prunes terminal cards 30 days after they ended, keeping the newest resolved and newest expired
+> card per idempotency key. `attention/` is no longer a per-checkout entry. The
 > pre-ADR-024 `.nightgauge/attention/` is not migrated: it is repository content.
 
 ## Consequences

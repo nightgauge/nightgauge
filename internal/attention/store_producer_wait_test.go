@@ -61,6 +61,10 @@ func TestProducersGiveUpOnAWedgedStore(t *testing.T) {
 			return err
 		}},
 		{"ResetStreak", func() error { return s.ResetStreak("wedged:streak") }},
+		{"PruneTerminal", func() error {
+			_, err := s.PruneTerminal(context.Background())
+			return err
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
