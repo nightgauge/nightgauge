@@ -32,11 +32,21 @@ const execFileAsync = promisify(execFile);
 const ABORT_ALL_TIMEOUT_MS = 30_000;
 
 /**
- * How often an idle manager refreshes the blockers of queued items (#3487).
- * Fixed: as long as the autonomous scheduler's default scan interval, but it
- * does not follow that setting.
+ * How soon an idle manager first refreshes the blockers of queued items
+ * (#3487): as long as the autonomous scheduler's default scan interval, but it
+ * does not follow that setting. The poll backs off from it while the blocker
+ * set is unchanged, and returns to it when the set changes or a slot frees
+ * (#3518).
  */
 const BLOCKER_POLL_MS = 30_000;
+/** The longest the blocker poll backs off to while the blocker set is unchanged (#3518). */
+const BLOCKER_POLL_MAX_MS = 300_000;
+
+/**
+ * Whether haltQueueOnSlotFailure halted the queue or skipped the halt and left
+ * it running (#3518). The caller fills the freed slot only on "skipped".
+ */
+type HaltOutcome = "halted" | "skipped";
 
 /** The longest delay setTimeout honours (2^31 - 1 ms, about 24.8 days). */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -655,6 +665,23 @@ function waitsOnBlocker(item: QueueItem): boolean {
 }
 
 /**
+ * The set of blockers the queue's waiting items name, as sorted `repo#number`
+ * keys (#3518). The blocker poll backs off while it stays the same.
+ */
+function blockerSetSignature(items: readonly QueueItem[]): string {
+  const keys = new Set<string>();
+  for (const item of items) {
+    if (!waitsOnBlocker(item)) continue;
+    for (const blocker of item.blockedBy ?? []) {
+      // A blocker with no repo is in the item's (#3487, Part G).
+      const repo = (blocker.repo ?? item.repoName ?? "").toLowerCase();
+      keys.add(`${repo}#${blocker.number}`);
+    }
+  }
+  return [...keys].sort().join(",");
+}
+
+/**
  * ConcurrentPipelineManager manages N pipeline "slots" for parallel execution.
  *
  * PATH WARNING (#257): this class — not the Go scheduler — is the execution
@@ -731,6 +758,14 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
   private pendingFillTimer: ReturnType<typeof setTimeout> | null = null;
   /** The next blocker poll, armed while a pending item has a blocker (#3487). */
   private blockerPollTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The next blocker poll's delay (#3518): BLOCKER_POLL_MS, doubled after each
+   * poll that finds the same blocker set, up to BLOCKER_POLL_MAX_MS. A changed
+   * set or a freed slot puts it back to BLOCKER_POLL_MS.
+   */
+  private blockerPollDelayMs = BLOCKER_POLL_MS;
+  /** The blocker set the last queue state or poll saw; null before the first. */
+  private blockerSignature: string | null = null;
   /** Subscribed with the first armed poll: a blocker card's close (#3487). */
   private blockerCloseSubscription: vscode.Disposable | null = null;
   /**
@@ -2861,10 +2896,11 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         // / pausing autonomous. The onSlotDeferred handler already freed the Go
         // slot with a non-failure `blocked_dependency` signal.
         //
-        // A partial-delivery no-op (#3487) halts nothing either:
-        // haltQueueOnSlotFailure reads its booking first and returns "no-op",
-        // and the slot it freed is filled, or a queue running at concurrency 1
-        // stops on it.
+        // Neither does any halt skip (#3487, #3518): a partial-delivery no-op,
+        // a parked or environmental kind, a transient kill and the rest return
+        // "skipped", and the slot they freed is filled, or a queue running at
+        // concurrency 1 stops on it. Go's cooldown, not this caller, keeps the
+        // just-failed issue from being dequeued again.
         if (
           !pipelineSucceeded &&
           !pipelineDeferred &&
@@ -2872,7 +2908,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           !slot.userCancelled
         ) {
           const halt = await this.haltQueueOnSlotFailure(slot, pipelineResult);
-          if (halt === "no-op" && !this.isShuttingDown) await this.fillSlots();
+          if (halt === "skipped" && !this.isShuttingDown) await this.fillSlots();
         } else if (!this.isShuttingDown) {
           await this.fillSlots();
         }
@@ -3007,6 +3043,8 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
 
     this.slots.delete(slotKey(slot.repo, slot.issueNumber));
     this.emitSlotsChanged();
+    // A freed slot is a new chance to wake a blocked item (#3518).
+    this.resetBlockerPoll();
 
     // Dispose the per-slot state service to release its EventEmitter resources
     try {
@@ -3275,14 +3313,14 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
    * Halt the queue on a slot failure, unless its ending is one of the skips
    * below.
    *
-   * @returns `"no-op"` for a booked partial-delivery no-op (#3487): nothing
-   *   was halted and the caller fills the freed slot. Undefined otherwise,
-   *   whether the queue was halted or the failure was skipped.
+   * @returns `"skipped"` when the ending is one of the skips below and the
+   *   queue keeps running, so the caller fills the freed slot (#3487, #3518);
+   *   `"halted"` when the queue was halted, or the halt threw part-way.
    */
   private async haltQueueOnSlotFailure(
     slot: PipelineSlot,
     pipelineResult: PipelineRunResult | undefined
-  ): Promise<"no-op" | void> {
+  ): Promise<HaltOutcome> {
     try {
       // #3487: a booked partial-delivery no-op is decided on its structured
       // field, before any kind or text below is read. Its error text quotes
@@ -3294,7 +3332,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           "Skipping haltQueueOnSlotFailure — partial-delivery no-op; nothing is left to build",
           { failedIssue: slot.issueNumber }
         );
-        return "no-op";
+        return "skipped";
       }
 
       // #1148: a `blocked` terminal never halts anything.
@@ -3322,7 +3360,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           "Skipping haltQueueOnSlotFailure — the issue was already closed; the run was refused at the door",
           { failedIssue: slot.issueNumber }
         );
-        return;
+        return "skipped";
       }
 
       if (pipelineResult?.blocked?.outOfScopeFinding) {
@@ -3333,7 +3371,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
             blocker: pipelineResult.blocked.blocker,
           }
         );
-        return;
+        return "skipped";
       }
 
       // #3444: Skip the halt for environmental terminal kinds — failures
@@ -3390,7 +3428,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           "Skipping haltQueueOnSlotFailure — the issue is not pipeline work; it is labelled owner-action and parked, and the rest of the queue is unaffected",
           { failedIssue: slot.issueNumber }
         );
-        return;
+        return "skipped";
       }
 
       // #1753: a parked kind holds this ONE issue for an operator, the same
@@ -3407,7 +3445,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           `Nightgauge: Issue #${slot.issueNumber} is parked (${haltKind}) and will not be retried. ` +
             "The rest of the queue continues. Fix the cause, then release it with `nightgauge autonomous clear-failures`."
         );
-        return;
+        return "skipped";
       }
 
       if (isEnvironmentalFailure) {
@@ -3418,7 +3456,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
             errSnippet: haltErrMsg.slice(0, 200),
           }
         );
-        return;
+        return "skipped";
       }
 
       // Anthropic API 529 "Overloaded" is a transient capacity blip — nothing
@@ -3451,7 +3489,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         void vscode.window.showWarningMessage(
           `Nightgauge: Issue #${slot.issueNumber} hit an Anthropic API overload (529) at ${failedStage} — will retry automatically in ~5 min.`
         );
-        return;
+        return "skipped";
       }
 
       // Transient network blip (#4002): an Anthropic transport drop
@@ -3475,7 +3513,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         void vscode.window.showWarningMessage(
           `Nightgauge: Issue #${slot.issueNumber} hit a network blip at ${failedStage} — will retry automatically once connectivity recovers.`
         );
-        return;
+        return "skipped";
       }
 
       // Stall-kills are transient — the agent exceeded its idle or hard-cap
@@ -3516,7 +3554,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         void vscode.window.showWarningMessage(
           `Nightgauge: Issue #${slot.issueNumber} ${what} ${failedStage} — will retry automatically in 30 min.`
         );
-        return;
+        return "skipped";
       }
 
       // Host sleep (#3136): a wall-clock limit expired while the machine slept.
@@ -3534,7 +3572,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           `Nightgauge: the host slept while issue #${slot.issueNumber} was at ${failedStage} — it will retry automatically. ` +
             "Keep the host awake with `sudo pmset -c sleep 0`, or leave the autonomous scheduler's caffeinate assertion running."
         );
-        return;
+        return "skipped";
       }
 
       // Architecture-approval pause (#4222): a deliberate, per-issue,
@@ -3560,7 +3598,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         // One-click GUI approval — the whole point of the gate is a HUMAN
         // decision, so the human gets a real affordance, not a cryptic error.
         void this.offerArchitectureApproval(slot);
-        return;
+        return "skipped";
       }
 
       // #3835/#3840/#3873: reconcile against the forge AND the exit-record
@@ -3586,7 +3624,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
             errSnippet: haltErrMsg.slice(0, 200),
           }
         );
-        return;
+        return "skipped";
       }
 
       // #1148: the halt is scoped to the repository that produced the failure.
@@ -3766,11 +3804,14 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
             void vscode.commands.executeCommand("nightgauge.showOutputWindow");
           }
         });
+      return "halted";
     } catch (haltError) {
       this.logger.warn("haltQueueOnSlotFailure encountered an unexpected error", {
         failedIssue: slot.issueNumber,
         error: haltError instanceof Error ? haltError.message : String(haltError),
       });
+      // The halt may be half applied; never fill on top of it.
+      return "halted";
     }
   }
 
@@ -4997,6 +5038,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     for (const item of state.items ?? []) if (item.remoteRunId) ids.add(item.remoteRunId);
     this.queuedRemoteRunIds = ids;
     this.noteHeldRemoteRuns();
+    this.noteBlockerSet(state.items ?? []);
     if ((state.items ?? []).some(waitsOnBlocker)) this.watchBlockers();
     this.wakeFillForPending(state);
   }
@@ -5024,7 +5066,35 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     this.blockerPollTimer = setTimeout(() => {
       this.blockerPollTimer = null;
       void this.pollBlockers();
-    }, BLOCKER_POLL_MS);
+    }, this.blockerPollDelayMs);
+  }
+
+  /**
+   * Record the blocker set a queue state shows (#3518). A changed set puts the
+   * poll back to BLOCKER_POLL_MS.
+   *
+   * @returns whether the set is the one seen last
+   */
+  private noteBlockerSet(items: readonly QueueItem[]): boolean {
+    const signature = blockerSetSignature(items);
+    if (signature === this.blockerSignature) return true;
+    this.blockerSignature = signature;
+    this.resetBlockerPoll();
+    return false;
+  }
+
+  /**
+   * Put the blocker poll back to BLOCKER_POLL_MS (#3518), on a changed blocker
+   * set or a freed slot. A poll already armed at a longer delay is re-armed at
+   * the short one, so the change is acted on within BLOCKER_POLL_MS.
+   */
+  private resetBlockerPoll(): void {
+    if (this.blockerPollDelayMs === BLOCKER_POLL_MS) return;
+    this.blockerPollDelayMs = BLOCKER_POLL_MS;
+    if (!this.blockerPollTimer) return;
+    clearTimeout(this.blockerPollTimer);
+    this.blockerPollTimer = null;
+    this.armBlockerPoll();
   }
 
   /**
@@ -5042,7 +5112,18 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
     try {
       if (canPoll()) {
         const queue = await this.queueService.getQueue();
-        if (queue && !queue.items.some(waitsOnBlocker)) return;
+        if (queue && !queue.items.some(waitsOnBlocker)) {
+          // The poll stops. Forgetting the set makes the next one a change,
+          // which starts it again from BLOCKER_POLL_MS.
+          this.blockerSignature = null;
+          return;
+        }
+        // Back off while the blocker set is unchanged (#3518): the close event
+        // wakes the queue at once, so the poll only covers a close made by
+        // hand or from another process.
+        if (queue && this.noteBlockerSet(queue.items)) {
+          this.blockerPollDelayMs = Math.min(this.blockerPollDelayMs * 2, BLOCKER_POLL_MAX_MS);
+        }
         if (queue && canPoll()) await this.fillSlots();
       }
     } catch (err) {

@@ -43,6 +43,51 @@ export interface FailedIssuesList {
   removeFromFailed(issueNumber: number): void;
 }
 
+/** The slice of CompletedIssuesService a sequential run's stage errors and ending touch. */
+export interface RecordingFailedIssuesList extends FailedIssuesList {
+  addFailed(
+    issueNumber: number,
+    title: string,
+    branch: string,
+    failedStage: string,
+    error: string,
+    labels?: string[]
+  ): void;
+}
+
+/** A sequential run's Failed-list bookkeeping, from its stage errors to its completion. */
+export interface SequentialFailedList {
+  /** Puts the issue a stage error names on the Failed list and remembers it for the ending. */
+  stageFailed: RecordingFailedIssuesList["addFailed"];
+  /**
+   * Settles the list at the run's completion: a partial-delivery no-op is taken
+   * off again (#3487), every other ending stays. Forgets the remembered issue.
+   */
+  completed(result: Pick<PipelineRunResult, "success" | "partialNoOp">): void;
+}
+
+/**
+ * The sequential run's Failed-list tracker (#3518). It owns the issue the last
+ * stage error recorded, so bootstrap holds no closure variable for it and the
+ * wiring is testable against a real CompletedIssuesService.
+ */
+export function createSequentialFailedList(
+  failed: RecordingFailedIssuesList
+): SequentialFailedList {
+  let recorded: number | null = null;
+  return {
+    stageFailed(issueNumber, title, branch, failedStage, error, labels) {
+      recorded = issueNumber;
+      failed.addFailed(issueNumber, title, branch, failedStage, error, labels);
+    },
+    completed(result) {
+      if (recorded === null) return;
+      settleSequentialFailedList(result, recorded, failed);
+      recorded = null;
+    },
+  };
+}
+
 /**
  * A sequential run's ending, applied to the Failed issues list. The no-op's
  * gate fails feature-dev or pr-create, so `onStageError` has already added the

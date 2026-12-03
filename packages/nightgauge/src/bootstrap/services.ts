@@ -24,7 +24,7 @@ import type { NotifyStageProgressParams } from "../services/ipcNotifyParams";
 import { handleIpcRejection } from "../services/ipcRejection";
 import { handleGoPipelineComplete, type GoPipelineCompleteDeps } from "./pipelineComplete";
 import { handleInteractivePipelineComplete } from "./pipelineFinish";
-import { failedSlotSurfaces, settleSequentialFailedList } from "./slotEnding";
+import { createSequentialFailedList, failedSlotSurfaces } from "./slotEnding";
 import { Logger, createMainLogger, installLogDiskSink } from "../utils/logger";
 import { setRunningWorktreePathsProvider } from "../utils/skillRunner";
 import { StatusBarManager } from "../utils/statusBar";
@@ -2371,9 +2371,9 @@ export async function initializeServices(
   // Initialize CompletedIssuesService for completed/failed issue tracking (Issue #301)
   const completedIssuesService = CompletedIssuesService.getInstance(context.workspaceState);
   context.subscriptions.push(completedIssuesService);
-  // The issue the sequential run's last stage error put on the Failed list, so
-  // its completion can settle the list (#3487). Reset by that completion.
-  let sequentialFailedIssue: number | null = null;
+  // The sequential run's Failed-list bookkeeping: stage errors record the issue,
+  // the run's completion settles it (#3487, #3518).
+  const sequentialFailedList = createSequentialFailedList(completedIssuesService);
 
   // Connect TreeProvider to CompletedIssuesService for completed/failed sections
   treeProvider.setCompletedIssuesService(completedIssuesService);
@@ -2428,10 +2428,9 @@ export async function initializeServices(
         // Mark the current run as failed so the onStateChanged null-transition
         // handler skips addCompleted() when state.json is later cleared.
         currentRunHadFailure = true;
-        sequentialFailedIssue = issueNumber;
         const state = lastPipelineState;
         if (state && state.issue_number === issueNumber) {
-          completedIssuesService.addFailed(
+          sequentialFailedList.stageFailed(
             issueNumber,
             state.title,
             // Same contract as the completion path: `""` means undetermined and
@@ -2445,7 +2444,7 @@ export async function initializeServices(
           // Fallback: record with minimal info if state doesn't match. The `""`
           // branch is deliberate — this path genuinely does not know one, and
           // saying so is the contract (#397/#448); the tree item labels it.
-          completedIssuesService.addFailed(issueNumber, `Issue #${issueNumber}`, "", stage, error);
+          sequentialFailedList.stageFailed(issueNumber, `Issue #${issueNumber}`, "", stage, error);
         }
       })
     );
@@ -3235,10 +3234,7 @@ export async function initializeServices(
         // #3487: a partial-delivery no-op is not a failure. Its gate's stage
         // error put the issue on the Failed list; take it off, on the
         // booking's structured field only.
-        if (sequentialFailedIssue !== null) {
-          settleSequentialFailedList(result, sequentialFailedIssue, completedIssuesService);
-          sequentialFailedIssue = null;
-        }
+        sequentialFailedList.completed(result);
         // Terminal platform telemetry (pipeline_done) is emitted inside
         // HeadlessOrchestrator.firePipelineComplete via the run's state service,
         // so it covers every completion path uniformly. This callback only

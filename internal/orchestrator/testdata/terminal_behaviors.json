@@ -250,7 +250,7 @@
     },
     {
       "name": "queue-halt-on-failure",
-      "note": "Semantics differ (Go: pause with QueuePausedReason per failure_mode config; extension: clear + autonomousPause with a suppression ladder). Parity asserts both paths react to a slot failure. Held kinds pause neither path (#2865): Go checks HoldForTerminalKind, the extension its HALT_SKIP sets. #3487: a partial-delivery no-op does not pause the Go queue: Go holds the kind (HoldOperatorResume, so failurePausesQueue is false). Both paths agree (#3487 step 3): the extension's haltQueueOnSlotFailure returns \"no-op\" on the booking's structured field before any kind or text, drains no successor, and the finally funnel fills the freed slot.",
+      "note": "Semantics differ (Go: pause with QueuePausedReason per failure_mode config; extension: clear + autonomousPause with a suppression ladder). Parity asserts both paths react to a slot failure. Held kinds pause neither path (#2865): Go checks HoldForTerminalKind, the extension its HALT_SKIP sets. #3487: a partial-delivery no-op does not pause the Go queue: Go holds the kind (HoldOperatorResume, so failurePausesQueue is false). Both paths agree (#3487 step 3): the extension's haltQueueOnSlotFailure reads the booking's structured field before any kind or text, drains no successor, and returns \"skipped\". #3518: every skip that leaves the queue running returns \"skipped\" (issue closed, blocked finding, not_pipeline_actionable, the parked, environmental, 529, network, stall/cap and host_slept kinds, an architecture-approval hold, a phantom failure), and the finally funnel fills the freed slot on it, as the Go scheduler keeps dispatching past a held kind; a halt returns \"halted\" and fills nothing.",
       "go": {
         "file": "internal/orchestrator/scheduler.go",
         "anchor": "paused := s.pauseQueuedItemsUnlocked(reason)"
@@ -648,7 +648,7 @@
       "file": "packages/nightgauge/src/services/ConcurrentPipelineManager.ts",
       "begin": "terminal-parity:begin runSlotPipeline-finally",
       "end": "terminal-parity:end runSlotPipeline-finally",
-      "sha256": "1eb9f0798d21d2e821b84a0f2fd0e156b53bfc6cbf1968ea50c96a0c16018880"
+      "sha256": "29ce6aa52cd49f7b9368ab53c70539b3849a1bc8db224b430c44a1ce6c765bd3"
     },
     {
       "id": "extension-force-clear-funnel",
