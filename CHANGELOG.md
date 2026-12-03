@@ -36,7 +36,8 @@ changelog, and the release workflow refuses a tag that does not.
   only after a partial-delivery no-op, so a queue at concurrency 1 keeps moving.
   While queued items wait on the same open blockers, the blocker poll backs off from
   30 seconds to at most 5 minutes, and returns to 30 seconds when the blocker set
-  changes or a slot frees (#3518).
+  changes or a slot frees; a blocker closed meanwhile is still noticed within one
+  poll at the current delay (#3518).
 - The daemon prunes attention cards 30 days after they were resolved, expired or
   auto-resolved, keeping the newest resolved and expired card per condition;
   `attention list --all` no longer shows older history (#3494).

@@ -498,8 +498,14 @@ describe("a closed blocker wakes the items queued behind it (#3487, Part G)", ()
       await h.manager.settleForTest(1);
       const freed = Date.now();
       const times = h.dequeueTimes();
-      await vi.advanceTimersByTimeAsync(30 * 1000);
-      expect(times.map((t) => (t - freed) / 1000)).toContain(30);
+      // The backed-off poll was armed 240 s out at the 210 s poll, just before
+      // `freed`, so a stale timer would fire about 240 s after `freed`. Run past
+      // that point (times below are from `freed`): the reset delay must double
+      // again from 30 s with no extra poll.
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120 + 30) * 1000);
+      // The freed slot's own debounced fill runs at 0.1 s; the polls follow it.
+      const polls = times.filter((t) => t - freed >= 1000);
+      expect(polls.map((t) => (t - freed) / 1000)).toEqual([30, 90, 210]);
     });
 
     it("still notices a cleared blocker within one poll at the current delay", async () => {
