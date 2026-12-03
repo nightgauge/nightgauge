@@ -30,6 +30,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- The read-only `pipeline-researcher` agent now gets only read `gh` verbs (`issue view`,
+  `issue list`, `pr view`, `pr list`, `pr diff`) instead of `Bash(gh *)`, so it can no longer
+  edit, comment on, close or merge issues and PRs, or POST through `gh api`; a test fails if
+  any read-only agent's grant admits a `gh` write verb (#3588).
 - `scripts/validate-skill-metadata.sh` rule 7 now also rejects a `context: fork` into an
   agent whose `tools:` allowlist omits Edit or Write while the skill's `allowed-tools`
   lists that tool; an unparseable `tools:` list is an error (#3571).
