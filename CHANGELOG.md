@@ -38,6 +38,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The adapter canary accepts the grok CLI installer again: the manifest pins the
+  installer's current reviewed sha256 (#3833).
+
 - A secret-scan stop no longer clears when the working tree edits scanner
   config: an uncommitted, untracked, gitignored, index-hidden or differently
   cased `.gitleaks.toml` or `.gitleaksignore` now keeps the stop, as a
