@@ -20,6 +20,13 @@ changelog, and the release workflow refuses a tag that does not.
   still open once its pinned commit is 30 days old, with manual remedies only;
   younger open refs are still only counted, and none is ever pruned (#3438).
 
+### Changed
+
+- The Claude plugin's version is now 1.29.6, because the pr-create skill's
+  security-and-scope include changed after 0.8.10 (#3828). Without the bump,
+  `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every
+  0.8.11 release candidate, and installed plugins would not receive the change.
+
 ### Fixed
 
 - A secret-scan stop no longer clears when the working tree edits scanner
