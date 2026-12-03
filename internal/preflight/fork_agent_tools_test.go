@@ -231,8 +231,9 @@ func TestResearcherSkillsRunInline(t *testing.T) {
 func TestReadOnlyAgentsKeepReadOnlyTools(t *testing.T) {
 	root := repoRoot(t)
 	want := map[string][]string{
-		"pipeline-researcher": {"Bash(gh *)", "Bash(git log *)", "Bash(git diff *)"},
-		"pipeline-optimizer":  {"Bash(cat *)", "Bash(wc *)", "Bash(jq *)"},
+		"pipeline-researcher": append(append([]string{}, readOnlyGhGrants...),
+			"Bash(git log *)", "Bash(git diff *)"),
+		"pipeline-optimizer": {"Bash(cat *)", "Bash(wc *)", "Bash(jq *)"},
 	}
 	for agent, required := range want {
 		tools := agentTools(t, root, agent)
@@ -307,6 +308,35 @@ var readOnlyNightgaugeGrants = []string{
 	"Bash(nightgauge forge issue view *)",
 }
 
+// readOnlyGhGrants are the read gh verbs pipeline-researcher keeps (#3588).
+var readOnlyGhGrants = []string{
+	"Bash(gh issue view *)",
+	"Bash(gh issue list *)",
+	"Bash(gh pr view *)",
+	"Bash(gh pr list *)",
+	"Bash(gh pr diff *)",
+}
+
+// ghWriteCommands are gh invocations that write forge state (#3588).
+var ghWriteCommands = []string{
+	"gh issue edit 1 --title x",
+	"gh issue comment 1 --body x",
+	"gh issue close 1",
+	"gh pr merge 1 --squash",
+	"gh api -X POST repos/o/r/issues",
+	"gh api repos/o/r/issues -X POST -f title=x",
+	"gh api graphql -f query=mutation{x}",
+	"gh issue create --title x",
+	"gh pr comment 1 --body x",
+	"gh pr review 1 --approve",
+	"gh pr edit 1 --title x",
+	"gh pr close 1",
+	"gh pr create --title x",
+	"gh label create x",
+	"gh release create v1",
+	"gh workflow run ci.yml",
+}
+
 // grantAdmits reports whether a Claude Code Bash grant admits cmd: bare
 // `Bash` admits everything, a trailing `:*` is a prefix wildcard, and each
 // `*` in the pattern matches any run of characters.
@@ -328,9 +358,9 @@ func grantAdmits(tool, cmd string) bool {
 	return regexp.MustCompile("^" + strings.Join(parts, ".*") + "$").MatchString(cmd)
 }
 
-// TestReadOnlyAgentNightgaugeGrantsAreReadOnly locks #3578 and #3581: the
-// read-only agents may run only nightgauge verbs that cannot write.
-func TestReadOnlyAgentNightgaugeGrantsAreReadOnly(t *testing.T) {
+// TestReadOnlyAgentGrantsAreReadOnly locks #3578, #3581 and #3588:
+// the read-only agents may run only nightgauge and gh verbs that cannot write.
+func TestReadOnlyAgentGrantsAreReadOnly(t *testing.T) {
 	const writeCmd = "nightgauge layout write pipeline planning-1.json"
 	for _, wide := range []string{nightgaugeTool, "Bash", "Bash(*)", "Bash(nightgauge:*)"} {
 		if !grantAdmits(wide, writeCmd) {
@@ -342,6 +372,18 @@ func TestReadOnlyAgentNightgaugeGrantsAreReadOnly(t *testing.T) {
 			t.Fatalf("grantAdmits(%q, %q) = true; the matcher over-matches", grant, writeCmd)
 		}
 	}
+	const ghWide, ghWrite = "Bash(gh *)", "gh pr merge 1 --squash"
+	if !grantAdmits(ghWide, ghWrite) {
+		t.Fatalf("grantAdmits(%q, %q) = false; the matcher cannot see a gh write grant", ghWide, ghWrite)
+	}
+	for _, grant := range readOnlyGhGrants {
+		for _, cmd := range ghWriteCommands {
+			if grantAdmits(grant, cmd) {
+				t.Fatalf("grantAdmits(%q, %q) = true; the matcher over-matches", grant, cmd)
+			}
+		}
+	}
+	writeCommands := append(append([]string{}, nightgaugeWriteCommands...), ghWriteCommands...)
 	root := repoRoot(t)
 	agents := map[string][]string{
 		"test-runner":         readOnlyNightgaugeGrants,
@@ -352,7 +394,7 @@ func TestReadOnlyAgentNightgaugeGrantsAreReadOnly(t *testing.T) {
 	for agent, required := range agents {
 		tools := agentTools(t, root, agent)
 		for _, tool := range tools {
-			for _, cmd := range nightgaugeWriteCommands {
+			for _, cmd := range writeCommands {
 				if grantAdmits(tool, cmd) {
 					t.Errorf(".claude/agents/%s.md grant %s admits write command %q", agent, tool, cmd)
 				}
