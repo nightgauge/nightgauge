@@ -1,6 +1,7 @@
 package stages
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -95,10 +98,12 @@ func defaultRemoveGateStop(workdir string, issueNumber int) error {
 //   - once it is not, gitleaks runs over <base>..HEAD (the pre-push
 //     invocation) and the diff scan over <base>...HEAD. Both clean clears the
 //     record (blocked is nil; the caller creates the PR). Any finding keeps
-//     the stop and rewrites the record at the scanned HEAD.
+//     the stop and rewrites the record at the scanned HEAD;
+//   - before either scan, a scanner config or ignore file that differs from
+//     the merge base, in history or in the working tree, keeps the stop.
 //
-// Every check that cannot run — the ancestry query, gitleaks missing or
-// failing, the diff scan — fails closed: blocked, record untouched.
+// Every check that cannot run — the ancestry query, the scanner config
+// check, gitleaks missing or failing, the diff scan — fails closed: blocked, record untouched.
 func (r *DeterministicPRCreateRunner) rescanSecurityStop(ctx context.Context, workdir string, snap *PRCreateSnapshot) *PRCreateResult {
 	r.defaultSecretStopHooks()
 	blocked := func(detail string) *PRCreateResult {
@@ -144,14 +149,16 @@ func (r *DeterministicPRCreateRunner) rescanSecurityStop(ctx context.Context, wo
 			shortSHA(sha), rec.Reason))
 	}
 
-	// The scanners read their config and ignore files from the tree being
-	// judged, so a branch that edits them could silence its own finding.
+	// The scanners read their config and ignore files from the working tree,
+	// so a committed, uncommitted or untracked edit to them could silence the
+	// finding (#3431).
 	changed, err := r.scannerConfigChanges(ctx, workdir, base)
 	if err != nil {
-		return blocked(fmt.Sprintf("could not check %s...HEAD for scanner config changes: %s", base, truncateErr(err, 200)))
+		return blocked(fmt.Sprintf("could not check %s and the working tree for scanner config changes: %s",
+			base, truncateErr(err, 200)))
 	}
 	if len(changed) > 0 {
-		return blocked(fmt.Sprintf("the branch changes scanner config (%s), so a clean rescan cannot clear the stop; "+
+		return blocked(fmt.Sprintf("the branch or working tree changes scanner config (%s), so a clean rescan cannot clear the stop; "+
 			"land that change separately, then retry", strings.Join(changed, ", ")))
 	}
 
@@ -311,13 +318,87 @@ func (r *DeterministicPRCreateRunner) defaultSecretStopHooks() {
 	}
 }
 
-// defaultScannerConfigChanges lists the gitleaks config and ignore files that
-// <base>...HEAD changes. The scanners read both from the tree they judge.
+// scannerConfigPaths are the gitleaks config and ignore files the scanner
+// reads from the root of the working tree.
+var scannerConfigPaths = []string{".gitleaks.toml", ".gitleaksignore"}
+
+// defaultScannerConfigChanges lists the scanner config files that differ
+// between the merge base of base and HEAD and what gitleaks will read (#3431).
+//
+// The merge base, not the base tip, so a config change landed on base after
+// the branch forked is not charged to the branch. The comparison is of the
+// bytes on disk against the merge-base blob, not git's view of the index:
+// assume-unchanged and skip-worktree bits hide edits from git diff, and an
+// untracked or gitignored file is still read. Names match case-insensitively
+// because a case-insensitive filesystem opens .GitLeaks.toml as
+// .gitleaks.toml. Committed changes since the merge base count too, even
+// when the working tree has since reverted them.
 func defaultScannerConfigChanges(ctx context.Context, workdir, base string) ([]string, error) {
-	out, err := gitOutput(ctx, workdir, "diff", "--name-only", base+"...HEAD", "--",
-		".gitleaks.toml", ".gitleaksignore")
+	mb, err := gitOutput(ctx, workdir, "merge-base", base, "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("git merge-base %s HEAD: %w", base, err)
 	}
-	return strings.Fields(out), nil
+	var pathspecs []string
+	for _, p := range scannerConfigPaths {
+		pathspecs = append(pathspecs, ":(icase)"+p)
+	}
+	committed, err := gitOutput(ctx, workdir, append([]string{"diff", "--name-only", mb + "...HEAD", "--"}, pathspecs...)...)
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s...HEAD: %w", mb, err)
+	}
+	baseNames, err := gitOutput(ctx, workdir, "ls-tree", "--name-only", mb)
+	if err != nil {
+		return nil, fmt.Errorf("git ls-tree %s: %w", mb, err)
+	}
+	entries, err := os.ReadDir(workdir)
+	if err != nil {
+		return nil, fmt.Errorf("read working tree: %w", err)
+	}
+	seen := map[string]bool{}
+	var changed []string
+	add := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			changed = append(changed, name)
+		}
+	}
+	for _, name := range strings.Fields(committed) {
+		add(name)
+	}
+	for _, cfg := range scannerConfigPaths {
+		baseName := ""
+		for _, n := range strings.Split(baseNames, "\n") {
+			if strings.EqualFold(n, cfg) {
+				baseName = n
+				break
+			}
+		}
+		var baseBlob []byte
+		if baseName != "" {
+			cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", mb+":"+baseName)
+			cmd.Dir = workdir
+			if baseBlob, err = cmd.Output(); err != nil {
+				return nil, fmt.Errorf("git cat-file %s:%s: %w", mb, baseName, err)
+			}
+		}
+		onDisk := false
+		for _, e := range entries {
+			if !strings.EqualFold(e.Name(), cfg) {
+				continue
+			}
+			onDisk = true
+			data, err := os.ReadFile(filepath.Join(workdir, e.Name()))
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", e.Name(), err)
+			}
+			if baseName == "" || e.Name() != baseName || !bytes.Equal(data, baseBlob) {
+				add(e.Name())
+			}
+		}
+		if baseName != "" && !onDisk {
+			add(baseName)
+		}
+	}
+	sort.Strings(changed)
+	return changed, nil
 }

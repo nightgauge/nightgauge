@@ -732,7 +732,8 @@ type DeterministicPRCreateRunner struct {
 	// history; gitleaksScan counts gitleaks findings over <base>..HEAD.
 	isAncestor   func(ctx context.Context, workdir, sha string) (bool, error)
 	gitleaksScan func(ctx context.Context, workdir, base string) (int, error)
-	// scannerConfigChanges lists scanner config files <base>...HEAD changes.
+	// scannerConfigChanges lists scanner config files that differ from the
+	// merge base of <base> and HEAD, committed or in the working tree.
 	scannerConfigChanges func(ctx context.Context, workdir, base string) ([]string, error)
 }
 

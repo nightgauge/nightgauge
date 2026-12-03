@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- A secret-scan stop no longer clears when the working tree edits scanner
+  config: an uncommitted, untracked, gitignored, index-hidden or differently
+  cased `.gitleaks.toml` or `.gitleaksignore` now keeps the stop, as a
+  committed change already did (#3431).
+
 ## [0.8.10] - 2026-12-01
 
 ### Added

@@ -587,6 +587,11 @@ its `scanner`:
   committed on top leaves the secret in the history the push would publish.
   Rewrite the branch history to drop that commit, then retry. A recorded
   commit that no longer exists in the object database is not an ancestor;
+- `.gitleaks.toml` or `.gitleaksignore` differs from the merge base of
+  `<base_branch>` and HEAD — committed, uncommitted, untracked or gitignored,
+  any letter case (#3431) — `blocked`, record untouched: the scanner reads
+  them from the working tree, so they could silence the finding. Land that
+  change separately, then retry;
 - otherwise gitleaks runs over `<base_branch>..HEAD` (the pre-push hook's
   invocation) and then `nightgauge scan diff-secrets --base <base_branch>`.
   Both clean — the record is removed and the create proceeds;
@@ -595,8 +600,8 @@ its `scanner`:
   is the terminal path `blocked` (reason `security-scan-failed`,
   `terminal_detail` the finding counts);
 - the record is unreadable, HEAD is not the feature branch, the ancestry check
-  fails, gitleaks is not installed or fails to run, or the diff scan cannot
-  run — `blocked`, record untouched, fail closed.
+  or the scanner config check fails, gitleaks is not installed or fails to
+  run, or the diff scan cannot run — `blocked`, record untouched, fail closed.
 
 `blocked` fails the stage without re-rendering the skill, in both the Go
 scheduler and the TS orchestrator. A passing skill scan removes an earlier
