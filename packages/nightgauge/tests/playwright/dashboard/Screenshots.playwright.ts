@@ -2,7 +2,7 @@
  * Screenshot capture per tab per state, published as CI artifacts (Issue #751
  * acceptance criterion). Iterates every fixture scripts/generate-dashboard-html.ts
  * wrote to /tmp/dashboard-fixtures/ — the full tab/state matrix (populated,
- * empty, loading, and each PlatformFailureKind) plus the 13 tab-activation
+ * empty, loading, and each PlatformFailureKind) plus the 14 tab-activation
  * fixtures — so a visual regression across any of them is reviewable without
  * re-running the suite locally.
  *

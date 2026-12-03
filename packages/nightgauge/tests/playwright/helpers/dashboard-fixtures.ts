@@ -5,12 +5,11 @@
  * Each fixture is real HTML from getDashboardHtml() (not a hand-written
  * mirror) rendered with one tab's data set to one state — populated, empty,
  * loading, or a specific PlatformFailureKind. The server pre-renders the
- * requested tab's panel with the `active` CSS class, but DashboardHtml.ts's
- * own bootstrap script re-derives which tab is active from
- * `vscode.getState().activeTab` on load and can override it — so every
- * loader here seeds that state to match the fixture's tab, keeping the
- * server-rendered panel visible (required for `toBeVisible()` assertions
- * and screenshots) instead of silently falling back to "overview".
+ * requested tab's panel with the `active` CSS class, and DashboardHtml.ts's
+ * bootstrap script keeps that host-rendered tab on load (#3025); saved
+ * `vscode.getState().activeTab` is only the fallback when no tab is rendered
+ * active. Loaders here still seed that state to match the fixture's tab, as
+ * a real reopened webview would have it.
  *
  * Run `npx tsx scripts/generate-dashboard-html.ts` (or `npm run test:e2e`,
  * which chains it) before any test importing this module — same
@@ -33,14 +32,21 @@ const TAB_ID_OVERRIDES: Record<string, string> = {
   retention: "audit",
 };
 
+// tab-activation fixtures whose suffix is not a tab id.
+const TAB_ACTIVATION_OVERRIDES: Record<string, string> = {
+  // Renders no active tab (#3472); seeding overview gives screenshots a panel.
+  "no-rendered-tab": "overview",
+};
+
 /**
  * Derives the dashboard tab id a fixture was rendered with `activeTab` set
  * to, from its filename convention (`<tab>--<state>` or
- * `tab-activation--<tabId>`).
+ * `tab-activation--<tabId>`). `tab-activation--no-rendered-tab` renders no
+ * active tab and maps to "overview".
  */
 export function tabForFixture(name: string): string {
   const [prefix, second] = name.split("--");
-  if (prefix === "tab-activation") return second;
+  if (prefix === "tab-activation") return TAB_ACTIVATION_OVERRIDES[second] ?? second;
   return TAB_ID_OVERRIDES[prefix] ?? prefix;
 }
 
