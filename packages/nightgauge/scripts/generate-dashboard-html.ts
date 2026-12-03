@@ -1052,7 +1052,7 @@ writeFixture("discovery--unavailable", { activeTab: "discovery", discoveryActivi
 // --- Tab activation matrix: one "everything populated" fixture per tab, for
 //     the 13-tab activation/lazy-load/screenshot suite. Reuses the populated
 //     variants above so every platform tab shows realistic content
-//     regardless of which tab is active. ------------------------------------
+//     regardless of which tab is active, plus one with no tab rendered active.
 
 const ALL_POPULATED: DashboardHtmlOverrides = {
   auditLogData: {
@@ -1142,7 +1142,10 @@ const ALL_TAB_IDS = [
 for (const tabId of ALL_TAB_IDS) {
   writeFixture(`tab-activation--${tabId}`, { ...ALL_POPULATED, activeTab: tabId });
 }
+// No tab rendered active: the only load where saved webview state picks the
+// tab (#3025 fallback branch, exercised by TabActivation.playwright.ts — #3472).
+writeFixture("tab-activation--no-rendered-tab", { ...ALL_POPULATED, activeTab: "" });
 
 console.log(
-  `Dashboard fixture matrix: 44 tab/state files + ${ALL_TAB_IDS.length} tab-activation files written to ${FIXTURES_DIR}`
+  `Dashboard fixture matrix: 44 tab/state files + ${ALL_TAB_IDS.length + 1} tab-activation files written to ${FIXTURES_DIR}`
 );
