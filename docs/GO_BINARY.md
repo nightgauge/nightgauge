@@ -3398,8 +3398,16 @@ nightgauge pr merge [pr-number] \
   --repo nightgauge \
   --strategy squash|merge|rebase \
   [--delete-branch] \
+  [--issue <N>] [--force] \
   [--json]
 # JSON output: {"merged":true,"sha":"<commit-oid>","strategy":"squash","branch_deleted":true}
+# On a merge-queue base, each poll that sees the PR queued re-reads the
+# pipeline review (the orchestrator's own re-check, #3482), against the issue
+# from --issue or the head branch's type/N-slug (neither: no re-check). The
+# review already on the PR counts too (no enqueue gate ran). A stop verdict of
+# the enqueue gate's rules dequeues the PR, keeps the branch and exits non-zero;
+# `file` findings are filed and the wait continues; a failed read never holds:
+# {"merged":false,"sha":"","strategy":"squash","branch_deleted":false,"held":true,"hold_reason":"<reason>"}
 
 # Wait for PR CI checks to complete
 nightgauge pr ci-wait [pr-number] \
