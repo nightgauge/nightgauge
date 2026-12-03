@@ -1,11 +1,13 @@
 package stages
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -614,7 +616,15 @@ func TestSecretStop_ScannerConfigChangeKeepsStop(t *testing.T) {
 	}
 	gittest.Run(t, repo, "add", ".gitleaksignore")
 	gittest.Run(t, repo, "commit", "-q", "-m", "ignore")
+	runConfigStop(t, repo, recPath, ".gitleaksignore")
+}
 
+// runConfigStop runs the secret-stop re-judge with the real config-change
+// check and asserts it stays blocked naming file, with no rescan, no create
+// and the record byte-for-byte unchanged.
+func runConfigStop(t *testing.T, repo, recPath, file string) {
+	t.Helper()
+	before := readBytes(t, recPath)
 	prc := &fakePRClient{createdPR: &CreatedPR{Number: 9}}
 	gl := &fakeGitleaks{}
 	r := stopRunner(richSnap(), prc, &fakeGit{branch: "feat/42-pr-create"}, gl)
@@ -623,11 +633,162 @@ func TestSecretStop_ScannerConfigChangeKeepsStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Path != CreatePathBlocked || !strings.Contains(res.Detail, ".gitleaksignore") {
-		t.Fatalf("got path=%q detail=%q, want blocked naming .gitleaksignore", res.Path, res.Detail)
+	if res.Path != CreatePathBlocked || res.Reason != ReasonSecurityScanFailed || !strings.Contains(res.Detail, file) {
+		t.Fatalf("got path=%q reason=%q detail=%q, want blocked naming %s", res.Path, res.Reason, res.Detail, file)
 	}
 	if prc.createCalls != 0 || len(gl.bases) != 0 {
 		t.Errorf("createCalls=%d gitleaks runs=%d, want 0/0", prc.createCalls, len(gl.bases))
 	}
-	readBytes(t, recPath)
+	if after := readBytes(t, recPath); !bytes.Equal(before, after) {
+		t.Errorf("record rewritten: %s -> %s", before, after)
+	}
+}
+
+// An uncommitted edit to a scanner ignore file the base already carries is
+// invisible to <base>...HEAD, yet gitleaks reads it: the stop must hold.
+func TestSecretStop_UncommittedScannerIgnoreKeepsStop(t *testing.T) {
+	repo, stateDir, old := baseIgnoreRepo(t)
+	recPath := writeStop(t, stateDir, scannerGitleaks, old)
+	writeRepoFile(t, repo, ".gitleaksignore", "base\n"+old+"\n")
+	runConfigStop(t, repo, recPath, ".gitleaksignore")
+}
+
+// An untracked scanner config file silences gitleaks just as a committed one.
+func TestSecretStop_UntrackedScannerConfigKeepsStop(t *testing.T) {
+	repo, stateDir, old := rewrittenRepo(t, "plain text\n")
+	recPath := writeStop(t, stateDir, scannerGitleaks, old)
+	if err := os.WriteFile(filepath.Join(repo, ".gitleaks.toml"), []byte("[allowlist]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runConfigStop(t, repo, recPath, ".gitleaks.toml")
+}
+
+// baseIgnoreRepo is a rewritten-secret repo whose base carries a committed
+// .gitleaksignore the feature branch has merged but not changed.
+func baseIgnoreRepo(t *testing.T) (repo, stateDir, oldSHA string) {
+	t.Helper()
+	repo, stateDir, oldSHA = rewrittenRepo(t, "plain text\n")
+	gittest.Run(t, repo, "checkout", "-q", "main")
+	writeRepoFile(t, repo, ".gitleaksignore", "base\n")
+	gittest.Run(t, repo, "add", ".gitleaksignore")
+	gittest.Run(t, repo, "commit", "-q", "-m", "base ignore")
+	gittest.Run(t, repo, "checkout", "-q", "feat/42-pr-create")
+	gittest.Run(t, repo, "merge", "-q", "--no-edit", "main")
+	return repo, stateDir, oldSHA
+}
+
+func writeRepoFile(t *testing.T, repo, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func configChanges(t *testing.T, repo string) []string {
+	t.Helper()
+	got, err := defaultScannerConfigChanges(context.Background(), repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// Every way the working tree can differ from the merge base is reported.
+func TestDefaultScannerConfigChanges_WorkingTreeCases(t *testing.T) {
+	cases := map[string]struct {
+		setup func(t *testing.T, repo string)
+		want  []string
+	}{
+		"staged": {func(t *testing.T, repo string) {
+			writeRepoFile(t, repo, ".gitleaksignore", "staged\n")
+			gittest.Run(t, repo, "add", ".gitleaksignore")
+		}, []string{".gitleaksignore"}},
+		"deleted": {func(t *testing.T, repo string) {
+			if err := os.Remove(filepath.Join(repo, ".gitleaksignore")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{".gitleaksignore"}},
+		"assume-unchanged": {func(t *testing.T, repo string) {
+			gittest.Run(t, repo, "update-index", "--assume-unchanged", ".gitleaksignore")
+			writeRepoFile(t, repo, ".gitleaksignore", "hidden\n")
+		}, []string{".gitleaksignore"}},
+		"skip-worktree": {func(t *testing.T, repo string) {
+			gittest.Run(t, repo, "update-index", "--skip-worktree", ".gitleaksignore")
+			writeRepoFile(t, repo, ".gitleaksignore", "hidden\n")
+		}, []string{".gitleaksignore"}},
+		"gitignored": {func(t *testing.T, repo string) {
+			writeRepoFile(t, repo, ".git/info/exclude", ".gitleaks.toml\n")
+			writeRepoFile(t, repo, ".gitleaks.toml", "[allowlist]\n")
+		}, []string{".gitleaks.toml"}},
+		"case variant": {func(t *testing.T, repo string) {
+			if err := os.Remove(filepath.Join(repo, ".gitleaksignore")); err != nil {
+				t.Fatal(err)
+			}
+			writeRepoFile(t, repo, ".GitLeaksIgnore", "base\n")
+		}, []string{".GitLeaksIgnore"}},
+		"both, committed and untracked": {func(t *testing.T, repo string) {
+			writeRepoFile(t, repo, ".gitleaksignore", "branch\n")
+			gittest.Run(t, repo, "commit", "-q", "-am", "branch ignore")
+			writeRepoFile(t, repo, ".gitleaks.toml", "[allowlist]\n")
+		}, []string{".gitleaks.toml", ".gitleaksignore"}},
+		"base advanced after fork": {func(t *testing.T, repo string) {
+			gittest.Run(t, repo, "checkout", "-q", "main")
+			writeRepoFile(t, repo, ".gitleaksignore", "newer\n")
+			gittest.Run(t, repo, "commit", "-q", "-am", "base moves")
+			gittest.Run(t, repo, "checkout", "-q", "feat/42-pr-create")
+		}, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo, _, _ := baseIgnoreRepo(t)
+			tc.setup(t, repo)
+			if got := configChanges(t, repo); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A config check that cannot run fails closed.
+func TestDefaultScannerConfigChanges_UnresolvableBaseErrors(t *testing.T) {
+	repo, _, _ := rewrittenRepo(t, "plain text\n")
+	if _, err := defaultScannerConfigChanges(context.Background(), repo, "no-such-branch"); err == nil {
+		t.Fatal("want an error for an unresolvable base")
+	}
+}
+
+func TestSecretStop_ScannerConfigCheckErrorFailsClosed(t *testing.T) {
+	repo, stateDir, old := rewrittenRepo(t, "plain text\n")
+	recPath := writeStop(t, stateDir, scannerGitleaks, old)
+	before := readBytes(t, recPath)
+	prc := &fakePRClient{createdPR: &CreatedPR{Number: 9}}
+	gl := &fakeGitleaks{}
+	r := stopRunner(richSnap(), prc, &fakeGit{branch: "feat/42-pr-create"}, gl)
+	r.scannerConfigChanges = func(context.Context, string, string) ([]string, error) {
+		return nil, errors.New("boom")
+	}
+	res, err := r.Run(context.Background(), 42, "owner/repo", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != CreatePathBlocked || !strings.Contains(res.Detail, "scanner config") {
+		t.Fatalf("got path=%q detail=%q, want blocked on the config check", res.Path, res.Detail)
+	}
+	if prc.createCalls != 0 || len(gl.bases) != 0 || !bytes.Equal(before, readBytes(t, recPath)) {
+		t.Errorf("createCalls=%d gitleaks runs=%d, record changed=%v", prc.createCalls, len(gl.bases),
+			!bytes.Equal(before, readBytes(t, recPath)))
+	}
+}
+
+// Scanner config unchanged from the merge base reports nothing, with or
+// without a config file, even when unrelated files are dirty.
+func TestDefaultScannerConfigChanges_UnchangedConfigIsEmpty(t *testing.T) {
+	plain, _, _ := rewrittenRepo(t, "plain text\n")
+	withIgnore, _, _ := baseIgnoreRepo(t)
+	for _, repo := range []string{plain, withIgnore} {
+		writeRepoFile(t, repo, "notes.txt", "dirty\n")
+		if got := configChanges(t, repo); len(got) != 0 {
+			t.Fatalf("got %v, want no scanner config changes", got)
+		}
+	}
 }
