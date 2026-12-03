@@ -64,7 +64,7 @@ if command -v gitleaks >/dev/null 2>&1; then
   GITLEAKS_REPORT=$(mktemp)
   gitleaks detect \
     --source . \
-    --log-opts "${BASE_BRANCH}...HEAD" \
+    --log-opts "--no-color --text --no-textconv --no-ext-diff ${BASE_BRANCH}...HEAD" \
     --report-format json \
     --report-path "$GITLEAKS_REPORT" \
     --no-banner \

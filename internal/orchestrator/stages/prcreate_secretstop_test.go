@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -353,7 +354,7 @@ func TestDefaultGitleaksScan(t *testing.T) {
 		t.Errorf("findings: n=%d err=%v, want 2", n, err)
 	}
 	args, _ := os.ReadFile(argsFile)
-	if want := "detect\n--source\n.\n--log-opts\nmain..HEAD\n--no-banner\n"; string(args) != want {
+	if want := "detect\n--source\n.\n--log-opts\n--no-color --text --no-textconv --no-ext-diff main..HEAD\n--no-banner\n"; string(args) != want {
 		t.Errorf("args = %q, want %q", args, want)
 	}
 
@@ -790,5 +791,72 @@ func TestDefaultScannerConfigChanges_UnchangedConfigIsEmpty(t *testing.T) {
 		if got := configChanges(t, repo); len(got) != 0 {
 			t.Fatalf("got %v, want no scanner config changes", got)
 		}
+	}
+}
+
+// gitleaksTokenRepo builds a repo whose feature branch adds a file holding a
+// token gitleaks' default rules detect. setup runs before that commit. The
+// token is assembled at runtime so this source file does not trip scanners.
+func gitleaksTokenRepo(t *testing.T, setup func(repo string)) string {
+	t.Helper()
+	if _, err := exec.LookPath("gitleaks"); err != nil {
+		t.Skip("gitleaks not installed")
+	}
+	repo := gittest.InitRepo(t, t.TempDir(), "-q", "-b", "main")
+	gittest.Run(t, repo, "config", "user.email", "fixture@example.invalid")
+	gittest.Run(t, repo, "config", "user.name", "Fixture")
+	gittest.InitialCommit(t, repo)
+	gittest.Run(t, repo, "checkout", "-q", "-b", "feat/3828")
+	setup(repo)
+	token := "ghp_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+	if err := os.WriteFile(filepath.Join(repo, "creds.txt"), []byte("token = "+token+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "feature")
+	return repo
+}
+
+// A branch-committed `* -diff` .gitattributes makes git log -p print "Binary
+// files differ"; the scan must still see the token (#3828).
+func TestDefaultGitleaksScan_GitattributesNoDiff(t *testing.T) {
+	repo := gitleaksTokenRepo(t, func(repo string) {
+		if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("* -diff\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	n, err := defaultGitleaksScan(context.Background(), repo, "main")
+	if err != nil || n != 1 {
+		t.Errorf("-diff attribute: n=%d err=%v, want 1 finding", n, err)
+	}
+}
+
+// .git/info/attributes plus a textconv driver that prints nothing, and
+// color.ui=always, must not hide the token (#3828). The count only tells
+// found from not-found: gitleaks runs without --verbose.
+func TestDefaultGitleaksScan_InfoAttributesTextconv(t *testing.T) {
+	ctx := context.Background()
+	plain := gitleaksTokenRepo(t, func(string) {})
+	baseline, err := defaultGitleaksScan(ctx, plain, "main")
+	if err != nil || baseline != 1 {
+		t.Fatalf("baseline: n=%d err=%v, want 1 finding", baseline, err)
+	}
+	repo := gitleaksTokenRepo(t, func(repo string) {
+		gitDir := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "--git-dir"))
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(repo, gitDir)
+		}
+		if err := os.MkdirAll(filepath.Join(gitDir, "info"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gitDir, "info", "attributes"), []byte("* diff=hide\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Run(t, repo, "config", "diff.hide.textconv", "sh -c true")
+		gittest.Run(t, repo, "config", "color.ui", "always")
+	})
+	n, err := defaultGitleaksScan(ctx, repo, "main")
+	if err != nil || n != baseline {
+		t.Errorf("info/attributes textconv: n=%d err=%v, want %d", n, err, baseline)
 	}
 }

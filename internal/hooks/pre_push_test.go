@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,8 +89,8 @@ func setupCleanBranchMock() *mockCmdRunner {
 	m.set("git checkout feat/42-test-feature", "", nil)
 	m.set("git branch -D temp-pre-push-0", "", nil)
 	// Security: gitleaks not available → grep fallback
-	m.set("gitleaks detect --source . --log-opts origin/main..HEAD --no-banner", "", fmt.Errorf("not found"))
-	m.set("git diff --unified=0 origin/main...HEAD", "no secrets here", nil)
+	m.set("gitleaks detect --source . --log-opts --no-color --text --no-textconv --no-ext-diff origin/main..HEAD --no-banner", "", fmt.Errorf("not found"))
+	m.set("git diff --no-color --text --no-textconv --no-ext-diff --unified=0 origin/main...HEAD", "no secrets here", nil)
 	// Static checks: IPC file doesn't exist (no error from git diff --exit-code)
 	m.set("git diff --exit-code packages/nightgauge/src/services/IpcClient.generated.ts", "", nil)
 	return m
@@ -266,7 +267,7 @@ func TestEvaluatePrePush_BlocksOnSecurityCritical(t *testing.T) {
 
 	runner := setupCleanBranchMock()
 	// Override security grep to find a secret
-	runner.set("git diff --unified=0 origin/main...HEAD", `+password = "super_secret_password_12345"`, nil)
+	runner.set("git diff --no-color --text --no-textconv --no-ext-diff --unified=0 origin/main...HEAD", `+password = "super_secret_password_12345"`, nil)
 
 	result := EvaluatePrePush(context.Background(), runner, PrePushInput{
 		IssueNumber:   42,
@@ -465,5 +466,14 @@ func TestEvaluatePrePush_BlocksInvalidBranchName(t *testing.T) {
 				t.Errorf("expected decision=block for branch %q, got %q", tt.branch, result.Decision)
 			}
 		})
+	}
+}
+
+func TestGitleaksDetectArgs(t *testing.T) {
+	got := GitleaksDetectArgs("origin/main..HEAD")
+	want := []string{"detect", "--source", ".",
+		"--log-opts", "--no-color --text --no-textconv --no-ext-diff origin/main..HEAD", "--no-banner"}
+	if !slices.Equal(got, want) {
+		t.Errorf("GitleaksDetectArgs = %q, want %q", got, want)
 	}
 }

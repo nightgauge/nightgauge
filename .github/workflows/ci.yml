@@ -265,6 +265,12 @@ jobs:
       # non-zero exit. The artifact upload below is the second half of that:
       # `if: always()` so the three capture files survive even a cancellation
       # the shell never gets to handle.
+      # The secret-stop rescan tests drive real gitleaks against repos whose
+      # attributes try to hide patch text (#3828); without the binary they
+      # skip, and check-go-test-skips.py fails the job.
+      - name: Install gitleaks
+        if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}
+        run: bash scripts/install-gitleaks.sh
       - name: Test (plain and race, concurrently)
         id: test
         if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}
