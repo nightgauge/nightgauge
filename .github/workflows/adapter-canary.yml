@@ -33,14 +33,19 @@ name: adapter-canary
 # install/flag-contracts/opencode-canary hold only `contents: read` and
 # receive no secret: `latest` from npm is unreviewed code, and it runs with
 # nothing to exfiltrate. report holds `issues: write`, runs no CLI and no
-# model, and reads only the canary-summary.json artifact those jobs upload.
+# model, and reads only the canary-summary-* rows those jobs and
+# claude-skills-live upload; claude-skills-live writes its row in a step with
+# no secret in scope.
 #
 # claude-skills-live (#2824) is the one job that holds a secret:
 # CLAUDE_CODE_OAUTH_TOKEN, on its run step only. It runs only on schedule and
 # workflow_dispatch, never on pull_request or merge_group, and is not a
 # required check. It installs Claude Code at its reviewed pin
 # (adapter-cli-pin.sh claude-headless), never npm `latest`, and runs
-# TestClaudeSkillsTreeLive; a SKIP fails it.
+# TestClaudeSkillsTreeLive; a SKIP fails it. It uploads one summary row
+# (canary-summary-claude-skills-live, written with no secret in scope) that
+# report consumes, so a red run files or comments on the
+# "canary: claude-skills-live <version> drift" issue (#3442).
 
 on:
   schedule:
@@ -277,8 +282,8 @@ jobs:
 
   claude-skills-live:
     name: Claude skills-tree live test
-    # No `needs: changed` and not in report's needs: it runs on every
-    # schedule/dispatch and its own red run is the signal.
+    # No `needs: changed`: it runs on every schedule/dispatch. Its summary
+    # row feeds report, which files or comments on the drift issue when red.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -306,6 +311,7 @@ jobs:
           scripts/install-npm-cli.sh --global "$(scripts/adapter-cli-pin.sh claude-headless)" claude
 
       - name: Run TestClaudeSkillsTreeLive
+        id: live
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -326,9 +332,33 @@ jobs:
             exit 1
           }
 
+      # !cancelled(), not always(): runs after a failed install or test so the
+      # failure is reported, while a cancelled run reports nothing. No secret.
+      - name: Write the summary row
+        if: ${{ !cancelled() }}
+        env:
+          LIVE_OUTCOME: ${{ steps.live.outcome }}
+        run: |
+          set -euo pipefail
+          # Write to a temp file and move it into place only on success, so a
+          # failed writer leaves no empty row for the upload to accept.
+          tmp="$RUNNER_TEMP/claude-skills-live-summary.tmp"
+          bash scripts/adapter-canary.sh skills-live-row "$LIVE_OUTCOME" > "$tmp"
+          mv "$tmp" "$RUNNER_TEMP/claude-skills-live-summary.jsonl"
+          cat "$RUNNER_TEMP/claude-skills-live-summary.jsonl"
+
+      - name: Upload the summary row
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-summary-claude-skills-live
+          path: ${{ runner.temp }}/claude-skills-live-summary.jsonl
+          if-no-files-found: error
+          retention-days: 14
+
   report:
     name: File or update the drift issue
-    needs: [changed, flag-contracts, opencode-canary]
+    needs: [changed, flag-contracts, opencode-canary, claude-skills-live]
     # always() so a failed leg is still reported; skipped entirely when
     # `changed` said there was nothing to canary, and never on a pull_request
     # or merge_group — a PR's own red check is the signal there, not a filed

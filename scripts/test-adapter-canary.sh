@@ -155,6 +155,70 @@ check "the one issue is titled for the adapter+version, not a row's own detail t
 check "the one issue's body carries BOTH failing rows" \
   sh -c "grep -q 'flag-contract:' '$GH_LOG2' && grep -q 'opencode-canary:' '$GH_LOG2'"
 
+# skills-live-row (#3442): the claude-skills-live job's summary row.
+row_result() { bash "$SCRIPT" skills-live-row "$1" "$2" | jq -r '"\(.adapter) \(.version) \(.result)"'; }
+check "skills-live-row failure emits a fail row" \
+  [ "$(row_result failure 2.1.316)" = "claude-skills-live 2.1.316 fail" ]
+check "skills-live-row skipped (install failed) emits a fail row" \
+  [ "$(row_result skipped 2.1.316)" = "claude-skills-live 2.1.316 fail" ]
+check "skills-live-row success emits a pass row" \
+  [ "$(row_result success 2.1.316)" = "claude-skills-live 2.1.316 pass" ]
+check "skills-live-row cancelled fails closed" \
+  [ "$(row_result cancelled 2.1.316)" = "claude-skills-live 2.1.316 fail" ]
+check "skills-live-row maps an unrecognized outcome to invalid, and fails" \
+  [ "$(bash "$SCRIPT" skills-live-row 'x"$(id)' 2.1.316 | jq -r '"\(.result) \(.detail)"')" = "fail TestClaudeSkillsTreeLive step outcome: invalid; see the run log" ]
+check "skills-live-row rejects a malformed version and keys on unknown" \
+  [ "$(row_result failure '1.2"x' 2>/dev/null)" = "claude-skills-live unknown fail" ]
+check "skills-live-row's fail row names its check and the outcome" \
+  [ "$(bash "$SCRIPT" skills-live-row failure 2.1.316 | jq -r '"\(.check)|\(.detail)"')" = "claude-skills-live|TestClaudeSkillsTreeLive step outcome: failure; see the run log" ]
+EXPECTED_PIN="$(jq -r .max_tested "$REPO_ROOT/internal/adaptercompat/manifests/claude-headless.json")"
+check "skills-live-row with no version keys on the claude-headless pin's version" \
+  [ "$(cd "$TMP" && bash "$SCRIPT" skills-live-row failure | jq -r .version)" = "$EXPECTED_PIN" ]
+check "skills-live-row with no outcome exits non-zero and prints no row" \
+  sh -c "! bash '$SCRIPT' skills-live-row >'$TMP/noarg.out' 2>/dev/null && [ ! -s '$TMP/noarg.out' ]"
+
+GH_STATE3="$TMP/gh-state3"
+FAKE_BIN3="$TMP/fakebin3"
+GH_LOG3="$TMP/gh3.log"
+mkdir -p "$GH_STATE3" "$FAKE_BIN3"
+cat >"$FAKE_BIN3/gh" <<EOF
+#!/usr/bin/env bash
+echo "gh \$*" >> "$GH_LOG3"
+case "\$1 \$2" in
+  "issue list")
+    if [ -f "$GH_STATE3/created" ]; then
+      echo '[{"title":"canary: claude-skills-live 2.1.316 drift","url":"https://example.test/issues/7777"}]'
+    else
+      echo '[]'
+    fi
+    ;;
+  "issue create")
+    echo created > "$GH_STATE3/created"
+    echo "https://example.test/issues/7777"
+    ;;
+  "issue comment") echo commented >> "$GH_STATE3/comments" ;;
+  *) echo "unhandled: \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$FAKE_BIN3/gh"
+LIVE_FAIL="$TMP/live-fail.jsonl"
+bash "$SCRIPT" skills-live-row failure 2.1.316 >"$LIVE_FAIL"
+PATH="$FAKE_BIN3:$PATH" bash "$SCRIPT" report "$LIVE_FAIL" >/dev/null
+check "a failing claude-skills-live row files exactly one issue" \
+  sh -c "[ \"\$(grep -c '^gh issue create' '$GH_LOG3')\" = 1 ]"
+check "the issue is titled 'canary: claude-skills-live 2.1.316 drift'" \
+  grep -q -- "--title canary: claude-skills-live 2.1.316 drift" "$GH_LOG3"
+check "the issue body carries the row's check and outcome" \
+  grep -q -- "- claude-skills-live: TestClaudeSkillsTreeLive step outcome: failure" "$GH_LOG3"
+PATH="$FAKE_BIN3:$PATH" bash "$SCRIPT" report "$LIVE_FAIL" >/dev/null
+check "a second failing run comments on that issue instead of filing another" \
+  sh -c "[ \"\$(grep -c '^gh issue create' '$GH_LOG3')\" = 1 ] && grep -q 'gh issue comment https://example.test/issues/7777' '$GH_LOG3'"
+LIVE_PASS="$TMP/live-pass.jsonl"
+bash "$SCRIPT" skills-live-row success 2.1.316 >"$LIVE_PASS"
+: >"$GH_LOG3"
+PATH="$FAKE_BIN3:$PATH" bash "$SCRIPT" report "$LIVE_PASS" >/dev/null
+check "a passing claude-skills-live row calls gh not at all" sh -c "[ ! -s '$GH_LOG3' ]"
+
 echo ""
 echo "=== 3. stub-provider timeouts and cleanup ==="
 
@@ -522,6 +586,39 @@ check "the final step does NOT continue on its own error, so its own failure fai
 REPORT_IF="$(yq -r '.jobs["report"].if' "$WORKFLOW")"
 check "the report job still runs regardless of a leg failure (always())" \
   sh -c "echo '$REPORT_IF' | grep -q 'always()'"
+
+# claude-skills-live feeds report (#3442) without widening its permissions,
+# triggers or secret scope.
+check "report.needs contains claude-skills-live" \
+  [ "$(yq -r '.jobs["report"].needs[] | select(. == "claude-skills-live")' "$WORKFLOW")" = "claude-skills-live" ]
+check "report.permissions is exactly {issues: write}" \
+  [ "$(yq -o=json -I=0 '.jobs["report"].permissions' "$WORKFLOW")" = '{"issues":"write"}' ]
+LIVE_JOB_IF="$(yq -r '.jobs["claude-skills-live"].if' "$WORKFLOW")"
+check "claude-skills-live still runs only on schedule and workflow_dispatch" \
+  [ "$LIVE_JOB_IF" = "\${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}" ]
+check "exactly one claude-skills-live step references the OAuth secret, the live test step" \
+  [ "$(yq -r '.jobs["claude-skills-live"].steps[] | select((. | tostring) | test("secrets.CLAUDE_CODE_OAUTH_TOKEN")) | .name' "$WORKFLOW")" = "Run TestClaudeSkillsTreeLive" ]
+check "claude-skills-live uploads canary-summary-claude-skills-live" \
+  [ "$(yq -r '.jobs["claude-skills-live"].steps[] | select(.with.name == "canary-summary-claude-skills-live") | .if' "$WORKFLOW")" = '${{ !cancelled() }}' ]
+check "claude-skills-live holds no job-level env (the secret stays on one step)" \
+  [ "$(yq -r '.jobs["claude-skills-live"].env // "absent"' "$WORKFLOW")" = "absent" ]
+check "the step with id live is Run TestClaudeSkillsTreeLive" \
+  [ "$(yq -r '.jobs["claude-skills-live"].steps[] | select(.id == "live") | .name' "$WORKFLOW")" = "Run TestClaudeSkillsTreeLive" ]
+ROW_STEP='.jobs["claude-skills-live"].steps[] | select(.name == "Write the summary row")'
+check "the row step runs after a failure (!cancelled())" \
+  [ "$(yq -r "$ROW_STEP | .if" "$WORKFLOW")" = '${{ !cancelled() }}' ]
+check "the row step reads the live step's own outcome" \
+  [ "$(yq -r "$ROW_STEP | .env.LIVE_OUTCOME" "$WORKFLOW")" = '${{ steps.live.outcome }}' ]
+check "the row step's env holds no secret" \
+  sh -c "! yq -o=json '$ROW_STEP' '$WORKFLOW' | grep -q 'secrets\.'"
+UP_STEP='.jobs["claude-skills-live"].steps[] | select(.with.name == "canary-summary-claude-skills-live")'
+UP_PATH="$(yq -r "$UP_STEP | .with.path" "$WORKFLOW")"
+check "the uploaded row is a .jsonl report's summary/*.jsonl merge reads" \
+  sh -c "case '$UP_PATH' in *.jsonl) exit 0 ;; *) exit 1 ;; esac"
+check "the uploaded row's file name is distinct from every other leg's" \
+  [ "$(yq -r '.jobs[].steps[]? | select(.with.path != null) | .with.path' "$WORKFLOW" | grep -c "/$(basename "$UP_PATH")\$")" = 1 ]
+check "the upload fails when the row is missing" \
+  [ "$(yq -r "$UP_STEP | .with[\"if-no-files-found\"]" "$WORKFLOW")" = "error" ]
 
 echo ""
 echo "=== 6b. adapter-canary.yml does not run on push to main (#2055) ==="

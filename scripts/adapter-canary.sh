@@ -39,6 +39,16 @@
 #                                         labelled with [version] — the
 #                                         INSTALLED version, not the
 #                                         manifest's max_tested.
+#   skills-live-row <outcome> [version]  Print one JSON summary row for the
+#                                         claude-skills-live job (#3442):
+#                                         result pass only when <outcome> (the
+#                                         test step's steps.*.outcome) is
+#                                         "success", fail otherwise (failure,
+#                                         or skipped after a failed install).
+#                                         [version] defaults to the
+#                                         claude-headless pin's version, or
+#                                         "unknown" (with a ::warning) when
+#                                         that pin cannot be read.
 #   report <summary.json>                File or update one open
 #                                         "canary: <adapter> <version> drift"
 #                                         issue per adapter+version with a
@@ -63,6 +73,9 @@ INSTALL_TIMEOUT="${ADAPTER_CANARY_INSTALL_TIMEOUT:-900}"
 # script drives (flag-contract, opencode-canary) get the same
 # backstop so a hang in the suite, not just the install, is bounded.
 GOTEST_TIMEOUT="${ADAPTER_CANARY_GOTEST_TIMEOUT:-600}"
+# The version skills-live-row keys its row (and so the drift issue title) on
+# when the claude-headless pin cannot be read.
+SKILLS_LIVE_UNKNOWN_VERSION=unknown
 
 die() {
   echo "adapter-canary.sh: $*" >&2
@@ -652,6 +665,37 @@ opencode_canary_stub_stop() {
 }
 
 # ---------------------------------------------------------------------------
+# skills-live-row: the claude-skills-live job's summary row (#3442).
+# ---------------------------------------------------------------------------
+
+cmd_skills_live_row() {
+  local outcome="${1:?usage: skills-live-row <outcome> [version]}"
+  local version="${2:-}"
+  # Both values reach a filed issue's title and body, so each is held to its
+  # closed format here rather than trusted from the caller.
+  case "$outcome" in
+    success | failure | cancelled | skipped) ;;
+    *) outcome=invalid ;;
+  esac
+  if [ -z "$version" ]; then
+    local pin
+    pin="$(ADAPTERCOMPAT_DIR="$MANIFESTS" "$REPO_ROOT/scripts/adapter-cli-pin.sh" claude-headless)" || pin=""
+    version="${pin##*@}" # strip through the last @ of "@scope/pkg@X.Y.Z"
+  fi
+  if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "::warning::skills-live-row: no valid claude-headless pin version; keying the row on '$SKILLS_LIVE_UNKNOWN_VERSION'" >&2
+    version="$SKILLS_LIVE_UNKNOWN_VERSION"
+  fi
+  if [ "$outcome" = "success" ]; then
+    json_row adapter=claude-skills-live version="$version" check=claude-skills-live \
+      result=pass detail=""
+  else
+    json_row adapter=claude-skills-live version="$version" check=claude-skills-live \
+      result=fail detail="TestClaudeSkillsTreeLive step outcome: $outcome; see the run log"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # report: file or update one open drift issue per adapter+version.
 # ---------------------------------------------------------------------------
 
@@ -705,13 +749,14 @@ PY
 
 main() {
   local cmd="${1:-}"
-  [ -n "$cmd" ] || die "usage: adapter-canary.sh <install|capture-help|flag-contract|opencode-canary|report> ..."
+  [ -n "$cmd" ] || die "usage: adapter-canary.sh <install|capture-help|flag-contract|opencode-canary|skills-live-row|report> ..."
   shift
   case "$cmd" in
     install) cmd_install "$@" ;;
     capture-help) cmd_capture_help "$@" ;;
     flag-contract) cmd_flag_contract "$@" ;;
     opencode-canary) cmd_opencode_canary "$@" ;;
+    skills-live-row) cmd_skills_live_row "$@" ;;
     report) cmd_report "$@" ;;
     *) die "unknown subcommand '$cmd'" ;;
   esac
