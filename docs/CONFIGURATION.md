@@ -278,11 +278,18 @@ root, so each checkout reaches its own daemon.
 Nightgauge stores a credential itself only when it issues or receives it: the
 platform license key, in the OS keychain, and the short-lived GitHub App
 installation tokens it mints, cached in `STATE` with mode `0600`. GitHub tokens
-belong to gh's
-credential store, and every other credential (model provider keys, webhooks,
-`NIGHTGAUGE_API_KEY`) is read from the environment only. A config field that
-_names_ an environment variable (`*_env`, `token_env`, `api_key_env`) is not a
-secret and may be committed. The full list is in
+belong to gh's credential store, and every other credential (model provider
+keys, webhooks, `NIGHTGAUGE_API_KEY`) is read from the environment only. A
+config field that _names_ an environment variable (`*_env`, `token_env`,
+`api_key_env`) is not a secret and may be committed.
+
+Decided, not yet implemented: a model-provider API key will also be storable in
+the OS keychain (account `provider.<name>.api_key`), opt-in, written only
+through `nightgauge auth provider set` on stdin. It will resolve from the
+environment first, then the keychain, and be used only by the runs a
+machine-tier scope selects, up to that scope's spend cap. Until that command
+ships, provider keys are environment only. Webhooks and `NIGHTGAUGE_API_KEY`
+stay environment only. The full list is in
 [ADR-024 § 5](decisions/024-data-and-state-layout.md#5-secrets).
 
 On a CI host (`CI=true` or `CI=1`) Nightgauge never writes a credential to disk,

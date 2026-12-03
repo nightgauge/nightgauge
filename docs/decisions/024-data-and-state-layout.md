@@ -24,6 +24,9 @@ machine state by the 2026-11-19 amendment, #3453)
 > the command that triggered it; only `nightgauge doctor --fix` exits 3 or 4.
 > See the amendment at the end of § 15.
 
+> **Amended by #3850 (2026-12-03):** § 5 lets a model-provider API key live in the OS
+> keychain, opt-in and capped by a machine-tier scope. See the amendment at the end of § 5.
+
 ## Executive Summary
 
 Nightgauge had a decision for where _settings_ live
@@ -255,6 +258,30 @@ Rejected: `SecretStorage` as the source of truth (the CLI and daemon cannot read
 #2025 fixes); a Nightgauge keychain entry for GitHub tokens (a second copy beside gh's, which can
 drift); an encrypted file in the repository (the key still has to live somewhere, and the
 ciphertext is permanent in history).
+
+> **Amendment (2026-12-03, #3850): a provider API key may be stored in the keychain.** The
+> "env only" rule in the model-provider row of the table above is superseded for provider API
+> keys; the row is kept as the record. This records the decided contract; the command, the
+> scope and cap configuration and the `repo_tier_credentials.go` entry are not yet
+> implemented, and until they land provider keys remain environment only.
+>
+> - **Store.** A model-provider API key may be stored in the OS keychain through
+>   `internal/keychain`, service `nightgauge`, account `provider.<name>.api_key`. It is written
+>   only through `nightgauge auth provider set`, which reads the key on stdin, on the same terms
+>   as the license key.
+> - **Resolution.** The environment first, then the keychain. On a CI host (`CI=true`) nothing
+>   is written to disk, unchanged from the rule above.
+> - **Opt-in and capped.** Storing a key changes no run. A key is used only by the runs a scope
+>   in machine-tier config selects for it, and those runs are bounded by the spend cap the
+>   scope sets. The CLI's preference for an API key over a subscription login therefore no
+>   longer applies to every run on the host.
+> - **Never exposed.** A stored key is never placed in a repository tier, never on argv and
+>   never in a log; diagnostics carry a fingerprint only. `provider.*.api_key` joins the list in
+>   `internal/config/repo_tier_credentials.go`.
+>
+> The threat model above still holds: a keychain key is readable by same-user processes,
+> pipeline agents included. That is why a stored provider key is scoped and capped rather than
+> available to every run.
 
 ### 6. Caches
 
