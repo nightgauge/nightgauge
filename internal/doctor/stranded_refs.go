@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/config"
 	gh "github.com/nightgauge/nightgauge/internal/github"
@@ -62,12 +63,19 @@ func resolveIssueState(lookup func(int) (string, error), issue int) (string, str
 	return state, ""
 }
 
+// strandedRefOpenStaleDays is how old, in days (committer date of the pinned
+// commit), an open issue's stranded ref may get before doctor reports it. A ref
+// records no creation time, so the commit's age is the proxy: a tip committed
+// long ago and pinned recently is reported at once.
+const strandedRefOpenStaleDays = 30
+
 // strandedRefFindings reports refs/nightgauge/stranded/<issue> refs (#2753),
 // which PreserveStrandedTip writes for a branch_forked run (#2699) and nothing
 // else reads. A ref whose issue is closed gets an auto prune remedy; one whose
-// issue is open is kept and only counted; one whose issue state cannot be
+// issue is open is kept and counted, and reported with manual remedies only once
+// its pinned commit is strandedRefOpenStaleDays old; one whose issue state cannot be
 // resolved is reported unverifiable with a manual remedy and never pruned.
-func strandedRefFindings(startDir string, states issueStateFactory) ([]Finding, string) {
+func strandedRefFindings(startDir string, now time.Time, states issueStateFactory) ([]Finding, string) {
 	const check, code = "stranded_refs", "NGD052"
 	roots := config.WorkspaceRepoRoots(startDir)
 	if len(roots) == 0 {
@@ -96,6 +104,24 @@ func strandedRefFindings(startDir string, states issueStateFactory) ([]Finding, 
 			switch state {
 			case issueOpen:
 				kept++
+				// No readable committer date (a ref at a non-commit object): the
+				// age is unknown, so the ref stays counted only, as before #3438.
+				if r.CommittedAt.IsZero() || r.AgeDays(now) < strandedRefOpenStaleDays {
+					continue
+				}
+				days := r.AgeDays(now)
+				ev["state"] = "open"
+				ev["age_days"] = strconv.Itoa(days)
+				ev["threshold_days"] = strconv.Itoa(strandedRefOpenStaleDays)
+				out = append(out, newFinding(check, code, SeverityHousekeeping,
+					fmt.Sprintf("stranded fork ref %s for open issue %s in %s is %d days old (%s)",
+						r.Ref, issue, repo, days, shortSHA(r.Commit)),
+					fmt.Sprintf("a branch_forked run pinned its tip here, the issue is still open, "+
+						"and the pinned commit is %d days old", days),
+					ev, []string{root, r.Ref},
+					manualRemedy("inspect", "Inspect the pinned commit", check, inspect),
+					manualRemedy("review", "Resume the issue, or close it; once closed, doctor offers the prune remedy",
+						check, fmt.Sprintf("Resume or close issue %s; the ref is never pruned while the issue is open", issue))))
 			case issueClosed:
 				ev["state"] = "closed"
 				out = append(out, newFinding(check, code, SeverityHousekeeping,

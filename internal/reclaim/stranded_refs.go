@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Stranded fork refs (#2753). When a run ends branch_forked, the orchestrator
@@ -25,6 +26,26 @@ type StrandedRef struct {
 	Commit string `json:"commit"`
 	// Issue is the issue the suffix names, 0 when it is not a positive integer.
 	Issue int `json:"issue,omitempty"`
+	// CommittedAt is the pinned commit's committer date; zero when git did
+	// not report a parseable one.
+	CommittedAt time.Time `json:"committedAt,omitempty"`
+}
+
+// Age is how long ago the pinned commit was committed, relative to now. A zero
+// CommittedAt, or one in the future, yields 0.
+func (r StrandedRef) Age(now time.Time) time.Duration {
+	if r.CommittedAt.IsZero() {
+		return 0
+	}
+	if d := now.Sub(r.CommittedAt); d > 0 {
+		return d
+	}
+	return 0
+}
+
+// AgeDays is Age in whole days.
+func (r StrandedRef) AgeDays(now time.Time) int {
+	return int(r.Age(now).Hours() / 24)
 }
 
 // StrandedRefName names the ref that pins issue's stranded tip.
@@ -33,24 +54,32 @@ func StrandedRefName(issue int) string {
 }
 
 // ListStrandedRefs enumerates every stranded ref in a repository, sorted by
-// ref name. No refs is an empty slice and no error; a failing git is an error,
+// ref name, with each pinned commit's committer date in CommittedAt (zero when
+// git reports none, as for a ref at a non-commit object). No refs is an empty slice and no error; a failing git is an error,
 // which callers must read as "could not find out", never as "none" (#323).
 func ListStrandedRefs(repoRoot string) ([]StrandedRef, error) {
 	if repoRoot == "" {
 		return nil, fmt.Errorf("list stranded refs: repo root is required")
 	}
 	out, err := exec.Command("git", "-C", repoRoot, "for-each-ref", "--sort=refname",
-		"--format=%(refname) %(objectname)", StrandedRefNamespace).Output()
+		"--format=%(refname) %(objectname) %(committerdate:unix)", StrandedRefNamespace).Output()
 	if err != nil {
 		return nil, fmt.Errorf("list stranded refs in %s: %w", repoRoot, err)
 	}
 	refs := []StrandedRef{}
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 2 {
+		// A missing or unparseable date leaves CommittedAt zero; the ref is
+		// still listed, never dropped.
+		if len(fields) != 2 && len(fields) != 3 {
 			continue
 		}
 		r := StrandedRef{Ref: fields[0], Commit: fields[1]}
+		if len(fields) == 3 {
+			if secs, err := strconv.ParseInt(fields[2], 10, 64); err == nil {
+				r.CommittedAt = time.Unix(secs, 0)
+			}
+		}
 		// Only a ref the writer could have produced is issue-bound: "+5" or
 		// "0005" parse as 5 but were never written by PreserveStrandedTip.
 		if n, err := strconv.Atoi(strings.TrimPrefix(fields[0], StrandedRefNamespace)); err == nil && n > 0 &&
