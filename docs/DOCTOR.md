@@ -729,9 +729,13 @@ A branch_forked run pins its tip at `refs/nightgauge/stranded/<issue>`, outside
 `refs/heads/`, so branch cleanup never sees it. When the issue is closed, `auto`
 `prune` deletes the ref, after re-reading that the issue is still closed and that
 the ref still points at the scanned commit. A ref whose issue is open is kept and
-only counted in the check detail. When the issue state cannot be read (no GitHub
-client, a non-GitHub origin, an API error, a state other than open or closed,
-or a suffix that is not an issue number), the finding carries `state: unverifiable` and only a manual `review`
+counted in the check detail. Once the pinned commit's committer date is 30 days
+old or more, it also gets a finding with `state: open`, `age_days` and
+`threshold_days`, and only manual `inspect` and `review` remedies; a ref with no
+readable committer date is only counted. An open issue's ref is never pruned.
+When the issue state cannot be read (no GitHub client, a non-GitHub origin, an
+API error, a state other than open or closed, or a suffix that is not an issue
+number), the finding carries `state: unverifiable` and only a manual `review`
 remedy; the ref is never pruned.
 
 #### NGD021

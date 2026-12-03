@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- `nightgauge doctor` now reports a stranded fork ref (NGD052) whose issue is
+  still open once its pinned commit is 30 days old, with manual remedies only;
+  younger open refs are still only counted, and none is ever pruned (#3438).
+
 ### Fixed
 
 - A secret-scan stop no longer clears when the working tree edits scanner

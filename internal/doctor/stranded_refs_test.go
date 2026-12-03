@@ -3,8 +3,10 @@ package doctor
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/reclaim"
 )
@@ -30,7 +32,7 @@ func pinStranded(r *leakRepo, issue int) (string, string) {
 func TestStrandedRefsClosedIssueGetsAutoPrune(t *testing.T) {
 	r := newLeakRepo(t)
 	ref, sha := pinStranded(r, 41)
-	fs, _ := strandedRefFindings(r.dir, fixedStates(map[int]string{41: "CLOSED"}, nil))
+	fs, _ := strandedRefFindings(r.dir, time.Now(), fixedStates(map[int]string{41: "CLOSED"}, nil))
 	if len(fs) != 1 {
 		t.Fatalf("findings = %d, want 1", len(fs))
 	}
@@ -46,12 +48,91 @@ func TestStrandedRefsClosedIssueGetsAutoPrune(t *testing.T) {
 func TestStrandedRefsOpenIssueIsKept(t *testing.T) {
 	r := newLeakRepo(t)
 	pinStranded(r, 42)
-	fs, detail := strandedRefFindings(r.dir, fixedStates(map[int]string{42: "OPEN"}, nil))
+	fs, detail := strandedRefFindings(r.dir, time.Now(), fixedStates(map[int]string{42: "OPEN"}, nil))
 	if len(fs) != 0 {
 		t.Fatalf("open issue produced findings: %v", fs)
 	}
 	if !strings.Contains(detail, "1 kept: issue open") {
 		t.Errorf("detail = %q", detail)
+	}
+}
+
+// commitTime reads the committer date of sha, so age fixtures need no backdating.
+func commitTime(t *testing.T, r *leakRepo, sha string) time.Time {
+	t.Helper()
+	secs, err := strconv.ParseInt(strings.TrimSpace(r.git("log", "-1", "--format=%ct", sha)), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return time.Unix(secs, 0)
+}
+
+func TestStrandedRefsOpenIssueOlderThanThreshold(t *testing.T) {
+	r := newLeakRepo(t)
+	ref, sha := pinStranded(r, 45)
+	now := commitTime(t, r, sha).Add(time.Duration(strandedRefOpenStaleDays+1) * 24 * time.Hour)
+	fs, detail := strandedRefFindings(r.dir, now, fixedStates(map[int]string{45: "OPEN"}, nil))
+	if len(fs) != 1 {
+		t.Fatalf("findings = %d, want 1", len(fs))
+	}
+	f := fs[0]
+	want := strconv.Itoa(strandedRefOpenStaleDays + 1)
+	if !strings.Contains(f.Title, ref) || !strings.Contains(f.Title, "#45") || !strings.Contains(f.Title, want+" days") {
+		t.Errorf("title does not name ref, issue and age: %q", f.Title)
+	}
+	if f.Evidence["state"] != "open" || f.Evidence["age_days"] != want {
+		t.Errorf("evidence = %v", f.Evidence)
+	}
+	if f.Evidence["threshold_days"] != "30" {
+		t.Errorf("threshold_days = %q, want the documented 30", f.Evidence["threshold_days"])
+	}
+	if len(f.Remedies) != 2 || f.Remedies[0].ID != "inspect" || f.Remedies[1].ID != "review" {
+		t.Fatalf("remedies = %+v, want manual inspect and review", f.Remedies)
+	}
+	for _, rem := range f.Remedies {
+		if rem.Kind != RemedyManual || rem.Verb != "" {
+			t.Errorf("remedy %+v is not manual-only", rem)
+		}
+	}
+	if !strings.Contains(detail, "1 kept: issue open") {
+		t.Errorf("detail = %q", detail)
+	}
+}
+
+func TestStrandedRefsOpenIssueYoungerThanThreshold(t *testing.T) {
+	r := newLeakRepo(t)
+	_, sha := pinStranded(r, 46)
+	now := commitTime(t, r, sha).Add(time.Duration(strandedRefOpenStaleDays-1) * 24 * time.Hour)
+	fs, detail := strandedRefFindings(r.dir, now, fixedStates(map[int]string{46: "OPEN"}, nil))
+	if len(fs) != 0 {
+		t.Fatalf("young open ref produced findings: %v", fs)
+	}
+	if !strings.Contains(detail, "1 kept: issue open") {
+		t.Errorf("detail = %q", detail)
+	}
+}
+
+func TestStrandedRefsOpenIssueThresholdBoundary(t *testing.T) {
+	r := newLeakRepo(t)
+	_, sha := pinStranded(r, 47)
+	at := commitTime(t, r, sha).Add(30 * 24 * time.Hour)
+	states := fixedStates(map[int]string{47: "OPEN"}, nil)
+	if fs, _ := strandedRefFindings(r.dir, at, states); len(fs) != 1 || fs[0].Evidence["age_days"] != "30" {
+		t.Errorf("exactly 30 days: findings = %v, want one with age_days 30", fs)
+	}
+	if fs, _ := strandedRefFindings(r.dir, at.Add(-time.Second), states); len(fs) != 0 {
+		t.Errorf("30 days minus a second: findings = %v, want none", fs)
+	}
+}
+
+func TestStrandedRefsOpenIssueWithoutDateIsOnlyCounted(t *testing.T) {
+	r := newLeakRepo(t)
+	blob := strings.TrimSpace(r.git("hash-object", "-w", "--stdin"))
+	r.git("update-ref", reclaim.StrandedRefName(48), blob)
+	far := time.Now().AddDate(10, 0, 0)
+	fs, detail := strandedRefFindings(r.dir, far, fixedStates(map[int]string{48: "OPEN"}, nil))
+	if len(fs) != 0 || !strings.Contains(detail, "1 kept: issue open") {
+		t.Errorf("dateless open ref: findings = %v detail = %q, want none and counted", fs, detail)
 	}
 }
 
@@ -66,7 +147,7 @@ func TestStrandedRefsUnverifiableIsManualOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newLeakRepo(t)
 			ref, _ := pinStranded(r, 43)
-			fs, _ := strandedRefFindings(r.dir, states)
+			fs, _ := strandedRefFindings(r.dir, time.Now(), states)
 			assertUnverifiable(t, fs, ref, "#43")
 		})
 	}
@@ -75,7 +156,7 @@ func TestStrandedRefsUnverifiableIsManualOnly(t *testing.T) {
 		sha := strings.TrimSpace(r.git("rev-parse", "main"))
 		ref := reclaim.StrandedRefNamespace + "nope"
 		r.git("update-ref", ref, sha)
-		fs, _ := strandedRefFindings(r.dir, fixedStates(map[int]string{}, nil))
+		fs, _ := strandedRefFindings(r.dir, time.Now(), fixedStates(map[int]string{}, nil))
 		assertUnverifiable(t, fs, ref, "unknown issue")
 	})
 }
@@ -103,7 +184,7 @@ func strandedVerbs(states issueStateFactory) *verbs {
 func TestStrandedRefPruneVerb(t *testing.T) {
 	r := newLeakRepo(t)
 	ref, _ := pinStranded(r, 44)
-	fs, _ := strandedRefFindings(r.dir, fixedStates(map[int]string{44: "CLOSED"}, nil))
+	fs, _ := strandedRefFindings(r.dir, time.Now(), fixedStates(map[int]string{44: "CLOSED"}, nil))
 	f := fs[0]
 	ctx := context.Background()
 
@@ -136,10 +217,10 @@ func TestStrandedRefPruneVerb(t *testing.T) {
 
 func TestStrandedRefsNoneAndNoRoots(t *testing.T) {
 	r := newLeakRepo(t)
-	if fs, detail := strandedRefFindings(r.dir, nil); len(fs) != 0 || detail != "no stranded fork refs" {
+	if fs, detail := strandedRefFindings(r.dir, time.Now(), nil); len(fs) != 0 || detail != "no stranded fork refs" {
 		t.Errorf("clean repo: %v %q", fs, detail)
 	}
-	fs, _ := strandedRefFindings(t.TempDir(), nil)
+	fs, _ := strandedRefFindings(t.TempDir(), time.Now(), nil)
 	if len(fs) != 1 || !strings.Contains(fs[0].Title, "unverifiable") {
 		t.Errorf("no roots: %v, want one unverifiable finding", fs)
 	}
