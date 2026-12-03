@@ -7,7 +7,9 @@
  * DashboardHtml.ts's tab script (getTabScript()) is the code under test:
  *
  *   // The host-rendered active tab wins over webview state (#3025).
- *   var initialTab = renderedActiveTab || (vscode.getState() && vscode.getState().activeTab)
+ *   var renderedTabBtn = document.querySelector('.tab-btn.active');
+ *   var initialTab = (renderedTabBtn && renderedTabBtn.dataset.tab)
+ *     || (vscode.getState() && vscode.getState().activeTab)
  *     || 'overview';
  *   activateTab(initialTab);
  *   vscode.postMessage({ type: 'selectTab', tab: initialTab });
@@ -111,7 +113,7 @@ test.describe("Tab activation — click-through from a fresh load", () => {
   }
 });
 
-test.describe("Tab activation — state restoration via vscode.setState()/getState()", () => {
+test.describe("Tab activation — load-time tab: host-rendered tab vs. saved vscode state (#3025)", () => {
   for (const tabId of ALL_TAB_IDS) {
     test(`reopening with activeTab="${tabId}" saved restores that tab and re-triggers selectTab`, async ({
       page,
@@ -142,6 +144,45 @@ test.describe("Tab activation — state restoration via vscode.setState()/getSta
     await loadWebviewFromFile(page, DEFAULT_HTML_PATH); // no initialState seed
     await expect(page.locator("#tab-panel-overview")).toHaveClass(/active/);
     expect(await getVsCodeState(page)).toBeNull();
+  });
+
+  // #3472: the per-tab cases above seed the same tab the fixture renders (and
+  // the no-state case loads a fixture rendering overview), so they pass
+  // whichever source the script reads first. These two make the precedence
+  // observable.
+  test("a saved tab differing from the rendered tab loses to the rendered tab", async ({
+    page,
+  }) => {
+    await loadWebviewFromFile(page, fixturePath("tab-activation--overview"), {
+      activeTab: "runs",
+    });
+
+    await expect(page.locator("#tab-panel-overview")).toHaveClass(/active/);
+    await expect(page.locator('[data-tab="overview"]')).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#tab-panel-runs")).not.toHaveClass(/active/);
+    await expect(page.locator('[data-tab="runs"]')).not.toHaveClass(/active/);
+    await expect(page.locator('[data-tab="runs"]')).toHaveAttribute("aria-selected", "false");
+
+    const messages = await getPostedMessages(page);
+    expect(messages).toContainEqual({ type: "selectTab", tab: "overview" });
+    expect(messages).not.toContainEqual({ type: "selectTab", tab: "runs" });
+    // The load path never calls setState (getTabScript()): the seed is untouched.
+    expect(await getVsCodeState(page)).toEqual({ activeTab: "runs" });
+  });
+
+  test("with no tab rendered active, the saved tab is restored", async ({ page }) => {
+    await loadWebviewFromFile(page, fixturePath("tab-activation--no-rendered-tab"), {
+      activeTab: "runs",
+    });
+
+    await expect(page.locator("#tab-panel-runs")).toHaveClass(/active/);
+    await expect(page.locator('[data-tab="runs"]')).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#tab-panel-overview")).not.toHaveClass(/active/);
+    await expect(page.locator('[data-tab="overview"]')).toHaveAttribute("aria-selected", "false");
+
+    const messages = await getPostedMessages(page);
+    expect(messages).toContainEqual({ type: "selectTab", tab: "runs" });
+    expect(messages).not.toContainEqual({ type: "selectTab", tab: "overview" });
   });
 });
 
