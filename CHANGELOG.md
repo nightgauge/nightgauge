@@ -26,6 +26,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- The daemon prunes attention cards 30 days after they were resolved, expired or
+  auto-resolved, keeping the newest resolved and expired card per condition;
+  `attention list --all` no longer shows older history (#3494).
+- A failing legacy attention-store migration is retried on a backoff (1 minute
+  to 1 hour), not on every open (#3494).
 - The Claude plugin's version is now 1.29.6, because the pr-create skill's
   security-and-scope include changed after 0.8.10 (#3828). Without the bump,
   `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every

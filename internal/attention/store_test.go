@@ -953,3 +953,131 @@ func TestQueuedVerbThenRecordVerbFailure(t *testing.T) {
 		t.Fatal("RecordVerbFailure rewrote a terminal card")
 	}
 }
+
+// seedTerminal writes a card in the given terminal state, reached at at.
+func seedTerminal(t *testing.T, s *Store, key, fp string, state State, at string) string {
+	t.Helper()
+	r := standingRaise(mustID(t), key, fp)
+	r.SchemaVersion = SchemaVersion
+	r.CreatedAt = "2026-01-01T00:00:00Z"
+	r.ExpiresAt = "2026-01-01T00:30:00Z"
+	switch state {
+	case StateResolved:
+		r.Lifecycle = Lifecycle{State: state, Resolved: &ResolvedRecord{Actor: "human:ops", At: at, OptionID: "go"}}
+	case StateExpired:
+		r.Lifecycle = Lifecycle{State: state, Expired: &ExpiredRecord{At: at, Applied: ExpireNoop}}
+	case StateAutoResolved:
+		r.Lifecycle = Lifecycle{State: state, AutoResolved: &AutoResolvedRecord{At: at, Reason: "cleared"}}
+	}
+	path, err := s.pathFor(r.ID)
+	if err != nil {
+		t.Fatalf("pathFor: %v", err)
+	}
+	if err := s.writeMaterializedLocked(path, &r); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	return r.ID
+}
+
+func pruneStore(t *testing.T) (*Store, time.Time) {
+	t.Helper()
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	return NewAt(t.TempDir()).WithClock(func() time.Time { return now }), now
+}
+
+// TestPruneTerminalRemovesOldTerminalCards (#3494, Part L).
+func TestPruneTerminalRemovesOldTerminalCards(t *testing.T) {
+	s, _ := pruneStore(t)
+	old1, old2 := "2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z"
+	recent := "2026-05-25T00:00:00Z"
+	goneResolved := seedTerminal(t, s, "k:r", "a", StateResolved, old1)
+	keptResolved := seedTerminal(t, s, "k:r", "b", StateResolved, old2)
+	goneExpired := seedTerminal(t, s, "k:e", "a", StateExpired, old1)
+	keptExpired := seedTerminal(t, s, "k:e", "a", StateExpired, old2)
+	goneAuto := seedTerminal(t, s, "k:a", "a", StateAutoResolved, old1)
+	goneAuto2 := seedTerminal(t, s, "k:a", "a", StateAutoResolved, old2)
+	keptRecent := seedTerminal(t, s, "k:n", "a", StateAutoResolved, recent)
+	_, openID, err := s.Raise(validRequest(mustID(t), "k:open"))
+	if err != nil {
+		t.Fatalf("Raise: %v", err)
+	}
+
+	n, err := s.PruneTerminal(context.Background())
+	if err != nil {
+		t.Fatalf("PruneTerminal: %v", err)
+	}
+	if n != 4 {
+		t.Errorf("pruned %d cards, want 4", n)
+	}
+	got := map[string]bool{}
+	for _, r := range mustList(t, s, ListFilter{IncludeTerminal: true}) {
+		got[r.ID] = true
+	}
+	for _, id := range []string{keptResolved, keptExpired, keptRecent, openID} {
+		if !got[id] {
+			t.Errorf("card %s was pruned, want kept", id)
+		}
+	}
+	for _, id := range []string{goneResolved, goneExpired, goneAuto, goneAuto2} {
+		if got[id] {
+			t.Errorf("card %s survived, want pruned", id)
+		}
+	}
+}
+
+// TestPruneTerminalKeepsTheCardsARaiseReads pins that suppression and revival
+// still work after pruning removed everything else.
+func TestPruneTerminalKeepsTheCardsARaiseReads(t *testing.T) {
+	s, _ := pruneStore(t)
+	resolved := seedTerminal(t, s, "k:r", "fp", StateResolved, "2026-01-02T00:00:00Z")
+	expired := seedTerminal(t, s, "k:e", "fp", StateExpired, "2026-01-02T00:00:00Z")
+	if n, err := s.PruneTerminal(context.Background()); err != nil || n != 0 {
+		t.Fatalf("PruneTerminal = %d, %v; want 0, nil", n, err)
+	}
+	out, id, err := s.Raise(standingRaise(mustID(t), "k:r", "fp"))
+	if err != nil || out != OutcomeSuppressed || id != resolved {
+		t.Errorf("re-raise of the resolved fingerprint = %q %q %v; want suppressed %s", out, id, err, resolved)
+	}
+	if _, id, err := s.Raise(standingRaise(mustID(t), "k:e", "fp")); err != nil || id != expired {
+		t.Errorf("re-raise of the expired key = %q %v; want revived %s", id, err, expired)
+	}
+}
+
+// The retention boundary: a card that ended exactly 30 days ago is kept.
+func TestPruneTerminalRetentionBoundary(t *testing.T) {
+	s, now := pruneStore(t)
+	at := func(d time.Duration) string { return now.Add(-terminalCardRetention + d).Format(tsLayout) }
+	inside := seedTerminal(t, s, "k:in", "a", StateAutoResolved, at(time.Second))
+	edge := seedTerminal(t, s, "k:edge", "a", StateAutoResolved, at(0))
+	past := seedTerminal(t, s, "k:past", "a", StateAutoResolved, at(-time.Second))
+	if n, err := s.PruneTerminal(context.Background()); err != nil || n != 1 {
+		t.Fatalf("PruneTerminal = %d, %v; want 1, nil", n, err)
+	}
+	for id, want := range map[string]bool{inside: true, edge: true, past: false} {
+		if _, ok, _ := s.Get(id); ok != want {
+			t.Errorf("card %s present = %v, want %v", id, ok, want)
+		}
+	}
+	if n, _ := s.PruneTerminal(context.Background()); n != 0 {
+		t.Errorf("a second prune removed %d, want 0", n)
+	}
+}
+
+func TestPruneTerminalKeepsAnUndatableCard(t *testing.T) {
+	s, _ := pruneStore(t)
+	seedTerminal(t, s, "k:x", "a", StateAutoResolved, "2026-01-01T00:00:00Z")
+	bad := seedTerminal(t, s, "k:x", "a", StateAutoResolved, "not a time")
+	if n, err := s.PruneTerminal(context.Background()); err != nil || n != 1 {
+		t.Fatalf("PruneTerminal = %d, %v; want the datable card pruned", n, err)
+	}
+	if _, ok, _ := s.Get(bad); !ok {
+		t.Error("a card with no parsable terminal time was pruned")
+	}
+}
+
+func TestPruneTerminalReportsAStoreError(t *testing.T) {
+	s := NewAt("relative")
+	if _, err := s.PruneTerminal(context.Background()); err == nil || err != s.Err() {
+		t.Fatalf("PruneTerminal on an errored store = %v, want %v", err, s.Err())
+	}
+}

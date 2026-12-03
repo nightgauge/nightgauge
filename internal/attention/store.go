@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -451,8 +452,8 @@ const emitQueueDepth = 1024
 // rootDir must be inside a git checkout. That checkout's per-checkout store
 // from an older build is migrated into the workspace store on first use
 // (migrateCheckoutStore). A migration failure is reported on stderr and does
-// not close the store: the cards already in it stay usable, and the next New
-// retries the migration.
+// not close the store: the cards already in it stay usable, and a later New
+// retries the migration on a backoff (1m doubling to 1h), not on every open.
 //
 // When the store cannot be opened (rootDir is not in a git checkout, or the
 // store directory is a symlink or not a directory) the store is still
@@ -464,9 +465,9 @@ func New(rootDir string) *Store {
 		s.err = fmt.Errorf("attention: resolve the store directory: %w", err)
 		return s
 	}
-	if err := migrateCheckoutStore(rootDir, dir); err != nil {
+	if err := migrateCheckoutStore(rootDir, dir); err != nil && !errors.Is(err, errMigrationDeferred) {
 		fmt.Fprintf(os.Stderr,
-			"attention: %v (the store is open; the migration is retried on the next open)\n", err)
+			"attention: %v (the store is open; the migration is retried after a backoff)\n", err)
 	}
 	s.dir = dir
 	return s
@@ -924,7 +925,8 @@ func (s *Store) Get(id string) (*DecisionRequest, bool, error) {
 
 // ListFilter narrows a List scan.
 type ListFilter struct {
-	// IncludeTerminal includes resolved/expired requests (default: open-ish only).
+	// IncludeTerminal includes resolved/expired requests still in the store
+	// (PruneTerminal removes them 30 days after they ended); default: open-ish only.
 	IncludeTerminal bool
 	// Repo, when non-empty, restricts to requests whose context repo matches.
 	Repo string
@@ -1325,6 +1327,109 @@ func (s *Store) SweepExpired(ctx context.Context, exec VerbExecutor) (int, error
 		}
 	}
 	return expired, errors.Join(verbErrs...)
+}
+
+// terminalCardRetention is how long a terminal card stays in the store after
+// it was resolved, expired or auto-resolved, before PruneTerminal removes it
+// (#3494). The platform and the journal keep the record past that.
+const terminalCardRetention = 30 * 24 * time.Hour
+
+// terminalAt returns when req reached its terminal state. It reports false for
+// an open card, or a terminal card whose record is missing or unparsable.
+func terminalAt(req *DecisionRequest) (time.Time, bool) {
+	var at string
+	switch req.Lifecycle.State {
+	case StateResolved:
+		if req.Lifecycle.Resolved != nil {
+			at = req.Lifecycle.Resolved.At
+		}
+	case StateExpired:
+		if req.Lifecycle.Expired != nil {
+			at = req.Lifecycle.Expired.At
+		}
+	case StateAutoResolved:
+		if req.Lifecycle.AutoResolved != nil {
+			at = req.Lifecycle.AutoResolved.At
+		}
+	default:
+		return time.Time{}, false
+	}
+	t, err := time.Parse(tsLayout, at)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// PruneTerminal removes terminal cards older than terminalCardRetention from
+// the store, so a sync tick and every raise's scan stop decoding every terminal
+// card ever raised (#3494). It returns how many it removed.
+//
+// Two cards per idempotency key are kept however old: the newest resolved one,
+// which suppresses a standing re-raise of the fingerprint a human resolved
+// (latestResolvedByKey), and the newest expired one, whose id a re-raise of the
+// key reuses (findExpiredByKey). A card it cannot date is kept.
+// No journal entry is written: the journal is the audit trail.
+func (s *Store) PruneTerminal(ctx context.Context) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	cutoff := s.nowUTC().Add(-terminalCardRetention)
+
+	// A background sweep: bounded by the producer wait as well as ctx (#2750).
+	ctx, cancel := context.WithTimeout(ctx, s.producerWait())
+	defer cancel()
+	release, err := s.acquireSectionCtx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+
+	stored, err := s.scanLocked()
+	if err != nil {
+		return 0, err
+	}
+	// One pass, with the ordering latestResolvedByKey and findExpiredByKey use.
+	newestResolved := map[string]*DecisionRequest{}
+	newestExpired := map[string]*DecisionRequest{}
+	for _, rec := range stored {
+		r := rec.req
+		if r.IdempotencyKey == "" {
+			continue
+		}
+		switch {
+		case r.Lifecycle.State == StateResolved && r.Lifecycle.Resolved != nil:
+			if b := newestResolved[r.IdempotencyKey]; b == nil || r.Lifecycle.Resolved.At > b.Lifecycle.Resolved.At {
+				newestResolved[r.IdempotencyKey] = r
+			}
+		case r.Lifecycle.State == StateExpired && r.Lifecycle.Expired != nil:
+			if b := newestExpired[r.IdempotencyKey]; b == nil || r.Lifecycle.Expired.At > b.Lifecycle.Expired.At {
+				newestExpired[r.IdempotencyKey] = r
+			}
+		}
+	}
+	keep := make(map[*DecisionRequest]bool, len(newestResolved)+len(newestExpired))
+	for _, r := range newestResolved {
+		keep[r] = true
+	}
+	for _, r := range newestExpired {
+		keep[r] = true
+	}
+	removed := 0
+	for _, rec := range stored {
+		if keep[rec.req] {
+			continue
+		}
+		at, ok := terminalAt(rec.req)
+		if !ok || !at.Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(rec.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return removed, fmt.Errorf("attention: prune %s: %w", rec.req.ID, err)
+		}
+		removed++
+	}
+	return removed, nil
 }
 
 // emitVerbFailure durably records that a default_action verb failed after

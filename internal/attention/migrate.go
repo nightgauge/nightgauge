@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/layout"
 )
@@ -22,6 +23,71 @@ var migratedSources sync.Map
 // migrateLockWait bounds how long the migration waits for the workspace store's
 // lock. It is the producer wait; tests shorten it to exercise the busy path.
 var migrateLockWait = defaultProducerLockWait
+
+// migrateNow is the migration backoff's clock; tests advance it.
+var migrateNow = time.Now
+
+// A failing source is retried on a doubling backoff from migrateBackoffBase up
+// to migrateBackoffMax, not on every New (#3494): a source that keeps failing
+// would otherwise make every open wait up to migrateLockWait.
+const (
+	migrateBackoffBase = time.Minute
+	migrateBackoffMax  = time.Hour
+	// migrateBackoffFile lives in the workspace store. It has no .json
+	// extension, so no card reader ever takes it for a card.
+	migrateBackoffFile = "migrate-backoff"
+)
+
+// errMigrationDeferred reports that a source's last migration failed and its
+// backoff window has not elapsed. New stays silent for it.
+var errMigrationDeferred = errors.New("attention: legacy store migration deferred after a recent failure")
+
+type migrateBackoffEntry struct {
+	Failures    int       `json:"failures"`
+	NextAttempt time.Time `json:"next_attempt"`
+}
+
+// readMigrateBackoff reads the backoff state in dst. A missing, unreadable or
+// malformed file reads as empty, which retries now.
+func readMigrateBackoff(dst string) map[string]migrateBackoffEntry {
+	out := map[string]migrateBackoffEntry{}
+	data, err := os.ReadFile(filepath.Join(dst, migrateBackoffFile))
+	if err != nil || json.Unmarshal(data, &out) != nil || out == nil {
+		return map[string]migrateBackoffEntry{}
+	}
+	return out
+}
+
+// writeMigrateBackoff persists state, removing the file when it is empty. Two
+// writers racing only shift one backoff window, so no lock is taken. A write
+// failure is reported on stderr and otherwise ignored: the migration then
+// retries at the next open, the pre-backoff behaviour, which is safe.
+func writeMigrateBackoff(dst string, state map[string]migrateBackoffEntry) {
+	path := filepath.Join(dst, migrateBackoffFile)
+	if len(state) == 0 {
+		_ = os.Remove(path)
+		return
+	}
+	data, err := json.Marshal(state)
+	if err == nil {
+		err = os.MkdirAll(dst, 0o700)
+	}
+	if err == nil {
+		err = writeFileAtomic(path, data)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "attention: could not record the migration backoff in %s: %v\n", path, err)
+	}
+}
+
+// migrateBackoff returns the wait after the given number of failures.
+func migrateBackoff(failures int) time.Duration {
+	d := migrateBackoffBase
+	for i := 1; i < failures && d < migrateBackoffMax; i++ {
+		d *= 2
+	}
+	return min(d, migrateBackoffMax)
+}
 
 // migrateCheckoutStore moves the cards an older build kept in the checkout's
 // CHECKOUT/attention into the workspace store dst (#3453). Before the move each
@@ -49,8 +115,10 @@ var migrateLockWait = defaultProducerLockWait
 // The source journal's well-formed entries are appended to dst's, the streak
 // counts merge by key (the higher count wins), and the emptied source
 // directory is removed. A failure leaves the remaining source files in place
-// and is returned, so the next New retries what is left; files already moved
-// are not moved twice.
+// and is returned; files already moved are not moved twice. A failed source is
+// retried on a backoff persisted in dst (migrateBackoffFile), so neither the
+// daemon nor a short-lived CLI process waits on it at every open; until the
+// window elapses errMigrationDeferred is returned without touching the lock.
 func migrateCheckoutStore(rootDir, dst string) error {
 	src, err := layout.CheckoutPath(rootDir, layout.LegacyCheckoutAttention)
 	if err != nil {
@@ -65,8 +133,25 @@ func migrateCheckoutStore(rootDir, dst string) error {
 	} else if err != nil {
 		return fmt.Errorf("migrate %s: %w", src, err)
 	}
+	backoff := readMigrateBackoff(dst)
+	prior, failed := backoff[src]
+	// A next attempt beyond the cap (a hand-edited file, a clock that was
+	// ahead) is not trusted: it would defer the migration indefinitely.
+	now := migrateNow()
+	if failed && now.Before(prior.NextAttempt) && !prior.NextAttempt.After(now.Add(migrateBackoffMax)) {
+		return errMigrationDeferred
+	}
 	if err := migrateOneStore(src, dst); err != nil {
+		backoff = readMigrateBackoff(dst)
+		n := backoff[src].Failures + 1
+		backoff[src] = migrateBackoffEntry{Failures: n, NextAttempt: migrateNow().Add(migrateBackoff(n)).UTC()}
+		writeMigrateBackoff(dst, backoff)
 		return fmt.Errorf("migrate the cards in %s into %s: %w", src, dst, err)
+	}
+	if failed {
+		backoff = readMigrateBackoff(dst)
+		delete(backoff, src)
+		writeMigrateBackoff(dst, backoff)
 	}
 	migratedSources.Store(src, struct{}{})
 	return nil

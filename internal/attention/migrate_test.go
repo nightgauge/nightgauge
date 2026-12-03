@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -384,8 +385,8 @@ func TestNewAtRefusesARelativeDirectory(t *testing.T) {
 
 // A migration that cannot take the workspace store's lock does not close the
 // store: New opens it, leaves the legacy cards where they are and does not mark
-// the source done, so the next New migrates them (#3453: the documented
-// failure-and-retry contract).
+// the source done, so a New after the backoff window migrates them (#3453,
+// #3494: the documented failure-and-retry contract).
 func TestMigrationRetriesAfterABusyStore(t *testing.T) {
 	layouttest.StateHome(t)
 	root := layouttest.Repo(t)
@@ -423,6 +424,7 @@ func TestMigrationRetriesAfterABusyStore(t *testing.T) {
 		t.Fatalf("the failed migration marked %s done, so no later New would retry it", checkoutStore)
 	}
 	release()
+	advanceMigrateNow(t, 2*migrateBackoffBase)
 
 	s := New(root)
 	if err := s.Err(); err != nil {
@@ -437,5 +439,141 @@ func TestMigrationRetriesAfterABusyStore(t *testing.T) {
 	}
 	if _, err := os.Stat(checkoutStore); !os.IsNotExist(err) {
 		t.Errorf("legacy store %s still exists after the retry (stat err %v)", checkoutStore, err)
+	}
+}
+
+// advanceMigrateNow moves the migration backoff clock forward by d.
+func advanceMigrateNow(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := migrateNow
+	at := prev().Add(d)
+	migrateNow = func() time.Time { return at }
+	t.Cleanup(func() { migrateNow = prev })
+}
+
+// TestMigrationBacksOffAFailingSource (#3494, Part O): a failing source is not
+// retried, and so not waited on, at every open.
+func TestMigrationBacksOffAFailingSource(t *testing.T) {
+	layouttest.StateHome(t)
+	root := layouttest.Repo(t)
+	checkoutStore := layouttest.CheckoutPath(t, root, layout.LegacyCheckoutAttention)
+	id := raiseInto(t, legacyStore(checkoutStore), "k:backoff")
+	card := filepath.Join(checkoutStore, id+".json")
+	dst, err := workspaceStoreDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := migrateLockWait
+	migrateLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { migrateLockWait = prev })
+	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	prevNow := migrateNow
+	migrateNow = func() time.Time { return base }
+	t.Cleanup(func() { migrateNow = prevNow })
+
+	release, err := acquireDirCtx(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+	if err := migrateCheckoutStore(root, dst); !errors.Is(err, ErrStoreBusy) {
+		t.Fatalf("first migration = %v, want ErrStoreBusy", err)
+	}
+	// Deferred, not ErrStoreBusy: the held lock was never waited on.
+	if err := migrateCheckoutStore(root, dst); !errors.Is(err, errMigrationDeferred) {
+		t.Fatalf("second migration = %v, want errMigrationDeferred", err)
+	}
+	if _, err := os.Stat(card); err != nil {
+		t.Fatalf("legacy card lost: %v", err)
+	}
+	// Past the first window, still locked: the second failure doubles it.
+	migrateNow = func() time.Time { return base.Add(migrateBackoffBase + time.Second) }
+	if err := migrateCheckoutStore(root, dst); !errors.Is(err, ErrStoreBusy) {
+		t.Fatalf("migration past the window = %v, want ErrStoreBusy", err)
+	}
+	e := readMigrateBackoff(dst)[checkoutStore]
+	if want := base.Add(migrateBackoffBase + time.Second + 2*migrateBackoffBase); e.Failures != 2 || !e.NextAttempt.Equal(want) {
+		t.Fatalf("backoff after two failures = %+v, want 2 failures, next %v", e, want)
+	}
+	release()
+	release = func() {}
+
+	migrateNow = func() time.Time { return base.Add(time.Hour) }
+	s := New(root)
+	if !ids(mustList(t, s, ListFilter{}))[id] {
+		t.Fatalf("the retry after the backoff did not move %s", id)
+	}
+	if _, err := os.Stat(filepath.Join(dst, migrateBackoffFile)); !os.IsNotExist(err) {
+		t.Errorf("backoff file survived a successful migration (stat err %v)", err)
+	}
+}
+
+// TestMigrationDropsMalformedJournalLines (#3494, Part P).
+func TestMigrationDropsMalformedJournalLines(t *testing.T) {
+	layouttest.StateHome(t)
+	root := layouttest.Repo(t)
+	checkoutStore := layouttest.CheckoutPath(t, root, layout.LegacyCheckoutAttention)
+	if err := os.MkdirAll(checkoutStore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := `{"action":"raised","id":"dr_a","at":"2026-01-01T00:00:00Z"}`
+	b := `{"action":"resolved","id":"dr_b","at":"2026-01-02T00:00:00Z"}`
+	src := strings.Join([]string{a, "not json", `{"action":"raised"}`, "", b, ""}, "\n")
+	if err := os.WriteFile(filepath.Join(checkoutStore, journalFile), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(root)
+	got, err := os.ReadFile(filepath.Join(s.Dir(), journalFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := a + "\n" + b + "\n"; string(got) != want {
+		t.Errorf("migrated journal = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(checkoutStore, journalFile)); !os.IsNotExist(err) {
+		t.Errorf("source journal survived (stat err %v)", err)
+	}
+}
+
+func TestMigrateBackoffSchedule(t *testing.T) {
+	for failures, want := range map[int]time.Duration{
+		1: time.Minute, 2: 2 * time.Minute, 6: 32 * time.Minute, 7: time.Hour, 8: time.Hour, 1000: time.Hour,
+	} {
+		if got := migrateBackoff(failures); got != want {
+			t.Errorf("migrateBackoff(%d) = %v, want %v", failures, got, want)
+		}
+	}
+}
+
+// A malformed backoff file, or a next attempt further out than the cap, never
+// defers the migration.
+func TestMigrationIgnoresAnUntrustworthyBackoff(t *testing.T) {
+	for name, content := range map[string]string{
+		"malformed":  "{not json",
+		"far future": `{"SRC":{"failures":1,"next_attempt":"2999-01-01T00:00:00Z"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			layouttest.StateHome(t)
+			root := layouttest.Repo(t)
+			checkoutStore := layouttest.CheckoutPath(t, root, layout.LegacyCheckoutAttention)
+			id := raiseInto(t, legacyStore(checkoutStore), "k:untrusted")
+			dst, err := workspaceStoreDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dst, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			data := strings.ReplaceAll(content, "SRC", checkoutStore)
+			if err := os.WriteFile(filepath.Join(dst, migrateBackoffFile), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := migrateCheckoutStore(root, dst); err != nil {
+				t.Fatalf("migration = %v, want it to run", err)
+			}
+			if !ids(mustList(t, NewAt(dst), ListFilter{}))[id] {
+				t.Fatalf("card %s was not migrated", id)
+			}
+		})
 	}
 }
