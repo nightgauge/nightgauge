@@ -18,8 +18,9 @@
 #      - contains a "when to use" trigger token (WARNING)
 #   6. SKILL.md <-> claude-plugins command-file description parity (WARNING)
 #   7. A `context: fork` into an agent whose `disallowedTools` names Edit or
-#      Write must not list that tool in `allowed-tools` (ERROR, #3562). The
-#      agent definition is read from AGENTS_DIR (default .claude/agents).
+#      Write, or whose `tools:` allowlist omits it, must not list that tool in
+#      `allowed-tools` (ERROR, #3562, #3571).
+#      The agent definition is read from AGENTS_DIR (default .claude/agents).
 #
 # Exit codes:
 #   0 — all checks pass
@@ -177,9 +178,10 @@ value_after() {
   printf '%s' "$rest"
 }
 
-# check_fork_agent_tools FILE — rule 7 (#3562). A skill that forks into an
-# agent runs with that agent's tool set: a tool the agent disallows fails at
-# runtime even though the skill's allowed-tools lists it. Uses the already-read
+# check_fork_agent_tools FILE — rule 7 (#3562, #3571). A skill that forks into
+# an agent runs with that agent's tool set: a tool the agent disallows, or that
+# its tools: allowlist omits, fails at runtime even though the skill's
+# allowed-tools lists it. An unparseable list of either kind is an ERROR. Uses the already-read
 # $frontmatter and shell builtins only (#1442).
 check_fork_agent_tools() {
   local file="$1" context_line agent_line agent agent_file line
@@ -200,8 +202,9 @@ check_fork_agent_tools() {
     return 0
   fi
 
-  # Read the agent's frontmatter disallowedTools line (inline comma form).
-  local in_fm=false disallowed="" found=false
+  # Read the agent's frontmatter tools: allowlist and disallowedTools line
+  # (both inline comma form) in one pass (#3571).
+  local in_fm=false disallowed="" has_disallowed=false tools_list="" has_tools=false
   while IFS= read -r line; do
     if [[ "$line" == "---" ]]; then
       $in_fm && break
@@ -210,30 +213,55 @@ check_fork_agent_tools() {
     fi
     $in_fm || continue
     if [[ "$line" == "disallowedTools:"* ]]; then
-      found=true
+      has_disallowed=true
       disallowed=$(value_after "$line" "disallowedTools:")
+    elif [[ "$line" == "tools:"* ]]; then
+      has_tools=true
+      tools_list=$(value_after "$line" "tools:")
     fi
   done < "$agent_file"
-  $found || return 0
-  if [[ -z "$disallowed" || "$disallowed" == "["* ]]; then
+  $has_disallowed || $has_tools || return 0
+  if $has_disallowed && [[ -z "$disallowed" || "$disallowed" == "["* ]]; then
     echo "ERROR: $file — cannot parse disallowedTools in $agent_file (expected an inline comma-separated list, e.g. 'disallowedTools: Edit, Write')"
     ((ERRORS++))
     return 0
   fi
+  if $has_tools && [[ -z "$tools_list" || "$tools_list" == "["* ]]; then
+    echo "ERROR: $file — cannot parse tools in $agent_file (expected an inline comma-separated list, e.g. 'tools: Read, Grep')"
+    ((ERRORS++))
+    return 0
+  fi
 
-  local allowed_line allowed tool entry
+  local allowed_line allowed tool entry is_disallowed admitted
   allowed_line=$(frontmatter_first "allowed-tools:")
   allowed=" $(value_after "$allowed_line" "allowed-tools:") "
-  local -a entries
-  IFS=',' read -ra entries <<< "$disallowed"
+  local -a entries=() tool_entries=()
+  $has_disallowed && IFS=',' read -ra entries <<< "$disallowed"
+  $has_tools && IFS=',' read -ra tool_entries <<< "$tools_list"
   for tool in "${FORK_WRITE_TOOLS[@]}"; do
+    [[ "$allowed" == *" $tool "* ]] || continue
+    is_disallowed=false
     for entry in "${entries[@]}"; do
       entry="${entry// /}"
-      if [[ "$entry" == "$tool" && "$allowed" == *" $tool "* ]]; then
-        echo "ERROR: $file — context: fork into agent '$agent' ($agent_file) disallows $tool, but allowed-tools lists $tool; drop the fork or the tool"
-        ((ERRORS++))
-      fi
+      [[ "$entry" == "$tool" ]] && is_disallowed=true
     done
+    if $is_disallowed; then
+      echo "ERROR: $file — context: fork into agent '$agent' ($agent_file) disallows $tool, but allowed-tools lists $tool; drop the fork or the tool"
+      ((ERRORS++))
+      continue
+    fi
+    $has_tools || continue
+    admitted=false
+    for entry in "${tool_entries[@]}"; do
+      # Trim outer spaces only: entries like 'Bash(git log *)' hold inner ones.
+      while [[ "$entry" == " "* ]]; do entry="${entry# }"; done
+      while [[ "$entry" == *" " ]]; do entry="${entry% }"; done
+      [[ "$entry" == "$tool" || "$entry" == "$tool("* ]] && admitted=true
+    done
+    if ! $admitted; then
+      echo "ERROR: $file — context: fork into agent '$agent' ($agent_file) has a tools: allowlist without $tool, but allowed-tools lists $tool; drop the fork or the tool"
+      ((ERRORS++))
+    fi
   done
 }
 
