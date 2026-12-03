@@ -288,8 +288,12 @@ on core, #2225). The runner therefore:
    PR with `dequeuePullRequest` and the run stops with the gate's own path and
    reason, so a fix round punts to the review-fix loop as at enqueue; `file`
    findings are filed and the wait continues. A failed review read never holds.
-   If the merge group lands before the dequeue, the merge stands. Only the
-   pipeline's wait re-checks; `nightgauge pr merge N` does not.
+   If the merge group lands before the dequeue, the merge stands.
+   `nightgauge pr merge N` installs the same re-check (#3482) against the
+   issue from `--issue` or the `type/N-slug` head branch (none: no re-check).
+   It runs no enqueue gate, so the review already on the PR is evaluated on
+   the first queued poll; a hold dequeues the PR, keeps the branch, prints
+   `held`/`hold_reason` with `--json` and exits non-zero.
 
    Ahead of the review re-check, each queued poll also re-reads the issue
    state (#3253). `refuseClosedIssue` (#3151) runs only before a direct merge

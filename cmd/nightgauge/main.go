@@ -65,6 +65,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/notifications/inbound"
 	"github.com/nightgauge/nightgauge/internal/notifications/inbound/auth"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
+	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/pipeline"
 	"github.com/nightgauge/nightgauge/internal/platform"
 	ibqueue "github.com/nightgauge/nightgauge/internal/queue"
@@ -7867,6 +7868,21 @@ type prMergeResult struct {
 	SHA           string `json:"sha"`
 	Strategy      string `json:"strategy"`
 	BranchDeleted bool   `json:"branch_deleted"`
+	// Held reports that a pipeline review posted while the PR waited in the
+	// merge queue held the merge and the PR was dequeued (#3482).
+	Held       bool   `json:"held,omitempty"`
+	HoldReason string `json:"hold_reason,omitempty"`
+}
+
+// prMergeReviewRecheck builds the merge-queue poll hook that re-reads the
+// pipeline review while the PR is queued (#3482). It is the orchestrator's
+// own re-check (DeterministicRunner.QueueReviewRecheck), with reads bound to
+// ownerRepo. seenAt is zero: this verb ran no enqueue gate, so the current
+// review is evaluated on the first queued poll and later polls evaluate only
+// newer comments. A seam so tests can supply a runner with a fake reader.
+var prMergeReviewRecheck = func(workdir, ownerRepo string, issue, pr int) func(context.Context, gh.MergeQueueStatus) error {
+	runner := newPrStageMergeRunner(authenticatePrStageGh(workdir))
+	return runner.QueueReviewRecheck(pmstages.NewRepoReviewReader(workdir, ownerRepo), workdir, issue, pr, time.Time{})
 }
 
 func buildBlockedMergeError(issueNumber int, blocker hooks.OpenDependency) string {
@@ -7975,7 +7991,30 @@ func prMergeCmd() *cobra.Command {
 				// stage's wall-clock budget leaves it out.
 				defer recordPRMergeQueueWait(&svc.QueueWait, issueNumber)()
 			}
+			// The review ledger is per issue: with no --issue and no issue in
+			// the head branch there is no ledger to evaluate against, so the
+			// re-check is not installed (#3482).
+			if reviewIssue := prMergeReviewIssue(issueNumber, pr.HeadRef); reviewIssue > 0 {
+				if workdir, wdErr := os.Getwd(); wdErr != nil {
+					fmt.Fprintf(os.Stderr, "WARNING: queue-wait review re-check not installed: %v\n", wdErr)
+				} else {
+					if hook := prMergeReviewRecheck(workdir, ownerPart+"/"+repoPart, reviewIssue, number); hook != nil {
+						svc.QueueWait.OnPoll = hook
+					}
+				}
+			}
 			sha, err := svc.MergePRWithStrategy(cmd.Context(), pr.NodeID, strategy)
+			if out, held := pmstages.QueueReviewHoldOutcome(err); held {
+				// Not merged: the PR left the queue and its branch stays.
+				if outputJSON {
+					if perr := printJSON(&prMergeResult{Merged: false, Strategy: strings.ToLower(strategy), Held: true, HoldReason: out.Reason}); perr != nil {
+						return errors.Join(perr, fmt.Errorf("PR #%d not merged: %w", number, err))
+					}
+				} else {
+					fmt.Printf("PR #%d held in the merge queue and dequeued: %s\n", number, out.Reason)
+				}
+				return fmt.Errorf("PR #%d not merged: %w", number, err)
+			}
 			if err != nil {
 				return fmt.Errorf("merge PR #%d in %s/%s: %w", number, ownerPart, repoPart, enrichError(err))
 			}
@@ -8013,10 +8052,19 @@ func prMergeCmd() *cobra.Command {
 	requiredRepoNameFlag(cmd, &repo, "Repository (owner/name or name)")
 	cmd.Flags().StringVar(&strategy, "strategy", "squash", "Merge strategy: squash, merge, or rebase")
 	cmd.Flags().BoolVar(&deleteBranch, "delete-branch", true, "Delete head branch after merge (pass --delete-branch=false to preserve)")
-	cmd.Flags().IntVar(&issueNumber, "issue", 0, "Issue number for blockedBy pre-merge guard")
+	cmd.Flags().IntVar(&issueNumber, "issue", 0, "Issue number for the blockedBy pre-merge guard and the merge-queue review re-check (default: N from a type/N-slug head branch)")
 	cmd.Flags().BoolVar(&force, "force", false, "Bypass the blockedBy pre-merge guard")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output as JSON")
 	return cmd
+}
+
+// prMergeReviewIssue is the issue whose review ledger the queue-wait re-check
+// reads: --issue when given, else N from a `type/N-slug` head branch.
+func prMergeReviewIssue(flagIssue int, headRef string) int {
+	if flagIssue > 0 {
+		return flagIssue
+	}
+	return issueFromBranch(headRef)
 }
 
 // recordPRMergeQueueWait sets opts.OnQueued to open this process's

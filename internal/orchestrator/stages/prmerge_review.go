@@ -184,9 +184,10 @@ type ReviewComment struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// reviewClient is implemented by ghClients that can read the review comment. A
-// client without it skips the gate.
-type reviewClient interface {
+// ReviewReader is implemented by clients that can read the review comment. A
+// client without it skips the gate. It is exported so `nightgauge pr merge`
+// can hand the shared queue-wait re-check its own repo-bound reader (#3482).
+type ReviewReader interface {
 	// ReviewComment returns the newest review comment, and false when there is
 	// none: a PR the review skipped, or one it has not reached.
 	ReviewComment(ctx context.Context, prNumber int) (ReviewComment, bool, error)
@@ -395,7 +396,7 @@ func (r *DeterministicRunner) ReviewGate(ctx context.Context, issueNumber int, w
 // at enqueue and does not wait for a review that was never going to run.
 func (r *DeterministicRunner) reviewGate(ctx context.Context, gh ghClient, workdir string, issueNumber, prNumber int) ReviewGateOutcome {
 	out := ReviewGateOutcome{Proceed: true, Verdict: ReviewEnqueue, PRNumber: prNumber}
-	rc, ok := gh.(reviewClient)
+	rc, ok := gh.(ReviewReader)
 	if !ok {
 		return out
 	}
@@ -465,16 +466,16 @@ type queueReviewHold struct{ out ReviewGateOutcome }
 
 func (h *queueReviewHold) Error() string { return "review holds the merge: " + h.out.Reason }
 
-// queueReviewRecheck returns the merge-queue poll hook (#2834), or nil for a
-// client that cannot read reviews. The enqueue gate reads the review once,
+// QueueReviewRecheck returns the merge-queue poll hook (#2834), or nil for a
+// nil reader. Both the orchestrator's awaitMergeQueue and `nightgauge pr
+// merge` install it, so there is one re-check (#3482). The enqueue gate reads the review once,
 // before the enqueue; a review posted or edited while the PR waits in the
 // queue would otherwise merge unread. Each poll re-reads the comment and
 // evaluates it only when it is newer than the last one evaluated (seenAt);
 // a stop verdict holds the merge. A failed read never holds: a flaky read
 // must not dequeue a PR.
-func (r *DeterministicRunner) queueReviewRecheck(gh ghClient, workdir string, issueNumber, prNumber int, seenAt time.Time) func(context.Context, github.MergeQueueStatus) error {
-	rc, ok := gh.(reviewClient)
-	if !ok {
+func (r *DeterministicRunner) QueueReviewRecheck(rc ReviewReader, workdir string, issueNumber, prNumber int, seenAt time.Time) func(context.Context, github.MergeQueueStatus) error {
+	if rc == nil {
 		return nil
 	}
 	return func(ctx context.Context, _ github.MergeQueueStatus) error {
@@ -502,6 +503,18 @@ func (r *DeterministicRunner) queueReviewRecheck(gh ghClient, workdir string, is
 		log.Printf("pr-merge: review posted while PR #%d was queued holds the merge (%s); dequeueing", prNumber, out.Reason)
 		return &queueReviewHold{out: out}
 	}
+}
+
+// QueueReviewHoldOutcome reports the review outcome a merge-queue wait was
+// held with: err must be a MergeQueueHeld error caused by the review re-check.
+// Any other error, including a hold from another hook, reports false.
+func QueueReviewHoldOutcome(err error) (ReviewGateOutcome, bool) {
+	var qe *github.MergeQueueError
+	var hold *queueReviewHold
+	if !errors.As(err, &qe) || qe.Kind != github.MergeQueueHeld || !errors.As(err, &hold) {
+		return ReviewGateOutcome{}, false
+	}
+	return hold.out, true
 }
 
 // reviewRecord builds the discovered-work record for a finding. The summary
