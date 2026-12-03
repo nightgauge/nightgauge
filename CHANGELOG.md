@@ -20,9 +20,10 @@ changelog, and the release workflow refuses a tag that does not.
   in a merge queue, with the orchestrator's own re-check: a hold finding (including
   one already on the PR) dequeues the PR, keeps its branch, prints `held` and `hold_reason`
   in `--json`, and exits non-zero instead of merging it unread (#3482).
-- A red scheduled or manually dispatched `claude-skills-live` canary run now files, or comments on, a
-  `canary: claude-skills-live <version> drift` issue, keyed on the pinned Claude
-  Code version (or `unknown` when the pin cannot be read), instead of failing silently in the Actions tab (#3442).
+- A red scheduled or manually dispatched `claude-skills-live` canary run now files,
+  or comments on, a `canary: claude-skills-live <version> drift` issue, keyed on
+  the pinned Claude Code version (or `unknown` when the pin cannot be read),
+  instead of failing silently in the Actions tab (#3442).
 - `nightgauge doctor` now reports a stranded fork ref (NGD052) whose issue is
   still open once its pinned commit is 30 days old, with manual remedies only;
   younger open refs are still only counted, and none is ever pruned (#3438).

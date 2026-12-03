@@ -1669,10 +1669,11 @@ few Haiku turns and needs an authenticated CLI, so it carries its own
 and on `workflow_dispatch`, with Claude Code at its reviewed pin
 (`scripts/adapter-cli-pin.sh claude-headless`) and `CLAUDE_CODE_OAUTH_TOKEN` on
 that step alone. The job fails when the test skips or reports no `PASS`, and it
-is not a required check. A red run uploads a `canary-summary-claude-skills-live`
-row that the `report` job turns into a new or commented
-`canary: claude-skills-live <version> drift` issue, keyed on the pinned version. Run it by hand after changing those flags or upgrading
-Claude Code:
+is not a required check. Every run that is not cancelled uploads a
+`canary-summary-claude-skills-live` row; when that row fails, the `report` job
+files or comments on a `canary: claude-skills-live <version> drift` issue, keyed
+on the pinned version (`unknown` when no valid version is available). Run it by
+hand after changing those flags or upgrading Claude Code:
 
 ```bash
 go test -tags claude_integration -run TestClaudeSkillsTreeLive ./internal/execution/adapters/
