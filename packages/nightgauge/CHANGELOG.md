@@ -17,7 +17,8 @@ and this project adheres to
   only after a partial-delivery no-op, so a queue at concurrency 1 keeps moving.
   While queued items wait on the same open blockers, the blocker poll backs off from
   30 seconds to at most 5 minutes, and returns to 30 seconds when the blocker set
-  changes or a slot frees (#3518).
+  changes or a slot frees; a blocker closed meanwhile is still noticed within one
+  poll at the current delay (#3518).
 
 ## [0.8.10] - 2026-12-01
 
