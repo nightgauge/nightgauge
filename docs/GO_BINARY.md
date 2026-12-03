@@ -205,6 +205,12 @@ write can still complete (for example after an unlock prompt is answered) and
 the key would then exist in two places. `status` reports the keychain as
 unavailable and why. The environment variable works everywhere.
 
+**Model-provider API keys** use `nightgauge auth provider set|status|clear
+<provider>` instead: account `provider.<name>.api_key`, environment first,
+then the keychain, and no machine-tier file fallback. With no keychain, `set`
+fails and the provider's environment variable is the only source. See
+[CONFIGURATION.md](CONFIGURATION.md#model-provider-api-keys-nightgauge-auth-provider).
+
 **Threat model** (ADR-024 § 5). The keychain protects the key from other OS
 users, from backups and sync of plain files, and from commits; it does not
 isolate it from other programs running as you. Any process running as the same

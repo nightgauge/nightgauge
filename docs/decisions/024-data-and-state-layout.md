@@ -261,9 +261,9 @@ ciphertext is permanent in history).
 
 > **Amendment (2026-12-03, #3850): a provider API key may be stored in the keychain.** The
 > "env only" rule in the model-provider row of the table above is superseded for provider API
-> keys; the row is kept as the record. This records the decided contract; the command, the
-> scope and cap configuration and the `repo_tier_credentials.go` entry are not yet
-> implemented, and until they land provider keys remain environment only.
+> keys; the row is kept as the record. `nightgauge auth provider set|status|clear` and the
+> `repo_tier_credentials.go` entry landed in #3851. The scope and cap configuration has not,
+> so no run reads a stored key yet and runs still authenticate from the environment.
 >
 > - **Store.** A model-provider API key may be stored in the OS keychain through
 >   `internal/keychain`, service `nightgauge`, account `provider.<name>.api_key`. It is written

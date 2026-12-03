@@ -42,6 +42,10 @@ var repoTierProtectedKeys = []repoTierProtectedKey{
 	// users maps chat identities to forge logins for inbound auth (#2510).
 	{root: "users", hardStrip: true},
 	{root: "github_auth", secrets: []string{"token", "tokens.*", "app.private_key", "app.private_key_path"}},
+	// provider.<name>.api_key is a model-provider API key (ADR-024 § 5,
+	// amended by #3850). It is kept in the OS keychain or the environment;
+	// a repository may neither carry one nor shadow the machine's.
+	{root: "provider", hardStrip: true, secrets: []string{"*.api_key"}},
 }
 
 // ErrRepoTierCredential marks a load refused because a repository tier holds a
@@ -69,6 +73,9 @@ type repoTierCredentialView struct {
 	Platform struct {
 		LicenseKey yaml.Node `yaml:"license_key"`
 	} `yaml:"platform"`
+	Provider map[string]struct {
+		APIKey yaml.Node `yaml:"api_key"`
+	} `yaml:"provider"`
 }
 
 // credentialValue is one credential leaf as the loader will see it.
@@ -86,6 +93,9 @@ func repoTierCredentialFields(v *repoTierCredentialView) []credentialValue {
 	}
 	for owner, n := range v.GitHubAuth.Tokens {
 		out = append(out, credentialValue{path: "github_auth.tokens." + redactCredentialShaped(owner), node: n})
+	}
+	for name, p := range v.Provider {
+		out = append(out, credentialValue{path: "provider." + redactCredentialShaped(name) + ".api_key", node: p.APIKey})
 	}
 	return out
 }
@@ -115,7 +125,7 @@ func ValidateRepoTierSecrets(data []byte, path string) error {
 	if err := yaml.Unmarshal(data, &view); err != nil {
 		// A credential block of the wrong shape. yaml.v3's type errors quote
 		// the offending scalar, which may be the credential: never pass them on.
-		return repoTierCredentialError(path, []string{"github_auth / platform (the block is not a mapping of strings)"})
+		return repoTierCredentialError(path, []string{"github_auth / platform / provider (the block is not a mapping of strings)"})
 	}
 	var offending []string
 	for _, f := range repoTierCredentialFields(&view) {
@@ -197,13 +207,21 @@ func repoTierCredentialError(path string, offending []string) error {
 	if p, err := machineConfigPathInUse(); err == nil && p != "" {
 		machine = p
 	}
+	providerHint := ""
+	for _, o := range offending {
+		if strings.HasPrefix(o, "provider.") {
+			providerHint = ". A model-provider API key is never read from a config file: " +
+				"run `nightgauge auth provider set <name>` or set the provider's environment variable"
+			break
+		}
+	}
 	return fmt.Errorf("%w: %s holds a plaintext secret at %s (value redacted). "+
 		"This file belongs to the repository, so it accepts only an environment reference such as "+
 		"`token: env:MY_VARIABLE`. For GitHub, run `nightgauge forge auth refresh` "+
 		"(it stores the gh token in the OS keychain and removes literal GitHub tokens from these files), "+
 		"or name the account in github_user; for any credential, move the literal value to %s, "+
-		"which is outside every repository. If the value was ever committed, rotate it",
-		ErrRepoTierCredential, path, strings.Join(offending, ", "), machine)
+		"which is outside every repository. If the value was ever committed, rotate it%s",
+		ErrRepoTierCredential, path, strings.Join(offending, ", "), machine, providerHint)
 }
 
 // machineConfigPathInUse is the machine-tier file the loader reads. There is

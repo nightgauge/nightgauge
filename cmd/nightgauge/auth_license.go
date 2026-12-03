@@ -4,20 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/keychain"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 // newLicenseStore is the store every license-key read and write goes through.
 var newLicenseStore = keychain.New
-
-// maxLicenseInput bounds what `auth license set` reads from stdin.
-const maxLicenseInput = 16 << 10
 
 func authLicenseCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -118,27 +113,9 @@ func noLicenseArgs(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-// readLicenseInput reads the key from stdin: without echo at a terminal,
-// otherwise the whole (bounded) stream.
+// readLicenseInput reads the license key from stdin (readSecretInput).
 func readLicenseInput(cmd *cobra.Command) (string, error) {
-	in := cmd.InOrStdin()
-	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		fmt.Fprint(cmd.ErrOrStderr(), "Paste the license key, then press Enter: ")
-		b, err := term.ReadPassword(int(f.Fd()))
-		fmt.Fprintln(cmd.ErrOrStderr())
-		if err != nil {
-			return "", fmt.Errorf("read license key: %w", err)
-		}
-		return string(b), nil
-	}
-	b, err := io.ReadAll(io.LimitReader(in, maxLicenseInput+1))
-	if err != nil {
-		return "", fmt.Errorf("read license key: %w", err)
-	}
-	if len(b) > maxLicenseInput {
-		return "", errors.New("stdin is too large to be a license key")
-	}
-	return string(b), nil
+	return readSecretInput(cmd, "license key")
 }
 
 // licenseStatus is the `auth license status --json` shape. It never carries

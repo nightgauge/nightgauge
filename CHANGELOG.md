@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- `nightgauge auth provider set|status|clear anthropic` stores a model-provider API
+  key in the OS keychain (account `provider.anthropic.api_key`), read from stdin, with
+  `ANTHROPIC_API_KEY` taking precedence; `status` shows only the source and a fingerprint,
+  `set` refuses on a CI host, and there is no file fallback. A repository config file may no
+  longer carry `provider.*.api_key` in plaintext. Storing a key does not yet change how runs
+  authenticate (#3851).
 - `nightgauge pr merge` now re-checks the pipeline review while the PR waits
   in a merge queue, with the orchestrator's own re-check: a hold finding (including
   one already on the PR) dequeues the PR, keeps its branch, prints `held` and `hold_reason`

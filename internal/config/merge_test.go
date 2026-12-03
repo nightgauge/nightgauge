@@ -1191,3 +1191,67 @@ func TestHomeDirProjectIsMachineTier(t *testing.T) {
 		}
 	})
 }
+
+// TestRepoTierProviderAPIKey: a model-provider API key (ADR-024 § 5, amended
+// by #3850) is refused in plaintext from a repository tier, accepted as an
+// env: reference, and the whole provider block is stripped before the merge.
+func TestRepoTierProviderAPIKey(t *testing.T) {
+	const secret = "sk-ant-literal-provider-key"
+	t.Run("plaintext refused", func(t *testing.T) {
+		withNoMachineConfig(t)
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\nprovider:\n  anthropic:\n    api_key: "+secret+"\n")
+		_, err := LoadMerged(dir)
+		if !errors.Is(err, ErrRepoTierCredential) {
+			t.Fatalf("LoadMerged: err = %v, want ErrRepoTierCredential", err)
+		}
+		if !strings.Contains(err.Error(), "provider.anthropic.api_key") {
+			t.Errorf("error does not name provider.anthropic.api_key: %v", err)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error leaks the value: %v", err)
+		}
+	})
+	t.Run("plaintext refused from local tier", func(t *testing.T) {
+		withNoMachineConfig(t)
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\n")
+		writeLocalYAML(t, dir, "provider:\n  anthropic:\n    api_key: "+secret+"\n")
+		if _, err := LoadMerged(dir); !errors.Is(err, ErrRepoTierCredential) {
+			t.Fatalf("LoadMerged: err = %v, want ErrRepoTierCredential", err)
+		}
+	})
+	t.Run("env reference accepted", func(t *testing.T) {
+		withNoMachineConfig(t)
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\nprovider:\n  anthropic:\n    api_key: env:ANTHROPIC_API_KEY\n")
+		if _, err := LoadMerged(dir); err != nil {
+			t.Fatalf("LoadMerged refused an env: reference: %v", err)
+		}
+	})
+	t.Run("not a mapping", func(t *testing.T) {
+		err := ValidateRepoTierSecrets([]byte("provider:\n  anthropic: "+secret+"\n"), "/repo/.nightgauge/config.yaml")
+		if !errors.Is(err, ErrRepoTierCredential) || strings.Contains(err.Error(), secret) {
+			t.Fatalf("ValidateRepoTierSecrets = %v; want a redacted refusal", err)
+		}
+	})
+	t.Run("credential-shaped name redacted", func(t *testing.T) {
+		name := "ghp_" + strings.Repeat("A1", 18)
+		err := ValidateRepoTierSecrets([]byte("provider:\n  "+name+":\n    api_key: literal\n"), "/repo/.nightgauge/config.yaml")
+		if !errors.Is(err, ErrRepoTierCredential) || strings.Contains(err.Error(), name) {
+			t.Fatalf("ValidateRepoTierSecrets = %v; want a refusal that does not quote the name", err)
+		}
+		if !strings.Contains(err.Error(), "nightgauge auth provider set") {
+			t.Errorf("refusal does not point at auth provider set: %v", err)
+		}
+	})
+	t.Run("block stripped", func(t *testing.T) {
+		if !isHardStrippedMachineKey("provider") {
+			t.Fatal("provider is not hard-stripped from repository tiers")
+		}
+		out := removeTopLevelYAMLKey([]byte("owner: acme\nprovider:\n  anthropic:\n    api_key: env:X\n"), "provider")
+		if strings.Contains(string(out), "provider") {
+			t.Fatalf("provider block survived the strip:\n%s", out)
+		}
+	})
+}

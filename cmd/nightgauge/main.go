@@ -13020,7 +13020,7 @@ func authCmd() *cobra.Command {
 		Use:   "auth",
 		Short: "Authentication operations",
 	}
-	cmd.AddCommand(authCheckCmd(), authLicenseCmd())
+	cmd.AddCommand(authCheckCmd(), authLicenseCmd(), authProviderCmd())
 	return cmd
 }
 

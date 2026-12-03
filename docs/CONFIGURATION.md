@@ -354,14 +354,61 @@ nightgauge auth license clear
 The extension stores a key entered in its UI by piping it to
 `nightgauge auth license set`; it never opens the keychain itself.
 
+#### Model-provider API keys: `nightgauge auth provider`
+
+A model-provider API key may be stored in the OS keychain under service
+`nightgauge`, account `provider.<name>.api_key` (ADR-024 § 5, amended by
+#3850). The supported provider is `anthropic`, whose environment variable is
+`ANTHROPIC_API_KEY`. A key resolves from the environment variable first, then
+the keychain entry. Unlike the license key, it has no file form: on a host with
+no keychain, `set` fails and you use the environment variable.
+
+```bash
+# Store the key, read from stdin (never an argument). At a terminal it prompts
+# and reads without echo.
+printf '%s' "$ANTHROPIC_API_KEY" | nightgauge auth provider set anthropic
+
+# Show where the key comes from (env, keychain or none) and its fingerprint.
+nightgauge auth provider status anthropic
+nightgauge auth provider status anthropic --json
+
+# Delete the keychain entry (and any stray machine-tier copy).
+nightgauge auth provider clear anthropic
+```
+
+Each subcommand takes `--json`, which never carries the key:
+
+| Command  | JSON fields                                                                         |
+| -------- | ----------------------------------------------------------------------------------- |
+| `set`    | `provider`, `source`, `fingerprint`                                                 |
+| `status` | `provider`, `source`, `envVar`, `fingerprint`, `keychainAvailable`, `keychainError` |
+| `clear`  | `provider`, `keychainCleared`, `fileCleared`, `path`, `keychainError`, `noKeychain` |
+
+- `set` refuses to write on a CI host (`CI=true`) and says to set the variable
+  in the job's environment. If `ANTHROPIC_API_KEY` is set, it notes that the
+  variable takes precedence.
+- `status` prints `source:`, `fingerprint:` and, when the keychain cannot be
+  used, `keychain: unavailable (<reason>)`; never the key.
+- `clear` removes the keychain entry and any stray `provider.<name>.api_key` in
+  the machine-tier file. It exits non-zero when the keychain could not be reached; a host with no
+  keychain at all is not a failure.
+- An unknown provider name exits 2 and lists the supported providers.
+- A repository tier may not carry `provider.*.api_key` in plaintext, and the
+  `provider` block is removed from repository tiers before the merge.
+
+Storing a key does not yet change how runs authenticate: a run uses a stored
+key only once the machine-tier scope and spend cap the ADR requires exist.
+
 #### Plaintext secrets in repository config are refused
 
 The repository tiers, `.nightgauge/config.yaml` (committed) and
 `.nightgauge/config.local.yaml` (one `git add -f` from a commit), accept the
 credential keys `github_auth.token`, `github_auth.tokens.<owner>`,
-`github_auth.app.private_key`, `github_auth.app.private_key_path` and
-`platform.license_key` only as an `env:VAR_NAME` reference, and the variable
-name may not itself look like a token:
+`github_auth.app.private_key`, `github_auth.app.private_key_path`,
+`platform.license_key` and `provider.<name>.api_key` only as an `env:VAR_NAME`
+reference, and the variable name may not itself look like a token. The
+`platform` and `provider` blocks are then removed from the repository tiers
+before the merge, so even an `env:` reference there is ignored:
 
 ```yaml
 # .nightgauge/config.yaml

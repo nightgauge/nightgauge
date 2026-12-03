@@ -355,3 +355,170 @@ func TestResolveLicenseKeyInCIPrefersEnvironment(t *testing.T) {
 		t.Fatalf("ResolveLicenseKey in CI = %+v, %v; want the environment's key", got, err)
 	}
 }
+
+// stubBackend is a backend whose every call returns err.
+type stubBackend struct{ err error }
+
+func (b stubBackend) Get(string, string) (string, error) { return "", b.err }
+func (b stubBackend) Set(string, string, string) error   { return b.err }
+func (b stubBackend) Delete(string, string) error        { return b.err }
+
+func anthropic(t *testing.T) Provider {
+	t.Helper()
+	p, ok := LookupProvider("anthropic")
+	if !ok {
+		t.Fatal("anthropic is not a supported provider")
+	}
+	return p
+}
+
+// The provider entry contract (ADR-024 § 5, amended by #3850).
+func TestProviderEntryContractIsPinned(t *testing.T) {
+	p := anthropic(t)
+	if got := ProviderAccount(p.Name); got != "provider.anthropic.api_key" {
+		t.Errorf("ProviderAccount = %q, want provider.anthropic.api_key", got)
+	}
+	if p.EnvVar != "ANTHROPIC_API_KEY" {
+		t.Errorf("EnvVar = %q, want ANTHROPIC_API_KEY", p.EnvVar)
+	}
+	if got := SupportedProviders(); len(got) != 1 || got[0] != "anthropic" {
+		t.Errorf("SupportedProviders = %v", got)
+	}
+	if _, ok := LookupProvider("openai-typo"); ok {
+		t.Error("LookupProvider accepted an unknown provider")
+	}
+}
+
+func TestProviderKeyRoundTripStaysInKeychain(t *testing.T) {
+	keyring.MockInit()
+	path := machineFile(t)
+	s := newStore(nil)
+	p := anthropic(t)
+
+	res, err := s.SetProviderKey(p, "sk-ant-roundtrip")
+	if err != nil || res.Source != SourceKeychain {
+		t.Fatalf("SetProviderKey = %+v, %v", res, err)
+	}
+	if v, err := keyring.Get(Service, "provider.anthropic.api_key"); err != nil || v != "sk-ant-roundtrip" {
+		t.Fatalf("keychain entry = %q, %v", v, err)
+	}
+	got, err := s.ResolveProviderKey(p)
+	if err != nil || got.Source != SourceKeychain || got.Value != "sk-ant-roundtrip" {
+		t.Fatalf("ResolveProviderKey = %+v, %v", got, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a provider write touched the machine file: %v", err)
+	}
+}
+
+func TestProviderKeyEnvOutranksKeychain(t *testing.T) {
+	keyring.MockInit()
+	machineFile(t)
+	p := anthropic(t)
+	if err := keyring.Set(Service, ProviderAccount(p.Name), "sk-ant-keychain"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := newStore(map[string]string{p.EnvVar: "  sk-ant-env  "}).ResolveProviderKey(p)
+	if err != nil || got.Source != SourceEnv || got.Value != "sk-ant-env" {
+		t.Fatalf("ResolveProviderKey = %+v, %v; want env", got, err)
+	}
+}
+
+func TestProviderKeySetInCIWritesNothing(t *testing.T) {
+	keyring.MockInit()
+	path := machineFile(t)
+	p := anthropic(t)
+	_, err := newStore(map[string]string{"CI": "true"}).SetProviderKey(p, "sk-ant-ci")
+	if !errors.Is(err, config.ErrCredentialWriteInCI) || !strings.Contains(err.Error(), p.EnvVar) {
+		t.Fatalf("SetProviderKey in CI: err = %v; want ErrCredentialWriteInCI naming %s", err, p.EnvVar)
+	}
+	if _, gerr := keyring.Get(Service, ProviderAccount(p.Name)); gerr == nil {
+		t.Error("the keychain holds a key written in CI")
+	}
+	if _, serr := os.Stat(path); !errors.Is(serr, os.ErrNotExist) {
+		t.Errorf("the machine file was written in CI: %v", serr)
+	}
+}
+
+// With no keychain the license key falls back to the machine file; a
+// provider key must not.
+func TestProviderKeyNoKeychainHasNoFileFallback(t *testing.T) {
+	path := machineFile(t)
+	p := anthropic(t)
+	s := &Store{backend: stubBackend{errors.New("couldn't determine address of session bus")},
+		timeout: time.Second, getenv: func(string) string { return "" }}
+	_, err := s.SetProviderKey(p, "sk-ant-nofallback")
+	if err == nil || !strings.Contains(err.Error(), p.EnvVar) || !strings.Contains(err.Error(), "no OS keychain on this host") {
+		t.Fatalf("SetProviderKey without a keychain: err = %v; want an error naming %s", err, p.EnvVar)
+	}
+	if strings.Contains(err.Error(), "sk-ant-nofallback") {
+		t.Fatalf("error leaks the key: %v", err)
+	}
+	if _, serr := os.Stat(path); !errors.Is(serr, os.ErrNotExist) {
+		t.Fatalf("a provider key reached the machine file: %v", serr)
+	}
+	got, err := s.ResolveProviderKey(p)
+	if err != nil || got.Source != SourceNone || got.KeychainErr == nil {
+		t.Fatalf("ResolveProviderKey = %+v, %v; want none with KeychainErr", got, err)
+	}
+}
+
+func TestProviderKeyResolveIgnoresMachineFile(t *testing.T) {
+	keyring.MockInit()
+	path := machineFile(t)
+	writeMachine(t, path, "provider:\n  anthropic:\n    api_key: sk-ant-file\n")
+	got, err := newStore(nil).ResolveProviderKey(anthropic(t))
+	if err != nil || got.Source != SourceNone || got.Value != "" {
+		t.Fatalf("ResolveProviderKey = %+v, %v; want none (the machine file is never read)", got, err)
+	}
+}
+
+func TestNormalizeProviderKeyNeverQuotesInput(t *testing.T) {
+	if k, err := NormalizeProviderKey("  sk-ant-x\n"); err != nil || k != "sk-ant-x" {
+		t.Fatalf("NormalizeProviderKey = %q, %v", k, err)
+	}
+	if _, err := NormalizeProviderKey("sk-ant secret"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("NormalizeProviderKey accepted or quoted a spaced value: %v", err)
+	}
+	if _, err := NormalizeProviderKey(" \n"); err == nil {
+		t.Fatal("NormalizeProviderKey accepted an empty value")
+	}
+}
+
+// blockingBackend never answers, so every call times out.
+type blockingBackend struct{ release chan struct{} }
+
+func (b blockingBackend) Get(string, string) (string, error) { <-b.release; return "", nil }
+func (b blockingBackend) Set(string, string, string) error   { <-b.release; return nil }
+func (b blockingBackend) Delete(string, string) error        { <-b.release; return nil }
+
+func TestProviderKeySetFailuresWriteNothingElsewhere(t *testing.T) {
+	p := anthropic(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	cases := map[string]struct {
+		backend backend
+		check   func(error) bool
+	}{
+		"refused": {stubBackend{errors.New("the keychain refused the operation")}, func(err error) bool {
+			return strings.Contains(err.Error(), "refused the write") && strings.Contains(err.Error(), p.EnvVar)
+		}},
+		"timeout": {blockingBackend{release}, func(err error) bool { return errors.Is(err, ErrTimeout) }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := machineFile(t)
+			s := &Store{backend: tc.backend, timeout: 20 * time.Millisecond, getenv: func(string) string { return "" }}
+			_, err := s.SetProviderKey(p, "sk-ant-failure")
+			if err == nil || !tc.check(err) || strings.Contains(err.Error(), "sk-ant-failure") {
+				t.Fatalf("SetProviderKey = %v", err)
+			}
+			if _, serr := os.Stat(path); !errors.Is(serr, os.ErrNotExist) {
+				t.Fatalf("a failed provider write reached the machine file: %v", serr)
+			}
+		})
+	}
+	if _, err := newStore(nil).SetProviderKey(p, ""); err == nil {
+		t.Fatal("SetProviderKey stored an empty key")
+	}
+}
