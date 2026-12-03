@@ -1015,7 +1015,7 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 	}
 	if hook := composeOnPoll(
 		r.queueClosedIssueCheck(gh, workdir, issueNumber, prNumber, snap),
-		r.queueReviewRecheck(gh, workdir, issueNumber, prNumber, reviewSeen),
+		r.QueueReviewRecheck(reviewReaderOf(gh), workdir, issueNumber, prNumber, reviewSeen),
 	); hook != nil {
 		opts.OnPoll = hook
 	}
@@ -1862,13 +1862,32 @@ type workdirBoundClient interface {
 	withWorkdir(dir string) ghClient
 }
 
+// reviewReaderOf returns gh as a ReviewReader, or nil when it cannot read
+// reviews (a typed nil would defeat QueueReviewRecheck's nil check).
+func reviewReaderOf(gh ghClient) ReviewReader {
+	if rc, ok := gh.(ReviewReader); ok {
+		return rc
+	}
+	return nil
+}
+
 // execGhClient calls `gh` via os/exec.
 type execGhClient struct {
 	workdir string
+	// repo, when set (owner/name), pins review reads to that repository
+	// instead of the one gh resolves from workdir (#3482).
+	repo string
 }
 
 func (c *execGhClient) withWorkdir(dir string) ghClient {
-	return &execGhClient{workdir: dir}
+	return &execGhClient{workdir: dir, repo: c.repo}
+}
+
+// NewRepoReviewReader returns a ReviewReader bound to ownerRepo (owner/name),
+// or to the workdir's repository when ownerRepo is empty. `nightgauge pr
+// merge --repo` can name a repository other than the checkout (#3482).
+func NewRepoReviewReader(workdir, ownerRepo string) ReviewReader {
+	return &execGhClient{workdir: workdir, repo: ownerRepo}
 }
 
 func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, error) {
@@ -2129,7 +2148,7 @@ func (c *execGhClient) EditPRBody(ctx context.Context, prNumber int, body string
 	return nil
 }
 
-// ReviewComment implements reviewClient: the newest pipeline review comment
+// ReviewComment implements ReviewReader: the newest pipeline review comment
 // (`<!-- nightgauge:pr-review -->`), from the reviewer identity only. Anyone can
 // comment on a pull request, so a marker in someone else's comment is not a
 // review and must not be able to hold a merge or file an issue.
@@ -2137,11 +2156,19 @@ func (c *execGhClient) ReviewComment(ctx context.Context, prNumber int) (ReviewC
 	filter := fmt.Sprintf(`.[] | select(.user.login == %q and (.body | startswith(%q))) | {body, updated_at}`,
 		reviewCommentAuthor, reviewCommentMarker)
 	out, err := github.RunGhSubprocess(ctx, c.workdir, "api", "--paginate",
-		fmt.Sprintf("repos/{owner}/{repo}/issues/%d/comments", prNumber), "--jq", filter)
+		fmt.Sprintf("repos/%s/issues/%d/comments", c.repoPath(), prNumber), "--jq", filter)
 	if err != nil {
 		return ReviewComment{}, false, normalizeGhError(err)
 	}
 	return lastReviewComment(out)
+}
+
+// repoPath is the REST path segment for the client's repository.
+func (c *execGhClient) repoPath() string {
+	if c.repo != "" {
+		return c.repo
+	}
+	return "{owner}/{repo}"
 }
 
 // MergeQueueStatus implements mergeQueueClient over `gh api graphql`, with

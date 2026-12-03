@@ -16,12 +16,23 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- `nightgauge pr merge` now re-checks the pipeline review while the PR waits
+  in a merge queue, with the orchestrator's own re-check: a hold finding (including
+  one already on the PR) dequeues the PR, keeps its branch, prints `held` and `hold_reason`
+  in `--json`, and exits non-zero instead of merging it unread (#3482).
 - A red scheduled or manually dispatched `claude-skills-live` canary run now files, or comments on, a
   `canary: claude-skills-live <version> drift` issue, keyed on the pinned Claude
   Code version (or `unknown` when the pin cannot be read), instead of failing silently in the Actions tab (#3442).
 - `nightgauge doctor` now reports a stranded fork ref (NGD052) whose issue is
   still open once its pinned commit is 30 days old, with manual remedies only;
   younger open refs are still only counted, and none is ever pruned (#3438).
+
+### Changed
+
+- The Claude plugin's version is now 1.29.6, because the pr-create skill's
+  security-and-scope include changed after 0.8.10 (#3828). Without the bump,
+  `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every
+  0.8.11 release candidate, and installed plugins would not receive the change.
 
 ### Fixed
 
