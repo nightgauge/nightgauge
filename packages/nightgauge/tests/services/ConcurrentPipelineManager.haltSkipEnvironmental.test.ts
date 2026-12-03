@@ -93,6 +93,18 @@ const gitComposeBranchName = vi.fn(
   }
 );
 
+// No git and no forge (#3518): the halt path reads the issue and branch-PR state
+// through `gh` (shouldSuppressFailurePage). Every read answers empty, which the
+// fail-safe parsers take as "open, no PR", so the suite does not depend on the
+// fixture issues' real state on GitHub and makes no network call.
+vi.mock("child_process", async (importActual) => {
+  const answer = (...args: unknown[]) => {
+    const done = args[args.length - 1] as (err: null, out: object) => void;
+    done(null, { stdout: "", stderr: "" });
+  };
+  return { ...(await importActual<object>()), exec: answer, execFile: answer };
+});
+
 vi.mock("../../src/services/IpcClient", () => ({
   IpcClient: {
     getInstance: () => ({

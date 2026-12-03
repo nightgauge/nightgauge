@@ -200,6 +200,20 @@ function setup(initial: QueueItem[], maxConcurrent = 1) {
     started,
     pending: () => items.filter((i) => i.status === "pending").map((i) => i.issueNumber),
     closeOnForge: () => forge.set(BLOCKER, "CLOSED"),
+    /** Queue another item, as an enqueue the daemon has not announced yet. */
+    add: (i: QueueItem) => {
+      items = [...items, i];
+    },
+    /** When each dequeue ran, on the fake clock: one per poll while no slot runs. */
+    dequeueTimes(): number[] {
+      const times: number[] = [];
+      const real = dequeue.getMockImplementation()!;
+      dequeue.mockImplementation(async (slots: number) => {
+        times.push(Date.now());
+        return real(slots);
+      });
+      return times;
+    },
     /** Announce the queue as it stands and let the debounced fill run. */
     async announce() {
       announce(state());
@@ -296,7 +310,8 @@ describe("a closed blocker wakes the items queued behind it (#3487, Part G)", ()
   it("keeps a successor whose blocker is open queued across polls", async () => {
     const h = track(await afterNoOp());
     h.dequeue.mockClear();
-    await vi.advanceTimersByTimeAsync(3 * POLL_MS);
+    // Polls at 30, 90 and 210 s: the delay doubles while the set is unchanged (#3518).
+    await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
     expect(h.dequeue).toHaveBeenCalledTimes(3);
     expect(h.started).toEqual([BLOCKER]);
     expect(h.pending()).toEqual([FIRST, SECOND]);
@@ -437,6 +452,112 @@ describe("a closed blocker wakes the items queued behind it (#3487, Part G)", ()
     h.queue.getQueue.mockClear();
     await vi.advanceTimersByTimeAsync(3 * POLL_MS);
     expect(h.queue.getQueue).not.toHaveBeenCalled();
+  });
+
+  describe("backs off while the blocker set is unchanged (#3518)", () => {
+    /** The gaps between consecutive entries, in seconds. */
+    const gaps = (times: number[]) => times.slice(1).map((t, i) => (t - times[i]) / 1000);
+
+    it("doubles the delay from 30 s after each unchanged poll, and stops at 5 min", async () => {
+      const h = track(await afterNoOp());
+      const times = h.dequeueTimes();
+      const start = Date.now();
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120 + 240 + 300 + 300) * 1000);
+      // The first poll was armed by afterNoOp's announce, a moment before `start`.
+      expect(times[0] - start).toBeLessThanOrEqual(30_000);
+      expect(gaps(times)).toEqual([60, 120, 240, 300, 300]);
+      expect(h.started).toEqual([BLOCKER]);
+    });
+
+    it("goes back to 30 s when the blocker set changes", async () => {
+      const h = track(await afterNoOp());
+      // Polls at 30, 90 and 210 s; the next is armed 240 s out.
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
+      const times = h.dequeueTimes();
+      h.add(
+        item(SECOND + 1, {
+          blockedBy: [{ number: SECOND + 100, title: "", url: "", state: "OPEN" }],
+        })
+      );
+      const changed = Date.now();
+      await h.announce();
+      await vi.advanceTimersByTimeAsync((30 + 60) * 1000);
+      // The announce's own debounced fill runs at 0.1 s; the polls follow it.
+      const polls = times.filter((t) => t - changed >= 1000);
+      expect(polls.map((t) => (t - changed) / 1000)).toEqual([30, 90]);
+    });
+
+    it("goes back to 30 s when a slot frees", async () => {
+      const h = track(await afterNoOp());
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
+      // An unblocked item runs and ends; the blocker set never changes.
+      h.add(item(1));
+      await h.manager.fillSlots();
+      expect(h.started).toEqual([BLOCKER, 1]);
+      h.end(1, { success: true, error: undefined, failedStage: undefined });
+      await h.manager.settleForTest(1);
+      const freed = Date.now();
+      const times = h.dequeueTimes();
+      await vi.advanceTimersByTimeAsync(30 * 1000);
+      expect(times.map((t) => (t - freed) / 1000)).toContain(30);
+    });
+
+    it("still notices a cleared blocker within one poll at the current delay", async () => {
+      const h = track(await afterNoOp());
+      // Polls at 30, 90 and 210 s; the next is armed 240 s out.
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
+      h.closeOnForge();
+      await vi.advanceTimersByTimeAsync(239 * 1000);
+      expect(h.started).toEqual([BLOCKER]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(h.started).toEqual([BLOCKER, FIRST]));
+    });
+
+    it("keeps backing off when the same set is written another way", async () => {
+      const h = track(await afterNoOp());
+      // Polls at 30, 90 and 210 s; the next is armed 240 s out.
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
+      const times = h.dequeueTimes();
+      // The same blocker, named with its repo in another case.
+      h.add(
+        item(SECOND + 1, {
+          blockedBy: [
+            { number: BLOCKER, title: "", url: "", state: "OPEN", repo: REPO.toUpperCase() },
+          ],
+        })
+      );
+      const announced = Date.now();
+      await h.announce();
+      await vi.advanceTimersByTimeAsync(239 * 1000);
+      expect(times.filter((t) => t - announced >= 1000)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(times.filter((t) => t - announced >= 1000)).toHaveLength(1);
+    });
+
+    it("starts the next blocker set at 30 s once the waiters cleared", async () => {
+      const h = track(await afterNoOp());
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
+      await h.queue.clear();
+      // The poll armed 240 s out finds no waiter and stops.
+      await vi.advanceTimersByTimeAsync(240 * 1000);
+      const times = h.dequeueTimes();
+      h.add(successor(FIRST));
+      const announced = Date.now();
+      await h.announce();
+      await vi.advanceTimersByTimeAsync(30 * 1000);
+      const polls = times.filter((t) => t - announced >= 1000);
+      expect(polls.map((t) => (t - announced) / 1000)).toEqual([30]);
+    });
+
+    it("leaves no timer behind on dispose once backed off", async () => {
+      const h = track(await afterNoOp());
+      await vi.advanceTimersByTimeAsync((30 + 60 + 120) * 1000);
+      h.queue.getQueue.mockClear();
+      h.manager.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(600 * 1000);
+      expect(h.queue.getQueue).not.toHaveBeenCalled();
+    });
   });
 
   it("stops both wakes on dispose, also during a poll's queue read", async () => {

@@ -22,7 +22,7 @@
  * below fail.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { classifyTerminalKind, signalTerminalKind } from "@nightgauge/sdk";
@@ -430,6 +430,13 @@ describe("a partial-delivery no-op is read from its booking, never from text (#3
   beforeEach(() => {
     vi.clearAllMocks();
     fakeCloneLayout("/test-repo");
+    // The negative cases assert no refill starts: advance a fake clock past
+    // every pending fill instead of waiting on a real one (#3518).
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   /**
@@ -509,8 +516,9 @@ describe("a partial-delivery no-op is read from its booking, never from text (#3
       ...result,
     });
     await manager.settleForTest(3487);
-    // Long enough for a refill to start: the negative cases assert there is none.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Past the pending-fill debounce (100 ms) many times over: a refill that
+    // was going to start has started, so the negative cases can assert none.
+    await vi.advanceTimersByTimeAsync(1_000);
     return { clear, drain, started, kind: onSlotFailed.mock.calls[0][5] };
   }
 
@@ -520,23 +528,57 @@ describe("a partial-delivery no-op is read from its booking, never from text (#3
       terminalKind: "not_pipeline_actionable",
       error: new Error(`${booking}x`),
     });
-    await vi.waitFor(() => expect(started).toEqual([3487, 3488]));
+    expect(started).toEqual([3487, 3488]);
     expect(drain).not.toHaveBeenCalled();
     expect(clear).not.toHaveBeenCalled();
   });
 
+  // #3518: every skip that keeps the queue running fills the freed slot, not
+  // only the partial no-op. None of these results carries `partialNoOp`, so
+  // each is still a failure: its epic successors are drained, the queue is not
+  // cleared and not paused, and the next pending item starts.
   it.each([
-    ["a real failure", { error: new Error("stage exited 1") }],
     [
-      "a publication verdict",
+      "a not_pipeline_actionable skip",
+      {
+        error: new Error(
+          "exit 1: [not-pipeline-actionable] feature-dev declared the issue human-only"
+        ),
+      },
+    ],
+    [
+      "a publication verdict (also not_pipeline_actionable)",
       {
         terminalKind: "not_pipeline_actionable",
         error: new Error("[not-pipeline-actionable] publication-boundary verdict"),
       },
     ],
-  ])("treats %s as before: drains, and does not refill", async (_name, result) => {
-    const { started, drain } = await settle(result);
+    [
+      "a parked kind (provider_billing)",
+      { error: new Error("exit 1: [provider-billing] Credit balance is too low") },
+    ],
+    [
+      "an environmental kind (stream_idle_timeout)",
+      { error: new Error("API Error: Stream idle timeout - partial response received") },
+    ],
+    ["an API overload (529)", { error: new Error("API Error: Overloaded") }],
+    [
+      "a transient network blip",
+      { error: new Error("API Error: The socket connection was closed unexpectedly") },
+    ],
+    ["a stall kill", { error: new Error("[stall-killed] stage exceeded stall idle threshold") }],
+  ])("fills the freed slot after %s, and halts nothing", async (_name, result) => {
+    const { started, drain, clear } = await settle(result);
+    expect(started).toEqual([3487, 3488]);
     expect(drain).toHaveBeenCalledTimes(1);
+    expect(clear).not.toHaveBeenCalled();
+    expect(autonomousPauseRepo).not.toHaveBeenCalled();
+  });
+
+  it("halts on a real failure: drains, pauses the repo, and does not refill", async () => {
+    const { started, drain } = await settle({ error: new Error("stage exited 1") });
+    expect(drain).toHaveBeenCalledTimes(1);
+    expect(autonomousPauseRepo).toHaveBeenCalledTimes(1);
     expect(started).toEqual([3487]);
   });
 

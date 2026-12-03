@@ -29,6 +29,7 @@
  * @see docs/STAGE_EXIT_DIAGNOSTIC.md — the record this writes
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import path from "node:path";
 import { HeadlessOrchestrator } from "../../src/services/HeadlessOrchestrator";
 import type { PipelineStateService } from "../../src/services/PipelineStateService";
 import type { Logger } from "../../src/utils/logger";
@@ -149,8 +150,11 @@ vi.mock("fs", async () => {
   };
 });
 
-/** Positional argument layout of `IpcClient.diagnosticsRecordStageExit`. */
-const ARG = { stage: 2, success: 3, errorText: 9 } as const;
+/**
+ * Positional argument layout of `IpcClient.diagnosticsRecordStageExit`. Pinned
+ * to the generated signature below, so a reordered parameter fails the suite.
+ */
+const ARG = { stage: 2, success: 3, terminalKind: 8, errorText: 9, gateKind: 25 } as const;
 
 function makeLogger(): Logger {
   return {
@@ -401,8 +405,8 @@ describe("HeadlessOrchestrator — exit records must record the POST-GATE outcom
       const records = recordStageExit.mock.calls.filter((c) => c[ARG.stage] === bookedAt);
       expect(records).toHaveLength(1);
       expect(records[0][ARG.success]).toBe(false);
-      expect(records[0]).toContain("partial_no_op");
-      expect(records[0]).toContain("not_pipeline_actionable");
+      expect(records[0][ARG.gateKind]).toBe("partial_no_op");
+      expect(records[0][ARG.terminalKind]).toBe("not_pipeline_actionable");
       // The booking's text quotes the gate, which the retro would read as a failure.
       expect(vi.mocked(AutoRetroService.runAfterFailure)).not.toHaveBeenCalled();
 
@@ -415,6 +419,109 @@ describe("HeadlessOrchestrator — exit records must record the POST-GATE outcom
       }
     }
   );
+
+  it("pins ARG to the generated diagnosticsRecordStageExit signature (#3518)", async () => {
+    // `fs` is mocked above; read the generated client through the real module.
+    const realFs = await vi.importActual<typeof import("fs")>("fs");
+    const generated = realFs.readFileSync(
+      path.resolve(__dirname, "../../src/services/IpcClient.generated.ts"),
+      "utf-8"
+    );
+    const signature = /async diagnosticsRecordStageExit\(([^)]*)\)/.exec(generated)?.[1] ?? "";
+    const params = signature.split(",").map((p) => p.trim().split(/[?:]/)[0]);
+    expect(params.length).toBeGreaterThan(ARG.gateKind);
+    for (const [name, index] of Object.entries(ARG)) {
+      expect(params[index], `ARG.${name}`).toBe(name);
+    }
+  });
+
+  describe("a later attempt inherits nothing from a partial no-op attempt (#3518)", () => {
+    /** Run one attempt that books a partial no-op at feature-dev. */
+    async function bookNoOp(orch: HeadlessOrchestrator) {
+      const loop = orch as any;
+      vi.spyOn(loop, "partialRerunPromptTrailer").mockImplementation(async () => {
+        loop.partialRerunIssues.set(ISSUE, { pr: 5, criteria: 1 });
+        return "";
+      });
+      vi.spyOn(loop, "readPartialNoOpDecision").mockImplementation(async () => {
+        // As an attempt that spent its relap would leave the issue (#3163).
+        loop.partialNoOpRelapped.add(ISSUE);
+        loop.partialNoOpSteer.set(ISSUE, "restated rule");
+        return { action: "book", remainder: { all_met: false, criteria: [] } };
+      });
+      vi.spyOn(loop, "runPostConditionGate").mockImplementation(async (stage) =>
+        stage === "feature-dev"
+          ? { error: new Error("dev context records zero file changes"), noOp: true }
+          : null
+      );
+      const first = await orch.runPipeline(ISSUE);
+      expect(first.partialNoOp).toBeDefined();
+      vi.mocked(loop.partialRerunPromptTrailer).mockRestore();
+      vi.mocked(loop.readPartialNoOpDecision).mockRestore();
+      vi.mocked(loop.runPostConditionGate).mockRestore();
+      recordStageExit.mockClear();
+      vi.mocked(AutoRetroService.runAfterFailure).mockClear();
+    }
+
+    it("books an ordinary gate failure after a no-op attempt as a failure", async () => {
+      validateVerdict.value = "passed";
+      mockSkills();
+      const orch = new HeadlessOrchestrator(createMockStateService(), mockLogger, {
+        contextFileWaitMs: 0,
+      } as never);
+      await bookNoOp(orch);
+
+      // Same gate, same zero-change text, but this attempt is no partial re-run.
+      vi.spyOn(orch as any, "runPostConditionGate").mockImplementation(async (stage) =>
+        stage === "feature-dev"
+          ? { error: new Error("dev context records zero file changes") }
+          : null
+      );
+      const second = await orch.runPipeline(ISSUE);
+
+      expect(second.success).toBe(false);
+      expect(second.failedStage).toBe("feature-dev");
+      expect(second.partialNoOp).toBeUndefined();
+      expect(second.outcomeType).not.toBe("no-op");
+      const records = recordStageExit.mock.calls.filter((c) => c[ARG.stage] === "feature-dev");
+      expect(records).toHaveLength(1);
+      expect(records[0][ARG.success]).toBe(false);
+      expect(records[0][ARG.gateKind]).toBe("fail");
+      expect(vi.mocked(AutoRetroService.runAfterFailure)).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads a later partial re-run's decision without --relapped or the old steer", async () => {
+      validateVerdict.value = "passed";
+      mockSkills();
+      const orch = new HeadlessOrchestrator(createMockStateService(), mockLogger, {
+        contextFileWaitMs: 0,
+      } as never);
+      await bookNoOp(orch);
+
+      const loop = orch as any;
+      vi.spyOn(loop, "partialRerunPromptTrailer").mockImplementation(async () => {
+        loop.partialRerunIssues.set(ISSUE, { pr: 6, criteria: 1 });
+        return "";
+      });
+      const seen: Array<{ relapped: boolean; steer: string | undefined }> = [];
+      vi.spyOn(loop, "readPartialNoOpDecision").mockImplementation(async () => {
+        seen.push({
+          relapped: loop.partialNoOpRelapped.has(ISSUE),
+          steer: loop.partialNoOpSteer.get(ISSUE),
+        });
+        return { action: "book", remainder: { all_met: false, criteria: [] } };
+      });
+      vi.spyOn(loop, "runPostConditionGate").mockImplementation(async (stage) =>
+        stage === "feature-dev"
+          ? { error: new Error("dev context records zero file changes"), noOp: true }
+          : null
+      );
+
+      await orch.runPipeline(ISSUE);
+
+      expect(seen).toEqual([{ relapped: false, steer: undefined }]);
+    });
+  });
 
   it("still runs the failure retro for a feature-dev gate no-op on a first run (#3487)", async () => {
     validateVerdict.value = "passed";
