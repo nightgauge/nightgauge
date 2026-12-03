@@ -31,6 +31,17 @@
 // No value is ever logged; a [Result] carries the value for the caller and a
 // source label for everything else.
 //
+// # Model-provider API keys
+//
+// A model-provider API key (ADR-024 § 5, amended by #3850) lives only in the
+// keychain, account `provider.<name>.api_key` ([ProviderAccount]), written by
+// `nightgauge auth provider set` on stdin. Unlike the license key it never
+// falls back to the machine-tier file: a plaintext model key on disk is what
+// storing it in the keychain exists to avoid. [Store.ResolveProviderKey]
+// reads the provider's environment variable first, then the keychain entry.
+// The supported providers are the rows of the provider table
+// ([SupportedProviders]).
+//
 // # CI hosts
 //
 // When `CI=true`, [Store.Set] refuses to write anywhere (ADR-024 § 5): a
@@ -346,14 +357,112 @@ func (s *Store) ResolveLicenseKey() (Result, error) {
 // NormalizeLicenseKey trims surrounding whitespace and rejects a value that is
 // empty or is not a single printable token. The error never quotes the input.
 func NormalizeLicenseKey(raw string) (string, error) {
+	return normalizeToken(raw, "license key")
+}
+
+// NormalizeProviderKey applies the same rule to a model-provider API key.
+func NormalizeProviderKey(raw string) (string, error) {
+	return normalizeToken(raw, "API key")
+}
+
+// normalizeToken trims raw and requires one printable token; label names the
+// credential in the error, which never quotes the input.
+func normalizeToken(raw, label string) (string, error) {
 	key := strings.TrimSpace(raw)
 	if key == "" {
-		return "", errors.New("no license key on stdin")
+		return "", fmt.Errorf("no %s on stdin", label)
 	}
 	for _, r := range key {
 		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
-			return "", errors.New("the license key must be a single token with no spaces or control characters")
+			return "", fmt.Errorf("the %s must be a single token with no spaces or control characters", label)
 		}
 	}
 	return key, nil
+}
+
+// Provider is a model provider whose API key Nightgauge can store.
+type Provider struct {
+	// Name is the provider's command-line name and the middle segment of its
+	// keychain account.
+	Name string
+	// EnvVar is the environment variable that overrides the stored key.
+	EnvVar string
+}
+
+// providers is the supported-provider table, in display order. Adding a
+// provider is one row.
+var providers = []Provider{
+	{Name: "anthropic", EnvVar: "ANTHROPIC_API_KEY"},
+}
+
+// SupportedProviders returns the supported provider names in table order.
+func SupportedProviders() []string {
+	names := make([]string, len(providers))
+	for i, p := range providers {
+		names[i] = p.Name
+	}
+	return names
+}
+
+// LookupProvider returns the provider named name.
+func LookupProvider(name string) (Provider, bool) {
+	for _, p := range providers {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return Provider{}, false
+}
+
+// ProviderAccount is the keychain account of a provider's API key,
+// `provider.<name>.api_key`.
+func ProviderAccount(name string) string {
+	return "provider." + name + ".api_key"
+}
+
+// SetProviderKey stores a provider's API key in the keychain and nowhere
+// else. On a CI host it writes nothing and returns an error wrapping
+// config.ErrCredentialWriteInCI that names the provider's environment
+// variable. A keychain that is unavailable or does not answer in time is an
+// error: there is no machine-tier fallback for a provider key.
+func (s *Store) SetProviderKey(p Provider, key string) (Result, error) {
+	if key == "" {
+		return Result{}, errors.New("refusing to store an empty value")
+	}
+	if config.CIHost(s.getenv) {
+		return Result{}, fmt.Errorf("%w; set %s in the job's environment", config.ErrCredentialWriteInCI, p.EnvVar)
+	}
+	account := ProviderAccount(p.Name)
+	_, err := s.call(func() (string, error) { return "", s.backend.Set(Service, account, key) })
+	switch {
+	case err == nil:
+		return Result{Source: SourceKeychain}, nil
+	case errors.Is(err, ErrTimeout):
+		return Result{KeychainErr: err}, fmt.Errorf("%w; the key was not written anywhere else. "+
+			"If the keychain asked to be unlocked, unlock it and run the command again", err)
+	case IsNoKeychain(err):
+		return Result{KeychainErr: err}, fmt.Errorf("no OS keychain on this host (%w); set %s in the environment instead", err, p.EnvVar)
+	default:
+		return Result{KeychainErr: err}, fmt.Errorf("the OS keychain refused the write (%w); the key was not stored. "+
+			"Set %s in the environment instead", err, p.EnvVar)
+	}
+}
+
+// ResolveProviderKey resolves a provider's API key: its environment variable,
+// then the keychain entry. It never reads the machine-tier file. A keychain
+// that cannot be used yields SourceNone with the reason in KeychainErr.
+func (s *Store) ResolveProviderKey(p Provider) (Result, error) {
+	if v := strings.TrimSpace(s.getenv(p.EnvVar)); v != "" {
+		return Result{Value: v, Source: SourceEnv}, nil
+	}
+	account := ProviderAccount(p.Name)
+	v, err := s.call(func() (string, error) { return s.backend.Get(Service, account) })
+	switch {
+	case err == nil && v != "":
+		return Result{Value: v, Source: SourceKeychain}, nil
+	case err != nil && !errors.Is(err, keyring.ErrNotFound):
+		return Result{Source: SourceNone, KeychainErr: err}, nil
+	default:
+		return Result{Source: SourceNone}, nil
+	}
 }
