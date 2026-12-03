@@ -256,6 +256,72 @@ run_fork "$R"; RC=$?
 check "a path-like agent name is rejected (#3562)" \
   "$([ "$RC" -eq 1 ] && grep -qF 'not a valid agent name' "$TMP/out" && echo 0 || echo 1)"
 
+# --- Case 6: a fork into an agent whose tools: allowlist omits Edit/Write (#3571)
+printf -- '---\nname: ra\ndescription: x\ntools: Read, Grep, Bash(git log *)\n---\n' > "$AGENTS/ra.md"
+printf -- '---\nname: rwo\ndescription: x\ntools: Read, Write\n---\n' > "$AGENTS/rwo.md"
+printf -- '---\nname: scoped\ndescription: x\ntools: Read, Edit(*.md), Write\n---\n' > "$AGENTS/scoped.md"
+printf -- '---\nname: tflow\ndescription: x\ntools: [Read]\n---\n' > "$AGENTS/tflow.md"
+
+R="$TMP/fork-ra"
+fork_skill "$R" nightgauge-fixture-fork-ra "Read Write Edit" "context: fork" "agent: ra"
+run_fork "$R"; RC=$?
+check "fork into an allowlist agent without Edit/Write exits 1 (#3571)" \
+  "$([ "$RC" -eq 1 ] && echo 0 || echo 1)"
+check "the allowlist error names the SKILL.md, the agent, and both tools (#3571)" \
+  "$(L=$(grep -F 'nightgauge-fixture-fork-ra/SKILL.md' "$TMP/out" | grep -F "agent 'ra'"); \
+     grep -qF 'allowlist without Edit' <<<"$L" && grep -qF 'allowlist without Write' <<<"$L" && echo 0 || echo 1)"
+
+R="$TMP/fork-ra-ok"
+fork_skill "$R" nightgauge-fixture-fork-ra-ok "Read Glob" "context: fork" "agent: ra"
+run_fork "$R"; RC=$?
+check "fork into an allowlist agent without Edit/Write in allowed-tools passes (#3571)" \
+  "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+
+R="$TMP/fork-rwo"
+fork_skill "$R" nightgauge-fixture-fork-rwo "Read Write Edit" "context: fork" "agent: rwo"
+run_fork "$R"; RC=$?
+check "an allowlist with Write but not Edit reports only Edit (#3571)" \
+  "$([ "$RC" -eq 1 ] && grep -qF 'allowlist without Edit' "$TMP/out" && ! grep -qF 'allowlist without Write' "$TMP/out" && echo 0 || echo 1)"
+
+R="$TMP/fork-scoped"
+fork_skill "$R" nightgauge-fixture-fork-scoped "Read Write Edit" "context: fork" "agent: scoped"
+run_fork "$R"; RC=$?
+check "a scoped Edit(...) allowlist entry admits Edit (#3571)" "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+
+R="$TMP/fork-bad2"
+fork_skill "$R" nightgauge-fixture-fork-bad2 "Read Write Edit" "context: fork" "agent: ro"
+run_fork "$R"
+check "an agent with both lines reports disallowedTools only, once per tool (#3571)" \
+  "$([ "$(grep -c 'disallows \(Edit\|Write\)' "$TMP/out")" -eq 2 ] && ! grep -qF 'allowlist' "$TMP/out" && echo 0 || echo 1)"
+
+R="$TMP/fork-tflow"
+fork_skill "$R" nightgauge-fixture-fork-tflow "Read" "context: fork" "agent: tflow"
+run_fork "$R"; RC=$?
+check "an unparseable tools list is an ERROR, not a silent skip (#3571)" \
+  "$([ "$RC" -eq 1 ] && grep -qF 'cannot parse tools' "$TMP/out" && echo 0 || echo 1)"
+
+printf -- '---\nname: nbe\ndescription: x\ntools: Read, NotebookEdit\n---\n' > "$AGENTS/nbe.md"
+printf -- '---\nname: tblock\ndescription: x\ntools:\n  - Read\n---\n' > "$AGENTS/tblock.md"
+printf -- '---\nname: mixed\ndescription: x\ntools: Read\ndisallowedTools: Write\n---\n' > "$AGENTS/mixed.md"
+
+R="$TMP/fork-nbe"
+fork_skill "$R" nightgauge-fixture-fork-nbe "Read Edit" "context: fork" "agent: nbe"
+run_fork "$R"; RC=$?
+check "a NotebookEdit allowlist entry does not admit Edit (#3571)" \
+  "$([ "$RC" -eq 1 ] && grep -qF 'allowlist without Edit' "$TMP/out" && echo 0 || echo 1)"
+
+R="$TMP/fork-tblock"
+fork_skill "$R" nightgauge-fixture-fork-tblock "Read" "context: fork" "agent: tblock"
+run_fork "$R"; RC=$?
+check "a block-form tools list is an ERROR, not a silent skip (#3571)" \
+  "$([ "$RC" -eq 1 ] && grep -qF 'cannot parse tools' "$TMP/out" && echo 0 || echo 1)"
+
+R="$TMP/fork-mixed"
+fork_skill "$R" nightgauge-fixture-fork-mixed "Edit Write" "context: fork" "agent: mixed"
+run_fork "$R"; RC=$?
+check "disallowedTools and an allowlist each report their own tool once (#3571)" \
+  "$([ "$RC" -eq 1 ] && [ "$(grep -c 'disallows Write' "$TMP/out")" -eq 1 ] && [ "$(grep -c 'allowlist without Edit' "$TMP/out")" -eq 1 ] && ! grep -qF 'disallows Edit' "$TMP/out" && echo 0 || echo 1)"
+
 echo ""
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

@@ -30,6 +30,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- `scripts/validate-skill-metadata.sh` rule 7 now also rejects a `context: fork` into an
+  agent whose `tools:` allowlist omits Edit or Write while the skill's `allowed-tools`
+  lists that tool; an unparseable `tools:` list is an error (#3571).
 - The extension's queue now fills a freed slot after every failure it does not
   halt on (a parked or not-pipeline-actionable issue, an environmental, overload,
   network, stall or host-sleep failure, an approval pause, a phantom failure), not
