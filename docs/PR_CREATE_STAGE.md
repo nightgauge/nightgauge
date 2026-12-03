@@ -593,7 +593,9 @@ its `scanner`:
   them from the working tree, so they could silence the finding. Land that
   change separately, then retry;
 - otherwise gitleaks runs over `<base_branch>..HEAD` (the pre-push hook's
-  invocation) and then `nightgauge scan diff-secrets --base <base_branch>`.
+  invocation, with `--no-color --text --no-textconv --no-ext-diff` so diff
+  attributes and drivers cannot hide lines and binary files are scanned as
+  text, #3828) and then `nightgauge scan diff-secrets --base <base_branch>`.
   Both clean — the record is removed and the create proceeds;
 - any finding — the record is rewritten at the scanned `head_sha` (`scanner`
   `gitleaks` when gitleaks found anything, else `diff-secrets`) and the result

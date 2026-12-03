@@ -20,6 +20,12 @@ changelog, and the release workflow refuses a tag that does not.
   config: an uncommitted, untracked, gitignored, index-hidden or differently
   cased `.gitleaks.toml` or `.gitleaksignore` now keeps the stop, as a
   committed change already did (#3431).
+- The gitleaks scan in the pre-push gate and the pr-create secret-stop rescan
+  can no longer be blinded by the branch's own repository: a `-diff` or
+  `binary` attribute, a textconv driver or forced diff colour no longer hides
+  added lines. The scan, and the pre-push grep fallback, now pass
+  `--no-color --text --no-textconv --no-ext-diff` to git, so binary files are
+  scanned as text too (#3828).
 
 ## [0.8.10] - 2026-12-01
 

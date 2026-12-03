@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/scan"
 )
 
@@ -259,17 +260,15 @@ var errGitleaksUnavailable = errors.New("gitleaks is not installed")
 // defaultGitleaksScan runs gitleaks over <base>..HEAD with the invocation and
 // output parsing of the pre-push security gate (internal/hooks/pre_push.go)
 // and returns the finding count. A non-zero exit without leak output is an
-// error: the scan did not run.
+// error: the scan did not run. hooks.GitleaksDetectArgs neutralizes the
+// repository's diff attributes and drivers, which could otherwise hide the
+// branch's added lines from gitleaks (#3828).
 func defaultGitleaksScan(ctx context.Context, workdir, base string) (int, error) {
 	bin, err := exec.LookPath("gitleaks")
 	if err != nil {
 		return 0, errGitleaksUnavailable
 	}
-	cmd := exec.CommandContext(ctx, bin, "detect",
-		"--source", ".",
-		"--log-opts", base+"..HEAD",
-		"--no-banner",
-	)
+	cmd := exec.CommandContext(ctx, bin, hooks.GitleaksDetectArgs(base+"..HEAD")...)
 	cmd.Dir = workdir
 	out, err := cmd.CombinedOutput()
 	if err == nil {
