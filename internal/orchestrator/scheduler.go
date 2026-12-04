@@ -7997,7 +7997,13 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// (#3151): not a stage failure — end the run issue_closed.
 		if errors.Is(err, errMergeRefusedIssueClosed) {
 			log.Printf("#%d: %v — ending the run without merging", item.Number, err)
-			pkGate.Release(pkGrant)
+			// Book what the session reported before ending: a stage that
+			// ran on the stored key still spent it (#3852).
+			pkCost := 0.0
+			if result != nil {
+				pkCost = result.CostUsd
+			}
+			pkGate.RecordSpend(pkGrant, runtime.RunID, item.Repo, string(stage), pkCost)
 			runtime.SetStageError(stage, err.Error())
 			s.emitStateChanged(item.Repo, item.Number, runtime)
 			terminalFailureKind = TerminalKindIssueClosed
