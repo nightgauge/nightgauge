@@ -126,6 +126,7 @@ import {
   sanitizeStagedAgentsMd,
   guardUpstreamHead,
   HealthTrendsWriter,
+  classifyTerminalKind,
   type NightgaugeAdapter,
   type RecoveryAction,
   type RecoveryIdentity,
@@ -1462,6 +1463,18 @@ export interface PartialNoOpDecision {
   remainder?: PartialNoOpRemainder;
   /** `--apply-close` closed the issue: its remainder is met on the merged diff (#3423). */
   applied?: boolean;
+}
+
+/**
+ * Terminal kind for a #1608 commit-contract halt (lost implementation,
+ * backstop commit failed): the text classifier's kind for the message, else
+ * Go's no-match fallback `subagent_crash`. The fixed wording of both messages
+ * matches no table rule; the backstop message embeds git's stderr, which may
+ * match one, so the kind is computed from the message rather than fixed
+ * (#3593, #2874 ADR-001: reuse existing kinds, keep text-classifier parity).
+ */
+function withCommitContractKind(error: Error): { error: Error; terminalKind: string } {
+  return { error, terminalKind: classifyTerminalKind(error.message) ?? "subagent_crash" };
 }
 
 export class HeadlessOrchestrator implements vscode.Disposable {
@@ -3644,14 +3657,20 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    *      .nightgauge/) and push (push failure non-fatal — pr-create pushes
    *      again). The tree that passed validation is the tree that ships.
    *   4. Zero commits ahead + clean tree → the implementation is gone; return
-   *      an Error so the stage fails HERE with a precise message instead of
+   *      `{ error, terminalKind }` so the stage fails HERE with a precise message instead of
    *      two stages later as a confusing pr-create mystery.
    *
    * The Go FeatureValidateGate checks gate-metrics only and shares this gap —
    * TS-path fix first (concurrent slot pipelines run this path); Go parity is
    * a follow-up.
+   *
+   * #3593: a halt returns `{ error, terminalKind }`, the same shape as
+   * verifyPostValidateState (#2874), so the halt site sets `gateTerminalKind`
+   * and the halt card is not unclassified. See withCommitContractKind.
    */
-  private async enforceValidateCommitContract(issueNumber: number): Promise<Error | null> {
+  private async enforceValidateCommitContract(
+    issueNumber: number
+  ): Promise<{ error: Error; terminalKind: string } | null> {
     const cwd = this.pinnedWorkspaceRoot ?? this.getWorkingDirectory();
     const pipelineDir = pipelineStateDir(cwd);
 
@@ -3720,13 +3739,15 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     }
 
     if (!hasSourceChanges) {
-      return new Error(
-        `feature-validate reported success but the commit contract (#1608) is unmet: ` +
-          `the branch has no commits ahead of origin/${baseBranch} AND the working tree ` +
-          `has no source changes, while the dev context lists ${claimedFiles.length} ` +
-          `implemented file(s) (e.g. ${claimedFiles[0]}). The implementation was lost or ` +
-          `never written — advancing to pr-create would push an empty branch. ` +
-          `Re-run this issue's pipeline from feature-dev.`
+      return withCommitContractKind(
+        new Error(
+          `feature-validate reported success but the commit contract (#1608) is unmet: ` +
+            `the branch has no commits ahead of origin/${baseBranch} AND the working tree ` +
+            `has no source changes, while the dev context lists ${claimedFiles.length} ` +
+            `implemented file(s) (e.g. ${claimedFiles[0]}). The implementation was lost or ` +
+            `never written — advancing to pr-create would push an empty branch. ` +
+            `Re-run this issue's pipeline from feature-dev.`
+        )
       );
     }
 
@@ -3751,10 +3772,12 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       await execFileAsync("git", ["commit", "-m", commitMsg], { cwd, timeout: 15_000 });
       this.logger.info("Deterministically committed validated tree", { issueNumber });
     } catch (err) {
-      return new Error(
-        `feature-validate skipped its commit (#1608) and the deterministic backstop ` +
-          `commit failed: ${err instanceof Error ? err.message : String(err)}. Halting ` +
-          `before pr-create so the uncommitted work is preserved in the worktree.`
+      return withCommitContractKind(
+        new Error(
+          `feature-validate skipped its commit (#1608) and the deterministic backstop ` +
+            `commit failed: ${err instanceof Error ? err.message : String(err)}. Halting ` +
+            `before pr-create so the uncommitted work is preserved in the worktree.`
+        )
       );
     }
     try {
@@ -14270,8 +14293,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           // it would spend backtrack budget answering a question nobody asked,
           // and would re-run planning and dev over a run whose implementation
           // has already been destroyed. This halt stays unconditional.
-          const commitContractError = await this.enforceValidateCommitContract(issueNumber);
-          if (commitContractError) {
+          const commitContract = await this.enforceValidateCommitContract(issueNumber);
+          if (commitContract) {
+            const commitContractError = commitContract.error;
             this.logger.error(
               "Validate commit contract unmet — halting instead of advancing to pr-create",
               { issueNumber, error: commitContractError.message }
@@ -14285,6 +14309,8 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             }
             failedStage = stage;
             error = commitContractError;
+            // #3593: carry the contract's kind so the halt card is not unclassified.
+            gateTerminalKind = commitContract.terminalKind;
             break;
           }
         }

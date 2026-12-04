@@ -78,6 +78,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A commit-contract halt after feature-validate no longer reads
+  `unclassified`** (#3593). When validate passed but the branch had no commit
+  ahead of base and the implementation was gone, or the orchestrator's backstop
+  commit failed, the halt set no terminal kind. It now records
+  `subagent_crash`, the kind Go's classifier gives the same message.
+
 - `npm test`, `npm run test:skills` and CI now run skill specs kept in
   `skills/<skill>/__tests__/`, so the product-audit specs are no longer skipped.
 - Stopping autonomous mode while it is still starting up now takes effect at once, instead of
