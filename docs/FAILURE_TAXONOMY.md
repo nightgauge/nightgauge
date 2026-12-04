@@ -492,6 +492,10 @@ beside the error, for each of its four markers (`[push-auth-failed]` →
 `validation_inconclusive`), and the feature-validate halt sets it as the run's
 terminal kind, so the halt card names the kind instead of `unclassified`
 (#2874). The marker stays in the text for the Go classifier.
+The #1608 commit-contract halt that follows a passed verdict sets
+`subagent_crash` on both of its paths (lost implementation, backstop commit
+failed): neither message matches a rule, so that is the Go fallback kind, and
+its card is not `unclassified` either (#3593).
 Emitted with the `[validation-failed]` marker embedded in the failure text
 (mirrors the `[adapter-auth-failed]` / `[no-changes-produced]` marker
 pattern). Unlike `no_changes_produced` and `adapter_auth_failed`,
@@ -501,6 +505,12 @@ pattern). Unlike `no_changes_produced` and `adapter_auth_failed`,
 toward `LifetimeIssueFailures`, feeds the cascade breaker like any other real
 failure) — only its reported kind differs from `subagent_crash`; the
 reliability weight is the same 1.0.
+
+The #1608 commit-contract halt that follows a passed verdict also carries a
+kind, so its card is not `unclassified` either (#3593). On both of its paths
+(lost implementation, backstop commit failed) the kind is the text
+classifier's kind for the message, else the Go fallback `subagent_crash`. The
+fixed wording matches no rule; git's stderr inside the backstop message may.
 
 `no_changes_produced` (Issue #317) is a **planning/scope** kind, not
 infrastructure. A human-only issue (labeled `owner-action`: work only an
