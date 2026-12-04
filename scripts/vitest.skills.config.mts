@@ -1,5 +1,6 @@
 /**
- * Vitest config for the skill specs under `skills/<skill>/tests/`.
+ * Vitest config for the skill specs under `skills/<skill>/tests/` and
+ * `skills/<skill>/__tests__/` (#3866).
  *
  * No workspace's include reaches `skills/`, so the root `test` script runs
  * these specs through this config after the workspace suites (#3590).
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 export default {
   root: fileURLToPath(new URL("..", import.meta.url)),
   test: {
-    include: ["skills/*/tests/**/*.test.ts"],
+    include: ["skills/*/tests/**/*.test.ts", "skills/*/__tests__/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node",
     globals: false,

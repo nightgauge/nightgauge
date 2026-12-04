@@ -78,6 +78,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `npm test`, `npm run test:skills` and CI now run skill specs kept in
+  `skills/<skill>/__tests__/`, so the product-audit specs are no longer skipped.
 - Stopping autonomous mode while it is still starting up now takes effect at once, instead of
   waiting for orphan recovery and the initial board scan to finish (#3864).
 - Skill specs under `skills/<skill>/tests/` now run in `npm test` and CI (`npm run test:skills`,
