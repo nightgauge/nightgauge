@@ -43,7 +43,7 @@ describe("Pattern extraction edge cases", () => {
     expect(result.success).toBe(true);
   });
 
-  it("pattern with exactly 2 evidence files is credible", () => {
+  it("pattern with 2 evidence files is accepted", () => {
     const pattern = {
       pattern_type: "structural" as const,
       category: "directory_organization",
@@ -56,7 +56,7 @@ describe("Pattern extraction edge cases", () => {
     expect(result.success).toBe(true);
   });
 
-  it("pattern with 1 evidence file is rejected (below credibility threshold)", () => {
+  it("pattern with 1 evidence file is accepted (schema is permissive, #2616)", () => {
     const pattern = {
       pattern_type: "naming_convention" as const,
       category: "file_naming",
@@ -65,8 +65,10 @@ describe("Pattern extraction edge cases", () => {
       frequency: 1,
       example_implementations: ["src/utils/Singleton.ts:1-20"],
     };
+    // The credibility threshold is applied by the mining methodology, not the
+    // schema: DiscoveredPatternSchema only requires `pattern` (#2616).
     const result = DiscoveredPatternSchema.safeParse(pattern);
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it("all four pattern types are valid", () => {
@@ -189,10 +191,9 @@ describe("Pattern Mining integration with planning schema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("planning schema rejects pattern_classifications missing required fields", () => {
-    // PlanningContextSchema uses .passthrough() on pattern_classifications,
-    // so extra unknown fields are accepted. However, missing required fields
-    // (naming_conventions, structural_patterns, interface_patterns, idioms) still fail.
+  it("planning schema zero-fills a pattern_classifications count that is missing", () => {
+    // normalizePatternClassifications (helpers.ts) fills every absent canonical
+    // count with 0 before validation, so a partial object is accepted.
     const planningContext = {
       schema_version: "1.5",
       issue_number: 42,
@@ -203,11 +204,11 @@ describe("Pattern Mining integration with planning schema", () => {
       pattern_mining_results: {
         patterns_found: [],
         similar_issues: [],
-        // Missing structural_patterns — required field omitted entirely
+        // structural_patterns omitted; zero-filled before validation
         pattern_classifications: {
-          naming_conventions: 0,
-          interface_patterns: 0,
-          idioms: 0,
+          naming_conventions: 3,
+          interface_patterns: 2,
+          idioms: 1,
         },
         recommendations: [],
       },
@@ -215,6 +216,12 @@ describe("Pattern Mining integration with planning schema", () => {
     };
 
     const result = PlanningContextSchema.safeParse(planningContext);
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+    expect(result.data?.pattern_mining_results?.pattern_classifications).toMatchObject({
+      naming_conventions: 3,
+      structural_patterns: 0,
+      interface_patterns: 2,
+      idioms: 1,
+    });
   });
 });

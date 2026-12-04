@@ -21,7 +21,8 @@
   "scripts": {
     "notices": "node scripts/generate-third-party-notices.mjs",
     "build": "node scripts/generate-third-party-notices.mjs && npm run build --workspaces",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && npm run test:skills",
+    "test:skills": "npm exec -w @nightgauge/sdk -- vitest run --config ../../scripts/vitest.skills.config.mts",
     "clean": "npm run clean --workspaces --if-present",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
