@@ -497,3 +497,53 @@ func TestWrapText(t *testing.T) {
 		t.Errorf("first line = %q", lines[0])
 	}
 }
+
+// TestGuidedRepair_PrintsAdapterAuth: a terminal runs `doctor --adapters all`
+// as the guided session, which dropped the adapter rows — and with them the
+// auth and stored-key budget lines (#3860).
+func TestGuidedRepair_PrintsAdapterAuth(t *testing.T) {
+	fx := fixtureFixer(t)
+	fx.Registry.MustRegister(doctor.Check{
+		ID: "fixture-adapters", Title: "Fixture adapters", Group: "adapters", Code: "NGD999",
+		Run: func(ctx context.Context, env *doctor.Env) []doctor.Finding {
+			env.SetAdapters([]doctor.AdapterHealth{{Adapter: "claude-sdk", Kind: "sdk", Installed: true,
+				VersionOK: true, OK: true, Auth: &doctor.AdapterAuth{Source: doctor.AuthSourceStoredKey,
+					EnvVar: "ANTHROPIC_API_KEY", Fingerprint: "0123456789ab",
+					Budget: &doctor.AdapterKeyBudget{ScopeRepos: []string{"acme/widgets"}, SpentUSD: 2.5,
+						CapUSD: 10, RemainingUSD: 7.5, Expires: "2027-06-30", OnExhausted: "fallback"}}}})
+			return nil
+		},
+	})
+	out, _ := guided(t, "q", fx)
+	for _, want := range []string{
+		"\nAdapters:\n",
+		"auth: stored_key · fingerprint 0123456789ab",
+		"budget: $2.50 of $10.00 spent, $7.50 left · expires 2027-06-30",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+// TestRenderFixReport_PrintsAdapterAuth: `doctor --fix --adapters all` in text
+// mode prints the adapter rows too (#3860).
+func TestRenderFixReport_PrintsAdapterAuth(t *testing.T) {
+	var buf bytes.Buffer
+	renderFixReport(&buf, doctor.FixReport{Doctor: doctor.DoctorResult{Adapters: []doctor.AdapterHealth{{
+		Adapter: "gemini-sdk", Kind: "sdk", Installed: true, VersionOK: true, OK: true,
+		Auth: &doctor.AdapterAuth{Source: doctor.AuthSourceEnv, EnvVar: "GEMINI_API_KEY"}}}}})
+	if out := buf.String(); !strings.Contains(out, "auth: env (GEMINI_API_KEY)") {
+		t.Fatalf("missing auth line in:\n%s", out)
+	}
+}
+
+// TestWriteAdapterSection_OmittedWithoutAdapters: plain doctor (no
+// --adapters) prints no Adapters header.
+func TestWriteAdapterSection_OmittedWithoutAdapters(t *testing.T) {
+	var buf bytes.Buffer
+	renderFixReport(&buf, doctor.FixReport{})
+	if strings.Contains(buf.String(), "Adapters:") {
+		t.Fatalf("unexpected Adapters header:\n%s", buf.String())
+	}
+}

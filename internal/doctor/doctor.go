@@ -178,7 +178,15 @@ func (e *Env) setInstall(msg string) {
 	e.install = msg
 }
 
-func (e *Env) setAdapters(h []AdapterHealth) {
+// AdapterRows returns the per-adapter rows recorded so far.
+func (e *Env) AdapterRows() []AdapterHealth {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.adapter
+}
+
+// SetAdapters records the per-adapter rows the report renders under "Adapters:".
+func (e *Env) SetAdapters(h []AdapterHealth) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.adapter = h

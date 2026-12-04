@@ -303,3 +303,39 @@ func TestLookupTargetTier_Wildcard(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildAuditReport_ProviderKeyScopeIsMachine: the machine-tier provider:
+// block (#3852) is classified machine, not UNCLASSIFIED (#3860).
+func TestBuildAuditReport_ProviderKeyScopeIsMachine(t *testing.T) {
+	dir := t.TempDir()
+	machine := filepath.Join(t.TempDir(), "config.yaml")
+	writeTierFile(t, machine, `
+provider:
+  anthropic:
+    api_key:
+      use_for:
+        repos: [acme/widgets]
+      budget_usd: 10
+      expires: "2027-06-30"
+      on_exhausted: halt
+`)
+	t.Cleanup(swapMachineConfigPath(func() (string, error) { return machine, nil }))
+
+	entries, err := BuildAuditReport(dir)
+	if err != nil {
+		t.Fatalf("BuildAuditReport: %v", err)
+	}
+	found := 0
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Key, "provider.") {
+			continue
+		}
+		found++
+		if e.TargetTier != "machine" || e.Status != "OK" {
+			t.Errorf("%s: target=%q status=%q, want machine/OK", e.Key, e.TargetTier, e.Status)
+		}
+	}
+	if found < 4 {
+		t.Fatalf("expected the four provider scope leaves, found %d in %+v", found, entries)
+	}
+}

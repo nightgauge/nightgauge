@@ -408,3 +408,74 @@ func TestToRenderView_OmitsPlatformWhenNothingIsConfigured(t *testing.T) {
 		t.Errorf("platform block rendered for a config that has no platform settings:\n%s", out)
 	}
 }
+
+// TestRender_ProviderKeyScope: config show prints the provider: scope block
+// (never key material) with on_exhausted defaulted, and --key resolves it
+// instead of ErrKeyNotFound (#3860).
+func TestRender_ProviderKeyScope(t *testing.T) {
+	budget := 10.0
+	cfg := &Config{Provider: map[string]*ProviderConfig{"anthropic": {APIKey: &ProviderAPIKeyScope{
+		UseFor: ProviderKeyUseFor{Repos: []string{"acme/widgets"}}, BudgetUSD: &budget, Expires: "2027-06-30",
+	}}}}
+	out, err := Render(cfg, "", false, false)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, want := range []string{"provider:", "anthropic:", "api_key:", "acme/widgets", "budget_usd: 10",
+		"expires: \"2027-06-30\"", "on_exhausted: fallback"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, RedactedValue) {
+		t.Errorf("scope block was redacted:\n%s", out)
+	}
+	halt := &Config{Provider: map[string]*ProviderConfig{"openai": nil, "anthropic": {APIKey: &ProviderAPIKeyScope{
+		OnExhausted: OnExhaustedHalt}}}}
+	if h, err := Render(halt, "", false, false); err != nil || !strings.Contains(h, "on_exhausted: halt") {
+		t.Errorf("explicit halt not preserved: %q, %v", h, err)
+	}
+	if cfg.Provider["anthropic"].APIKey.OnExhausted != "" {
+		t.Error("Render mutated cfg")
+	}
+	sub, err := Render(cfg, "provider.anthropic.api_key", false, false)
+	if err != nil || !strings.Contains(sub, "budget_usd: 10") {
+		t.Fatalf("--key subtree: %q, %v", sub, err)
+	}
+	leaf, err := Render(cfg, "provider.anthropic.api_key.on_exhausted", false, true)
+	if err != nil || strings.TrimSpace(leaf) != "fallback" {
+		t.Fatalf("--key leaf --raw: %q, %v", leaf, err)
+	}
+}
+
+// TestRedactYAMLBytes_PastedProviderKeyStaysRedacted: only a mapping at
+// provider.<name>.api_key is exempt; a pasted scalar key stays redacted.
+func TestRedactYAMLBytes_PastedProviderKeyStaysRedacted(t *testing.T) {
+	for name, in := range map[string]string{
+		"scalar":          "provider:\n  anthropic:\n    api_key: sk-ant-xxxxxxxx\n",
+		"sequence":        "provider:\n  anthropic:\n    api_key: [sk-ant-xxxxxxxx]\n",
+		"nested unknown":  "provider:\n  anthropic:\n    api_key:\n      value: sk-ant-xxxxxxxx\n      budget_usd: 5\n",
+		"use_for unknown": "provider:\n  anthropic:\n    api_key:\n      use_for:\n        token: sk-ant-xxxxxxxx\n",
+		"alias scalar":    "k: &k sk-ant-xxxxxxxx\nprovider:\n  anthropic:\n    api_key: *k\n",
+		"wrong depth":     "x:\n  provider:\n    anthropic:\n      api_key:\n        value: sk-ant-xxxxxxxx\n",
+	} {
+		out, err := RedactYAMLBytes([]byte(in))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := string(out)
+		if strings.Contains(strings.SplitN(got, "provider:", 2)[len(strings.SplitN(got, "provider:", 2))-1], "sk-ant") {
+			t.Errorf("%s: key under provider not redacted:\n%s", name, got)
+		}
+	}
+	out, err := RedactYAMLBytes([]byte("provider:\n  anthropic:\n    api_key:\n" +
+		"      use_for:\n        repos: [acme/widgets]\n      budget_usd: 5\n      on_exhausted: halt\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"acme/widgets", "budget_usd: 5", "on_exhausted: halt"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("scope field %q redacted:\n%s", want, out)
+		}
+	}
+}
