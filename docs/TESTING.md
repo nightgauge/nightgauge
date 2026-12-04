@@ -137,8 +137,9 @@ npm run -w packages/nightgauge test:host
 
 ### Skill Specs
 
-Vitest specs that ship with a skill live in `skills/<skill>/tests/` as `*.test.ts`. No
-workspace's vitest config reaches `skills/`, so they run through
+Vitest specs that ship with a skill live in `skills/<skill>/tests/` or
+`skills/<skill>/__tests__/` as `*.test.ts`. No workspace's vitest config reaches `skills/`, so
+they run through
 `scripts/vitest.skills.config.mts` with `npm run test:skills`, which uses the SDK workspace's
 vitest. Root `npm test` runs it after the workspace suites, so `scripts/ci-local.sh` covers
 it, and the `sdk` CI job runs it as `Test (skill specs)`. The config sits under `scripts/` so
