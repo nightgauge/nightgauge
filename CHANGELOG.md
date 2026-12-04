@@ -78,6 +78,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Stopping autonomous mode while it is still starting up now takes effect at once, instead of
+  waiting for orphan recovery and the initial board scan to finish (#3864).
 - Skill specs under `skills/<skill>/tests/` now run in `npm test` and CI (`npm run test:skills`,
   config `scripts/vitest.skills.config.mts`). Two pattern-mining assertions that had drifted
   from the permissive pattern schema were corrected.

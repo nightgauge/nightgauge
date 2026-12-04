@@ -1751,6 +1751,14 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 	}
 	defer sleepAssertion.Stop()
 
+	// #3864: stopCh is otherwise unread until the main select below, so a Stop
+	// sent during startup waited for config validation, orphan recovery and a
+	// full initial scan. Check for it at each startup checkpoint.
+	if reason, stop := as.stopRequestedDuringStartup(false); stop {
+		as.complete(reason)
+		return nil
+	}
+
 	as.persistState()
 
 	// Run config-coherence validation at startup and persist any warnings.
@@ -1861,9 +1869,17 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 	// These are issues that were dispatched but whose onPipelineComplete callback
 	// never fired because the session died. They are stuck "In progress" on the
 	// board and blocking dispatch slots.
+	if reason, stop := as.stopRequestedDuringStartup(as.config.RefinementEnabled); stop {
+		as.complete(reason)
+		return nil
+	}
 	as.recoverOrphanedRunning(ctx)
 
 	// Initial scan
+	if reason, stop := as.stopRequestedDuringStartup(as.config.RefinementEnabled); stop {
+		as.complete(reason)
+		return nil
+	}
 	as.runCycleWithCostTracking(ctx)
 	consecutiveIdleCycles = as.updateIdleCounterAfterCycle(consecutiveIdleCycles)
 
@@ -2949,7 +2965,8 @@ func (as *AutonomousScheduler) Shutdown(grace time.Duration) {
 // "In progress", the #94 failure boardRecoveryTimeout exists to prevent.
 //
 // In addition to signalling stopCh (which the main select loop drains between
-// cycles), this sets stopRequested so that an already-running runCycle can
+// cycles, and stopRequestedDuringStartup drains at runLoop's startup
+// checkpoints), this sets stopRequested so that an already-running runCycle can
 // observe the stop request mid-iteration and skip remaining dispatches. Without
 // that flag, runCycle would keep calling onDispatch for every candidate in its
 // already-built list — emitting autonomous.dispatch events to the TypeScript
@@ -2971,6 +2988,35 @@ func (as *AutonomousScheduler) Stop() {
 	case as.stopRefinementCh <- struct{}{}:
 	default:
 	}
+}
+
+// stopRequestedDuringStartup reports whether runLoop should exit before
+// finishing its startup work (#3864): "stopped" when Stop has been called.
+// It drains stopCh so the token cannot reach a later run's main select. Runs
+// on the loop goroutine, the only stopCh reader. refinementStarted says whether
+// the refinement goroutine is running to consume Stop's stopRefinementCh token;
+// when it is not, the token is drained here too, or the next Run's refinement
+// loop would read it and exit at once. Context cancellation is left
+// to the main select: a pre-cancelled ctx deliberately runs startup and one
+// cycle (callers rely on Run(cancelledCtx) as a single pass).
+func (as *AutonomousScheduler) stopRequestedDuringStartup(refinementStarted bool) (string, bool) {
+	as.mu.Lock()
+	stopped := as.stopRequested
+	as.mu.Unlock()
+	if !stopped {
+		return "", false
+	}
+	select {
+	case <-as.stopCh:
+	default:
+	}
+	if !refinementStarted {
+		select {
+		case <-as.stopRefinementCh:
+		default:
+		}
+	}
+	return "stopped", true
 }
 
 // completionTerminalKind derives what the autonomous completion callback
