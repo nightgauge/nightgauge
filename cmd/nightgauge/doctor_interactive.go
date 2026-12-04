@@ -639,6 +639,9 @@ func (g *guidedSession) showSummary() {
 	g.mu.Unlock()
 
 	g.scan = doctor.BuildResult(raw)
+	// #3860: the guided session is what a terminal gets by default, so it
+	// prints the --adapters rows (auth source, stored-key budget) as well.
+	writeAdapterSection(out, g.fx.Env.AdapterRows())
 	s := g.scan.Summary
 	fmt.Fprintf(out, "\nSummary: %d blocker, %d warning, %d housekeeping, %d info\n",
 		s.Blocker, s.Warning, s.Housekeeping, s.Info)

@@ -47,6 +47,9 @@ type renderView struct {
 	Autonomous   *AutonomousConfig       `yaml:"autonomous,omitempty"`
 	Knowledge    *KnowledgeConfig        `yaml:"knowledge,omitempty"`
 	PipelineExec *PipelineExecutorConfig `yaml:"pipeline_executor,omitempty"`
+	// #3860: the machine-tier provider: block holds only the scope of a
+	// keychain-stored key (never the key), so it is safe to display.
+	Provider map[string]*ProviderConfig `yaml:"provider,omitempty"`
 }
 
 type renderProject struct {
@@ -105,6 +108,7 @@ func toRenderView(cfg *Config) renderView {
 		PipelineExec: cfg.PipelineExecutor,
 		Pipeline:     cfg.Pipeline,
 		Concurrency:  cfg.Concurrency,
+		Provider:     renderProviders(cfg.Provider),
 	}
 	// api_url / license_key mirror the on-disk platform: block (#333) — render
 	// them nested, matching the schema the VSCode extension actually writes,
@@ -292,4 +296,26 @@ func normalizeForJSON(in any) any {
 	default:
 		return v
 	}
+}
+
+// renderProviders copies the provider: block with on_exhausted defaulted, so
+// `config show` states the effective mode. cfg is never mutated (#3860).
+func renderProviders(in map[string]*ProviderConfig) map[string]*ProviderConfig {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]*ProviderConfig, len(in))
+	for name, pc := range in {
+		if pc == nil {
+			continue
+		}
+		cp := *pc
+		if pc.APIKey != nil {
+			scope := *pc.APIKey
+			scope.OnExhausted = pc.APIKey.Mode()
+			cp.APIKey = &scope
+		}
+		out[name] = &cp
+	}
+	return out
 }

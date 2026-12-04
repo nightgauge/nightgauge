@@ -13274,6 +13274,16 @@ func parseAdaptersFlag(raw string) []string {
 	return out
 }
 
+// writeAdapterSection prints the "Adapters:" header and rows, or nothing when
+// --adapters was not given (#3860).
+func writeAdapterSection(w io.Writer, adapters []doctor.AdapterHealth) {
+	if len(adapters) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nAdapters:")
+	writeAdapterRows(w, adapters)
+}
+
 // writeAdapterRows prints one row per adapter. The mark is ✗ for an adapter
 // that is not usable and ⚠ for one that is usable but below its version floor
 // (claude, which stays usable below its floor); either prints the remediation

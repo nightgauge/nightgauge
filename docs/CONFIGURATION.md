@@ -449,6 +449,11 @@ provider:
   negative `budget_usd`, an `expires` that is not a date, and an
   `on_exhausted` other than `fallback` or `halt`.
 
+`nightgauge config show` prints the scope with `on_exhausted` defaulted, and
+`config show --key provider.<name>.api_key` returns it; `--tier-audit` classifies
+`provider` as machine-tier. Only the scope fields are shown: a pasted key at that
+path, or any other field under it, stays redacted (#3860).
+
 #### Plaintext secrets in repository config are refused
 
 The repository tiers, `.nightgauge/config.yaml` (committed) and

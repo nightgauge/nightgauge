@@ -56,7 +56,7 @@ func init() {
 				return nil
 			}
 			health := CheckAdapters(env.Adapters, env.Cfg)
-			env.setAdapters(health)
+			env.SetAdapters(health)
 			usable := 0
 			for _, h := range health {
 				if h.OK {

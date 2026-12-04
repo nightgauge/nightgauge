@@ -161,6 +161,8 @@ func renderFixReport(w io.Writer, rep doctor.FixReport) {
 			fmt.Fprintf(w, "Data layout: %s\n", r.Detail)
 		}
 	}
+	// #3860: --adapters rows (auth source, stored-key budget) print here too.
+	writeAdapterSection(w, rep.Doctor.Adapters)
 }
 
 func evidenceLine(ev map[string]string) string {

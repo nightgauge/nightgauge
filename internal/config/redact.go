@@ -68,7 +68,9 @@ func isEnvironmentReferenceName(name string) bool {
 }
 
 // RedactYAML replaces every classified secret scalar/subtree in doc with the
-// fixed marker. It mutates doc, so callers should parse an output-only copy and
+// fixed marker. The one exception is a mapping at provider.<name>.api_key, the
+// scope of a keychain-stored key: its known fields are kept and anything else
+// under it is redacted (redactProviderKeyScope, #3860). It mutates doc, so callers should parse an output-only copy and
 // must never pass the node later written to disk.
 func RedactYAML(doc *yaml.Node) {
 	redactYAMLNode(doc, nil)
@@ -87,6 +89,10 @@ func redactYAMLNode(node *yaml.Node, path []string) {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key, value := node.Content[i], node.Content[i+1]
 			childPath := appendPath(path, key.Value)
+			if isProviderKeyScope(childPath, value) {
+				redactProviderKeyScope(value)
+				continue
+			}
 			if IsSecretConfigPath(childPath) {
 				redactNodeValue(value)
 				continue
@@ -98,6 +104,73 @@ func redactYAMLNode(node *yaml.Node, path []string) {
 			redactYAMLNode(child, path)
 		}
 	}
+}
+
+// isProviderKeyScope reports a mapping at exactly provider.<name>.api_key: the
+// scope of a keychain-stored key, which holds no key material (#3860). A
+// scalar or sequence there is a pasted key and stays redacted.
+func isProviderKeyScope(path []string, value *yaml.Node) bool {
+	for value != nil && value.Kind == yaml.AliasNode {
+		value = value.Alias
+	}
+	return len(path) == 3 && path[0] == "provider" && path[2] == "api_key" &&
+		value != nil && value.Kind == yaml.MappingNode
+}
+
+// redactProviderKeyScope keeps the scope fields of a provider key mapping
+// (use_for.repos, budget_usd, expires, on_exhausted) and redacts every other
+// child, so key material nested under an unknown name is never printed. Kept
+// scalars still pass through RedactSecretString.
+func redactProviderKeyScope(node *yaml.Node) {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		switch key.Value {
+		case "budget_usd", "expires", "on_exhausted":
+			if !redactScopeScalar(value) {
+				redactNodeValue(value)
+			}
+		case "use_for":
+			redactProviderKeyUseFor(value)
+		default:
+			redactNodeValue(value)
+		}
+	}
+}
+
+func redactProviderKeyUseFor(node *yaml.Node) {
+	if node.Kind != yaml.MappingNode {
+		redactNodeValue(node)
+		return
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if key.Value != "repos" || value.Kind != yaml.SequenceNode {
+			redactNodeValue(value)
+			continue
+		}
+		for _, repo := range value.Content {
+			if !redactScopeScalar(repo) {
+				redactNodeValue(repo)
+			}
+		}
+	}
+}
+
+// redactScopeScalar masks credential-shaped substrings of a kept scalar and
+// reports false for a non-scalar, which the caller redacts whole.
+func redactScopeScalar(node *yaml.Node) bool {
+	if node.Kind != yaml.ScalarNode {
+		return false
+	}
+	if masked := RedactSecretString(node.Value); masked != node.Value {
+		node.Value = masked
+		node.Tag = "!!str"
+		node.Style = 0
+	}
+	return true
 }
 
 func appendPath(path []string, segment string) []string {

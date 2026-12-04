@@ -28,6 +28,7 @@ keys:
   github_user: machine
   github_auth: machine
   platform: machine
+  provider: machine
   ui.core.adapter: machine
   ui.core.default_model: machine
   ui.core.fallback_model: machine

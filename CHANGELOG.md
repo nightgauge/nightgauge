@@ -78,6 +78,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The machine-tier `provider.<name>.api_key` scope is now visible: `nightgauge config show`
+  prints it (with `on_exhausted` defaulted) instead of omitting or redacting it, `--key
+provider.anthropic.api_key` resolves, `--tier-audit` classifies it as machine-tier, and the
+  plain-text `doctor --adapters` report on a terminal (and under `--fix`) prints each adapter's
+  `auth:` and stored-key `budget:` lines. A pasted key at that path stays redacted.
+
 - The adapter canary accepts the grok CLI installer again: the manifest pins the
   installer's current reviewed sha256 (#3833).
 
