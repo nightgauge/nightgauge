@@ -177,3 +177,25 @@ func TestWriteAdapterRows_OpenCodeEndpointRows(t *testing.T) {
 		t.Errorf("output holds an address: %s", out)
 	}
 }
+
+// TestWriteAdapterRows_AuthAndBudget pins the auth and budget lines (#3853).
+func TestWriteAdapterRows_AuthAndBudget(t *testing.T) {
+	row := doctor.AdapterHealth{Adapter: "claude-sdk", Kind: "sdk", Installed: true, VersionOK: true, OK: true,
+		Auth: &doctor.AdapterAuth{Source: doctor.AuthSourceStoredKey, EnvVar: "ANTHROPIC_API_KEY", Fingerprint: "0123456789ab",
+			Budget: &doctor.AdapterKeyBudget{ScopeRepos: []string{"acme/widgets"}, SpentUSD: 2.5, CapUSD: 10,
+				RemainingUSD: 7.5, Expires: "2027-06-30", OnExhausted: "fallback"}}}
+	env := doctor.AdapterHealth{Adapter: "gemini-sdk", Kind: "sdk", Installed: true, VersionOK: true, OK: true,
+		Auth: &doctor.AdapterAuth{Source: doctor.AuthSourceEnv, EnvVar: "GEMINI_API_KEY"}}
+	var buf bytes.Buffer
+	writeAdapterRows(&buf, []doctor.AdapterHealth{row, env})
+	out := buf.String()
+	for _, want := range []string{
+		"auth: stored_key · fingerprint 0123456789ab",
+		"budget: $2.50 of $10.00 spent, $7.50 left · expires 2027-06-30 · scope acme/widgets · on_exhausted fallback",
+		"auth: env (GEMINI_API_KEY)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+}

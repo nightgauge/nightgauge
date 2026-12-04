@@ -49,6 +49,24 @@ func (r Reason) Unusable() bool {
 	return false
 }
 
+// adapterProviders maps each adapter whose harness authenticates with a
+// provider API key from its environment to that provider (#3852). Only these
+// adapters are ever handed a stored key: the opencode adapter withholds every
+// other model service's key by design (ADR-022 § 8), and a codex or gemini
+// stage has no use for an Anthropic key.
+var adapterProviders = map[string]string{
+	"claude":     "anthropic",
+	"claude-sdk": "anthropic",
+}
+
+// ProviderForAdapter returns the provider whose stored key adapter may be
+// handed, and false for an adapter that is never handed one. The scheduler's
+// gate and the doctor's auth section both read it (#3853).
+func ProviderForAdapter(adapter string) (string, bool) {
+	p, ok := adapterProviders[adapter]
+	return p, ok
+}
+
 // DecisionInput is everything Decide reads. It holds no key material.
 type DecisionInput struct {
 	Scope       *config.ProviderAPIKeyScope

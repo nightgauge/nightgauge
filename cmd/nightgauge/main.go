@@ -13305,6 +13305,7 @@ func writeAdapterRows(w io.Writer, adapters []doctor.AdapterHealth) {
 				fmt.Fprintf(w, "        endpoint %s\n", renderOpenCodeEndpointRow(ep))
 			}
 		}
+		writeAdapterAuth(w, a.Auth)
 		if status != "✓" && a.Remediation != "" {
 			fmt.Fprintf(w, "        → %s\n", a.Remediation)
 		}
@@ -15026,4 +15027,35 @@ func finishQueueRun(cmd *cobra.Command, summary orchestrator.QueueRunSummary, er
 // actually exist.
 func adapterFlagUsage(prefix, suffix string) string {
 	return fmt.Sprintf("%s (%s)%s", prefix, strings.Join(adapters.NewRegistry().Names(), ", "), suffix)
+}
+
+// writeAdapterAuth prints a row's auth and stored-key budget lines (#3853).
+// It prints names and fingerprints only; an AdapterAuth holds no key.
+func writeAdapterAuth(w io.Writer, a *doctor.AdapterAuth) {
+	if a == nil {
+		return
+	}
+	line := a.Source
+	switch {
+	case a.Fingerprint != "":
+		line += " · fingerprint " + a.Fingerprint
+	case a.EnvVar != "" && a.Source == doctor.AuthSourceEnv:
+		line += " (" + a.EnvVar + ")"
+	}
+	if a.Reason != "" {
+		line += " · stored key " + a.Reason
+	}
+	fmt.Fprintf(w, "        auth: %s\n", line)
+	if b := a.Budget; b != nil {
+		expires := b.Expires
+		if expires == "" {
+			expires = "never"
+		}
+		scope := strings.Join(b.ScopeRepos, ", ")
+		if scope == "" {
+			scope = "none"
+		}
+		fmt.Fprintf(w, "        budget: $%.2f of $%.2f spent, $%.2f left · expires %s · scope %s · on_exhausted %s\n",
+			b.SpentUSD, b.CapUSD, b.RemainingUSD, expires, scope, b.OnExhausted)
+	}
 }

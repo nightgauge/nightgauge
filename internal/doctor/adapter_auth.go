@@ -1,0 +1,229 @@
+package doctor
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
+)
+
+// Auth sources an AdapterAuth reports (#3853).
+const (
+	AuthSourceEnv          = "env"
+	AuthSourceStoredKey    = "stored_key"
+	AuthSourceSubscription = "subscription"
+	AuthSourceNone         = "none"
+)
+
+// Warning thresholds for a stored provider key (#3853).
+const (
+	keyBudgetWarnFraction = 0.8
+	keyExpiryWarnWindow   = 3 * 24 * time.Hour
+)
+
+// AdapterAuth is which credential a run on this adapter authenticates with
+// (#3853). It never holds key material: EnvVar is a variable name and
+// Fingerprint is keychain.Fingerprint, a one-way digest.
+type AdapterAuth struct {
+	// Source is env, stored_key, subscription or none.
+	Source string `json:"source"`
+	// EnvVar names the environment variable a run reads, when it matters.
+	EnvVar string `json:"env_var,omitempty"`
+	// Fingerprint identifies the keychain-stored key, when there is one.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// Reason is why a stored key is not used (providerkey.Reason).
+	Reason string `json:"reason,omitempty"`
+	// Budget is the stored key's scope and spend, when a key is stored for
+	// a repository its scope selects.
+	Budget *AdapterKeyBudget `json:"budget,omitempty"`
+}
+
+// AdapterKeyBudget is a stored key's scope, spend and limits.
+type AdapterKeyBudget struct {
+	ScopeRepos   []string `json:"scope_repos"`
+	SpentUSD     float64  `json:"spent_usd"`
+	CapUSD       float64  `json:"cap_usd"`
+	RemainingUSD float64  `json:"remaining_usd"`
+	// Expires is the scope's YYYY-MM-DD expiry; empty never expires.
+	Expires     string `json:"expires,omitempty"`
+	OnExhausted string `json:"on_exhausted"`
+	Exhausted   bool   `json:"exhausted"`
+	Expired     bool   `json:"expired"`
+}
+
+// authProbe resolves the provider-key outcome a run would get. It is nil on
+// the default probe, so plain `doctor` never touches the keychain or the
+// ledger; only the opt-in `--adapters` path wires it (CheckAdapters).
+type authProbe struct {
+	resolve func(provider string) (providerkey.Grant, *config.ProviderAPIKeyScope)
+	now     func() time.Time
+}
+
+// newAuthProbe builds the real probe from the loaded config: the run's
+// repository, the machine-tier scope, the OS keychain and the spend ledger.
+// The ledger is opened at most once, and only for a repository a scope
+// selects, exactly as the scheduler's gate opens it.
+func newAuthProbe(cfg *config.Config) *authProbe {
+	if cfg == nil {
+		return nil
+	}
+	repo := ""
+	if cfg.Owner != "" && cfg.DefaultRepo != "" {
+		repo = cfg.Owner + "/" + cfg.DefaultRepo
+	}
+	resolver := providerkey.NewResolver(nil)
+	var (
+		once   sync.Once
+		ledger *providerkey.Ledger
+	)
+	openLedger := func() *providerkey.Ledger {
+		once.Do(func() {
+			dir, err := providerkey.DefaultDir()
+			if err != nil {
+				return
+			}
+			ledger, _ = providerkey.Open(dir)
+		})
+		return ledger
+	}
+	type answer struct {
+		grant providerkey.Grant
+		scope *config.ProviderAPIKeyScope
+	}
+	var mu sync.Mutex
+	answers := map[string]answer{} // claude and claude-sdk share one keychain read
+	return &authProbe{
+		resolve: func(provider string) (providerkey.Grant, *config.ProviderAPIKeyScope) {
+			mu.Lock()
+			defer mu.Unlock()
+			if a, ok := answers[provider]; ok {
+				return a.grant, a.scope
+			}
+			sc := cfg.ProviderKeyScope(provider)
+			var l *providerkey.Ledger
+			if sc.InScope(repo) {
+				l = openLedger()
+			}
+			a := answer{resolver.ResolveWith(l, sc, provider, repo, 0), sc}
+			answers[provider] = a
+			return a.grant, a.scope
+		},
+		now: time.Now,
+	}
+}
+
+// providerKeyAdapterName is the adapter name the scheduler's gate sees for a
+// doctor row: the doctor's canonical claude-headless is the runtime "claude".
+func providerKeyAdapterName(canonical string) string {
+	if canonical == "claude-headless" {
+		return "claude"
+	}
+	return canonical
+}
+
+// applyAuth fills h.Auth and appends a warning for a stored key near or past
+// its limits. It sends no model request and never changes OK to false.
+func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapterProbe) {
+	if probe.auth == nil || probe.auth.resolve == nil {
+		return
+	}
+	if provider, ok := providerkey.ProviderForAdapter(providerKeyAdapterName(canonical)); ok {
+		g, sc := probe.auth.resolve(provider)
+		now := time.Now()
+		if probe.auth.now != nil {
+			now = probe.auth.now()
+		}
+		h.Auth = grantAuth(g, sc, spec, now)
+		h.Warnings = append(h.Warnings, keyWarnings(g, sc, h.Auth.Budget, now)...)
+		if spec.kind == kindSDK && h.Auth.Source == AuthSourceStoredKey && !h.OK {
+			// The scheduler hands a granted stored key to the stage's
+			// environment, so the adapter runs without the variable set.
+			h.Installed, h.OK, h.Remediation, h.Code = true, true, "", ""
+		}
+		return
+	}
+	switch {
+	case spec.kind == kindSDK:
+		h.Auth = &AdapterAuth{Source: AuthSourceNone}
+		for _, k := range spec.apiKeyEnvs {
+			if strings.TrimSpace(probe.getenv(k)) != "" {
+				h.Auth = &AdapterAuth{Source: AuthSourceEnv, EnvVar: k}
+				break
+			}
+		}
+	case spec.kind == kindCLI && spec.login != "":
+		h.Auth = &AdapterAuth{Source: AuthSourceSubscription}
+	}
+}
+
+func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapterSpec, now time.Time) *AdapterAuth {
+	a := &AdapterAuth{Fingerprint: g.Fingerprint}
+	switch {
+	case g.Auth == providerkey.AuthEnv:
+		a.Source, a.EnvVar = AuthSourceEnv, g.EnvVar
+	case g.Granted():
+		a.Source, a.EnvVar = AuthSourceStoredKey, g.EnvVar
+	case spec.kind == kindCLI && spec.login != "":
+		a.Source = AuthSourceSubscription
+	default:
+		a.Source, a.EnvVar = AuthSourceNone, g.EnvVar
+	}
+	if a.Source != AuthSourceEnv && a.Source != AuthSourceStoredKey && g.Decision.Reason != "" {
+		a.Reason = string(g.Decision.Reason)
+	}
+	if g.Fingerprint != "" && sc != nil {
+		cap := sc.CapUSD()
+		spent := g.Decision.SpentUSD
+		remaining := cap - spent
+		if remaining < 0 {
+			remaining = 0
+		}
+		a.Budget = &AdapterKeyBudget{
+			ScopeRepos:   append([]string{}, sc.UseFor.Repos...),
+			SpentUSD:     spent,
+			CapUSD:       cap,
+			RemainingUSD: remaining,
+			Expires:      sc.Expires,
+			OnExhausted:  sc.Mode(),
+			Exhausted:    g.Decision.Reason == providerkey.ReasonExhausted,
+			Expired:      sc.Expired(now),
+		}
+	}
+	return a
+}
+
+func keyWarnings(g providerkey.Grant, sc *config.ProviderAPIKeyScope, b *AdapterKeyBudget, now time.Time) []string {
+	if g.Fingerprint == "" || sc == nil {
+		return nil
+	}
+	if g.Unusable() {
+		then := "runs fall back to the subscription login"
+		if g.Halts() {
+			then = "runs halt"
+		}
+		return []string{fmt.Sprintf("stored %s key %s is %s; on_exhausted: %s — %s",
+			g.Provider, g.Fingerprint, g.Decision.Reason, sc.Mode(), then)}
+	}
+	if b == nil {
+		return nil
+	}
+	var out []string
+	if b.CapUSD > 0 && b.SpentUSD >= keyBudgetWarnFraction*b.CapUSD && b.SpentUSD < b.CapUSD {
+		out = append(out, fmt.Sprintf("stored %s key %s has spent $%.2f of its $%.2f budget (%.0f%%)",
+			g.Provider, g.Fingerprint, b.SpentUSD, b.CapUSD, 100*b.SpentUSD/b.CapUSD))
+	}
+	if b.Expires != "" && !b.Expired {
+		if d, err := time.Parse("2006-01-02", b.Expires); err == nil {
+			// The key is usable through the end of the expiry day, UTC, so
+			// the window is measured to that instant.
+			if d.AddDate(0, 0, 1).Sub(now) <= keyExpiryWarnWindow {
+				out = append(out, fmt.Sprintf("stored %s key %s expires on %s (end of day UTC)",
+					g.Provider, g.Fingerprint, b.Expires))
+			}
+		}
+	}
+	return out
+}

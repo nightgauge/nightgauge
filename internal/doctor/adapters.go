@@ -80,6 +80,10 @@ type AdapterHealth struct {
 	// OpenCode is the opencode adapter's own section (#1627); nil for every
 	// other adapter.
 	OpenCode *OpenCodeHealth `json:"opencode,omitempty"`
+	// Auth is which credential a run on this adapter uses, and a stored
+	// provider key's budget (#3853). Nil on plain `doctor`, which never
+	// reads the keychain, and for opencode, whose endpoints carry their own.
+	Auth *AdapterAuth `json:"auth,omitempty"`
 }
 
 // CatalogHealth is the live-vs-registry model catalog comparison for a
@@ -344,6 +348,9 @@ type adapterProbe struct {
 	// value reads the enable gate as closed, so a probe that does not wire it
 	// runs no OpenCode check.
 	opencode openCodeProbe
+	// auth resolves the provider-key outcome (#3853). Nil on the default
+	// probe: only `--adapters` with a loaded config reads the keychain.
+	auth *authProbe
 }
 
 // catalogProbeTimeout bounds the live catalog-listing spawn (#551), mirroring
@@ -517,8 +524,13 @@ func doctorDefaultAdapter(cfg *config.Config, getenv func(string) string) string
 // CheckAdapters returns deterministic health for each requested adapter, in the
 // given order. Unknown adapter names yield an AdapterHealth with OK=false and a
 // remediation naming the valid set, rather than being dropped silently.
-func CheckAdapters(names []string) []AdapterHealth {
+//
+// cfg, when non-nil, enables the auth section (#3853): the run's repository
+// and the machine-tier provider-key scope come from it. Nil keeps the check
+// keychain-free.
+func CheckAdapters(names []string, cfg *config.Config) []AdapterHealth {
 	probe := defaultAdapterProbe()
+	probe.auth = newAuthProbe(cfg)
 	// Wired here and NOT in defaultAdapterProbe: `--adapters` is the opt-in
 	// diagnostic where spending one tiny request to learn whether the frontier
 	// model is actually usable is the point. The plain `nightgauge doctor`
@@ -638,6 +650,7 @@ func checkAdapter(name string, probe adapterProbe) AdapterHealth {
 
 	}
 
+	applyAuth(&h, spec, canonical, probe)
 	if spec.mcp {
 		h.Mcp = checkCodexMcp(probe)
 	}

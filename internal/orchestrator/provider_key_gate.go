@@ -15,16 +15,6 @@ import (
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
-// providerKeyAdapters maps each adapter whose harness authenticates with a
-// provider API key from its environment to that provider (#3852). Only these
-// adapters are ever handed a stored key: the opencode adapter withholds every
-// other model service's key by design (ADR-022 § 8), and a codex or gemini
-// stage has no use for an Anthropic key.
-var providerKeyAdapters = map[string]string{
-	"claude":     "anthropic",
-	"claude-sdk": "anthropic",
-}
-
 // providerEnvDeliverer is implemented by a StageRunner that hands
 // StageRunParams.ProviderEnv to the stage process. The IPC runner does not:
 // the extension spawns the stage there, and the key is not sent over IPC.
@@ -104,7 +94,7 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo string, estimate func() 
 	if g == nil {
 		return providerkey.Grant{}, nil
 	}
-	provider, ok := providerKeyAdapters[adapterName]
+	provider, ok := providerkey.ProviderForAdapter(adapterName)
 	if !ok {
 		return providerkey.Grant{}, nil
 	}
