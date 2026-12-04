@@ -431,6 +431,9 @@ jobs:
       - name: Test (SDK)
         if: ${{ needs.changes.outputs.run_heavy != 'false' }}
         run: npm run -w @nightgauge/sdk test
+      - name: Test (skill specs)
+        if: ${{ needs.changes.outputs.run_heavy != 'false' }}
+        run: npm run test:skills
 
   vscode:
     name: VSCode build & test

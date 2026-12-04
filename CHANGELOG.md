@@ -78,6 +78,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Skill specs under `skills/<skill>/tests/` now run in `npm test` and CI (`npm run test:skills`,
+  config `scripts/vitest.skills.config.mts`). Two pattern-mining assertions that had drifted
+  from the permissive pattern schema were corrected.
 - The machine-tier `provider.<name>.api_key` scope is now visible: `nightgauge config show`
   prints it (with `on_exhausted` defaulted) instead of omitting or redacting it, `--key
 provider.anthropic.api_key` resolves, `--tier-audit` classifies it as machine-tier, and the
