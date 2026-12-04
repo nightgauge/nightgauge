@@ -302,8 +302,9 @@ func TestProviderKeyRecordReason(t *testing.T) {
 	}
 }
 
-// keyedStageRunner is a Go-direct-shaped StageRunner: it accepts
-// ProviderEnv and records what each dispatch received.
+// keyedStageRunner accepts ProviderEnv and records what each dispatch
+// received. It models both runners: an IpcStageRunner result reaches the
+// scheduler in this same shape (CostUsd, ProviderEnvWithheld).
 type keyedStageRunner struct {
 	mu        sync.Mutex
 	envs      []map[string]string
@@ -311,6 +312,9 @@ type keyedStageRunner struct {
 	// withhold reports the key as not applied, as an extension that spawned
 	// a non-claude adapter, or predates the field, does (#3856).
 	withhold bool
+	// cost is reported as StageRunResult.CostUsd on every dispatch, as the
+	// extension reports a stage's cost over IPC.
+	cost float64
 }
 
 func (r *keyedStageRunner) RunStage(_ context.Context, p StageRunParams) (*StageRunResult, error) {
@@ -321,7 +325,7 @@ func (r *keyedStageRunner) RunStage(_ context.Context, p StageRunParams) (*Stage
 		return &StageRunResult{ExitCode: 1, ErrorText: r.errorText, LastOutputLines: r.errorText,
 			ProviderEnvWithheld: r.withhold && len(p.ProviderEnv) > 0}, nil
 	}
-	return &StageRunResult{ExitCode: 0, ProviderEnvWithheld: r.withhold && len(p.ProviderEnv) > 0}, nil
+	return &StageRunResult{ExitCode: 0, CostUsd: r.cost, ProviderEnvWithheld: r.withhold && len(p.ProviderEnv) > 0}, nil
 }
 
 func (r *keyedStageRunner) dispatched() []map[string]string {
@@ -406,6 +410,58 @@ func TestRunPipeline_ProviderKeyGate(t *testing.T) {
 		g.reserveMu.Unlock()
 		if left != 0 {
 			t.Fatalf("withheld grants left $%.4f reserved", left)
+		}
+	})
+	t.Run("IPC-reported cost is booked to the key", func(t *testing.T) {
+		runner := &keyedStageRunner{cost: 0.5}
+		g, _ := run(t, gateScope(100, config.OnExhaustedFallback, "nightgauge/nightgauge"), runner, 3858)
+		keyed := 0
+		for _, env := range runner.dispatched() {
+			if env["ANTHROPIC_API_KEY"] == gateTestKey {
+				keyed++
+			}
+		}
+		rec, ok, err := g.ledger.Snapshot(fp)
+		if err != nil || !ok || keyed == 0 {
+			t.Fatalf("no keyed booking: keyed=%d ok=%v err=%v", keyed, ok, err)
+		}
+		if want := 0.5 * float64(keyed); rec.SpentUSD < want-1e-9 || rec.SpentUSD > want+1e-9 {
+			t.Fatalf("ledger spend = %v, want %v (0.5 x %d keyed stages)", rec.SpentUSD, want, keyed)
+		}
+	})
+	t.Run("cap crossed mid-queue falls back to no key", func(t *testing.T) {
+		// Two queued items share one gate. The first item's stage reports
+		// $5 against a $4 cap, so the next queued item runs without the key
+		// and is not halted (on_exhausted: fallback).
+		runner := &keyedStageRunner{cost: 5}
+		root := t.TempDir()
+		seedRefusalRepo(t, root, allRefusalStageSkills)
+		s := newRefusalSchedulerWithAdapter(root, runner, adapters.NewClaudeAdapter())
+		g := newTestGate(t, gateScope(4, config.OnExhaustedFallback, "nightgauge/nightgauge"), t.TempDir(), &gateFakeKeys{})
+		s.providerKey = g
+		s.providerKeyOnce.Do(func() {})
+		halted := false
+		s.OnProviderKeyHalt(func(string, string, int, string) { halted = true })
+		s.runPipeline(context.Background(), types.BoardItem{Number: 3859, Repo: "nightgauge/nightgauge", ID: "item"})
+		first := len(runner.dispatched())
+		s.runPipeline(context.Background(), types.BoardItem{Number: 3860, Repo: "nightgauge/nightgauge", ID: "item2"})
+		got := runner.dispatched()
+		if first == 0 || len(got) <= first {
+			t.Fatalf("dispatches: first item %d, total %d; fallback must keep dispatching", first, len(got))
+		}
+		if got[0]["ANTHROPIC_API_KEY"] != gateTestKey {
+			t.Fatalf("first stage not granted: %v", got[0])
+		}
+		for i, env := range got[first:] {
+			if env != nil {
+				t.Fatalf("dispatch %d after the cap received %v", first+i, env)
+			}
+		}
+		if halted {
+			t.Fatal("fallback mode halted")
+		}
+		if rec, _, _ := g.ledger.Snapshot(fp); rec.SpentUSD != 5*float64(first) {
+			t.Fatalf("ledger spend = %v, want %v (first item only)", rec.SpentUSD, 5*float64(first))
 		}
 	})
 	t.Run("halt stops before dispatch", func(t *testing.T) {
