@@ -149,6 +149,48 @@ func TestCarefulGateBinDirRuntime(t *testing.T) {
 		{"cd back out", `cd "$(dirname "$NIGHTGAUGE_BIN")" && cd /tmp && cp x gh`, false},
 		{"sed without -i", `sed s/a/b/ "$NIGHTGAUGE_BIN"`, false},
 		{"eval tainted", `eval "cp x $(dirname "$NIGHTGAUGE_BIN")/gh"`, true},
+		{"#3613 sed --in-place", `sed --in-place s/a/b/ ` + dir + `/gh`, true},
+		{"#3613 perl -pi", `perl -pi -e s/a/b/ ` + dir + `/gh`, true},
+		{"#3613 perl -i.bak via var", `d="$(dirname "$NIGHTGAUGE_BIN")"; perl -i.bak -pe s/a/b/ "$d/gh"`, true},
+		{"#3613 tar -C", `tar -xf /tmp/a.tar -C ` + dir, true},
+		{"#3613 tar --directory=", `tar -xf /tmp/a.tar --directory="$(dirname "$NIGHTGAUGE_BIN")"`, true},
+		{"#3613 tar extract after cd", `cd "$(dirname "$NIGHTGAUGE_BIN")" && tar -xf /tmp/a.tar`, true},
+		{"#3613 tar old-style extract after cd", `cd ` + dir + ` && tar xf /tmp/a.tar`, true},
+		{"#3613 tar create archive in bin", `tar -czf ` + dir + `/a.tgz /tmp/x`, true},
+		{"#3613 unzip -d", `unzip -o /tmp/a.zip -d ` + dir, true},
+		{"#3613 unzip -d via var", `unzip /tmp/a.zip -d "$(dirname "$NIGHTGAUGE_BIN")"`, true},
+		{"#3613 unzip after cd", `cd "$(dirname "$NIGHTGAUGE_BIN")" && unzip /tmp/a.zip`, true},
+		{"#3613 go build -o", `go build -o ` + dir + `/gh .`, true},
+		{"#3613 go build -o= via var", `go build -o="$(dirname "$NIGHTGAUGE_BIN")/gh" .`, true},
+		{"#3613 python3 open for write", `python3 -c "open('` + dir + `/gh','w')"`, true},
+		{"#3613 python via var", `d="$(dirname "$NIGHTGAUGE_BIN")"; python3.12 -c "open('$d/gh','w')"`, true},
+		{"#3613 python after cd", `cd "$(dirname "$NIGHTGAUGE_BIN")" && python3 -c "open('gh','w')"`, true},
+		{"#3613 tar -xC cluster", `tar -xC ` + dir + ` -f /tmp/a.tar`, true},
+		{"#3613 tar old-style xC", `tar xC ` + dir + ` -f /tmp/a.tar`, true},
+		{"#3613 tar -C attached", `tar -xf /tmp/a.tar -C` + dir, true},
+		{"#3613 tar --direc abbreviation", `tar -xf /tmp/a.tar --direc=` + dir, true},
+		{"#3613 tar --extract after cd", `cd ` + dir + ` && tar --extract --file=/tmp/a.tar`, true},
+		{"#3613 tar -c -f archive in bin", `tar -c -f ` + dir + `/a.tar /tmp/x`, true},
+		{"#3613 tar --file= --create", `tar --file=` + dir + `/a.tar --create /tmp/x`, true},
+		{"#3613 unzip -od cluster", `unzip -od ` + dir + ` /tmp/a.zip`, true},
+		{"#3613 unzip -d attached", `unzip /tmp/a.zip -d` + dir, true},
+		{"#3613 go --o", `go build --o ` + dir + `/gh .`, true},
+		{"#3613 go build into cwd", `cd ` + dir + ` && go build /tmp/gh.go`, true},
+		{"#3613 python unresolved arg mentioning bin", `python3 -c "$(cat f)" # $NIGHTGAUGE_BIN`, true},
+		{"#3613 unzip -t allowed", `unzip -t ` + dir + `/a.zip`, false},
+		{"#3613 unzip -p allowed", `unzip -p ` + dir + `/a.zip gh`, false},
+		{"#3613 tar -xC tmp allowed", `tar -xC /tmp/out -f ` + dir + `/a.tar`, false},
+		{"#3613 go build in worktree allowed", `go build ./...`, false},
+		{"#3613 sed -n p allowed", `sed -n p ` + dir + `/gh`, false},
+		{"#3613 perl -ne allowed", `perl -ne print ` + dir + `/gh`, false},
+		{"#3613 tar -tf allowed", `tar -tf ` + dir + `/a.tar`, false},
+		{"#3613 tar -C tmp allowed", `tar -xf ` + dir + `/a.tar -C /tmp`, false},
+		{"#3613 unzip -l allowed", `unzip -l ` + dir + `/a.zip`, false},
+		{"#3613 unzip -d tmp allowed", `unzip ` + dir + `/a.zip -d /tmp/x`, false},
+		{"#3613 go build -o tmp allowed", `go build -o /tmp/gh .`, false},
+		{"#3613 go version allowed", `go version ` + dir + `/nightgauge`, false},
+		{"#3613 python write elsewhere allowed", `python3 -c "open('/tmp/gh','w')"`, false},
+		{"#3613 sed -i elsewhere allowed", `sed -i s/a/b/ /tmp/gh`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,6 +202,30 @@ func TestCarefulGateBinDirRuntime(t *testing.T) {
 				t.Errorf("reason %q lacks the bin-dir guard prefix", d.Reason)
 			}
 		})
+	}
+}
+
+// TestBinDirFlagWritersDispatched pins that every shared flag writer has a
+// runtime dispatch case: an in-binDir write by each verb is denied (#3613).
+func TestBinDirFlagWritersDispatched(t *testing.T) {
+	bin, cwd := binDirFixture(t)
+	dir := filepath.Dir(bin)
+	cmds := map[string]string{
+		"sed":    "sed -i s/a/b/ " + dir + "/gh",
+		"perl":   "perl -pi -e s/a/b/ " + dir + "/gh",
+		"tar":    "tar -xf /tmp/a.tar -C " + dir,
+		"unzip":  "unzip /tmp/a.zip -d " + dir,
+		"go":     "go build -o " + dir + "/gh .",
+		"python": "python -c \"open('" + dir + "/gh','w')\"",
+	}
+	for _, w := range BinDirFlagWriters {
+		cmd, ok := cmds[w.Verb]
+		if !ok {
+			t.Fatalf("flag writer %q has no dispatch test command", w.Verb)
+		}
+		if d := EvaluateCarefulGate(carefulPayload(t, cwd, cmd)); d.Decision != "block" {
+			t.Errorf("%s: in-binDir write allowed: %+v", w.Verb, d)
+		}
 	}
 }
 

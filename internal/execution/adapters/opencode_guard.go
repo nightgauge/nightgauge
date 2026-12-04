@@ -609,6 +609,23 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 		}
 		add("*>*" + form + "*")
 	}
+	// Flag-gated writers (#3613) are not write verbs: a read (`sed -n p`,
+	// `tar -tf`) on a binDir file stays allowed. Each gets its bare-verb
+	// denies for the split `sed\n-i …` and one unanchored pattern per writer
+	// flag and form, with none of the split-spelling or continuation denies
+	// that would refuse lines merely ending in a prefix of the verb.
+	for _, w := range hooks.BinDirFlagWriters {
+		for _, suffix := range openCodeShellBareVerbSuffixes {
+			add(w.Verb + suffix)
+		}
+	}
+	for _, form := range forms {
+		for _, w := range hooks.BinDirFlagWriters {
+			for _, frag := range w.Globs {
+				add("*" + w.Verb + frag + form + "*")
+			}
+		}
+	}
 	return out
 }
 

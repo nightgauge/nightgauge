@@ -1775,3 +1775,79 @@ func TestOpenCodePermissionMapDeniesTheStageBinDirToEditAndWrite(t *testing.T) {
 		t.Error("a dispatch with no run root got a stage bin dir")
 	}
 }
+
+// TestOpenCodeShellPermissionDeniesBinDirFlagWriters: the flag-gated writers
+// shared with the runtime resolver (hooks.BinDirFlagWriters) are denied into
+// binDir, absolute and `../`-relative, while their read-only uses on binDir
+// and their writes elsewhere stay allowed (#3613).
+func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
+	parent := t.TempDir()
+	wt := filepath.Join(parent, "wt", "repo")
+	bin := filepath.Join(parent, "tools", "bin")
+	for _, d := range []string{wt, bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}, WorktreeDir: wt}, bin, "").Shell
+	for _, dir := range []string{bin, "../../tools/bin"} {
+		for _, cmd := range []string{
+			"sed -i s/a/b/ " + dir + "/gh",
+			"sed -i.bak s/a/b/ " + dir + "/gh",
+			"sed -Ei s/a/b/ " + dir + "/gh",
+			"sed --in-place s/a/b/ " + dir + "/gh",
+			"perl -pi -e s/a/b/ " + dir + "/gh",
+			"perl -lpi -e s/a/b/ " + dir + "/gh",
+			"perl -0pi -e s/a/b/ " + dir + "/gh",
+			"sed -nEi s/a/b/ " + dir + "/gh",
+			"perl -i -pe s/a/b/ " + dir + "/gh",
+			"tar -xf /tmp/a.tar -C " + dir,
+			"tar -xf /tmp/a.tar --directory=" + dir,
+			"tar -xC " + dir + " -f /tmp/a.tar",
+			"tar xC " + dir + " -f /tmp/a.tar",
+			"tar -xvzC " + dir + " -f /tmp/a.tgz",
+			"tar xvzC " + dir + " -f /tmp/a.tgz",
+			"tar -xf /tmp/a.tar --direc=" + dir,
+			"unzip -od " + dir + " /tmp/a.zip",
+			"unzip -o /tmp/a.zip -d " + dir,
+			"go build -o " + dir + "/gh .",
+			"python3 -c \"open('" + dir + "/gh','w').write('x')\"",
+			"sed\n-i s/a/b/ " + dir + "/gh",
+		} {
+			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+				t.Errorf("shell %q resolves to %q, want %q", cmd, got, openCodeDeny)
+			}
+		}
+	}
+	for _, cmd := range []string{
+		"sed -n p " + bin + "/x",
+		"tar -tf " + bin + "/a.tar",
+		"unzip -l " + bin + "/a.zip",
+		"go version " + bin + "/nightgauge",
+		bin + "/nightgauge doctor",
+		"sed -i s/a/b/ /tmp/gh",
+		"perl -pi -e s/a/b/ /tmp/gh",
+		"tar -xf /tmp/a.tar -C /tmp/out",
+		"unzip -o /tmp/a.zip -d /tmp/out",
+		"go build -o /tmp/gh .",
+		"python3 -c \"open('/tmp/gh','w')\"",
+		"grep -i x " + bin + "/f",
+	} {
+		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
+			t.Errorf("shell %q resolves to deny, want allowed", cmd)
+		}
+	}
+	// The globs are unanchored, so a writer verb as a substring before its
+	// flag and binDir is denied too, accepted as fail-safe (ADR-002 of #3615).
+	for _, cmd := range []string{
+		"cargo -o " + bin + "/x",
+		"echo used -i " + bin + "/x",
+	} {
+		if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+			t.Errorf("shell %q resolves to %q; the recorded over-deny changed", cmd, got)
+		}
+	}
+}

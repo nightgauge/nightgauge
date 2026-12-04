@@ -78,6 +78,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- OpenCode stages now refuse `sed -i`, `perl -pi`, `tar -C`, `unzip -d`, `go build -o` and
+  any python command that names `NIGHTGAUGE_BIN`'s directory. Read-only uses such as
+  `sed -n p` and `tar -tf`, and writes elsewhere, stay allowed (#3613).
 - **A commit-contract halt after feature-validate no longer reads
   `unclassified`** (#3593). When validate passed but the branch had no commit
   ahead of base and the implementation was gone, or the orchestrator's backstop
