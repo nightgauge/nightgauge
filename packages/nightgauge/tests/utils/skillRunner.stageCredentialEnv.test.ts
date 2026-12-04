@@ -80,7 +80,12 @@ vi.mock("../../src/services/RepositoryContextLoader", () => ({
   },
 }));
 
+vi.mock("../../src/utils/providerEnvFile", () => ({
+  consumeProviderEnvFile: vi.fn(),
+}));
+
 import { runStageSkillHeadless, killAllActiveProcesses } from "../../src/utils/skillRunner";
+import { consumeProviderEnvFile } from "../../src/utils/providerEnvFile";
 import { createMockChildProcess, type MockChildProcess } from "../mocks/child-process";
 
 const MOCK_SKILL_CONTENT = `---
@@ -219,5 +224,42 @@ describe("stage spawn env credential allowlist (#3406)", () => {
     expect(env.SLACK_BOT_TOKEN).toBe("slack-operator");
     expect(env).not.toHaveProperty("OPENAI_API_KEY");
     expect(env).not.toHaveProperty("STRIPE_SECRET");
+  });
+});
+
+/** Dispatch feature-dev with a provider-key delivery in the trailing slot. */
+function runWithProviderEnv(delivery: { file: string; applied: boolean }): void {
+  const args = new Array(20).fill(undefined) as Parameters<typeof runStageSkillHeadless>;
+  args[0] = "feature-dev";
+  args[1] = 42;
+  args[2] = {};
+  (args as unknown[])[19] = delivery;
+  runStageSkillHeadless(...args);
+}
+
+describe("stored provider key delivery (#3856)", () => {
+  it("applies the granted key to a claude spawn after the credential pass", () => {
+    vi.mocked(consumeProviderEnvFile).mockReturnValue({ ANTHROPIC_API_KEY: "sk-ant-stored" });
+    const delivery = { file: "/tmp/ng-provider-env.json", applied: false };
+    runWithProviderEnv(delivery);
+    expect(consumeProviderEnvFile).toHaveBeenCalledWith("/tmp/ng-provider-env.json", "claude");
+    // The stored key wins over the inherited one: it is applied last.
+    expect(lastSpawnEnv().ANTHROPIC_API_KEY).toBe("sk-ant-stored");
+    expect(delivery.applied).toBe(true);
+  });
+
+  it("asks for the spawned adapter and reports withheld when nothing applies", () => {
+    process.env.NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_FEATURE_DEV = "codex";
+    vi.mocked(consumeProviderEnvFile).mockReturnValue({});
+    const delivery = { file: "/tmp/ng-provider-env.json", applied: false };
+    runWithProviderEnv(delivery);
+    expect(consumeProviderEnvFile).toHaveBeenCalledWith("/tmp/ng-provider-env.json", "codex");
+    expect(lastSpawnEnv()).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(delivery.applied).toBe(false);
+  });
+
+  it("consumes nothing without a delivery", () => {
+    runStageSkillHeadless("feature-dev", 42, {});
+    expect(consumeProviderEnvFile).not.toHaveBeenCalled();
   });
 });

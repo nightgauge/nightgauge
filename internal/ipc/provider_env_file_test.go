@@ -1,0 +1,135 @@
+package ipc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nightgauge/nightgauge/internal/orchestrator"
+	"github.com/nightgauge/nightgauge/internal/state"
+)
+
+const providerEnvTestKey = "sk-ant-api03-test-secret-value-3856"
+
+func TestWriteProviderEnvFile_PrivateJSONAndCleanup(t *testing.T) {
+	path, cleanup, err := writeProviderEnvFile(map[string]string{"ANTHROPIC_API_KEY": providerEnvTestKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
+	}
+	data, _ := os.ReadFile(path)
+	var got map[string]string
+	if err := json.Unmarshal(data, &got); err != nil || got["ANTHROPIC_API_KEY"] != providerEnvTestKey {
+		t.Fatalf("content = %q (%v)", data, err)
+	}
+	cleanup()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("cleanup left the file: %v", err)
+	}
+	cleanup() // idempotent
+}
+
+func TestWriteProviderEnvFile_EmptyEnvWritesNothing(t *testing.T) {
+	if path, _, err := writeProviderEnvFile(nil); err == nil || path != "" {
+		t.Fatalf("empty env: path=%q err=%v", path, err)
+	}
+}
+
+// runKeyedStage dispatches a granted stage, captures the emitted payload and
+// the log, and delivers a result with the given applied flag.
+func runKeyedStage(t *testing.T, applied bool) (payload string, logs string, envFile string, res *orchestrator.StageRunResult) {
+	t.Helper()
+	var buf lockedBuffer
+	var logBuf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	runner := NewIpcStageRunner(&Server{
+		writer:         &buf,
+		methods:        make(map[string]Handler),
+		activeRuntimes: make(map[string]*runEntry),
+	}, nil)
+	runtime := state.NewRuntimeState("nightgauge/nightgauge", 3856, "item", testRunID)
+	runtime.BeginStage(state.StageFeatureDev)
+	params := orchestrator.StageRunParams{
+		Stage: state.StageFeatureDev, IssueNumber: 3856, Repo: "nightgauge/nightgauge",
+		Timeout: 30 * time.Second, RunID: testRunID, Runtime: runtime,
+		ProviderEnv: map[string]string{"ANTHROPIC_API_KEY": providerEnvTestKey},
+	}
+	done := make(chan *orchestrator.StageRunResult, 1)
+	go func() {
+		r, _ := runner.RunStage(context.Background(), params)
+		done <- r
+	}()
+	var ev struct {
+		Params RunStageParams `json:"data"`
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		payload = buf.String()
+		for _, line := range strings.Split(payload, "\n") {
+			if strings.Contains(line, "pipeline.runStage") {
+				_ = json.Unmarshal([]byte(line), &ev)
+			}
+		}
+		if ev.Params.ProviderEnvFile != "" {
+			break
+		}
+	}
+	envFile = ev.Params.ProviderEnvFile
+	if envFile == "" {
+		t.Fatalf("pipeline.runStage carried no providerEnvFile: %s", payload)
+	}
+	fi, err := os.Stat(envFile)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("provider env file not a 0600 file during the stage: %v %v", fi, err)
+	}
+	if data, _ := os.ReadFile(envFile); !strings.Contains(string(data), providerEnvTestKey) {
+		t.Fatal("provider env file does not hold the key")
+	}
+	if !runner.DeliverStageResult(StageResultParams{Stage: "feature-dev", IssueNumber: 3856, Success: true, ProviderEnvApplied: applied}) {
+		t.Fatal("no pending stage")
+	}
+	select {
+	case res = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunStage did not return")
+	}
+	return payload, logBuf.String(), envFile, res
+}
+
+func TestRunStage_ProviderKeyTravelsByFileNeverInPayloadOrLog(t *testing.T) {
+	for _, applied := range []bool{true, false} {
+		payload, logs, envFile, res := runKeyedStage(t, applied)
+		if strings.Contains(payload, providerEnvTestKey) {
+			t.Fatal("the key value appeared in an IPC payload")
+		}
+		if strings.Contains(logs, providerEnvTestKey) {
+			t.Fatal("the key value appeared in the log")
+		}
+		if _, err := os.Stat(envFile); !os.IsNotExist(err) {
+			t.Fatalf("provider env file survived RunStage: %v", err)
+		}
+		if res.ProviderEnvWithheld == applied {
+			t.Fatalf("applied=%v: ProviderEnvWithheld=%v", applied, res.ProviderEnvWithheld)
+		}
+	}
+}
+
+// String returns everything written so far, under the buffer's lock.
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}

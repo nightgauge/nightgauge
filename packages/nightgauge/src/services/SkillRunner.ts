@@ -16,6 +16,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { pipelineStateDir } from "../utils/cloneLayout";
+import type { ProviderEnvDelivery } from "../utils/providerEnvFile";
 import type { PipelineStage } from "@nightgauge/sdk";
 import {
   runStageSkillHeadless,
@@ -123,6 +124,11 @@ export interface RunStageParams {
    * swallowed — the exact silence ADR-017 exists to remove.
    */
   runId: string;
+  /**
+   * Path of the one-shot 0600 file holding the stored provider key the Go
+   * scheduler granted this stage (#3856). The key never travels over IPC.
+   */
+  providerEnvFile?: string;
 }
 
 /**
@@ -150,6 +156,8 @@ export interface StageResult {
   cacheCreation1hTokens: number;
   costUsd: number;
   feedbackFile?: string;
+  /** The granted provider key reached the stage's spawn env (#3856). */
+  providerEnvApplied?: boolean;
   durationMs: number;
   promptDetected?: boolean;
   /** Error classification from local stderr detection (Issue #2573) */
@@ -422,6 +430,9 @@ export class SkillRunner {
       this.logger.warn("SkillRunner: calibrated stall threshold pre-compute failed", { err });
     }
 
+    const providerEnv: ProviderEnvDelivery | undefined = params.providerEnvFile
+      ? { file: params.providerEnvFile, applied: false }
+      : undefined;
     return new Promise<StageResult>((resolve) => {
       const handle = runStageSkillHeadless(
         // The executor's stage-keyed tables are typed by `PipelineStage`, and
@@ -592,6 +603,7 @@ export class SkillRunner {
             }
 
             resolve({
+              ...(providerEnv?.applied ? { providerEnvApplied: true } : {}),
               success,
               exitCode: result.exitCode ?? 1,
               inputTokens: result.tokenUsage?.inputTokens ?? 0,
@@ -669,7 +681,10 @@ export class SkillRunner {
         params.adapterPin,
         // #1656: a remote run request's pin is strict — see
         // runStageSkillHeadless's adapterPinRequested.
-        params.adapterPinRequested
+        params.adapterPinRequested,
+        undefined, // promptTrailer: the Go scheduler composes it on this path
+        // #3856: the granted provider key's one-shot file, consumed at spawn.
+        providerEnv
       );
 
       this.activeHandle = handle;

@@ -112,21 +112,29 @@ type RunStageParams struct {
 	// fields, equal across stages sharing a warm prompt cache. No account
 	// hash and no session id ever travel here.
 	LineageID string `json:"lineageId,omitempty"`
+	// ProviderEnvFile is the path of a one-shot 0600 JSON file holding the
+	// stored provider key the scheduler granted this stage (#3856). The key
+	// itself never travels over IPC. The extension reads and deletes the
+	// file and applies it only to a claude or claude-sdk spawn.
+	ProviderEnvFile string `json:"providerEnvFile,omitempty"`
 }
 
 // StageResultParams is the payload for the "pipeline.stageResult" request (TS→Go).
 // After a SkillRunner completes a stage, TypeScript sends this back to Go
 // so the scheduler can decide what to do next (continue, retry, escalate, abort).
 type StageResultParams struct {
-	Stage           string  `json:"stage"`
-	IssueNumber     int     `json:"issueNumber"`
-	Success         bool    `json:"success"`
-	ExitCode        int     `json:"exitCode"`
-	InputTokens     int     `json:"inputTokens"`
-	OutputTokens    int     `json:"outputTokens"`
-	CacheReadTokens int     `json:"cacheReadTokens,omitempty"`
-	CostUsd         float64 `json:"costUsd,omitempty"` // Actual cost from Claude CLI (total_cost_usd)
-	FeedbackFile    string  `json:"feedbackFile,omitempty"`
+	Stage       string `json:"stage"`
+	IssueNumber int    `json:"issueNumber"`
+	Success     bool   `json:"success"`
+	// ProviderEnvApplied reports that the extension put the ProviderEnvFile
+	// variables into the stage's spawn env (#3856). Absent means withheld.
+	ProviderEnvApplied bool    `json:"providerEnvApplied,omitempty"`
+	ExitCode           int     `json:"exitCode"`
+	InputTokens        int     `json:"inputTokens"`
+	OutputTokens       int     `json:"outputTokens"`
+	CacheReadTokens    int     `json:"cacheReadTokens,omitempty"`
+	CostUsd            float64 `json:"costUsd,omitempty"` // Actual cost from Claude CLI (total_cost_usd)
+	FeedbackFile       string  `json:"feedbackFile,omitempty"`
 	// Error classification from SkillRunner local detection or Go taxonomy (Issue #2573).
 	// Values: "rate_limit", "auth", "network", "token_limit", "unknown", or empty.
 	ErrorCategory string `json:"errorCategory,omitempty"`
