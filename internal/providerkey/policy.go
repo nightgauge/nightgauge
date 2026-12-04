@@ -37,6 +37,10 @@ const (
 	// ReasonLedgerUnreadable: the ledger could not be read, so the spend is
 	// unknown and the key is not used.
 	ReasonLedgerUnreadable Reason = "ledger_unreadable"
+	// ReasonNotDelivered: the key was granted, but the stage reported it did
+	// not receive it (#3856), so it ran on the adapter's default login and no
+	// spend is booked to the key.
+	ReasonNotDelivered Reason = "not_delivered"
 )
 
 // Unusable reports whether r is a reason the scope's on_exhausted mode

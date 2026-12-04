@@ -54,6 +54,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/orchestrator/recovery"
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/platform"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/reclaim"
 	"github.com/nightgauge/nightgauge/internal/runstate"
 	"github.com/nightgauge/nightgauge/internal/skillrender"
@@ -164,9 +165,10 @@ type StageRunParams struct {
 	// dispatch so the extension records the same id the history does.
 	LineageID string
 	// ProviderEnv is the keychain-stored provider key the provider-key gate
-	// granted this stage (#3852), {ANTHROPIC_API_KEY: key}, or nil. Only the
-	// Go-direct runner delivers it (providerEnvDeliverer); it is never sent
-	// over IPC and never logged.
+	// granted this stage (#3852), {ANTHROPIC_API_KEY: key}, or nil. Both
+	// runners deliver it: the Go-direct runner in the stage env, the IPC
+	// runner through a one-shot 0600 file whose path, never the key, crosses
+	// IPC (#3856). It is never logged.
 	ProviderEnv map[string]string
 }
 
@@ -257,6 +259,11 @@ func (p stageContextProbe) record(rt *state.RuntimeState, stage state.PipelineSt
 // StageRunResult is the cross-mode stage execution result.
 type StageRunResult struct {
 	ExitCode int
+	// ProviderEnvWithheld is true when the stage was granted ProviderEnv but
+	// did not receive it (#3856): the IPC runner could not write the key file,
+	// or the extension did not apply it (a non-claude adapter, or a build that
+	// predates the field). The scheduler then books no spend to the key.
+	ProviderEnvWithheld bool
 	// Cancelled is true when execution.Manager itself asked this stage to
 	// exit — CancelWithGrace / StopExecution SIGTERM'd it (#564). It is
 	// carried through from adapters.RunResult rather than re-derived, because
@@ -7984,6 +7991,15 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				result.Cancelled = true
 			}
 			cancelStage(nil) // release ctx resources
+		}
+		// A granted key the stage never received books nothing (#3856): free
+		// its reservation and record the stage as run on the default login.
+		if result != nil && result.ProviderEnvWithheld && pkGrant.Granted() {
+			log.Printf("#%d: stored %s API key %s was not applied to %s — no spend is booked to it",
+				item.Number, pkGrant.Provider, pkGrant.Fingerprint, stage)
+			pkGate.Release(pkGrant)
+			runtime.RecordProviderAuth(stage, string(providerkey.AuthFallbackSubscription), pkGrant.Fingerprint, string(providerkey.ReasonNotDelivered))
+			pkGrant = providerkey.Grant{}
 		}
 		// Every arm records this attempt's context telemetry, so a retry that
 		// took a deterministic, refused or rate-limited arm clears what an

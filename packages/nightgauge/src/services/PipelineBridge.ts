@@ -113,6 +113,11 @@ interface IpcRunStageParams {
    * Go history does. Absent when the scheduler computed none.
    */
   lineageId?: string;
+  /**
+   * Path of a one-shot 0600 file holding the stored provider key granted to
+   * this stage (#3856). The key itself never travels over IPC.
+   */
+  providerEnvFile?: string;
 }
 
 /**
@@ -287,6 +292,7 @@ export class PipelineBridge {
       allowedTools: ipcParams.allowedTools,
       autonomousMode: ipcParams.autonomousMode,
       runId: ipcParams.runId,
+      providerEnvFile: ipcParams.providerEnvFile,
     };
 
     let result: Awaited<ReturnType<typeof this.refinementRunner.runStage>> | undefined;
@@ -744,6 +750,9 @@ export class PipelineBridge {
         cacheReadTokens: result.cacheReadTokens,
         costUsd: result.costUsd,
         feedbackFile: result.feedbackFile,
+        // #3856: whether the granted provider key reached the stage. Absent
+        // means withheld, and Go books no spend to the key.
+        providerEnvApplied: result.providerEnvApplied,
         errorCategory: result.errorCategory,
         retryAfterMs: result.retryAfterMs,
         errorText: result.errorText,

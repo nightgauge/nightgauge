@@ -437,9 +437,14 @@ provider:
   fingerprint, the spend and the cap; resume the repositories once fixed.
 - With `ANTHROPIC_API_KEY` set in the environment, none of this applies: the
   variable wins, with no scope and no cap, so CI is unchanged. The run record
-  still notes `provider_auth: env` for a `claude` stage on the Go-direct executor.
-- The key is passed on the Go-direct executor only; a stage the VS Code
-  extension spawns over IPC runs on its default authentication.
+  still notes `provider_auth: env` for a `claude` stage.
+- Both executors deliver the key. The Go-direct executor sets it in the stage
+  env. For a stage the VS Code extension spawns, Go writes it to a one-shot
+  file only you can read (0600) and sends the file's path, never the key, over
+  IPC; the extension reads and deletes the file and applies the key only when it
+  spawns `claude` or `claude-sdk`. A stage that did not receive the key (any
+  other adapter, or an extension too old to read the file) books no spend to
+  it and records `provider_auth: fallback_subscription`.
 - Validation rejects the block in a repository tier, a scalar `api_key`, a
   negative `budget_usd`, an `expires` that is not a date, and an
   `on_exhausted` other than `fallback` or `halt`.

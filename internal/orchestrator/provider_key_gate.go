@@ -15,17 +15,6 @@ import (
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
-// providerEnvDeliverer is implemented by a StageRunner that hands
-// StageRunParams.ProviderEnv to the stage process. The IPC runner does not:
-// the extension spawns the stage there, and the key is not sent over IPC.
-type providerEnvDeliverer interface {
-	DeliversProviderEnv() bool
-}
-
-// DeliversProviderEnv reports that the Go-direct runner passes a granted
-// provider key to the stage (execution.StageOptions.ProviderEnv).
-func (r *ExecutionManagerRunner) DeliversProviderEnv() bool { return true }
-
 // providerKeyGate is the scheduler's use of the providerkey package: before a
 // stage it decides whether the stage gets the keychain-stored key, and after
 // it books the stage's cost to the key's ledger.
@@ -177,14 +166,12 @@ func (g *providerKeyGate) MarkBillingRejected(grant providerkey.Grant, repo, sta
 	log.Printf("provider key %s: marked exhausted — the provider rejected %s %s for billing", grant.Fingerprint, repo, stage)
 }
 
-// providerKeyGateFor returns the scheduler's gate, built on first use, or nil
-// when the stage runner cannot deliver a key (the IPC path): there a grant
-// would be booked against a key the stage never received.
+// providerKeyGateFor returns the scheduler's gate, built on first use. Both
+// runners deliver a grant (#3856); a stage that reports the key withheld
+// (StageRunResult.ProviderEnvWithheld) has its reservation released and books
+// no spend.
 func (s *Scheduler) providerKeyGateFor(workspaceRoot string) *providerKeyGate {
 	if s == nil {
-		return nil
-	}
-	if d, ok := s.stageRunner.(providerEnvDeliverer); !ok || !d.DeliversProviderEnv() {
 		return nil
 	}
 	s.providerKeyOnce.Do(func() {
