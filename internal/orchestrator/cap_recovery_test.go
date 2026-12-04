@@ -470,7 +470,7 @@ func TestAdapterUsableForCapHop_SelectsRowByNameNotPosition(t *testing.T) {
 	defer restore()
 
 	const adapter = "claude-headless"
-	rows := doctor.CheckAdapters([]string{adapter})
+	rows := doctor.CheckAdapters([]string{adapter}, nil)
 	if len(rows) != 2 || rows[0].Adapter == adapter {
 		t.Fatalf("test setup: want the compat-manifests row ahead of %s's own row, got %+v", adapter, rows)
 	}

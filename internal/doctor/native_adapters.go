@@ -55,7 +55,7 @@ func init() {
 				env.SetDetail(adaptersCheck, "not requested (pass --adapters)")
 				return nil
 			}
-			health := CheckAdapters(env.Adapters)
+			health := CheckAdapters(env.Adapters, env.Cfg)
 			env.setAdapters(health)
 			usable := 0
 			for _, h := range health {
@@ -72,7 +72,7 @@ func init() {
 // AdapterFindings probes the named adapters (CheckAdapters) and returns their
 // findings. Cap recovery reads it (orchestrator.AdapterUsableForCapHop).
 func AdapterFindings(names []string) []Finding {
-	return adapterHealthFindings(CheckAdapters(names))
+	return adapterHealthFindings(CheckAdapters(names, nil))
 }
 
 // AdapterUnusable reports whether findings hold one that makes adapter not

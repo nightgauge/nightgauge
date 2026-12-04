@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- `nightgauge doctor --adapters` reports which credential each adapter's runs use — the
+  provider variable, the keychain-stored key (by fingerprint) or the subscription login — and,
+  for a stored key, its scope, spend against `budget_usd`, expiry and `on_exhausted` mode. It
+  warns when the key passes 80% of its budget, expires within three days, or is already
+  expired or exhausted. Plain `doctor` still never reads the keychain.
 - A keychain-stored provider API key is now used by runs, bounded by a machine-tier scope at
   `provider.anthropic.api_key`: `use_for.repos`, a `budget_usd` cap, an `expires` date and
   `on_exhausted: fallback|halt`. Each keyed stage's cost is recorded per key fingerprint in a

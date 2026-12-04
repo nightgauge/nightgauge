@@ -793,7 +793,7 @@ func TestOpenCodeUnreachableServerIsNotACapHopTarget(t *testing.T) {
 	newOpenCodeProbe = func() openCodeProbe { return f.probe }
 	t.Cleanup(func() { newOpenCodeProbe = prev })
 
-	usable, reason := capHopVerdict(CheckAdapters([]string{"opencode"}))
+	usable, reason := capHopVerdict(CheckAdapters([]string{"opencode"}, nil))
 	if usable || !strings.Contains(reason, "endpoint lmstudio is not answering") {
 		t.Errorf("unreachable server: usable %v, reason %q; want not usable with the doctor's remediation", usable, reason)
 	}
@@ -801,7 +801,7 @@ func TestOpenCodeUnreachableServerIsNotACapHopTarget(t *testing.T) {
 	ready := lmStudioServer(t, lmStudioListing("loaded", 131072))
 	settings.BaseURL = ready.URL + "/v1"
 	f.probe.settings = func() (config.OpenCodeConfig, error) { return settings, nil }
-	if usable, reason := capHopVerdict(CheckAdapters([]string{"opencode"})); !usable {
+	if usable, reason := capHopVerdict(CheckAdapters([]string{"opencode"}, nil)); !usable {
 		t.Errorf("ready server: not usable: %s", reason)
 	}
 }
@@ -848,7 +848,7 @@ func TestOpenCodeRowBlocksOnConfigARunCannotBeIsolatedFrom(t *testing.T) {
 			newOpenCodeProbe = func() openCodeProbe { return f.probe }
 			t.Cleanup(func() { newOpenCodeProbe = prev })
 
-			health := CheckAdapters([]string{"opencode"})
+			health := CheckAdapters([]string{"opencode"}, nil)
 			usable, reason := capHopVerdict(health)
 			if usable != (len(c.want) == 0) {
 				t.Fatalf("usable = %v, reason %q; want usable only with no config a run cannot be isolated from", usable, reason)
