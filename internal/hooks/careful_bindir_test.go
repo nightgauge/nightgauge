@@ -210,21 +210,23 @@ func TestCarefulGateBinDirRuntime(t *testing.T) {
 func TestBinDirFlagWritersDispatched(t *testing.T) {
 	bin, cwd := binDirFixture(t)
 	dir := filepath.Dir(bin)
-	cmds := map[string]string{
-		"sed":    "sed -i s/a/b/ " + dir + "/gh",
-		"perl":   "perl -pi -e s/a/b/ " + dir + "/gh",
-		"tar":    "tar -xf /tmp/a.tar -C " + dir,
-		"unzip":  "unzip /tmp/a.zip -d " + dir,
-		"go":     "go build -o " + dir + "/gh .",
-		"python": "python -c \"open('" + dir + "/gh','w')\"",
+	cmds := map[string][]string{
+		"sed":    {"sed -i s/a/b/ " + dir + "/gh", "sed -n 'w " + dir + "/gh' /tmp/x"},
+		"perl":   {"perl -pi -e s/a/b/ " + dir + "/gh", "perl -e 'open(F,\">\",\"" + dir + "/gh\")'"},
+		"tar":    {"tar -xf /tmp/a.tar -C " + dir, "tar -xPf /tmp/a.tar " + dir + "/gh"},
+		"unzip":  {"unzip /tmp/a.zip -d " + dir, "unzip -: /nonexistent/a.zip -d /tmp/out"},
+		"go":     {"go build -o " + dir + "/gh ."},
+		"python": {"python -c \"open('" + dir + "/gh','w')\""},
 	}
 	for _, w := range BinDirFlagWriters {
-		cmd, ok := cmds[w.Verb]
+		list, ok := cmds[w.Verb]
 		if !ok {
 			t.Fatalf("flag writer %q has no dispatch test command", w.Verb)
 		}
-		if d := EvaluateCarefulGate(carefulPayload(t, cwd, cmd)); d.Decision != "block" {
-			t.Errorf("%s: in-binDir write allowed: %+v", w.Verb, d)
+		for _, cmd := range list {
+			if d := EvaluateCarefulGate(carefulPayload(t, cwd, cmd)); d.Decision != "block" {
+				t.Errorf("%s: in-binDir write allowed: %q %+v", w.Verb, cmd, d)
+			}
 		}
 	}
 }

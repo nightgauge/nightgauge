@@ -78,6 +78,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode bin-dir guard now refuses four more ways to write a file next to
+  the stage's `nightgauge` binary: sed's `w` command and `s///w` flag, a `perl -e`
+  program that calls `open`, a `tar -P` / `--absolute-names` extract and an `unzip -:`
+  extract. The runtime gate reads the archive's member names and refuses an archive
+  it cannot read (stdin, xz or zstd, a link member, `--ignore-zeros`, over 10,000
+  members or 256 MiB). (#3877)
 - OpenCode stages now refuse `sed -i`, `perl -pi`, `tar -C`, `unzip -d`, `go build -o` and
   any python command that names `NIGHTGAUGE_BIN`'s directory. Read-only uses such as
   `sed -n p` and `tar -tf`, and writes elsewhere, stay allowed (#3613).
