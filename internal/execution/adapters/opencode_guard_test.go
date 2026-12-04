@@ -1816,6 +1816,16 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 			"go build -o " + dir + "/gh .",
 			"python3 -c \"open('" + dir + "/gh','w').write('x')\"",
 			"sed\n-i s/a/b/ " + dir + "/gh",
+			// #3877: sed w, perl -e open, tar -P, unzip -:.
+			"sed -n 'w " + dir + "/gh'",
+			"sed 's/a/b/w " + dir + "/gh' /tmp/x",
+			"sed -n 'w" + dir + "/gh'",
+			"perl -e 'open(F,\">\",\"" + dir + "/gh\")'",
+			"tar -xPf /tmp/a.tar " + dir + "/gh",
+			"tar --absolute-names -xf /tmp/a.tar " + dir + "/gh",
+			"tar xPf /tmp/a.tar " + dir + "/gh",
+			"unzip -: " + dir + "/a.zip",
+			"unzip -o: /tmp/a.zip -d " + dir,
 		} {
 			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
 				t.Errorf("shell %q resolves to %q, want %q", cmd, got, openCodeDeny)
@@ -1835,6 +1845,9 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 		"go build -o /tmp/gh .",
 		"python3 -c \"open('/tmp/gh','w')\"",
 		"grep -i x " + bin + "/f",
+		"unzip -: /tmp/a.zip -d /tmp/out",
+		"tar -xPf /tmp/a.tar",
+		"sed -n 'w /tmp/o' /tmp/i",
 	} {
 		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
 			t.Errorf("shell %q resolves to deny, want allowed", cmd)

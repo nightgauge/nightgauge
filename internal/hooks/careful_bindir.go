@@ -42,13 +42,28 @@ type BinDirFlagWriter struct {
 // dispatch case for every row (#3613). "python" covers every python*
 // interpreter (pythonVerbRE) and is fail closed: any python command naming
 // binDir is denied.
+//
+// The globs see command text only: a `tar -P` / `unzip -:` command is denied
+// when its text names binDir, and the runtime gate inspects the archive
+// members, failing closed on an archive it cannot read (stdin, xz/zstd, a
+// link member, past the caps). Accepted over-denies: a -P listing of a binDir
+// archive, a perl one-liner using open that names binDir (#3877).
 var BinDirFlagWriters = []BinDirFlagWriter{
-	{Verb: "sed", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*", "?*--in-place*"}},
-	{Verb: "perl", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*"}},
+	// sed's w command and s///w flag write the rest of the line (`w DIR/gh`,
+	// `'wDIR/gh'`); a perl -e program can open() a binDir file (#3877). A form
+	// is a path suffix, so a glob cannot pin w right before the path: any
+	// `w ` before binDir in a sed command is denied (fail-safe), and a glued
+	// w counts only after a quote, since `w/` occurs inside ordinary paths.
+	{Verb: "sed", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*", "?*--in-place*",
+		"?*w *", "?*W *", "?*'w/*", "?*'W/*", "?*'w.*", "?*\"w/*", "?*\"w.*"}},
+	{Verb: "perl", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*", "?*open*"}},
 	// A cluster puts C or d up to four letters after the dash (`-xC`, `-xvC`,
 	// `-od`); old-style tar puts C in its first word (`tar xC`).
-	{Verb: "tar", Globs: []string{"?*-C*", "?*-?C*", "?*-??C*", "?*-???C*", "?*-????C*", "?*--di*", " ?C*", " ??C*", " ???C*", " ????C*"}},
-	{Verb: "unzip", Globs: []string{"?*-d*", "?*-?d*", "?*-??d*", "?*-???d*"}},
+	{Verb: "tar", Globs: []string{"?*-C*", "?*-?C*", "?*-??C*", "?*-???C*", "?*-????C*", "?*--di*", " ?C*", " ??C*", " ???C*", " ????C*",
+		// -P/--absolute-names: members keep absolute and .. names (#3877).
+		"?*-P*", "?*-?P*", "?*-??P*", "?*-???P*", "?*-????P*", "?*--abs*", " ?P*", " ??P*", " ???P*"}},
+	// -: keeps ../ member components (#3877).
+	{Verb: "unzip", Globs: []string{"?*-d*", "?*-?d*", "?*-??d*", "?*-???d*", "?*-:*", "?*-?:*", "?*-??:*", "?*-???:*"}},
 	{Verb: "go", Globs: []string{"?*-o*"}},
 	{Verb: "python", Globs: []string{"*"}},
 }
@@ -433,22 +448,39 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 		e.cwdOK = false
 		return false
 	case "sed", "perl":
-		if !inPlace(verb, args) {
+		if inPlace(verb, args) {
+			for _, a := range args {
+				if a.ok && strings.HasPrefix(a.val, "-") {
+					continue
+				}
+				if e.checkTarget(verb+" -i", a) {
+					return true
+				}
+			}
+		}
+		if verb == "sed" {
+			for _, t := range sedWriteTargets(args) {
+				if e.checkTarget("sed w", t) {
+					return true
+				}
+			}
 			return false
 		}
-		for _, a := range args {
-			if a.ok && strings.HasPrefix(a.val, "-") {
-				continue
-			}
-			if e.checkTarget(verb+" -i", a) {
-				return true
-			}
-		}
-		return false
+		return e.perlProgramWrites(args)
 	case "tar", "unzip", "go":
 		for _, t := range flagWriterTargets(verb, args) {
 			if e.checkTarget(verb, t) {
 				return true
+			}
+		}
+		switch verb {
+		case "tar":
+			if o := parseTar(args); o.extract && o.absolute {
+				return e.tarAbsolute(o)
+			}
+		case "unzip":
+			if o := parseUnzip(args); o.dotdot && !o.readOnly {
+				return e.unzipDotDot(o)
 			}
 		}
 		return false
@@ -586,6 +618,165 @@ func inPlace(verb string, args []shVal) bool {
 	return false
 }
 
+// sedValueLetters are sed's short options that take a value.
+const sedValueLetters = "efl"
+
+// sedSubstFlagLetters are the s command's flags, which may precede its w flag.
+const sedSubstFlagLetters = "gpiImMe"
+
+// sedWriteTargets returns the files sed's script writes with its w/W command
+// or the s command's w flag (#3877). The script is every -e/--expression
+// value, else the first operand when no -f is given. Extraction is broad: a
+// candidate only matters when it resolves inside binDir.
+func sedWriteTargets(args []shVal) []shVal {
+	var scripts []shVal
+	haveFile, opts := false, true
+	var operand *shVal
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if opts && a.ok && a.val == "--" {
+			opts = false
+			continue
+		}
+		if !opts || !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			if operand == nil {
+				x := a
+				operand = &x
+			}
+			continue
+		}
+		v := a.val
+		if strings.HasPrefix(v, "--") {
+			if val, has, ok := longPrefix(v, "--expression", 3); ok {
+				if has {
+					scripts = append(scripts, shVal{val: val, ok: true, tainted: a.tainted})
+				} else if j+1 < len(args) {
+					j++
+					scripts = append(scripts, args[j])
+				}
+			} else if _, has, ok := longPrefix(v, "--file", 3); ok {
+				haveFile = true
+				if !has {
+					j++
+				}
+			}
+			continue
+		}
+		letter, val, needNext, _ := scanShortCluster(v, sedValueLetters)
+		if letter == 0 {
+			continue
+		}
+		var t shVal
+		if needNext {
+			if j+1 >= len(args) {
+				continue
+			}
+			j++
+			t = args[j]
+		} else {
+			t = shVal{val: val, ok: true, tainted: a.tainted}
+		}
+		switch letter {
+		case 'e':
+			scripts = append(scripts, t)
+		case 'f':
+			haveFile = true
+		}
+	}
+	if len(scripts) == 0 && !haveFile && operand != nil {
+		scripts = append(scripts, *operand)
+	}
+	var out []shVal
+	for _, s := range scripts {
+		if !s.ok {
+			out = append(out, s)
+			continue
+		}
+		for _, f := range sedWriteFiles(s.val) {
+			out = append(out, shVal{val: f, ok: true, tainted: s.tainted})
+		}
+	}
+	return out
+}
+
+// sedWriteFiles returns the filename after each w/W in script that is not
+// part of a word: the rest of its line, leading blanks trimmed.
+func sedWriteFiles(script string) []string {
+	var out []string
+	for _, line := range strings.Split(script, "\n") {
+		for i := 0; i < len(line); i++ {
+			if line[i] != 'w' && line[i] != 'W' {
+				continue
+			}
+			if i > 0 && isSedWordByte(line[i-1]) {
+				continue
+			}
+			if f := strings.TrimLeft(line[i+1:], " \t"); f != "" {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// isSedWordByte reports a byte that makes a following w part of a word
+// rather than a command: a letter that is not an s-command flag.
+func isSedWordByte(c byte) bool {
+	if strings.IndexByte(sedSubstFlagLetters, c) >= 0 {
+		return false
+	}
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+}
+
+// perlProgramWrites denies a perl -e/-E program that opens a file inside
+// binDir (#3877): the program names binDir, derives from NIGHTGAUGE_BIN, or
+// opens for writing while the cwd is inside binDir.
+func (e *binDirEval) perlProgramWrites(args []shVal) bool {
+	const verb = "perl -e open"
+	cwdInside := e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if !a.ok || !strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, "--") {
+			continue
+		}
+		letters := a.val[1:]
+		i := strings.IndexAny(letters, "eEMI")
+		if i < 0 || letters[i] == 'M' || letters[i] == 'I' {
+			continue
+		}
+		var prog shVal
+		if rest := letters[i+1:]; rest != "" {
+			prog = shVal{val: rest, ok: true, tainted: a.tainted}
+		} else if j+1 < len(args) {
+			j++
+			prog = args[j]
+		} else {
+			continue
+		}
+		if !prog.ok {
+			if prog.tainted || e.mentions {
+				return e.deny(verb, "an unresolved program derived from "+binDirEnvVar)
+			}
+			continue
+		}
+		if !strings.Contains(prog.val, "open") {
+			continue
+		}
+		if prog.tainted {
+			return e.deny(verb, "a program derived from "+binDirEnvVar)
+		}
+		for _, f := range e.forms {
+			if strings.Contains(prog.val, f) {
+				return e.deny(verb, "a file under "+f)
+			}
+		}
+		if cwdInside && strings.ContainsAny(prog.val, ">|") || cwdInside && strings.Contains(prog.val, "+<") {
+			return e.deny(verb, "a file relative to the cwd "+e.cwd)
+		}
+	}
+	return false
+}
+
 // flagWriterTargets returns the paths tar, unzip and go write under their
 // flags (#3613): tar's C option or --directory (or "." when it extracts without
 // one) and its archive when it creates one, unzip's d option (or "." unless it
@@ -619,13 +810,45 @@ func longPrefix(arg, name string, minLen int) (val string, hasVal, ok bool) {
 	return v, has, true
 }
 
-func tarTargets(args []shVal) []shVal {
-	var out []shVal
-	extract, create, dir := false, false, false
+// tarOpts is what parseTar reads from tar's arguments: the write targets
+// flagWriterTargets reports, plus the `-P` extract state, the archives, the
+// extract directories and the member operands (#3877).
+type tarOpts struct {
+	targets  []shVal
+	extract  bool
+	absolute bool
+	archive  []shVal
+	dirs     []shVal
+	operands []shVal
+	// ignoreZeros is -i/--ignore-zeros: members past a zero block are read.
+	ignoreZeros bool
+	// rewrite is --transform/--xform: member names are rewritten, so the
+	// archive's own names say nothing about where they land.
+	rewrite bool
+}
+
+// base is the directory a member is extracted relative to: the last C value,
+// or the cwd.
+func (o tarOpts) base() shVal {
+	if len(o.dirs) > 0 {
+		return o.dirs[len(o.dirs)-1]
+	}
+	return shVal{val: ".", ok: true}
+}
+
+func tarTargets(args []shVal) []shVal { return parseTar(args).targets }
+
+// parseTar reads tar's mode, value options and operands into tarOpts.
+func parseTar(args []shVal) tarOpts {
+	var out, operands []shVal
+	extract, create, dir, absolute, ignoreZeros, rewrite := false, false, false, false, false, false
 	var archive []shVal
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok {
+			if j > 0 {
+				operands = append(operands, a)
+			}
 			continue
 		}
 		v := a.val
@@ -643,6 +866,23 @@ func tarTargets(args []shVal) []shVal {
 			case v == "--create" || v == "--append" || v == "--update":
 				create = true
 			default:
+				if _, _, ok := longPrefix(v, "--absolute-names", 4); ok {
+					absolute = true
+					continue
+				}
+				if _, _, ok := longPrefix(v, "--ignore-zeros", 4); ok {
+					ignoreZeros = true
+					continue
+				}
+				_, hasT, okT := longPrefix(v, "--transform", 4)
+				_, hasX, okX := longPrefix(v, "--xform", 3)
+				if okT || okX {
+					rewrite = true
+					if !hasT && !hasX {
+						next()
+					}
+					continue
+				}
 				if val, has, ok := longPrefix(v, "--directory", 4); ok {
 					if has {
 						out, dir = append(out, shVal{val: val, ok: true, tainted: a.tainted}), true
@@ -662,9 +902,19 @@ func tarTargets(args []shVal) []shVal {
 		// A dash cluster (`-xzf`), or the old-style first word (`xf`, `czf`).
 		oldStyle := j == 0 && !strings.HasPrefix(v, "-")
 		if !oldStyle && !strings.HasPrefix(v, "-") {
+			operands = append(operands, a)
 			continue
 		}
 		letters := strings.TrimPrefix(v, "-")
+		// Letters after a value letter are its value (`-fP` names archive P).
+		// Old style takes values from the following words, so every letter
+		// of the first word is a flag (`tar xfP a.tar` is -P).
+		flags := letters
+		if i := strings.IndexAny(letters, tarValueLetters); i >= 0 && !oldStyle {
+			flags = letters[:i]
+		}
+		absolute = absolute || strings.ContainsRune(flags, 'P')
+		ignoreZeros = ignoreZeros || strings.ContainsRune(flags, 'i')
 		extract = extract || strings.ContainsRune(letters, 'x')
 		create = create || strings.ContainsAny(letters, tarCreateLetters)
 		if oldStyle {
@@ -710,32 +960,86 @@ func tarTargets(args []shVal) []shVal {
 	if extract && !dir {
 		out = append(out, shVal{val: ".", ok: true})
 	}
-	return out
+	var dirs []shVal
+	for _, t := range out {
+		if !containsVal(archive, t) {
+			dirs = append(dirs, t)
+		}
+	}
+	if extract && !dir {
+		dirs = nil
+	}
+	return tarOpts{
+		targets: out, extract: extract, absolute: absolute, archive: archive,
+		dirs: dirs, operands: operands, ignoreZeros: ignoreZeros, rewrite: rewrite,
+	}
+}
+
+func containsVal(vs []shVal, v shVal) bool {
+	for _, x := range vs {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 // unzipReadOnlyLetters are unzip's modes that write no member to disk: -l
 // list, -t test, -v verbose list, -Z zipinfo, -p extract to stdout.
 const unzipReadOnlyLetters = "ltvZp"
 
-func unzipTargets(args []shVal) []shVal {
+// unzipOpts is what parseUnzip reads: the write targets, the `-:` extract
+// state, the archive and the -d directory (#3877).
+type unzipOpts struct {
+	targets  []shVal
+	readOnly bool
+	dotdot   bool
+	archive  shVal
+	dir      *shVal
+}
+
+func (o unzipOpts) base() shVal {
+	if o.dir != nil {
+		return *o.dir
+	}
+	return shVal{val: ".", ok: true}
+}
+
+func unzipTargets(args []shVal) []shVal { return parseUnzip(args).targets }
+
+// parseUnzip reads unzip's short options and archive operand into unzipOpts;
+// as for -d, a ':' counts only before d in a cluster.
+func parseUnzip(args []shVal) unzipOpts {
 	var out []shVal
+	var o unzipOpts
+	haveArchive := false
 	readOnly, dir := false, false
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok || !strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, "--") {
+			if !haveArchive && !(a.ok && strings.HasPrefix(a.val, "--")) {
+				o.archive, haveArchive = a, true
+			}
 			continue
 		}
 		letters := a.val[1:]
+		if i := strings.IndexByte(letters, 'd'); i >= 0 {
+			o.dotdot = o.dotdot || strings.ContainsRune(letters[:i], ':')
+		} else {
+			o.dotdot = o.dotdot || strings.ContainsRune(letters, ':')
+		}
 		// d takes the rest of its token, else the next word (`-od DIR`).
 		if i := strings.IndexByte(letters, 'd'); i >= 0 {
 			if strings.ContainsAny(letters[:i], unzipReadOnlyLetters) {
 				readOnly = true
 			}
 			if rest := letters[i+1:]; rest != "" {
-				out, dir = append(out, shVal{val: rest, ok: true, tainted: a.tainted}), true
+				d := shVal{val: rest, ok: true, tainted: a.tainted}
+				out, dir, o.dir = append(out, d), true, &d
 			} else if j+1 < len(args) {
 				j++
-				out, dir = append(out, args[j]), true
+				d := args[j]
+				out, dir, o.dir = append(out, d), true, &d
 			}
 			continue
 		}
@@ -746,7 +1050,8 @@ func unzipTargets(args []shVal) []shVal {
 	if !dir && !readOnly {
 		out = append(out, shVal{val: ".", ok: true})
 	}
-	return out
+	o.targets, o.readOnly = out, readOnly
+	return o
 }
 
 func goTargets(args []shVal) []shVal {
