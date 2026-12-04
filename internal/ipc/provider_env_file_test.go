@@ -47,8 +47,8 @@ func TestWriteProviderEnvFile_EmptyEnvWritesNothing(t *testing.T) {
 }
 
 // runKeyedStage dispatches a granted stage, captures the emitted payload and
-// the log, and delivers a result with the given applied flag.
-func runKeyedStage(t *testing.T, applied bool) (payload string, logs string, envFile string, res *orchestrator.StageRunResult) {
+// the log, and delivers result to it.
+func runKeyedStage(t *testing.T, result StageResultParams) (payload string, logs string, envFile string, res *orchestrator.StageRunResult) {
 	t.Helper()
 	var buf lockedBuffer
 	var logBuf bytes.Buffer
@@ -98,7 +98,8 @@ func runKeyedStage(t *testing.T, applied bool) (payload string, logs string, env
 	if data, _ := os.ReadFile(envFile); !strings.Contains(string(data), providerEnvTestKey) {
 		t.Fatal("provider env file does not hold the key")
 	}
-	if !runner.DeliverStageResult(StageResultParams{Stage: "feature-dev", IssueNumber: 3856, Success: true, ProviderEnvApplied: applied}) {
+	result.Stage, result.IssueNumber = "feature-dev", 3856
+	if !runner.DeliverStageResult(result) {
 		t.Fatal("no pending stage")
 	}
 	select {
@@ -111,7 +112,7 @@ func runKeyedStage(t *testing.T, applied bool) (payload string, logs string, env
 
 func TestRunStage_ProviderKeyTravelsByFileNeverInPayloadOrLog(t *testing.T) {
 	for _, applied := range []bool{true, false} {
-		payload, logs, envFile, res := runKeyedStage(t, applied)
+		payload, logs, envFile, res := runKeyedStage(t, StageResultParams{Success: true, ProviderEnvApplied: applied})
 		if strings.Contains(payload, providerEnvTestKey) {
 			t.Fatal("the key value appeared in an IPC payload")
 		}
@@ -124,6 +125,67 @@ func TestRunStage_ProviderKeyTravelsByFileNeverInPayloadOrLog(t *testing.T) {
 		if res.ProviderEnvWithheld == applied {
 			t.Fatalf("applied=%v: ProviderEnvWithheld=%v", applied, res.ProviderEnvWithheld)
 		}
+	}
+}
+
+// An IPC stage that applied the key reports its cost; the scheduler books
+// that figure to the key's ledger, so the runner must forward it (#3858).
+func TestRunStage_KeyedStageForwardsCostForBooking(t *testing.T) {
+	_, _, _, res := runKeyedStage(t, StageResultParams{Success: true, ProviderEnvApplied: true, CostUsd: 1.25})
+	if res.CostUsd != 1.25 || res.ProviderEnvWithheld {
+		t.Fatalf("CostUsd=%v ProviderEnvWithheld=%v, want 1.25 and false", res.CostUsd, res.ProviderEnvWithheld)
+	}
+}
+
+// With no in-scope key the dispatch carries no providerEnvFile and writes
+// no temp file: the stage runs exactly as before (#3858).
+func TestRunStage_NoProviderEnvSendsNoFile(t *testing.T) {
+	var buf lockedBuffer
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	runner := NewIpcStageRunner(&Server{
+		writer:         &buf,
+		methods:        make(map[string]Handler),
+		activeRuntimes: make(map[string]*runEntry),
+	}, nil)
+	runtime := state.NewRuntimeState("nightgauge/nightgauge", 3858, "item", testRunID)
+	runtime.BeginStage(state.StageFeatureDev)
+	params := orchestrator.StageRunParams{
+		Stage: state.StageFeatureDev, IssueNumber: 3858, Repo: "nightgauge/nightgauge",
+		Timeout: 30 * time.Second, RunID: testRunID, Runtime: runtime,
+	}
+	done := make(chan *orchestrator.StageRunResult, 1)
+	go func() {
+		r, _ := runner.RunStage(context.Background(), params)
+		done <- r
+	}()
+	line := ""
+	for deadline := time.Now().Add(2 * time.Second); line == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for _, l := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(l, "pipeline.runStage") {
+				line = l
+			}
+		}
+	}
+	if line == "" {
+		t.Fatalf("no pipeline.runStage emitted: %s", buf.String())
+	}
+	if strings.Contains(line, "providerEnvFile") {
+		t.Fatalf("a keyless dispatch carried providerEnvFile: %s", line)
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Fatalf("a keyless dispatch wrote temp files: %v", entries)
+	}
+	if !runner.DeliverStageResult(StageResultParams{Stage: "feature-dev", IssueNumber: 3858, Success: true}) {
+		t.Fatal("no pending stage")
+	}
+	select {
+	case res := <-done:
+		if res.ProviderEnvWithheld {
+			t.Fatal("a keyless stage reported a withheld key")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunStage did not return")
 	}
 }
 
