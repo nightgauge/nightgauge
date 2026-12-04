@@ -11,6 +11,9 @@ and this project adheres to
 
 ### Changed
 
+- Pipeline stages the extension spawns for `claude` now use the keychain-stored
+  Anthropic API key when your machine config scopes one to the repository. The
+  key is read from a one-shot private file, then the file is deleted.
 - The extension's queue now fills a freed slot after every failure it does not
   halt on (a parked or not-pipeline-actionable issue, an environmental, overload,
   network, stall or host-sleep failure, an approval pause, a phantom failure), not

@@ -281,10 +281,16 @@ ciphertext is permanent in history).
 >
 > - **Scope (#3852).** The scope is the machine-tier mapping `provider.<name>.api_key`
 >   (`use_for.repos`, `budget_usd`, `expires`, `on_exhausted`); a repository tier carrying it in
->   any shape is refused. Before each `claude` or `claude-sdk` stage on the Go-direct executor,
+>   any shape is refused. Before each `claude` or `claude-sdk` stage, on either executor,
 >   the scheduler passes the key only when the run's repository is in scope, the key
 >   is unexpired and not marked exhausted, and recorded spend plus the stage's routing estimate
 >   is under `budget_usd`. The keychain is not read for a run outside the scope.
+>   For a stage the VS Code extension spawns (#3856), Go writes the key to a one-shot 0600 file
+>   in the user's temp directory and sends only its path over IPC; the extension reads and
+>   deletes it, applies it only to a `claude`/`claude-sdk` spawn, and reports
+>   `providerEnvApplied`. Go removes the file when the stage returns. A stage that did not
+>   receive the key releases its reservation, books no spend and records
+>   `provider_auth: fallback_subscription` (`not_delivered`).
 > - **Ledger.** Each granted stage's cost is recorded against the key's fingerprint in
 >   `STATE/provider-spend/ledger.json` (0600, atomic rename), so the spend survives a restart. A
 >   provider billing rejection on a keyed stage marks the key exhausted at once.

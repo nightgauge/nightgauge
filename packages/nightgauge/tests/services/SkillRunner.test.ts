@@ -195,7 +195,9 @@ describe("SkillRunner", () => {
       "01890a5d-ac96-774b-bcce-b302099a8057", // runId — params.runId (#228)
       undefined, // effortOverride — params.effort, the wire envelope (#581)
       undefined, // adapterPin — params.adapterPin, the cap-recovery hop (#1545)
-      undefined // adapterPinRequested — a remote run request's pin (#1656)
+      undefined, // adapterPinRequested — a remote run request's pin (#1656)
+      undefined, // promptTrailer — the Go scheduler composes it on this path
+      undefined // providerEnv — no stored provider key granted (#3856)
     );
   });
 
@@ -213,15 +215,17 @@ describe("SkillRunner", () => {
 
     const call = vi.mocked(runStageSkillHeadless).mock.calls[0];
     // targetRepoOverride is the 14th positional argument; runId (#228),
-    // effortOverride (#581) and adapterPin (#1545) follow it, so it is
-    // fourth-from-last.
-    expect(call[call.length - 5]).toBe("nightgauge/acmeapp-platform");
+    // effortOverride (#581), adapterPin (#1545), adapterPinRequested (#1656),
+    // promptTrailer (#3095) and providerEnv (#3856) follow it, so it is
+    // seventh-from-last.
+    expect(call[call.length - 7]).toBe("nightgauge/acmeapp-platform");
   });
 
   // #228: the run's UUID (params.runId) must be forwarded to
   // runStageSkillHeadless as the 15th positional argument so the SDK
-  // TraceRecorder writes to the run's <run_id>.jsonl. effortOverride (#581)
-  // and adapterPin (#1545) now trail it.
+  // TraceRecorder writes to the run's <run_id>.jsonl. Five arguments trail
+  // it: effortOverride, adapterPin, adapterPinRequested, promptTrailer and
+  // providerEnv.
   it("forwards params.runId as the runId argument", async () => {
     const params = createDefaultParams({ runId: "01890a5d-ac96-774b-bcce-b302099a8057" });
 
@@ -231,7 +235,7 @@ describe("SkillRunner", () => {
     await promise;
 
     const call = vi.mocked(runStageSkillHeadless).mock.calls[0];
-    expect(call[call.length - 4]).toBe("01890a5d-ac96-774b-bcce-b302099a8057");
+    expect(call[call.length - 6]).toBe("01890a5d-ac96-774b-bcce-b302099a8057");
   });
 
   // #581: the wire envelope's effort (params.effort) must be forwarded as the
@@ -247,7 +251,7 @@ describe("SkillRunner", () => {
     await promise;
 
     const call = vi.mocked(runStageSkillHeadless).mock.calls[0];
-    expect(call[call.length - 3]).toBe("high");
+    expect(call[call.length - 5]).toBe("high");
   });
 
   // #1545: a cap-recovery provider hop the Go scheduler decided must reach the
@@ -263,8 +267,8 @@ describe("SkillRunner", () => {
     await promise;
 
     const call = vi.mocked(runStageSkillHeadless).mock.calls[0];
-    expect(call[call.length - 2]).toBe("codex");
-    expect(call[call.length - 1]).toBeUndefined();
+    expect(call[call.length - 4]).toBe("codex");
+    expect(call[call.length - 3]).toBeUndefined();
   });
 
   // #1656: a remote run request's pin arrives with adapterPinRequested, which
@@ -278,8 +282,33 @@ describe("SkillRunner", () => {
     await promise;
 
     const call = vi.mocked(runStageSkillHeadless).mock.calls[0];
-    expect(call[call.length - 2]).toBe("opencode");
-    expect(call[call.length - 1]).toBe(true);
+    expect(call[call.length - 4]).toBe("opencode");
+    expect(call[call.length - 3]).toBe(true);
+  });
+
+  // #3856: the granted provider key's file path reaches the spawner as the
+  // trailing delivery holder, and the result reports whether it was applied.
+  it("threads providerEnvFile to the spawner and reports providerEnvApplied", async () => {
+    const params = createDefaultParams({ providerEnvFile: "/tmp/ng-provider-env.json" });
+
+    const promise = runner.runStage(params);
+    await Promise.resolve();
+    const call = vi.mocked(runStageSkillHeadless).mock.calls[0];
+    const delivery = call[call.length - 1] as { file: string; applied: boolean };
+    expect(delivery).toEqual({ file: "/tmp/ng-provider-env.json", applied: false });
+    delivery.applied = true; // the spawner applied the key to a claude stage
+    capturedState.callbacks!.onComplete!(makeSuccessResult());
+    const result = await promise;
+    expect(result.providerEnvApplied).toBe(true);
+  });
+
+  it("reports no providerEnvApplied when the spawner withheld the key", async () => {
+    const params = createDefaultParams({ providerEnvFile: "/tmp/ng-provider-env.json" });
+    const promise = runner.runStage(params);
+    await Promise.resolve();
+    capturedState.callbacks!.onComplete!(makeSuccessResult());
+    const result = await promise;
+    expect(result.providerEnvApplied).toBeUndefined();
   });
 
   // ── Failure path ────────────────────────────────────────────────────────

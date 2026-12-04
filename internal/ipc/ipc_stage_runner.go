@@ -128,6 +128,18 @@ func (r *IpcStageRunner) RunStage(ctx context.Context, params orchestrator.Stage
 		RunID:     params.RunID,
 		LineageID: params.LineageID,
 	}
+	// A granted provider key reaches the extension as a one-shot file whose
+	// path, never the key, is in the payload (#3856). The file is removed
+	// when the stage returns, whether or not the extension consumed it.
+	if len(params.ProviderEnv) > 0 {
+		path, cleanup, err := writeProviderEnvFile(params.ProviderEnv)
+		if err != nil {
+			log.Printf("ipc: stored provider key not delivered to %s #%d: %v", params.Stage, params.IssueNumber, err)
+		} else {
+			defer cleanup()
+			ipcParams.ProviderEnvFile = path
+		}
+	}
 
 	// Emit event to TypeScript
 	r.server.Emit("pipeline.runStage", ipcParams)
@@ -275,7 +287,8 @@ func (r *IpcStageRunner) RunStage(ctx context.Context, params orchestrator.Stage
 		}
 
 		return &orchestrator.StageRunResult{
-			ExitCode: exitCode,
+			ExitCode:            exitCode,
+			ProviderEnvWithheld: len(params.ProviderEnv) > 0 && !result.ProviderEnvApplied,
 			// #1848: the extension's Stop cancels the stage context with
 			// ErrOperatorStop before it kills the process, so a result that
 			// arrives after that cancel is the stop's own SIGTERM exit.

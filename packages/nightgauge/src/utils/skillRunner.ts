@@ -260,6 +260,7 @@ import {
   stageWithheldCredentialNames,
   withoutWithheldStageCredentials,
 } from "./stageCredentialEnv";
+import { consumeProviderEnvFile, type ProviderEnvDelivery } from "./providerEnvFile";
 import { geminiApiKeyEnv } from "../services/geminiApiKey";
 
 // Re-export for consumers
@@ -4789,7 +4790,13 @@ function runStageSkillHeadlessImpl(
    * scope block the Go binary renders, so a run this path starts on an issue
    * with a pending remainder is scoped like the Go scheduler's.
    */
-  promptTrailer?: string
+  promptTrailer?: string,
+  /**
+   * The stored provider key the Go scheduler granted this stage, as a one-shot
+   * file (#3856). Consumed (read and deleted) when the spawn env is composed;
+   * `applied` is set when its variables reached the env.
+   */
+  providerEnv?: ProviderEnvDelivery
 ): SkillProcessHandle {
   // The stage budget gate this call runs under (#1668); see runStageSkillHeadless.
   const dispatchGate = takeDispatchGate();
@@ -6086,6 +6093,14 @@ function runStageSkillHeadlessImpl(
   // Mirrors composeStageEnv's reconcile on the Go side.
   if (!runId) {
     delete spawnEnv.NIGHTGAUGE_RUN_ID;
+  }
+  // A granted stored provider key (#3856), applied after the credential
+  // withhold above and only for an adapter that authenticates with it. The
+  // file is deleted whatever the outcome; the value is never logged.
+  if (providerEnv?.file) {
+    const keyEnv = consumeProviderEnvFile(providerEnv.file, adapter);
+    Object.assign(spawnEnv, keyEnv);
+    providerEnv.applied = Object.keys(keyEnv).length > 0;
   }
   // Same reconcile for the dispatch model: an outer run's model must not become
   // this child's provenance actor when no model was launched here (#2576).

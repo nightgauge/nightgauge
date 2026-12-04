@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- A keychain-stored provider API key now reaches stages the VS Code extension
+  runs, not just Go-direct runs, under the same scope, spend cap and expiry. The key
+  is handed over through a one-shot private file. It never appears in an IPC
+  message or a log. A stage that does not receive it books no spend to the key.
 - `nightgauge doctor --adapters` reports which credential each adapter's runs use — the
   provider variable, the keychain-stored key (by fingerprint) or the subscription login — and,
   for a stored key, its scope, spend against `budget_usd`, expiry and `on_exhausted` mode. It

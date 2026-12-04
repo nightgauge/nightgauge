@@ -194,18 +194,19 @@ func TestProviderKeyGate_RestartKeepsSpend(t *testing.T) {
 	}
 }
 
-// ipcOnlyRunner is a StageRunner that cannot deliver ProviderEnv.
-type ipcOnlyRunner struct{}
+// stubRunner is a StageRunner with no provider-specific behaviour, like the
+// IPC runner as the scheduler sees it.
+type stubRunner struct{}
 
-func (ipcOnlyRunner) RunStage(context.Context, StageRunParams) (*StageRunResult, error) {
+func (stubRunner) RunStage(context.Context, StageRunParams) (*StageRunResult, error) {
 	return &StageRunResult{}, nil
 }
 
-func TestProviderKeyGate_NotBuiltForARunnerThatCannotDeliver(t *testing.T) {
+func TestProviderKeyGate_BuiltForAnyRunner(t *testing.T) {
 	t.Parallel()
-	s := &Scheduler{stageRunner: ipcOnlyRunner{}}
-	if s.providerKeyGateFor(t.TempDir()) != nil {
-		t.Fatal("a gate was built for a runner that never hands the key to the stage")
+	s := &Scheduler{stageRunner: stubRunner{}}
+	if s.providerKeyGateFor(t.TempDir()) == nil {
+		t.Fatal("no gate for the IPC-shaped runner: a stored key would never reach extension-spawned stages (#3856)")
 	}
 	var nilGate *providerKeyGate
 	if g, _ := nilGate.BeforeStage("claude", "acme/app", zero); g.Env != nil {
@@ -307,18 +308,20 @@ type keyedStageRunner struct {
 	mu        sync.Mutex
 	envs      []map[string]string
 	errorText string
+	// withhold reports the key as not applied, as an extension that spawned
+	// a non-claude adapter, or predates the field, does (#3856).
+	withhold bool
 }
-
-func (r *keyedStageRunner) DeliversProviderEnv() bool { return true }
 
 func (r *keyedStageRunner) RunStage(_ context.Context, p StageRunParams) (*StageRunResult, error) {
 	r.mu.Lock()
 	r.envs = append(r.envs, p.ProviderEnv)
 	r.mu.Unlock()
 	if r.errorText != "" {
-		return &StageRunResult{ExitCode: 1, ErrorText: r.errorText, LastOutputLines: r.errorText}, nil
+		return &StageRunResult{ExitCode: 1, ErrorText: r.errorText, LastOutputLines: r.errorText,
+			ProviderEnvWithheld: r.withhold && len(p.ProviderEnv) > 0}, nil
 	}
-	return &StageRunResult{ExitCode: 0}, nil
+	return &StageRunResult{ExitCode: 0, ProviderEnvWithheld: r.withhold && len(p.ProviderEnv) > 0}, nil
 }
 
 func (r *keyedStageRunner) dispatched() []map[string]string {
@@ -380,6 +383,29 @@ func TestRunPipeline_ProviderKeyGate(t *testing.T) {
 		g, _ := run(t, gateScope(100, config.OnExhaustedFallback, "nightgauge/nightgauge"), runner, 3854)
 		if ex, err := g.ledger.IsExhausted(fp); err != nil || !ex {
 			t.Fatalf("a billing rejection on a keyed stage did not exhaust the key (err=%v)", err)
+		}
+	})
+	t.Run("withheld key books nothing and releases its reservation", func(t *testing.T) {
+		runner := &keyedStageRunner{withhold: true, errorText: "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"billing_error\"," +
+			"\"message\":\"Your credit balance is too low to access the Anthropic API.\"}}"}
+		g, _ := run(t, gateScope(100, config.OnExhaustedFallback, "nightgauge/nightgauge"), runner, 3856)
+		if len(runner.dispatched()) == 0 || runner.dispatched()[0]["ANTHROPIC_API_KEY"] != gateTestKey {
+			t.Fatal("the stage was not granted the key")
+		}
+		if g.ledger == nil {
+			t.Fatal("the gate opened no ledger, so the no-spend checks would assert nothing")
+		}
+		if rec, ok, _ := g.ledger.Snapshot(fp); ok && len(rec.Recent) > 0 {
+			t.Fatalf("a withheld key was booked spend: %+v", rec)
+		}
+		if ex, _ := g.ledger.IsExhausted(fp); ex {
+			t.Fatal("a billing rejection on a stage without the key exhausted it")
+		}
+		g.reserveMu.Lock()
+		left := g.reserved["anthropic"]
+		g.reserveMu.Unlock()
+		if left != 0 {
+			t.Fatalf("withheld grants left $%.4f reserved", left)
 		}
 	})
 	t.Run("halt stops before dispatch", func(t *testing.T) {
