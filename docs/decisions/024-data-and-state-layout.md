@@ -262,8 +262,8 @@ ciphertext is permanent in history).
 > **Amendment (2026-12-03, #3850): a provider API key may be stored in the keychain.** The
 > "env only" rule in the model-provider row of the table above is superseded for provider API
 > keys; the row is kept as the record. `nightgauge auth provider set|status|clear` and the
-> `repo_tier_credentials.go` entry landed in #3851. The scope and cap configuration has not,
-> so no run reads a stored key yet and runs still authenticate from the environment.
+> `repo_tier_credentials.go` entry landed in #3851; the scope, spend cap and expiry landed in
+> #3852 (below).
 >
 > - **Store.** A model-provider API key may be stored in the OS keychain through
 >   `internal/keychain`, service `nightgauge`, account `provider.<name>.api_key`. It is written
@@ -278,6 +278,21 @@ ciphertext is permanent in history).
 > - **Never exposed.** A stored key is never placed in a repository tier, never on argv and
 >   never in a log; diagnostics carry a fingerprint only. `provider.*.api_key` joins the list in
 >   `internal/config/repo_tier_credentials.go`.
+>
+> - **Scope (#3852).** The scope is the machine-tier mapping `provider.<name>.api_key`
+>   (`use_for.repos`, `budget_usd`, `expires`, `on_exhausted`); a repository tier carrying it in
+>   any shape is refused. Before each `claude` or `claude-sdk` stage on the Go-direct executor,
+>   the scheduler passes the key only when the run's repository is in scope, the key
+>   is unexpired and not marked exhausted, and recorded spend plus the stage's routing estimate
+>   is under `budget_usd`. The keychain is not read for a run outside the scope.
+> - **Ledger.** Each granted stage's cost is recorded against the key's fingerprint in
+>   `STATE/provider-spend/ledger.json` (0600, atomic rename), so the spend survives a restart. A
+>   provider billing rejection on a keyed stage marks the key exhausted at once.
+> - **Exhausted.** `fallback` (default) runs the stage on the adapter's default login and the
+>   run record says `provider_auth: fallback_subscription`; `halt` stops the run as
+>   `budget_exceeded`, pauses every repository in the scope and raises an attention card naming
+>   the fingerprint, spend and cap.
+> - **Environment wins.** With the provider's variable set, nothing above applies.
 >
 > The threat model above still holds: a keychain key is readable by same-user processes,
 > pipeline agents included. That is why a stored provider key is scoped and capped rather than

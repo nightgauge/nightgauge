@@ -1245,6 +1245,45 @@ func TestRepoTierProviderAPIKey(t *testing.T) {
 			t.Errorf("refusal does not point at auth provider set: %v", err)
 		}
 	})
+	t.Run("scope block refused from a repository tier", func(t *testing.T) {
+		// #3852: the scope mapping is machine-owned. A repository naming
+		// itself in use_for would otherwise grant itself the operator's key.
+		withNoMachineConfig(t)
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\nprovider:\n  anthropic:\n    api_key:\n"+
+			"      use_for:\n        repos: [acme/app]\n      budget_usd: 10\n")
+		_, err := LoadMerged(dir)
+		if !errors.Is(err, ErrRepoTierCredential) {
+			t.Fatalf("LoadMerged: err = %v, want ErrRepoTierCredential", err)
+		}
+		if !strings.Contains(err.Error(), "provider.anthropic.api_key") || !strings.Contains(err.Error(), "machine-owned") {
+			t.Errorf("refusal does not name the path and the machine tier: %v", err)
+		}
+	})
+	t.Run("scope block read from the machine tier", func(t *testing.T) {
+		withMachineConfig(t, "owner: acme\nprovider:\n  anthropic:\n    api_key:\n"+
+			"      use_for:\n        repos: [acme/app]\n      budget_usd: 150\n"+
+			"      expires: 2026-12-15\n      on_exhausted: halt\n")
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\n")
+		cfg, err := LoadMerged(dir)
+		if err != nil {
+			t.Fatalf("LoadMerged: %v", err)
+		}
+		sc := cfg.ProviderKeyScope("anthropic")
+		if sc == nil || !sc.InScope("acme/app") || sc.CapUSD() != 150 || sc.Expires != "2026-12-15" || sc.Mode() != OnExhaustedHalt {
+			t.Fatalf("machine-tier scope not parsed: %#v", sc)
+		}
+	})
+	t.Run("scalar refused in the machine tier without quoting it", func(t *testing.T) {
+		withMachineConfig(t, "owner: acme\nprovider:\n  anthropic:\n    api_key: "+secret+"\n")
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\n")
+		_, err := LoadMerged(dir)
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Fatalf("LoadMerged = %v; want a refusal that does not quote the value", err)
+		}
+	})
 	t.Run("block stripped", func(t *testing.T) {
 		if !isHardStrippedMachineKey("provider") {
 			t.Fatal("provider is not hard-stripped from repository tiers")

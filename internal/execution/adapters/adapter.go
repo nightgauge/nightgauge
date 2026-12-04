@@ -72,6 +72,15 @@ type RunOptions struct {
 	CostBudget   float64  // Max cost in USD
 	TargetRepo   string   // Expected repo for skill verification (owner/repo)
 
+	// ProviderEnv is a model-provider credential the scheduler granted this
+	// stage (#3852): a keychain-stored API key whose machine-tier scope selects
+	// the run's repository and whose spend cap and expiry still allow it. The
+	// manager upserts it after the adapter's exports, so a harness that
+	// withholds the host's ANTHROPIC_* still receives it, and redacts every
+	// value from captured output. nil means the adapter's default
+	// authentication (subscription login, or a key in the host environment).
+	ProviderEnv map[string]string
+
 	// ClaudePluginDir is the Claude plugin directory the stage loads with
 	// --plugin-dir (#2723), so its gates come from the running build and not
 	// from whatever the operator's user-level install did. "" passes nothing:

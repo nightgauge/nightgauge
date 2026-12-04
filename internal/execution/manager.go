@@ -488,7 +488,7 @@ func (m *Manager) RunStage(ctx context.Context, opts StageOptions) (stageResult 
 	// time (ADR-022 § 8: OpenCode inherits no OPENCODE_* variable and no
 	// other model service's API key).
 	withhold := adapters.StageEnvWithhold(adapter, runOpts)
-	cmd.Env = composeStageEnv(os.Environ(), withhold, env, opts.SkillPath, runOpts.RunID)
+	cmd.Env = composeStageEnv(os.Environ(), withhold, env, runOpts.ProviderEnv, opts.SkillPath, runOpts.RunID)
 
 	// Output redaction (ADR-022 § 22): an adapter that hands its child secrets
 	// through the environment names those variables through the optional
@@ -509,6 +509,10 @@ func (m *Manager) RunStage(ctx context.Context, opts StageOptions) (stageResult 
 	}); ok {
 		secrets = append(secrets, collectLiteralSecrets(r.RedactedLiterals(runOpts))...)
 	}
+	// A granted provider key (#3852) is a credential the manager itself put in
+	// the child's environment, whatever the adapter, so it is redacted here
+	// rather than through an adapter hook.
+	secrets = append(secrets, collectEnvSecrets(cmd.Env, providerEnvNames(runOpts.ProviderEnv))...)
 	redact := buildValueRedactor(secrets)
 
 	// Set up stdin pipe for adapters that receive prompt via stdin
@@ -1899,6 +1903,10 @@ type StageOptions struct {
 	CostBudget   float64  // Max cost in USD
 	TargetRepo   string   // Expected repo for skill verification (owner/repo)
 
+	// ProviderEnv threads to adapters.RunOptions.ProviderEnv (#3852): a
+	// provider API key the scheduler's provider-key gate granted this stage.
+	ProviderEnv map[string]string
+
 	// StageBudgets is pipeline.stage_budgets (#1652): the manager resolves
 	// the stage's turn, wall-clock and token ceilings from it and enforces
 	// them on the stream. nil means the built-in defaults.
@@ -1955,6 +1963,7 @@ func buildRunOptions(opts StageOptions, worktreeDir string) adapters.RunOptions 
 		TargetRepo:      opts.TargetRepo,
 		RunID:           runID,
 		ResumeSessionID: opts.ResumeSessionID,
+		ProviderEnv:     opts.ProviderEnv,
 	}
 }
 
@@ -2007,7 +2016,7 @@ func launchingSessionEnv(key string) bool {
 // Extracted from RunStage for the same reason buildRunOptions was. This env IS
 // the interface between this process and the child; inline in a function whose
 // next statement spawns a process, it was assertable only by spawning one.
-func composeStageEnv(base []string, withhold func(key string) bool, adapterEnv map[string]string, skillPath, runID string) []string {
+func composeStageEnv(base []string, withhold func(key string) bool, adapterEnv, providerEnv map[string]string, skillPath, runID string) []string {
 	// Deterministic Node for the stage subprocess (#3863): a non-interactive
 	// spawn does not inherit the login shell's nvm PATH, so resolve Node from
 	// the host's nvm `default` alias and prepend it. No-op when node is already
@@ -2034,6 +2043,12 @@ func composeStageEnv(base []string, withhold func(key string) bool, adapterEnv m
 	// The opencode adapter re-points XDG_CONFIG_HOME, GH_CONFIG_DIR and
 	// NIGHTGAUGE_CONFIG_HOME, and a stale inherited copy must not survive.
 	for k, v := range adapterEnv {
+		env = upsertEnvVar(env, k, v)
+	}
+	// A provider key the scheduler granted (#3852) comes after the adapter's
+	// exports and after the withhold pass: the claude harness withholds the
+	// host's ANTHROPIC_* (ADR-023 Decision 7), and the grant must survive it.
+	for k, v := range providerEnv {
 		env = upsertEnvVar(env, k, v)
 	}
 
@@ -2079,6 +2094,17 @@ func composeStageEnv(base []string, withhold func(key string) bool, adapterEnv m
 	}
 
 	return env
+}
+
+// providerEnvNames returns the variable names of a granted provider
+// credential, sorted so the redactor is built in a stable order.
+func providerEnvNames(providerEnv map[string]string) []string {
+	names := make([]string, 0, len(providerEnv))
+	for k := range providerEnv {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // redactedSecretMinLen is the shortest environment value envValueRedactor

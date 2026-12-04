@@ -1,0 +1,325 @@
+package orchestrator
+
+import (
+	"fmt"
+	"log"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nightgauge/nightgauge/internal/attention"
+	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
+	"github.com/nightgauge/nightgauge/internal/state"
+	"github.com/nightgauge/nightgauge/pkg/types"
+)
+
+// providerKeyAdapters maps each adapter whose harness authenticates with a
+// provider API key from its environment to that provider (#3852). Only these
+// adapters are ever handed a stored key: the opencode adapter withholds every
+// other model service's key by design (ADR-022 § 8), and a codex or gemini
+// stage has no use for an Anthropic key.
+var providerKeyAdapters = map[string]string{
+	"claude":     "anthropic",
+	"claude-sdk": "anthropic",
+}
+
+// providerEnvDeliverer is implemented by a StageRunner that hands
+// StageRunParams.ProviderEnv to the stage process. The IPC runner does not:
+// the extension spawns the stage there, and the key is not sent over IPC.
+type providerEnvDeliverer interface {
+	DeliversProviderEnv() bool
+}
+
+// DeliversProviderEnv reports that the Go-direct runner passes a granted
+// provider key to the stage (execution.StageOptions.ProviderEnv).
+func (r *ExecutionManagerRunner) DeliversProviderEnv() bool { return true }
+
+// providerKeyGate is the scheduler's use of the providerkey package: before a
+// stage it decides whether the stage gets the keychain-stored key, and after
+// it books the stage's cost to the key's ledger.
+type providerKeyGate struct {
+	// scope returns the machine-tier scope for a provider, nil for none.
+	scope    func(provider string) *config.ProviderAPIKeyScope
+	resolver *providerkey.Resolver
+	// openLedger opens the machine ledger on the first stage a scope
+	// selects, so a machine with no scope never creates the directory. A
+	// failed open is retried on the next in-scope stage; until one succeeds
+	// a run in scope takes the scope's on_exhausted path, because spend that
+	// cannot be recorded cannot be capped.
+	openLedger func() (*providerkey.Ledger, error)
+	ledgerMu   sync.Mutex
+	ledger     *providerkey.Ledger
+	// reserveMu serialises decide-and-reserve, so concurrent stages on one
+	// key cannot each pass the cap on the same recorded spend. reserved holds
+	// the estimates of granted stages still running, per provider: they count
+	// against the cap until RecordSpend or Release books them out.
+	reserveMu sync.Mutex
+	reserved  map[string]float64
+}
+
+// newProviderKeyGate builds a gate reading scopes through load, over the OS
+// keychain and the machine ledger. Neither is touched here.
+func newProviderKeyGate(load func() (*config.Config, error)) *providerKeyGate {
+	return &providerKeyGate{
+		scope: func(provider string) *config.ProviderAPIKeyScope {
+			cfg, err := load()
+			if err != nil {
+				log.Printf("provider key: config unreadable, no stored key is used: %v", err)
+				return nil
+			}
+			return cfg.ProviderKeyScope(provider)
+		},
+		resolver: providerkey.NewResolver(nil),
+		openLedger: func() (*providerkey.Ledger, error) {
+			dir, err := providerkey.DefaultDir()
+			if err != nil {
+				return nil, err
+			}
+			return providerkey.Open(dir)
+		},
+	}
+}
+
+// currentLedger returns the open ledger, opening it when open is true and it
+// is not open yet.
+func (g *providerKeyGate) currentLedger(open bool) *providerkey.Ledger {
+	g.ledgerMu.Lock()
+	defer g.ledgerMu.Unlock()
+	if g.ledger == nil && open && g.openLedger != nil {
+		l, err := g.openLedger()
+		if err != nil {
+			log.Printf("provider key: spend ledger unavailable, a stored key is not used: %v", err)
+			return nil
+		}
+		g.ledger = l
+	}
+	return g.ledger
+}
+
+// BeforeStage decides one stage and returns the scope's repositories, which a
+// halt pauses. estimate is called only for a run the scope selects.
+func (g *providerKeyGate) BeforeStage(adapterName, repo string, estimate func() float64) (providerkey.Grant, []string) {
+	if g == nil {
+		return providerkey.Grant{}, nil
+	}
+	provider, ok := providerKeyAdapters[adapterName]
+	if !ok {
+		return providerkey.Grant{}, nil
+	}
+	sc := g.scope(provider)
+	est := 0.0
+	var ledger *providerkey.Ledger
+	if sc.InScope(repo) {
+		ledger = g.currentLedger(true)
+		if estimate != nil {
+			est = estimate()
+		}
+	}
+	g.reserveMu.Lock()
+	inFlight := g.reserved[provider]
+	grant := g.resolver.ResolveWith(ledger, sc, provider, repo, est+inFlight)
+	if grant.Granted() {
+		if g.reserved == nil {
+			g.reserved = map[string]float64{}
+		}
+		g.reserved[provider] += est
+		grant.ReservedUSD = est
+	}
+	g.reserveMu.Unlock()
+	if grant.Err != nil {
+		// Never carries key material: keychain and ledger errors only.
+		log.Printf("provider key: %s stored key not used for %s (%s): %v", provider, repo, grant.Decision.Reason, grant.Err)
+	}
+	var repos []string
+	if sc != nil {
+		repos = append(repos, sc.UseFor.Repos...)
+	}
+	return grant, repos
+}
+
+// RecordSpend books a granted stage's cost to its key, whatever the stage's
+// outcome. A stage that did not receive the key books nothing.
+func (g *providerKeyGate) RecordSpend(grant providerkey.Grant, runID, repo, stage string, costUSD float64) {
+	if g == nil || !grant.Granted() {
+		return
+	}
+	defer g.Release(grant)
+	l := g.currentLedger(false)
+	if l == nil {
+		return
+	}
+	if err := l.Record(grant.Fingerprint, runID, repo, stage, costUSD); err != nil {
+		log.Printf("provider key %s: could not record $%.4f for %s %s: %v", grant.Fingerprint, costUSD, repo, stage, err)
+	}
+}
+
+// Release returns a granted stage's reservation. RecordSpend calls it; a path
+// that ends the stage without booking its cost calls it directly.
+func (g *providerKeyGate) Release(grant providerkey.Grant) {
+	if g == nil || !grant.Granted() || grant.ReservedUSD == 0 {
+		return
+	}
+	g.reserveMu.Lock()
+	defer g.reserveMu.Unlock()
+	g.reserved[grant.Provider] -= grant.ReservedUSD
+	if g.reserved[grant.Provider] <= 1e-9 {
+		delete(g.reserved, grant.Provider)
+	}
+}
+
+// MarkBillingRejected marks a granted stage's key exhausted at once: the
+// provider rejected the stage for billing (#3761), whatever the ledger says.
+// A stage that did not receive the key marks nothing.
+func (g *providerKeyGate) MarkBillingRejected(grant providerkey.Grant, repo, stage string) {
+	if g == nil || !grant.Granted() {
+		return
+	}
+	l := g.currentLedger(false)
+	if l == nil {
+		return
+	}
+	if err := l.MarkExhausted(grant.Fingerprint, TerminalKindProviderBilling); err != nil {
+		log.Printf("provider key %s: could not mark exhausted after a billing rejection: %v", grant.Fingerprint, err)
+		return
+	}
+	log.Printf("provider key %s: marked exhausted — the provider rejected %s %s for billing", grant.Fingerprint, repo, stage)
+}
+
+// providerKeyGateFor returns the scheduler's gate, built on first use, or nil
+// when the stage runner cannot deliver a key (the IPC path): there a grant
+// would be booked against a key the stage never received.
+func (s *Scheduler) providerKeyGateFor(workspaceRoot string) *providerKeyGate {
+	if s == nil {
+		return nil
+	}
+	if d, ok := s.stageRunner.(providerEnvDeliverer); !ok || !d.DeliversProviderEnv() {
+		return nil
+	}
+	s.providerKeyOnce.Do(func() {
+		if s.providerKey == nil {
+			s.providerKey = newProviderKeyGate(func() (*config.Config, error) { return config.LoadMerged(workspaceRoot) })
+		}
+	})
+	return s.providerKey
+}
+
+// OnProviderKeyHalt installs the callback that halts dispatch for a
+// repository when a stored key under on_exhausted: halt is unusable (#3852).
+// The autonomous scheduler wires it to PauseRepo.
+func (s *Scheduler) OnProviderKeyHalt(fn func(repo, reason string, issue int, stage string)) {
+	if s == nil {
+		return
+	}
+	s.onProviderKeyHalt = fn
+}
+
+// haltTagProviderKey is the PauseRepo trigger for a provider-key halt.
+const haltTagProviderKey = "providerKeyExhausted"
+
+// applyProviderKeyGrant records the gate's outcome on the run and reports
+// whether the stage must not be dispatched. A halt pauses every repository in
+// the key's scope and raises the card; the caller books the stage.
+func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []string, item types.BoardItem, runtime *state.RuntimeState, stage state.PipelineStage) (halt bool, reason string) {
+	if runtime != nil {
+		runtime.RecordProviderAuth(stage, string(grant.Auth), grant.Fingerprint, providerKeyRecordReason(grant))
+	}
+	if !grant.Unusable() {
+		return false, ""
+	}
+	reason = providerKeyRefusalText(grant)
+	if !grant.Halts() {
+		log.Printf("#%d: %s — %s runs on the adapter's default login (on_exhausted: fallback)", item.Number, reason, stage)
+		return false, ""
+	}
+	runID := ""
+	if runtime != nil {
+		runID = runtime.RunID
+	}
+	repos := append([]string(nil), scope...)
+	if len(repos) == 0 {
+		repos = []string{item.Repo}
+	}
+	sort.Strings(repos)
+	if s.onProviderKeyHalt != nil {
+		for _, r := range repos {
+			s.onProviderKeyHalt(r, reason, item.Number, string(stage))
+		}
+	}
+	s.raiseAttention(BuildProviderKeyExhausted(grant, repos, item.Repo, item.Number, runID, string(stage)))
+	return true, reason
+}
+
+// providerKeyRecordReason is the run record's reason: empty for a grant.
+func providerKeyRecordReason(g providerkey.Grant) string {
+	if g.Granted() || g.Auth == providerkey.AuthEnv {
+		return ""
+	}
+	return string(g.Decision.Reason)
+}
+
+// providerKeyRefusalText names the key, the reason, the spend and the cap.
+// It carries the fingerprint, never the key.
+func providerKeyRefusalText(g providerkey.Grant) string {
+	return fmt.Sprintf("stored %s API key %s is unusable (%s): $%.2f recorded of a $%.2f cap",
+		g.Provider, g.Fingerprint, g.Decision.Reason, g.Decision.SpentUSD, g.Decision.CapUSD)
+}
+
+const producerProviderKeyExhausted = "provider-key-exhausted"
+
+// BuildProviderKeyExhausted is the card for a stored provider key under
+// on_exhausted: halt that can no longer be used. Pure, like the other
+// builders. It names the key's fingerprint, the recorded spend, the cap, the
+// reason and every repository whose dispatch it halted.
+func BuildProviderKeyExhausted(g providerkey.Grant, repos []string, repo string, issue int, runID, stage string) attention.DecisionRequest {
+	what := map[providerkey.Reason]string{
+		providerkey.ReasonExpired:          "it is past its expires date",
+		providerkey.ReasonExhausted:        "it is marked exhausted (the provider rejected a stage for billing)",
+		providerkey.ReasonCapReached:       "its recorded spend plus the next stage's estimate reaches the cap",
+		providerkey.ReasonLedgerUnreadable: "its spend ledger could not be read, so the cap cannot be checked",
+	}[g.Decision.Reason]
+	return attention.DecisionRequest{
+		IdempotencyKey: fmt.Sprintf("%s:%s:%s", producerProviderKeyExhausted, g.Provider, g.Fingerprint),
+		Kind:           attention.KindUnblock,
+		Severity:       attention.SeverityBlockingRun,
+		Title:          fmt.Sprintf("Stored %s API key %s exhausted — dispatch halted", g.Provider, g.Fingerprint),
+		Body: fmt.Sprintf("The stored %s API key %s can no longer be used: %s. Recorded spend $%.2f of a $%.2f cap.\n\n"+
+			"Halted repositories: %s (stopped before %s on %s#%d).\n\n"+
+			"Next: %s; then resume the halted repositories.",
+			g.Provider, g.Fingerprint, what, g.Decision.SpentUSD, g.Decision.CapUSD,
+			strings.Join(repos, ", "), stage, repo, issue, providerKeyNextStep(g)),
+		Producer: producerProviderKeyExhausted,
+		Context: attention.Context{Repo: repo, Issue: issue, RunID: runID, Stage: stage,
+			CostSoFarUSD: g.Decision.SpentUSD, Blocker: "provider key " + string(g.Decision.Reason), TraceRef: runTraceRef(runID)},
+		Options: []attention.Option{
+			noopOption("acknowledged", "Acknowledged"),
+		},
+		DefaultAction: "acknowledged",
+		ExpiresAt:     expiryFromNow(24 * time.Hour),
+		Steer:         &attention.Steer{Enabled: true, Hint: "Note what you changed before resuming the repositories"},
+	}
+}
+
+// providerKeyNextStep is the card's remedy for the refusal reason.
+func providerKeyNextStep(g providerkey.Grant) string {
+	switch g.Decision.Reason {
+	case providerkey.ReasonExhausted:
+		return fmt.Sprintf("the exhausted mark is kept for this key's fingerprint, so raising the cap does not clear it: "+
+			"add credit and store the key again, or a new one, with `nightgauge auth provider set %s` "+
+			"(a new key has a new fingerprint), or set `on_exhausted: fallback`", g.Provider)
+	case providerkey.ReasonLedgerUnreadable:
+		return "repair or remove the unreadable spend ledger (provider-spend/ledger.json under the machine state directory), " +
+			"or set `on_exhausted: fallback`"
+	default:
+		return fmt.Sprintf("raise `provider.%s.api_key.budget_usd` or `expires` in the machine-tier config, store a new key "+
+			"with `nightgauge auth provider set %s`, or set `on_exhausted: fallback`", g.Provider, g.Provider)
+	}
+}
+
+// providerKeyState is the scheduler's lazily built gate.
+type providerKeyState struct {
+	providerKeyOnce   sync.Once
+	providerKey       *providerKeyGate
+	onProviderKeyHalt func(repo, reason string, issue int, stage string)
+}

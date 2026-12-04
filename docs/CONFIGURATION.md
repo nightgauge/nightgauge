@@ -396,8 +396,53 @@ Each subcommand takes `--json`, which never carries the key:
 - A repository tier may not carry `provider.*.api_key` in plaintext, and the
   `provider` block is removed from repository tiers before the merge.
 
-Storing a key does not yet change how runs authenticate: a run uses a stored
-key only once the machine-tier scope and spend cap the ADR requires exist.
+#### Scope, spend cap and expiry for a stored provider key
+
+Storing a key changes no run on its own. A run uses the stored key only when the
+machine-tier config scopes it (#3852):
+
+```yaml
+# Machine-tier config file only; refused in a repository tier.
+provider:
+  anthropic:
+    api_key:
+      use_for:
+        repos: [owner/name] # empty or absent: no run uses the key
+      budget_usd: 150 # required with repos; >= 0, 0 lets nothing be spent
+      expires: 2026-12-15 # YYYY-MM-DD; unusable from the start of the next day (UTC)
+      on_exhausted: fallback # fallback (default) | halt
+```
+
+- Before each stage, the scheduler passes `ANTHROPIC_API_KEY` from the keychain
+  only when the stage runs on the `claude` or `claude-sdk` adapter, its
+  repository is in `use_for.repos`, the key is unexpired and not marked
+  exhausted, and recorded spend plus the stage's routing estimate is under
+  `budget_usd`. Every other stage gets no key from the keychain, and the
+  keychain is not read for a run outside the scope.
+- Each stage that used the key records its cost against the key's fingerprint
+  in the machine-state ledger `provider-spend/ledger.json`, which survives a
+  daemon restart.
+- A provider billing rejection on a keyed stage marks the key exhausted at once,
+  whatever the ledger says. The mark belongs to the key's fingerprint and stays:
+  raising `budget_usd` or `expires` does not clear it. Store the key again, or a
+  new one, with `nightgauge auth provider set anthropic` once the account is
+  fixed (a new key has a new fingerprint).
+- When the ledger cannot be read, the key is not used either (reason
+  `ledger_unreadable`): spend that cannot be read cannot be capped.
+- When the key is expired, exhausted, capped or its ledger unreadable, `fallback` runs the stage on the
+  adapter's default authentication (subscription login) and the run record's
+  stage detail carries `provider_auth: fallback_subscription` with the reason.
+  `halt` stops the run as `budget_exceeded`, pauses dispatch for every
+  repository in `use_for.repos`, and raises an attention card naming the key's
+  fingerprint, the spend and the cap; resume the repositories once fixed.
+- With `ANTHROPIC_API_KEY` set in the environment, none of this applies: the
+  variable wins, with no scope and no cap, so CI is unchanged. The run record
+  still notes `provider_auth: env` for a `claude` stage on the Go-direct executor.
+- The key is passed on the Go-direct executor only; a stage the VS Code
+  extension spawns over IPC runs on its default authentication.
+- Validation rejects the block in a repository tier, a scalar `api_key`, a
+  negative `budget_usd`, an `expires` that is not a date, and an
+  `on_exhausted` other than `fallback` or `halt`.
 
 #### Plaintext secrets in repository config are refused
 

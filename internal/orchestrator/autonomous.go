@@ -1771,6 +1771,13 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 	// operator stop instead of booking an exhausted auto-fix.
 	as.scheduler.SetAdmissionStopped(as.admissionStopped)
 
+	// #3852: a stored provider key under on_exhausted: halt that can no
+	// longer be used stops dispatch for each repository in its scope, until
+	// the operator resumes them.
+	as.scheduler.OnProviderKeyHalt(func(repo, reason string, issue int, stage string) {
+		as.PauseRepo(repo, reason, haltTagProviderKey, issue, stage)
+	})
+
 	// Wire up the pipeline-complete callback so we can cascade unblocks.
 	prevCallback := as.scheduler.onPipelineComplete
 	as.scheduler.OnPipelineComplete(func(repo string, issue int, runtime *state.RuntimeState, success bool) {

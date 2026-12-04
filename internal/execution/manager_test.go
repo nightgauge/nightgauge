@@ -352,7 +352,7 @@ func TestComposeStageEnv_RunIdentityIsReconciledNotInherited(t *testing.T) {
 	inherited := []string{"PATH=/usr/bin", adapters.RunIDEnvVar + "=" + outer}
 
 	t.Run("identity-less dispatch strips the inherited id", func(t *testing.T) {
-		env := composeStageEnv(inherited, nil, map[string]string{"NIGHTGAUGE_STAGE": "issue-refine"}, "", "")
+		env := composeStageEnv(inherited, nil, map[string]string{"NIGHTGAUGE_STAGE": "issue-refine"}, nil, "", "")
 
 		if v, ok := lookupEnv(env, adapters.RunIDEnvVar); ok {
 			t.Errorf("%s present as %q; a dispatch with no identity must leave the child with none — "+
@@ -371,7 +371,7 @@ func TestComposeStageEnv_RunIdentityIsReconciledNotInherited(t *testing.T) {
 
 	t.Run("identified dispatch overrides the inherited id", func(t *testing.T) {
 		adapterEnv := map[string]string{adapters.RunIDEnvVar: inner}
-		env := composeStageEnv(inherited, nil, adapterEnv, "", inner)
+		env := composeStageEnv(inherited, nil, adapterEnv, nil, "", inner)
 
 		if v, ok := lookupEnv(env, adapters.RunIDEnvVar); !ok || v != inner {
 			t.Errorf("%s = %q (present=%v), want this dispatch's id %q, not the inherited %q",
@@ -1742,7 +1742,7 @@ func TestComposeStageEnv_AdapterExportReplacesTheInheritedValue(t *testing.T) {
 	env := composeStageEnv(inherited, nil, map[string]string{
 		"XDG_CONFIG_HOME": "/run/config",
 		"GH_CONFIG_DIR":   "/operator/gh",
-	}, "", "")
+	}, nil, "", "")
 	for k, want := range map[string]string{"XDG_CONFIG_HOME": "/run/config", "GH_CONFIG_DIR": "/operator/gh"} {
 		n := 0
 		for _, kv := range env {
@@ -1777,7 +1777,7 @@ func TestComposeStageEnv_StripsLaunchingSessionEnv(t *testing.T) {
 	env := composeStageEnv(inherited, nil, map[string]string{
 		"CLAUDE_CODE_DISABLE_THINKING": "1",
 		"NIGHTGAUGE_STAGE":             "feature-dev",
-	}, "", "")
+	}, nil, "", "")
 
 	for _, k := range []string{"CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"} {
 		if v, ok := lookupEnv(env, k); ok {
@@ -1835,3 +1835,57 @@ func TestLaunchingSessionEnv(t *testing.T) {
 type chatOnlyAdapter struct{ adapters.SkillRunner }
 
 func (chatOnlyAdapter) Agentic() bool { return false }
+
+// TestComposeStageEnv_ProviderEnvSurvivesTheWithhold pins #3852: a provider key
+// the scheduler granted reaches the child even though the harness withholds
+// the host's ANTHROPIC_* variables, replacing (not duplicating) any host value.
+func TestComposeStageEnv_ProviderEnvSurvivesTheWithhold(t *testing.T) {
+	inherited := []string{"PATH=/usr/bin", "ANTHROPIC_API_KEY=sk-host-value-0000"}
+	withhold := func(k string) bool { return strings.HasPrefix(k, "ANTHROPIC_") }
+
+	env := composeStageEnv(inherited, withhold, nil, map[string]string{
+		"ANTHROPIC_API_KEY": "sk-granted-value-1111",
+	}, "", "")
+	n := 0
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") {
+			n++
+		}
+	}
+	if v, _ := lookupEnv(env, "ANTHROPIC_API_KEY"); n != 1 || v != "sk-granted-value-1111" {
+		t.Fatalf("ANTHROPIC_API_KEY appears %d times with %q; want once, the granted value", n, v)
+	}
+
+	env = composeStageEnv(inherited, withhold, nil, nil, "", "")
+	if v, ok := lookupEnv(env, "ANTHROPIC_API_KEY"); ok {
+		t.Fatalf("no grant still exported ANTHROPIC_API_KEY=%q; a withheld host key must stay withheld", v)
+	}
+}
+
+// TestProviderEnvIsRedacted pins that a granted key never survives into
+// captured output: RunStage builds its redactor from providerEnvNames.
+func TestProviderEnvIsRedacted(t *testing.T) {
+	grant := map[string]string{"ANTHROPIC_API_KEY": "sk-ant-granted-secret-2222"}
+	env := composeStageEnv([]string{"PATH=/usr/bin"}, nil, nil, grant, "", "")
+	redact := buildValueRedactor(collectEnvSecrets(env, providerEnvNames(grant)))
+	if redact == nil {
+		t.Fatal("no redactor built for a granted provider key")
+	}
+	got := string(redactLine(redact, []byte(`key is sk-ant-granted-secret-2222 here`)))
+	if strings.Contains(got, "sk-ant-granted-secret-2222") || !strings.Contains(got, "[REDACTED:ANTHROPIC_API_KEY]") {
+		t.Fatalf("captured line not redacted: %q", got)
+	}
+	if buildValueRedactor(collectEnvSecrets(env, providerEnvNames(nil))) != nil {
+		t.Fatal("an absent grant built a redactor")
+	}
+}
+
+// TestBuildRunOptions_ThreadsProviderEnv pins that the grant crosses the one
+// place StageOptions meets RunOptions.
+func TestBuildRunOptions_ThreadsProviderEnv(t *testing.T) {
+	grant := map[string]string{"ANTHROPIC_API_KEY": "sk-x"}
+	ro := buildRunOptions(StageOptions{ProviderEnv: grant}, "/wt")
+	if ro.ProviderEnv["ANTHROPIC_API_KEY"] != "sk-x" {
+		t.Fatalf("ProviderEnv dropped by buildRunOptions: %#v", ro.ProviderEnv)
+	}
+}

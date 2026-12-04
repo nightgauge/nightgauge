@@ -1231,6 +1231,11 @@ cleared **only** by an explicit human action:
 
 Nothing auto-clears it. Narrowing the blast radius does not remove the gate.
 
+A second trigger writes the same record: `providerKeyExhausted`, raised when a
+stored provider API key under `on_exhausted: halt` can no longer be used. It
+pauses every repository in the key's `use_for.repos` at once (#3852; see
+[CONFIGURATION.md](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key)).
+
 **Discoverability.** A halted repo whose status line still reads `running` is a
 halted repo that gets forgotten, so the halt is surfaced in four places: the
 standing terminal-failure card (titled with the repo), the

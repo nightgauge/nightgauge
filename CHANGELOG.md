@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- A keychain-stored provider API key is now used by runs, bounded by a machine-tier scope at
+  `provider.anthropic.api_key`: `use_for.repos`, a `budget_usd` cap, an `expires` date and
+  `on_exhausted: fallback|halt`. Each keyed stage's cost is recorded per key fingerprint in a
+  ledger that survives restarts; a capped, expired or billing-rejected key falls back to the
+  subscription login (recorded as `provider_auth` on the run) or halts the scoped repositories
+  with an attention card. A key in `ANTHROPIC_API_KEY` behaves as before (#3852).
 - `nightgauge auth provider set|status|clear anthropic` stores a model-provider API
   key in the OS keychain (account `provider.anthropic.api_key`), read from stdin, with
   `ANTHROPIC_API_KEY` taking precedence; `status` shows only the source and a fingerprint,

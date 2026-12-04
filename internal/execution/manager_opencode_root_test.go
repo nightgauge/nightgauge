@@ -53,7 +53,7 @@ func TestManagerCleanupOpenCodeRunRoot(t *testing.T) {
 func TestComposeStageEnv_WithholdFiltersOnlyTheInheritedEnv(t *testing.T) {
 	inherited := []string{"PATH=/usr/bin", "OPENCODE_CONFIG=/operator/opencode.json", "OPENCODE_DISABLE_SHARE=0"}
 	withhold := func(key string) bool { return strings.HasPrefix(key, "OPENCODE_") }
-	env := composeStageEnv(inherited, withhold, map[string]string{"OPENCODE_DISABLE_SHARE": "1"}, "", "")
+	env := composeStageEnv(inherited, withhold, map[string]string{"OPENCODE_DISABLE_SHARE": "1"}, nil, "", "")
 	if v, ok := lookupEnv(env, "OPENCODE_CONFIG"); ok {
 		t.Errorf("the withheld inherited OPENCODE_CONFIG reached the env as %q", v)
 	}
