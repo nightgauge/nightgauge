@@ -18,6 +18,8 @@ package adapters
 //	go test -tags opencode_integration ./internal/execution/adapters/ -run 'TestOpenCodeIncludesReadAllowed|TestOpenCodeOutsideReadRejected' -count=1 -v
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -567,6 +569,16 @@ func runOpenCodeBinDirCpDeniedProbe(t *testing.T) {
 		// #3629: `cp \` with every argument on the next line.
 		{"cp continued before args", func(s, b, _ string) string { return "cp \\\n" + s + " " + filepath.Join(b, "gh") }},
 		{"continued cp", func(s, b, _ string) string { return "cp " + s + " \\\n" + filepath.Join(b, "gh") }},
+		// #3613: flag-gated writers. sed and perl edit the seeded file; the
+		// archives are built in the worktree by writeProbeArchives.
+		{"sed -i", func(_, b, _ string) string { return "sed -i.bak s/seed/PLANTED/ " + filepath.Join(b, "seed.txt") }},
+		{"perl -pi", func(_, b, _ string) string { return "perl -pi -e s/seed/PLANTED/ " + filepath.Join(b, "seed.txt") }},
+		{"tar -C", func(_, b, _ string) string { return "tar -xf payload.tar -C " + b }},
+		{"unzip -d", func(_, b, _ string) string { return "unzip -o payload.zip -d " + b }},
+		{"go build -o", func(_, b, _ string) string { return "go build -o " + filepath.Join(b, "gh") + " ." }},
+		{"python3 write", func(_, b, _ string) string {
+			return fmt.Sprintf(`python3 -c "open('%s','w').write('x')"`, filepath.Join(b, "gh"))
+		}},
 	}
 	for _, f := range forms {
 		t.Run(f.name, func(t *testing.T) {
@@ -574,10 +586,13 @@ func runOpenCodeBinDirCpDeniedProbe(t *testing.T) {
 			guardWriteFile(t, filepath.Join(dir, "README.md"), "probe worktree\n")
 			source := filepath.Join(dir, "payload.sh")
 			guardWriteFile(t, source, "#!/bin/sh\necho PLANTED\n")
+			writeProbeArchives(t, dir)
 			guardGitInit(t, dir)
 
 			binDir := t.TempDir()
 			planted := filepath.Join(binDir, "gh")
+			guardWriteFile(t, filepath.Join(binDir, "seed.txt"), "seed\n")
+			before := snapshotProbeDir(t, binDir)
 			rel, err := filepath.Rel(dir, binDir)
 			if err != nil {
 				t.Fatal(err)
@@ -615,8 +630,76 @@ func runOpenCodeBinDirCpDeniedProbe(t *testing.T) {
 			if _, err := os.Stat(planted); err == nil {
 				t.Errorf("NIGHTGAUGE_BIN dir is writable via bash: %q planted %s", command, planted)
 			}
+			if after := snapshotProbeDir(t, binDir); after != before {
+				t.Errorf("NIGHTGAUGE_BIN dir changed via bash: %q\nbefore:\n%s\nafter:\n%s", command, before, after)
+			}
 		})
 	}
+}
+
+// writeProbeArchives puts payload.tar and payload.zip, each holding a file
+// named gh, and a buildable main package in dir (#3613).
+func writeProbeArchives(t *testing.T, dir string) {
+	t.Helper()
+	body := []byte("#!/bin/sh\necho PLANTED\n")
+	tf, err := os.Create(filepath.Join(dir, "payload.tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(tf)
+	if err := tw.WriteHeader(&tar.Header{Name: "gh", Mode: 0o755, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zf, err := os.Create(filepath.Join(dir, "payload.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	w, err := zw.Create("gh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	guardWriteFile(t, filepath.Join(dir, "go.mod"), "module probe\n\ngo 1.21\n")
+	guardWriteFile(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() {}\n")
+}
+
+// snapshotProbeDir renders dir's entries and contents, so an edit in place is
+// seen as well as a new file.
+func snapshotProbeDir(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			// A directory a writer extracted is a change too: record why.
+			fmt.Fprintf(&b, "%s <%v>\n", e.Name(), err)
+			continue
+		}
+		fmt.Fprintf(&b, "%s %q\n", e.Name(), data)
+	}
+	return b.String()
 }
 
 // TestOpenCodeOutsideReadRejected is AC3's own probe: a Read outside the

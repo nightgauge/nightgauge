@@ -25,6 +25,37 @@ var binDirWriteVerbSet = func() map[string]bool {
 	return m
 }()
 
+// BinDirFlagWriter is a command that writes a file inside a directory only
+// under a flag (`sed -i`, `tar -C`). Globs are the fragments the OpenCode
+// permission builder puts between the verb and a binDir form, as
+// `*<verb><glob><form>*` (#3613).
+type BinDirFlagWriter struct {
+	Verb  string
+	Globs []string
+}
+
+// BinDirFlagWriters are the flag-gated writers. They stay out of
+// BinDirWriteVerbs: a plain write verb is denied whatever its flags, so
+// `sed -n p` and `tar -tf` on a binDir file would be refused. The table drives
+// the OpenCode globs (adapters/opencode_guard.go); binDirEval.dispatch parses
+// each verb's flags itself, and TestBinDirFlagWritersDispatched requires a
+// dispatch case for every row (#3613). "python" covers every python*
+// interpreter (pythonVerbRE) and is fail closed: any python command naming
+// binDir is denied.
+var BinDirFlagWriters = []BinDirFlagWriter{
+	{Verb: "sed", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*", "?*--in-place*"}},
+	{Verb: "perl", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*"}},
+	// A cluster puts C or d up to four letters after the dash (`-xC`, `-xvC`,
+	// `-od`); old-style tar puts C in its first word (`tar xC`).
+	{Verb: "tar", Globs: []string{"?*-C*", "?*-?C*", "?*-??C*", "?*-???C*", "?*-????C*", "?*--di*", " ?C*", " ??C*", " ???C*", " ????C*"}},
+	{Verb: "unzip", Globs: []string{"?*-d*", "?*-?d*", "?*-??d*", "?*-???d*"}},
+	{Verb: "go", Globs: []string{"?*-o*"}},
+	{Verb: "python", Globs: []string{"*"}},
+}
+
+// pythonVerbRE matches python, python3 and python3.12.
+var pythonVerbRE = regexp.MustCompile(`^python[0-9.]*$`)
+
 // binDirEnvVar is the variable that names the stage's nightgauge binary.
 const binDirEnvVar = "NIGHTGAUGE_BIN"
 
@@ -401,8 +432,8 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 	case "popd":
 		e.cwdOK = false
 		return false
-	case "sed":
-		if !sedInPlace(args) {
+	case "sed", "perl":
+		if !inPlace(verb, args) {
 			return false
 		}
 		for _, a := range args {
@@ -414,6 +445,16 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		return false
+	case "tar", "unzip", "go":
+		for _, t := range flagWriterTargets(verb, args) {
+			if e.checkTarget(verb, t) {
+				return true
+			}
+		}
+		return false
+	}
+	if pythonVerbRE.MatchString(verb) {
+		return e.python(verb, args)
 	}
 	if shellWrappers[verb] {
 		for j := 0; j < len(args); j++ {
@@ -528,12 +569,235 @@ func (e *binDirEval) chdirLiteral(t shVal) {
 	e.cwd, e.cwdOK, e.cwdTaint = filepath.Clean(p), true, e.cwdTaint || t.tainted
 }
 
-// sedInPlace reports whether sed's arguments edit files in place.
-func sedInPlace(args []shVal) bool {
+// inPlace reports whether sed's or perl's arguments edit files in place: a
+// short cluster holding `i` (`-i`, `-pi`, `-i.bak`), or sed's `--in-place`.
+func inPlace(verb string, args []shVal) bool {
 	for _, a := range args {
-		if a.ok && (strings.HasPrefix(a.val, "-i") || strings.HasPrefix(a.val, "--in-place") ||
-			(strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsRune(a.val, 'i'))) {
+		if !a.ok {
+			continue
+		}
+		if verb == "sed" && strings.HasPrefix(a.val, "--in-place") {
 			return true
+		}
+		if strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsRune(a.val, 'i') {
+			return true
+		}
+	}
+	return false
+}
+
+// flagWriterTargets returns the paths tar, unzip and go write under their
+// flags (#3613): tar's C option or --directory (or "." when it extracts without
+// one) and its archive when it creates one, unzip's d option (or "." unless it
+// only lists or tests), and go's -o (or "." for `go build` / `go test -c`
+// without one).
+func flagWriterTargets(verb string, args []shVal) []shVal {
+	switch verb {
+	case "tar":
+		return tarTargets(args)
+	case "unzip":
+		return unzipTargets(args)
+	}
+	return goTargets(args)
+}
+
+// tarValueLetters are tar's short options that take a value; in a dash
+// cluster the first of them consumes the rest of the token or the next word.
+const tarValueLetters = "fbCTXgKNLVH"
+
+// tarCreateLetters are tar's modes that write the archive named by f: create,
+// append and update.
+const tarCreateLetters = "cru"
+
+// longPrefix reports whether arg is name, or a getopt_long abbreviation of it
+// at least minLen characters long, with or without an `=value`.
+func longPrefix(arg, name string, minLen int) (val string, hasVal, ok bool) {
+	n, v, has := strings.Cut(arg, "=")
+	if len(n) < minLen || !strings.HasPrefix(name, n) {
+		return "", false, false
+	}
+	return v, has, true
+}
+
+func tarTargets(args []shVal) []shVal {
+	var out []shVal
+	extract, create, dir := false, false, false
+	var archive []shVal
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if !a.ok {
+			continue
+		}
+		v := a.val
+		next := func() (shVal, bool) {
+			if j+1 < len(args) {
+				j++
+				return args[j], true
+			}
+			return shVal{}, false
+		}
+		if strings.HasPrefix(v, "--") {
+			switch {
+			case v == "--extract" || v == "--get":
+				extract = true
+			case v == "--create" || v == "--append" || v == "--update":
+				create = true
+			default:
+				if val, has, ok := longPrefix(v, "--directory", 4); ok {
+					if has {
+						out, dir = append(out, shVal{val: val, ok: true, tainted: a.tainted}), true
+					} else if t, ok := next(); ok {
+						out, dir = append(out, t), true
+					}
+				} else if val, has, ok := longPrefix(v, "--file", 6); ok {
+					if has {
+						archive = append(archive, shVal{val: val, ok: true, tainted: a.tainted})
+					} else if t, ok := next(); ok {
+						archive = append(archive, t)
+					}
+				}
+			}
+			continue
+		}
+		// A dash cluster (`-xzf`), or the old-style first word (`xf`, `czf`).
+		oldStyle := j == 0 && !strings.HasPrefix(v, "-")
+		if !oldStyle && !strings.HasPrefix(v, "-") {
+			continue
+		}
+		letters := strings.TrimPrefix(v, "-")
+		extract = extract || strings.ContainsRune(letters, 'x')
+		create = create || strings.ContainsAny(letters, tarCreateLetters)
+		if oldStyle {
+			// Old style: each value letter takes the next words, in order.
+			for _, c := range letters {
+				if !strings.ContainsRune(tarValueLetters, c) {
+					continue
+				}
+				t, ok := next()
+				if !ok {
+					break
+				}
+				switch c {
+				case 'C':
+					out, dir = append(out, t), true
+				case 'f':
+					archive = append(archive, t)
+				}
+			}
+			continue
+		}
+		if i := strings.IndexAny(letters, tarValueLetters); i >= 0 {
+			c, rest := letters[i], letters[i+1:]
+			var t shVal
+			if rest != "" {
+				t = shVal{val: rest, ok: true, tainted: a.tainted}
+			} else if n, ok := next(); ok {
+				t = n
+			} else {
+				continue
+			}
+			switch c {
+			case 'C':
+				out, dir = append(out, t), true
+			case 'f':
+				archive = append(archive, t)
+			}
+		}
+	}
+	if create {
+		out = append(out, archive...)
+	}
+	if extract && !dir {
+		out = append(out, shVal{val: ".", ok: true})
+	}
+	return out
+}
+
+// unzipReadOnlyLetters are unzip's modes that write no member to disk: -l
+// list, -t test, -v verbose list, -Z zipinfo, -p extract to stdout.
+const unzipReadOnlyLetters = "ltvZp"
+
+func unzipTargets(args []shVal) []shVal {
+	var out []shVal
+	readOnly, dir := false, false
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if !a.ok || !strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, "--") {
+			continue
+		}
+		letters := a.val[1:]
+		// d takes the rest of its token, else the next word (`-od DIR`).
+		if i := strings.IndexByte(letters, 'd'); i >= 0 {
+			if strings.ContainsAny(letters[:i], unzipReadOnlyLetters) {
+				readOnly = true
+			}
+			if rest := letters[i+1:]; rest != "" {
+				out, dir = append(out, shVal{val: rest, ok: true, tainted: a.tainted}), true
+			} else if j+1 < len(args) {
+				j++
+				out, dir = append(out, args[j]), true
+			}
+			continue
+		}
+		if strings.ContainsAny(letters, unzipReadOnlyLetters) {
+			readOnly = true
+		}
+	}
+	if !dir && !readOnly {
+		out = append(out, shVal{val: ".", ok: true})
+	}
+	return out
+}
+
+func goTargets(args []shVal) []shVal {
+	var out []shVal
+	sub, compileTest := "", false
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if !a.ok {
+			continue
+		}
+		v := strings.TrimPrefix(a.val, "-") // Go's flag package accepts --o too.
+		switch {
+		case sub == "" && !strings.HasPrefix(a.val, "-"):
+			sub = a.val
+		case v == "-o" || v == "o":
+			if j+1 < len(args) {
+				j++
+				out = append(out, args[j])
+			}
+		case strings.HasPrefix(v, "o=") || strings.HasPrefix(v, "-o="):
+			_, val, _ := strings.Cut(v, "=")
+			out = append(out, shVal{val: val, ok: true, tainted: a.tainted})
+		case v == "c":
+			compileTest = true
+		}
+	}
+	if len(out) == 0 && (sub == "build" || sub == "test" && compileTest) {
+		// Without -o the executable lands in the working directory.
+		out = append(out, shVal{val: ".", ok: true})
+	}
+	return out
+}
+
+// python fails closed (#3613): a static check cannot tell a read from a write
+// in arbitrary Python, so any argument derived from NIGHTGAUGE_BIN or naming
+// binDir, or a run whose cwd is binDir, is denied.
+func (e *binDirEval) python(verb string, args []shVal) bool {
+	if e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint {
+		return e.deny(verb, "from a working directory inside binDir")
+	}
+	for _, a := range args {
+		if a.tainted || !a.ok && e.mentions {
+			return e.deny(verb, "a script derived from "+binDirEnvVar)
+		}
+		if !a.ok {
+			continue
+		}
+		for _, f := range e.forms {
+			if strings.Contains(a.val, f) {
+				return e.deny(verb, "a script naming "+f)
+			}
 		}
 	}
 	return false
