@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -9,12 +9,35 @@ const KEY = "sk-ant-api03-test-secret-3856";
 const written: string[] = [];
 let seq = 0;
 
+// consumeProviderEnvFile accepts only files directly in os.tmpdir(), so point
+// the temp directory at a private mkdtemp directory for the suite instead of
+// writing predictable names into the shared one.
+const TMP_VARS = ["TMPDIR", "TMP", "TEMP"] as const;
+const savedTmp: Partial<Record<(typeof TMP_VARS)[number], string>> = {};
+let tmpRoot = "";
+
+beforeAll(() => {
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ng-provider-env-test-"));
+  for (const v of TMP_VARS) {
+    savedTmp[v] = process.env[v];
+    process.env[v] = tmpRoot;
+  }
+});
+
+afterAll(() => {
+  for (const v of TMP_VARS) {
+    if (savedTmp[v] === undefined) delete process.env[v];
+    else process.env[v] = savedTmp[v];
+  }
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+});
+
 afterEach(() => {
   for (const f of written.splice(0)) fs.rmSync(f, { force: true });
 });
 
 function writeEnvFile(content: unknown): string {
-  const file = path.join(os.tmpdir(), `nightgauge-provider-env-${process.pid}${seq++}.json`);
+  const file = path.join(tmpRoot, `nightgauge-provider-env-${process.pid}${seq++}.json`);
   written.push(file);
   fs.writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content), {
     mode: 0o600,
@@ -61,9 +84,9 @@ describe("consumeProviderEnvFile (#3856)", () => {
   );
 
   it("refuses, and never deletes, a path Go's writer could not have made", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ng-provider-env-other-"));
+    const dir = fs.mkdtempSync(path.join(tmpRoot, "ng-provider-env-other-"));
     const elsewhere = path.join(dir, "nightgauge-provider-env-1.json");
-    const misnamed = path.join(os.tmpdir(), `not-a-provider-env-${process.pid}.json`);
+    const misnamed = path.join(tmpRoot, `not-a-provider-env-${process.pid}.json`);
     written.push(misnamed);
     for (const f of [elsewhere, misnamed]) {
       fs.writeFileSync(f, JSON.stringify({ ANTHROPIC_API_KEY: KEY }));
