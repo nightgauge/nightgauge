@@ -1,0 +1,198 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	yaml "gopkg.in/yaml.v3"
+)
+
+// ProviderConfig is one entry of the machine-tier `provider:` block, keyed by
+// provider name (`provider.anthropic`). ADR-024 § 5 (amended by #3850).
+type ProviderConfig struct {
+	// APIKey is the scope of the provider's keychain-stored API key (#3852).
+	// The key itself is never in a config file; this block says which runs
+	// may use it and how far.
+	APIKey *ProviderAPIKeyScope `yaml:"api_key,omitempty" json:"apiKey,omitempty"`
+}
+
+// On-exhausted modes for a provider API key scope.
+const (
+	// OnExhaustedFallback runs the stage on the adapter's default
+	// authentication (subscription login) once the key is unusable.
+	OnExhaustedFallback = "fallback"
+	// OnExhaustedHalt stops dispatch for the scoped repositories and raises an
+	// attention card.
+	OnExhaustedHalt = "halt"
+)
+
+// providerKeyExpiresLayout is the only accepted `expires` form.
+const providerKeyExpiresLayout = "2006-01-02"
+
+// ProviderAPIKeyScope is `provider.<name>.api_key` in the machine tier: which
+// repositories may use the stored key, its USD spend cap, its expiry and what
+// happens once it is exhausted. A repository tier may not carry it
+// (repoTierProtectedKeys).
+type ProviderAPIKeyScope struct {
+	UseFor ProviderKeyUseFor `yaml:"use_for,omitempty" json:"useFor,omitempty"`
+	// BudgetUSD is the spend cap. Required when UseFor names a repository; 0
+	// means nothing may be spent.
+	BudgetUSD *float64 `yaml:"budget_usd,omitempty" json:"budgetUsd,omitempty"`
+	// Expires is a YYYY-MM-DD date; the key is unusable from the start of the
+	// next day, UTC. "" never expires.
+	Expires string `yaml:"expires,omitempty" json:"expires,omitempty"`
+	// OnExhausted is fallback (default) or halt.
+	OnExhausted string `yaml:"on_exhausted,omitempty" json:"onExhausted,omitempty"`
+}
+
+// ProviderKeyUseFor selects the runs a stored key serves.
+type ProviderKeyUseFor struct {
+	// Repos lists owner/name repositories. Empty means no run uses the key.
+	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+}
+
+// UnmarshalYAML refuses a scalar or sequence at `provider.<name>.api_key`
+// without quoting it: a scalar there is a pasted key, and yaml.v3's type
+// errors would carry the value into a log.
+func (s *ProviderAPIKeyScope) UnmarshalYAML(n *yaml.Node) error {
+	for n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if n == nil || n.Kind != yaml.MappingNode {
+		return errProviderKeyNotMapping
+	}
+	type plain ProviderAPIKeyScope
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return fmt.Errorf("provider.*.api_key: %w", err)
+	}
+	*s = ProviderAPIKeyScope(p)
+	return nil
+}
+
+// providerKeyNotInConfigHint is the operator's next step whenever a config
+// file holds what looks like a provider API key.
+const providerKeyNotInConfigHint = "A model-provider API key is never read from a config file: " +
+	"run `nightgauge auth provider set <name>` or set the provider's environment variable"
+
+var errProviderKeyNotMapping = errors.New("provider.*.api_key must be a mapping " +
+	"(use_for, budget_usd, expires, on_exhausted) (value redacted). " + providerKeyNotInConfigHint)
+
+// Validate reports the first problem with the scope. name is the provider,
+// used only in the message.
+func (s *ProviderAPIKeyScope) Validate(name string) error {
+	if s == nil {
+		return nil
+	}
+	path := "provider." + redactCredentialShaped(name) + ".api_key"
+	if s.BudgetUSD != nil {
+		b := *s.BudgetUSD
+		if math.IsNaN(b) || math.IsInf(b, 0) || b < 0 {
+			return fmt.Errorf("%s.budget_usd must be a non-negative number of US dollars", path)
+		}
+	} else if len(s.UseFor.Repos) > 0 {
+		return fmt.Errorf("%s.budget_usd is required when use_for.repos names a repository: "+
+			"a stored key is always used under a spend cap", path)
+	}
+	if s.Expires != "" {
+		if _, err := time.Parse(providerKeyExpiresLayout, s.Expires); err != nil {
+			return fmt.Errorf("%s.expires must be a date in YYYY-MM-DD form", path)
+		}
+	}
+	switch s.OnExhausted {
+	case "", OnExhaustedFallback, OnExhaustedHalt:
+	default:
+		return fmt.Errorf("%s.on_exhausted must be %q or %q", path, OnExhaustedFallback, OnExhaustedHalt)
+	}
+	for _, r := range s.UseFor.Repos {
+		owner, repo, ok := strings.Cut(strings.TrimSpace(r), "/")
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+			return fmt.Errorf("%s.use_for.repos entries must be owner/name, got %q", path, redactCredentialShaped(r))
+		}
+	}
+	return nil
+}
+
+// Mode is OnExhausted with its default applied.
+func (s *ProviderAPIKeyScope) Mode() string {
+	if s == nil || s.OnExhausted == "" {
+		return OnExhaustedFallback
+	}
+	return s.OnExhausted
+}
+
+// CapUSD is the spend cap, 0 when unset.
+func (s *ProviderAPIKeyScope) CapUSD() float64 {
+	if s == nil || s.BudgetUSD == nil {
+		return 0
+	}
+	return *s.BudgetUSD
+}
+
+// Expired reports whether the key is past its expiry at now: from the start
+// of the day after Expires, UTC. An unparseable Expires (which Validate
+// refuses) counts as expired, so a bad date never widens access.
+func (s *ProviderAPIKeyScope) Expired(now time.Time) bool {
+	if s == nil || s.Expires == "" {
+		return false
+	}
+	d, err := time.Parse(providerKeyExpiresLayout, s.Expires)
+	if err != nil {
+		return true
+	}
+	return !now.UTC().Before(d.AddDate(0, 0, 1))
+}
+
+// InScope reports whether repo (owner/name) is in UseFor.Repos, compared
+// case-insensitively.
+func (s *ProviderAPIKeyScope) InScope(repo string) bool {
+	if s == nil {
+		return false
+	}
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		return false
+	}
+	for _, r := range s.UseFor.Repos {
+		if strings.EqualFold(strings.TrimSpace(r), repo) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateProviderConfig validates every provider entry, in name order so the
+// reported error is stable.
+func ValidateProviderConfig(providers map[string]*ProviderConfig) error {
+	names := make([]string, 0, len(providers))
+	for n := range providers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		p := providers[n]
+		if p == nil {
+			continue
+		}
+		if err := p.APIKey.Validate(n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ProviderKeyScope returns the API-key scope for provider name, or nil.
+func (c *Config) ProviderKeyScope(name string) *ProviderAPIKeyScope {
+	if c == nil || c.Provider == nil {
+		return nil
+	}
+	p := c.Provider[name]
+	if p == nil {
+		return nil
+	}
+	return p.APIKey
+}

@@ -457,6 +457,11 @@ type RuntimeState struct {
 	// BuildV2Record reads from this map onto V2StageDetail.ExecutionPath.
 	StageExecutionPaths map[string]string `json:"stageExecutionPaths,omitempty"`
 
+	// StageProviderAuth records the provider-key gate's outcome per stage
+	// (#3852), keyed by stage name. BuildV2Record copies it onto
+	// V2StageDetail.ProviderAuth / ProviderKeyFingerprint / ProviderKeyReason.
+	StageProviderAuth map[string]StageProviderAuth `json:"stageProviderAuth,omitempty"`
+
 	// StagePuntReasons captures the machine-readable reason a deterministic-first
 	// hook declined and fell through to the LLM path (Issue #297). Keys are stage
 	// names; values are the runner's punt reason code (e.g. "missing-dev-context",
@@ -2822,6 +2827,36 @@ func (rs *RuntimeState) recordExecutionPathLocked(stage PipelineStage, path stri
 	rs.StageExecutionPaths[string(stage)] = path
 }
 
+// StageProviderAuth is one stage's provider-key gate outcome (#3852). It holds
+// a key fingerprint, never key material.
+type StageProviderAuth struct {
+	Auth        string `json:"auth,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// apply copies a recorded outcome onto a V2 stage detail; the zero value
+// writes nothing.
+func (a StageProviderAuth) apply(d *V2StageDetail) {
+	d.ProviderAuth = a.Auth
+	d.ProviderKeyFingerprint = a.Fingerprint
+	d.ProviderKeyReason = a.Reason
+}
+
+// RecordProviderAuth records how stage authenticated with the model provider.
+// An empty auth records nothing.
+func (rs *RuntimeState) RecordProviderAuth(stage PipelineStage, auth, fingerprint, reason string) {
+	if auth == "" {
+		return
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.StageProviderAuth == nil {
+		rs.StageProviderAuth = make(map[string]StageProviderAuth)
+	}
+	rs.StageProviderAuth[string(stage)] = StageProviderAuth{Auth: auth, Fingerprint: fingerprint, Reason: reason}
+}
+
 // StageExecutionPath returns the recorded execution path for a stage, or ""
 // when absent (Issue #3264).
 func (rs *RuntimeState) StageExecutionPath(stage PipelineStage) string {
@@ -3626,6 +3661,12 @@ func (rs *RuntimeState) snapshotLocked() *RuntimeState {
 		snap.StageAdapters = make(map[string]string, len(rs.StageAdapters))
 		for k, v := range rs.StageAdapters {
 			snap.StageAdapters[k] = v
+		}
+	}
+	if len(rs.StageProviderAuth) > 0 {
+		snap.StageProviderAuth = make(map[string]StageProviderAuth, len(rs.StageProviderAuth))
+		for k, v := range rs.StageProviderAuth {
+			snap.StageProviderAuth[k] = v
 		}
 	}
 	if len(rs.StageExecutionPaths) > 0 {

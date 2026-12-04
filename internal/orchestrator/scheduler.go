@@ -163,6 +163,11 @@ type StageRunParams struct {
 	// LineageID is the dispatch's session lineage (#55), carried on the IPC
 	// dispatch so the extension records the same id the history does.
 	LineageID string
+	// ProviderEnv is the keychain-stored provider key the provider-key gate
+	// granted this stage (#3852), {ANTHROPIC_API_KEY: key}, or nil. Only the
+	// Go-direct runner delivers it (providerEnvDeliverer); it is never sent
+	// over IPC and never logged.
+	ProviderEnv map[string]string
 }
 
 // openCodeCompactionCount reports how many "compaction" events the run's
@@ -815,6 +820,7 @@ func stageOptionsFromParams(params StageRunParams) execution.StageOptions {
 		PhaseEventFn:    params.PhaseEventFn,
 		PhasePassedFn:   params.PhasePassedFn,
 		ResumeSessionID: params.ResumeSessionID,
+		ProviderEnv:     params.ProviderEnv,
 	}
 }
 
@@ -924,6 +930,10 @@ type issueGetter interface {
 
 // Scheduler reads the project board and dispatches pipeline executions.
 type Scheduler struct {
+	// providerKeyState is the provider-key gate (#3852): built on first use,
+	// it decides per stage whether a keychain-stored provider key is passed.
+	providerKeyState
+
 	// partialDeliveryRead replaces readPartialDelivery's forge read in tests
 	// (#3160). nil in production.
 	partialDeliveryRead func(ctx context.Context, repo string, issue int) (hooks.PartialDeliveryStatus, error)
@@ -7860,6 +7870,29 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			LineageID:         runtime.StageLineage(stage).LineageID,
 		}
 
+		// Provider-key gate (#3852): a keychain-stored provider key is passed
+		// only to a stage whose repository its machine-tier scope names, while
+		// it is unexpired, not exhausted, and its recorded spend plus this
+		// stage's estimate is under the cap. An unusable key either falls
+		// back to the adapter's default login or, under on_exhausted: halt,
+		// stops the run here — booked like the budget refusal above — and
+		// halts dispatch for every repository in the key's scope.
+		pkGate := s.providerKeyGateFor(workspaceRoot)
+		pkGrant, pkScope := pkGate.BeforeStage(adapterName, item.Repo, func() float64 {
+			return routing.NewRouter(nil, workspaceRoot).Route(ctx, string(stage), complexity.Score{Value: complexityScore}).EstimatedCost
+		})
+		if pkGate != nil {
+			if halt, reason := s.applyProviderKeyGrant(pkGrant, pkScope, item, runtime, stage); halt {
+				log.Printf("#%d: stopping before %s — %s (on_exhausted: halt)", item.Number, stage, reason)
+				runtime.BeginStage(stage)
+				runtime.SetStageError(stage, reason)
+				s.emitStateChanged(item.Repo, item.Number, runtime)
+				terminalFailureKind = TerminalKindBudgetExceeded
+				return
+			}
+			stageParams.ProviderEnv = pkGrant.Env
+		}
+
 		// stageStartedAt anchors the diagnostic record's ElapsedMs fallback
 		// when the TS SkillRunner doesn't forward its own ElapsedMs (e.g.
 		// deterministic-merge fast path or pre-TS-update builds). Issue #3605.
@@ -7964,6 +7997,13 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// (#3151): not a stage failure — end the run issue_closed.
 		if errors.Is(err, errMergeRefusedIssueClosed) {
 			log.Printf("#%d: %v — ending the run without merging", item.Number, err)
+			// Book what the session reported before ending: a stage that
+			// ran on the stored key still spent it (#3852).
+			pkCost := 0.0
+			if result != nil {
+				pkCost = result.CostUsd
+			}
+			pkGate.RecordSpend(pkGrant, runtime.RunID, item.Repo, string(stage), pkCost)
 			runtime.SetStageError(stage, err.Error())
 			s.emitStateChanged(item.Repo, item.Number, runtime)
 			terminalFailureKind = TerminalKindIssueClosed
@@ -8114,6 +8154,10 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// Every reader below reports THIS figure, never a re-derivation from
 		// result (#1934): the booking holds cache pools the result can lack.
 		stageCost, _ := stageCostFromBooking(runtime, stage)
+		// A stage that ran on the stored provider key books its cost to the
+		// key's ledger (#3852), success or failure, before anything else can
+		// return.
+		pkGate.RecordSpend(pkGrant, runtime.RunID, item.Repo, string(stage), stageCost.CostUSD)
 		if detail, diverged := recordCostDivergence(runtime, stage, stageCost, adapterName, servedModel, time.Now()); diverged {
 			log.Printf("#%d: Anomaly: cost sources disagree beyond %.0fx on stage %s — %s",
 				item.Number, costDivergenceRatio, stage, detail)
@@ -9359,6 +9403,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				s.raiseGatePluginMissing(item.Repo, item.Number, runtime.RunID, string(stage), failText)
 			}
 			if resolvedFailureKind == TerminalKindProviderBilling {
+				pkGate.MarkBillingRejected(pkGrant, item.Repo, string(stage))
 				s.raiseProviderBilling(item.Repo, item.Number, runtime.RunID, string(stage), failText)
 			}
 			// #3684: an oversized plan stopped before feature-dev. Label the

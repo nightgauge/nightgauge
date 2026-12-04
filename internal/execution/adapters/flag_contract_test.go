@@ -249,6 +249,10 @@ var flagContractUnrepresentableFields = map[string]bool{
 	// PrepareRunRoot hook, before BuildCommand ever sees the options — never a
 	// value this contract's own struct literal constructs.
 	"RunRoot": true,
+	// ProviderEnv (#3852) is a credential the manager upserts into the child's
+	// environment after BuildCommand; no adapter reads it, so it gates no flag
+	// and must never reach argv.
+	"ProviderEnv": true,
 }
 
 // TestFlagContractOptionsCoversEveryRunOptionsField pins #1721's

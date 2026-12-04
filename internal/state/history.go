@@ -341,6 +341,18 @@ type V2StageDetail struct {
 	// pipeline-health / retro answer WHY the expensive path ran without the
 	// forensic log archaeology #288 required. Readers treat absence as unknown.
 	PuntReason string `json:"punt_reason,omitempty"`
+	// ProviderAuth records how the stage authenticated with the model
+	// provider when the provider-key gate (#3852) had a say: "stored_key"
+	// (the keychain key its machine-tier scope granted), "fallback_subscription"
+	// (the key was expired, exhausted or capped and the stage ran on the
+	// adapter's default login) or "env" (the provider's environment variable
+	// won, recorded for any claude stage on the Go-direct executor, scope or
+	// not). Absent otherwise. ProviderKeyFingerprint names the key
+	// (keychain.Fingerprint, never the key) and ProviderKeyReason the gate's
+	// reason for a refusal.
+	ProviderAuth           string `json:"provider_auth,omitempty"`
+	ProviderKeyFingerprint string `json:"provider_key_fingerprint,omitempty"`
+	ProviderKeyReason      string `json:"provider_key_reason,omitempty"`
 	// Anomalies records orchestrator-detected anomalies for this stage
 	// (Issue #3267). Currently used by the atomic-eligible-stage LLM-overrun
 	// detector. Additive `omitempty` per ADR-002 — older records omit the
@@ -1429,6 +1441,7 @@ func (hw *HistoryWriter) BuildV2Record(snap *RuntimeState, success bool, errMsg 
 			PuntReason:      snap.StagePuntReasons[stageName],
 			Phases:          phasesByStage[stageName],
 		}
+		snap.StageProviderAuth[stageName].apply(&detail)
 
 		// Attribute the stage to the model that ACTUALLY ran it (#42) — after
 		// escalation overrides, model-unavailable downgrades, and CLI-internal
@@ -1594,7 +1607,7 @@ func (hw *HistoryWriter) BuildV2Record(snap *RuntimeState, success bool, errMsg 
 			} else {
 				// Stage failed before CompletedStages got an entry — synthesize
 				// a minimal failed detail so the timeline isn't lost.
-				stages[stageName] = V2StageDetail{
+				failedDetail := V2StageDetail{
 					Status:          "failed",
 					StartedAt:       snap.StageStart.Format(time.RFC3339),
 					Error:           errMsg,
@@ -1602,6 +1615,8 @@ func (hw *HistoryWriter) BuildV2Record(snap *RuntimeState, success bool, errMsg 
 					ExecutionPath:   snap.StageExecutionPaths[stageName],
 					PuntReason:      snap.StagePuntReasons[stageName],
 				}
+				snap.StageProviderAuth[stageName].apply(&failedDetail)
+				stages[stageName] = failedDetail
 
 				// Synthesize the matching perStageTokens entry from the
 				// terminating stage's ground-truth token/cost data (Issue

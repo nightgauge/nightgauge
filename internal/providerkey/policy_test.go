@@ -1,0 +1,274 @@
+package providerkey
+
+import (
+	"errors"
+	"math"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/keychain"
+)
+
+const testKey = "sk-ant-test-stored-key-0123456789"
+
+// fakeKeys counts keychain reads so a test can prove a run the scope does not
+// select never touches the keychain.
+type fakeKeys struct {
+	value string
+	err   error
+	calls int
+}
+
+func (f *fakeKeys) ResolveProviderKey(keychain.Provider) (keychain.Result, error) {
+	f.calls++
+	if f.err != nil {
+		return keychain.Result{}, f.err
+	}
+	if f.value == "" {
+		return keychain.Result{Source: keychain.SourceNone}, nil
+	}
+	return keychain.Result{Value: f.value, Source: keychain.SourceKeychain}, nil
+}
+
+func budget(v float64) *float64 { return &v }
+
+var testNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+func scope(cap float64, mode string) *config.ProviderAPIKeyScope {
+	return &config.ProviderAPIKeyScope{
+		UseFor:      config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
+		BudgetUSD:   budget(cap),
+		Expires:     "2026-12-15",
+		OnExhausted: mode,
+	}
+}
+
+func newResolver(t *testing.T, keys *fakeKeys) (*Resolver, *Ledger) {
+	t.Helper()
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Resolver{Keys: keys, Ledger: l, Getenv: func(string) string { return "" },
+		Now: func() time.Time { return testNow }}, l
+}
+
+func TestDecideMatrix(t *testing.T) {
+	sc := scope(10, "")
+	cases := []struct {
+		name string
+		in   DecisionInput
+		want Reason
+	}{
+		{"no scope", DecisionInput{Repo: "acme/app", Now: testNow}, ReasonNoScope},
+		{"out of scope", DecisionInput{Scope: sc, Repo: "acme/other", Now: testNow}, ReasonOutOfScope},
+		{"granted", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 5, EstimateUSD: 2}, ReasonGranted},
+		{"estimate crosses cap", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 8, EstimateUSD: 2}, ReasonCapReached},
+		{"spent at cap", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 10}, ReasonCapReached},
+		{"zero cap", DecisionInput{Scope: scope(0, ""), Repo: "acme/app", Now: testNow}, ReasonCapReached},
+		{"expired", DecisionInput{Scope: sc, Repo: "acme/app", Now: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)}, ReasonExpired},
+		{"exhausted", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, Exhausted: true}, ReasonExhausted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Decide(tc.in)
+			if d.Reason != tc.want || d.Allowed != (tc.want == ReasonGranted) {
+				t.Fatalf("Decide = %+v, want %s", d, tc.want)
+			}
+		})
+	}
+	if Decide(DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow}).OnExhausted != config.OnExhaustedFallback {
+		t.Error("default on_exhausted is not fallback")
+	}
+}
+
+func TestResolveInScopeGrantsTheKey(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, _ := newResolver(t, keys)
+	g := r.Resolve(scope(10, ""), "anthropic", "acme/app", 0)
+	if !g.Granted() || g.Env["ANTHROPIC_API_KEY"] != testKey || g.Auth != AuthStoredKey {
+		t.Fatalf("in-scope run not granted: %+v", g)
+	}
+	if g.Fingerprint != keychain.Fingerprint(testKey) {
+		t.Fatalf("fingerprint = %q", g.Fingerprint)
+	}
+}
+
+func TestResolveOutOfScopeNeverReadsTheKeychain(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, _ := newResolver(t, keys)
+	for _, sc := range []*config.ProviderAPIKeyScope{nil, scope(10, "")} {
+		g := r.Resolve(sc, "anthropic", "acme/other", 0)
+		if g.Granted() || g.Env != nil || g.Auth != AuthNone {
+			t.Fatalf("out-of-scope run got %+v", g)
+		}
+	}
+	if keys.calls != 0 {
+		t.Fatalf("keychain read %d times for runs the scope does not select", keys.calls)
+	}
+}
+
+func TestResolveEnvKeyBypassesScope(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, l := newResolver(t, keys)
+	r.Getenv = func(k string) string {
+		if k == "ANTHROPIC_API_KEY" {
+			return "sk-from-env"
+		}
+		return ""
+	}
+	_ = l.MarkExhausted(keychain.Fingerprint(testKey), "provider_billing")
+	g := r.Resolve(scope(0, config.OnExhaustedHalt), "anthropic", "acme/other", 100)
+	if g.Auth != AuthEnv || g.Env != nil || g.Halts() || keys.calls != 0 {
+		t.Fatalf("env-sourced key was gated: %+v (keychain calls %d)", g, keys.calls)
+	}
+}
+
+func TestResolveCapCrossingFallsBack(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, l := newResolver(t, keys)
+	fp := keychain.Fingerprint(testKey)
+	sc := scope(3, "")
+
+	if g := r.Resolve(sc, "anthropic", "acme/app", 1); !g.Granted() {
+		t.Fatalf("first stage not granted: %+v", g)
+	}
+	_ = l.Record(fp, "run", "acme/app", "feature-dev", 2.5)
+	g := r.Resolve(sc, "anthropic", "acme/app", 1)
+	if g.Granted() || g.Decision.Reason != ReasonCapReached || g.Auth != AuthFallbackSubscription || g.Halts() {
+		t.Fatalf("stage after cap crossing: %+v", g)
+	}
+	if g.Decision.SpentUSD != 2.5 || g.Decision.CapUSD != 3 {
+		t.Fatalf("decision numbers = %+v", g.Decision)
+	}
+}
+
+func TestResolveHaltMode(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, l := newResolver(t, keys)
+	_ = l.MarkExhausted(keychain.Fingerprint(testKey), "provider_billing")
+	g := r.Resolve(scope(100, config.OnExhaustedHalt), "anthropic", "acme/app", 0)
+	if !g.Halts() || g.Decision.Reason != ReasonExhausted || g.Env != nil {
+		t.Fatalf("exhausted key under halt: %+v", g)
+	}
+}
+
+func TestResolveExpired(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, _ := newResolver(t, keys)
+	r.Now = func() time.Time { return time.Date(2026, 12, 16, 0, 0, 1, 0, time.UTC) }
+	g := r.Resolve(scope(100, ""), "anthropic", "acme/app", 0)
+	if g.Granted() || g.Decision.Reason != ReasonExpired || g.Auth != AuthFallbackSubscription {
+		t.Fatalf("expired key: %+v", g)
+	}
+}
+
+func TestResolveNoStoredKeyIsSilent(t *testing.T) {
+	r, _ := newResolver(t, &fakeKeys{})
+	g := r.Resolve(scope(100, config.OnExhaustedHalt), "anthropic", "acme/app", 0)
+	if g.Granted() || g.Halts() || g.Auth != AuthNone || g.Decision.Reason != ReasonNoStoredKey {
+		t.Fatalf("no stored key: %+v", g)
+	}
+	r2, _ := newResolver(t, &fakeKeys{err: errors.New("locked")})
+	if g := r2.Resolve(scope(100, config.OnExhaustedHalt), "anthropic", "acme/app", 0); g.Halts() || g.Err == nil {
+		t.Fatalf("keychain error: %+v", g)
+	}
+}
+
+func TestResolveRestartKeepsSpend(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, l := newResolver(t, keys)
+	_ = l.Record(keychain.Fingerprint(testKey), "run", "acme/app", "feature-dev", 5)
+	l2, err := Open(ledgerDir(l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := &Resolver{Keys: keys, Ledger: l2, Getenv: r.Getenv, Now: r.Now}
+	if g := r2.Resolve(scope(5, ""), "anthropic", "acme/app", 0); g.Decision.Reason != ReasonCapReached {
+		t.Fatalf("a restarted resolver forgot the spend: %+v", g)
+	}
+}
+
+func ledgerDir(l *Ledger) string { return l.dir }
+
+func TestResolveFailsClosedOnLedger(t *testing.T) {
+	t.Run("nil ledger", func(t *testing.T) {
+		r := &Resolver{Keys: &fakeKeys{value: testKey}, Getenv: func(string) string { return "" },
+			Now: func() time.Time { return testNow }}
+		g := r.Resolve(scope(100, config.OnExhaustedHalt), "anthropic", "acme/app", 0)
+		if g.Env != nil || g.Decision.Reason != ReasonLedgerUnreadable || !g.Halts() || g.Err == nil {
+			t.Fatalf("nil ledger: %+v", g)
+		}
+	})
+	t.Run("corrupt ledger", func(t *testing.T) {
+		r, l := newResolver(t, &fakeKeys{value: testKey})
+		if err := os.WriteFile(l.Path(), []byte("{broken"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		g := r.Resolve(scope(100, ""), "anthropic", "acme/app", 0)
+		if g.Env != nil || g.Decision.Reason != ReasonLedgerUnreadable || g.Auth != AuthFallbackSubscription {
+			t.Fatalf("corrupt ledger: %+v", g)
+		}
+	})
+}
+
+func TestDecideOrderAndGuards(t *testing.T) {
+	expired := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	sc := scope(10, "")
+	for _, tc := range []struct {
+		name string
+		in   DecisionInput
+		want Reason
+	}{
+		{"expired beats exhausted", DecisionInput{Scope: sc, Repo: "acme/app", Now: expired, Exhausted: true}, ReasonExpired},
+		{"exhausted beats cap", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, Exhausted: true, SpentUSD: 50}, ReasonExhausted},
+		{"scope beats expiry", DecisionInput{Scope: sc, Repo: "acme/other", Now: expired}, ReasonOutOfScope},
+		{"no budget refuses", DecisionInput{Scope: &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}}},
+			Repo: "acme/app", Now: testNow}, ReasonCapReached},
+		{"NaN estimate is zero", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 9, EstimateUSD: math.NaN()}, ReasonGranted},
+		{"Inf estimate is zero", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 10, EstimateUSD: math.Inf(1)}, ReasonCapReached},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if d := Decide(tc.in); d.Reason != tc.want {
+				t.Fatalf("Decide = %+v, want %s", d, tc.want)
+			}
+		})
+	}
+}
+
+func TestLedgerRecordKeepsTotalFinite(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []float64{math.NaN(), math.Inf(1), -3, 1} {
+		if err := l.Record("fp", "r", "acme/app", "s", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := l.Spent("fp"); err != nil || got != 1 {
+		t.Fatalf("Spent = %v (err %v), want 1", got, err)
+	}
+	if err := l.Record("", "r", "acme/app", "s", 1); err == nil {
+		t.Fatal("an empty fingerprint was recorded")
+	}
+}
+
+type envSourceKeys struct{}
+
+func (envSourceKeys) ResolveProviderKey(keychain.Provider) (keychain.Result, error) {
+	return keychain.Result{Value: "sk-env", Source: keychain.SourceEnv}, nil
+}
+
+func TestResolveOtherBranches(t *testing.T) {
+	r, _ := newResolver(t, &fakeKeys{value: testKey})
+	if g := r.Resolve(scope(10, ""), "no-such-provider", "acme/app", 0); g.Env != nil || g.Auth != AuthNone {
+		t.Fatalf("unknown provider: %+v", g)
+	}
+	r.Keys = envSourceKeys{}
+	if g := r.Resolve(scope(10, ""), "anthropic", "acme/app", 0); g.Auth != AuthEnv || g.Env != nil {
+		t.Fatalf("keychain-reported env source: %+v", g)
+	}
+}

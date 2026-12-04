@@ -25,6 +25,10 @@ const (
 	// the same machine never sees it. It replaced the per-checkout
 	// CHECKOUT/attention, whose cards internal/attention migrates.
 	StateAttention = "attention"
+	// StateProviderSpend holds the per-key spend ledger of keychain-stored
+	// model-provider API keys (provider-spend/ledger.json, #3852), keyed by
+	// key fingerprint. The scheduler writes it; doctor reads it (#3853).
+	StateProviderSpend = "provider-spend"
 )
 
 // StateDir returns <StateHome>/name, creating the machine-state root (mode

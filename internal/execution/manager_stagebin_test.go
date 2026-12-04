@@ -205,11 +205,11 @@ func TestRunStageRefusesDispatchWhenTheCopyCannotBeMade(t *testing.T) {
 // the host path is exported as before.
 func TestComposeStageEnv_KeepsTheAdaptersNightgaugeBin(t *testing.T) {
 	src := useStageBinSource(t, "exit 0")
-	env := composeStageEnv([]string{"NIGHTGAUGE_BIN=/stale"}, nil, map[string]string{"NIGHTGAUGE_BIN": "/root/bin/nightgauge"}, "", "")
+	env := composeStageEnv([]string{"NIGHTGAUGE_BIN=/stale"}, nil, map[string]string{"NIGHTGAUGE_BIN": "/root/bin/nightgauge"}, nil, "", "")
 	if got := envValues(env, "NIGHTGAUGE_BIN"); len(got) != 1 || got[0] != "/root/bin/nightgauge" {
 		t.Errorf("NIGHTGAUGE_BIN = %v, want the adapter's export alone", got)
 	}
-	env = composeStageEnv([]string{"NIGHTGAUGE_BIN=/stale"}, nil, nil, "", "")
+	env = composeStageEnv([]string{"NIGHTGAUGE_BIN=/stale"}, nil, nil, nil, "", "")
 	if got := envValues(env, "NIGHTGAUGE_BIN"); len(got) != 1 || got[0] != src {
 		t.Errorf("NIGHTGAUGE_BIN = %v, want the host binary %s", got, src)
 	}

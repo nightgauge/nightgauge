@@ -210,8 +210,8 @@ func repoTierCredentialError(path string, offending []string) error {
 	providerHint := ""
 	for _, o := range offending {
 		if strings.HasPrefix(o, "provider.") {
-			providerHint = ". A model-provider API key is never read from a config file: " +
-				"run `nightgauge auth provider set <name>` or set the provider's environment variable"
+			providerHint = ". " + providerKeyNotInConfigHint + ". " +
+				"Its scope (use_for, budget_usd, expires, on_exhausted) is machine-owned too: write it in " + machine
 			break
 		}
 	}

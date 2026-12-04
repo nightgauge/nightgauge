@@ -961,6 +961,11 @@ type Config struct {
 	APIKey          string `json:"apiKey,omitempty"`
 	LicenseKey      string `json:"licenseKey,omitempty"`
 
+	// Provider is the machine-tier `provider:` block (ADR-024 § 5): the scope
+	// of each model provider's keychain-stored API key (#3852). A repository
+	// tier may not carry it.
+	Provider map[string]*ProviderConfig `json:"provider,omitempty" yaml:"provider,omitempty"`
+
 	// Binary settings
 	LogLevel string `json:"logLevel"`
 
@@ -2290,6 +2295,7 @@ type yamlConfigNested struct {
 	Notifications    *NotificationsConfig         `yaml:"notifications,omitempty"`
 	Notifiers        *NotifiersConfig             `yaml:"notifiers,omitempty"`
 	Cadence          []cadence.ConfigAutomation   `yaml:"cadence,omitempty"`
+	Provider         map[string]*ProviderConfig   `yaml:"provider,omitempty"`
 }
 
 // yamlConfigFlat is the legacy flat YAML format:
@@ -2334,6 +2340,7 @@ type yamlConfigFlat struct {
 	Notifications    *NotificationsConfig         `yaml:"notifications,omitempty"`
 	Notifiers        *NotifiersConfig             `yaml:"notifiers,omitempty"`
 	Cadence          []cadence.ConfigAutomation   `yaml:"cadence,omitempty"`
+	Provider         map[string]*ProviderConfig   `yaml:"provider,omitempty"`
 }
 
 // DefaultConfig returns default configuration values.
@@ -2552,6 +2559,10 @@ func parseYAMLNested(data []byte) (*Config, error) {
 	cfg.Pipeline = nested.Pipeline
 	cfg.Concurrency = nested.Concurrency
 	cfg.Users = nested.Users
+	if err := ValidateProviderConfig(nested.Provider); err != nil {
+		return nil, err
+	}
+	cfg.Provider = nested.Provider
 	cfg.Routing = nested.Routing
 	cfg.PR = nested.PR
 	cfg.ModelRouting = nested.ModelRouting
@@ -2666,6 +2677,10 @@ func parseYAMLFlat(data []byte) (*Config, error) {
 	cfg.Pipeline = flat.Pipeline
 	cfg.Concurrency = flat.Concurrency
 	cfg.Users = flat.Users
+	if err := ValidateProviderConfig(flat.Provider); err != nil {
+		return nil, err
+	}
+	cfg.Provider = flat.Provider
 	cfg.Routing = flat.Routing
 	cfg.PR = flat.PR
 	cfg.ModelRouting = flat.ModelRouting
