@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1021,6 +1023,55 @@ func TestPruneTerminalRemovesOldTerminalCards(t *testing.T) {
 	for _, id := range []string{goneResolved, goneExpired, goneAuto, goneAuto2} {
 		if got[id] {
 			t.Errorf("card %s survived, want pruned", id)
+		}
+	}
+
+	// #3903: each removed card, and only those, is ledgered for the backstop.
+	raw, err := os.ReadFile(filepath.Join(s.dir, PruneLedgerName))
+	if err != nil {
+		t.Fatalf("read prune ledger: %v", err)
+	}
+	ledgered := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		epoch, name, ok := strings.Cut(line, "\t")
+		if !ok || epoch == "" || strings.Trim(epoch, "0123456789") != "" {
+			t.Fatalf("malformed ledger line %q", line)
+		}
+		ledgered[name]++
+	}
+	cardName := func(id string) string {
+		p, err := s.pathFor(id)
+		if err != nil {
+			t.Fatalf("pathFor: %v", err)
+		}
+		return filepath.Base(p)
+	}
+	for _, id := range []string{goneResolved, goneExpired, goneAuto, goneAuto2} {
+		if ledgered[cardName(id)] != 1 {
+			t.Errorf("pruned card %s ledgered %d times, want 1", id, ledgered[cardName(id)])
+		}
+	}
+	if len(ledgered) != 4 {
+		t.Errorf("ledger names %v, want exactly the 4 pruned cards", ledgered)
+	}
+}
+
+// TestPruneTerminalPrunesWhenTheLedgerFails pins that a ledger write failure
+// never stops the prune (#3903): the backstop is left red, not the store full.
+func TestPruneTerminalPrunesWhenTheLedgerFails(t *testing.T) {
+	s, _ := pruneStore(t)
+	seedTerminal(t, s, "k:a", "a", StateAutoResolved, "2026-03-01T00:00:00Z")
+	gone := seedTerminal(t, s, "k:a", "a", StateAutoResolved, "2026-03-02T00:00:00Z")
+	if err := os.Mkdir(filepath.Join(s.dir, PruneLedgerName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.PruneTerminal(context.Background())
+	if err != nil || n != 2 {
+		t.Fatalf("PruneTerminal = %d, %v; want 2, nil", n, err)
+	}
+	for _, r := range mustList(t, s, ListFilter{IncludeTerminal: true}) {
+		if r.ID == gone {
+			t.Errorf("card %s survived a ledger failure", gone)
 		}
 	}
 }

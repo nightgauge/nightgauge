@@ -78,6 +78,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The local gate's `machine state untouched by the run` check no longer fails
+  when a live `nightgauge serve` prunes terminal attention cards during the run.
+  `PruneTerminal` records each card it removes in the store's `.pruned-cards`
+  ledger, and the check excuses only a card named there at or after the gate's
+  start; it no longer judges by file age, which a card rewritten after it ended
+  defeated. Any other removal still fails (#3891, #3903).
+
 - The CLA gate posts the required `cla` status again on same-repository pull requests. GitHub
   now blocks `pull_request_target` in public repositories, so `cla.yml` runs on `pull_request`;
   fork pull requests get `cla` when someone comments on the pull request (#3899).
@@ -94,10 +101,6 @@ changelog, and the release workflow refuses a tag that does not.
   receives to `RunStage` returning, instead of timing the whole call, so a
   loaded CI runner's setup time no longer fails them while a stage that ignores
   the SIGTERM still does (#3844).
-- The local gate's `machine state untouched by the run` check no longer fails
-  when a live `nightgauge serve` prunes terminal attention cards older than 30
-  days during the run. A fresh card or any other removal still fails (#3891).
-
 - OpenCode now denies, before the command runs, an interpreter command that names
   the bin directory: `ruby`, `node` (including `nodejs` and versioned names such as
   `node22`), `php`, `bun`, `deno`, `lua`/`luajit`, `awk` and its variants, and
