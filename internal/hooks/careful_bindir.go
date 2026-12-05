@@ -1,11 +1,16 @@
 package hooks
 
 import (
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // BinDirWriteVerbs are the commands that write, replace or remove a file named
@@ -39,12 +44,12 @@ type BinDirFlagWriter struct {
 // `sed -n p` and `tar -tf` on a binDir file would be refused. The table drives
 // the OpenCode globs (adapters/opencode_guard.go); binDirEval.dispatch parses
 // each verb's flags itself, and TestBinDirFlagWritersDispatched requires a
-// dispatch case for every row (#3613). The interpreters (interpreterVerbRE:
-// python, ruby, node, php) are fail closed at runtime: any interpreter command
-// naming binDir is denied (#3879). Only python has a glob row: the OpenCode
-// config is capped below Linux's 128 KiB environment-string limit (#3628),
-// so ruby/node/php, and perl's rename, link, system and backticks, are left
-// to the runtime gate.
+// dispatch case for every row (#3613). The interpreters (interpreterVerbRE)
+// are fail closed at runtime: any interpreter command naming binDir is denied
+// (#3879, #3887). Only python has a glob row: the OpenCode config is capped
+// below Linux's 128 KiB environment-string limit (#3628), so the other
+// interpreters, and perl's rename, link, system and backticks, are left to the
+// runtime gate.
 //
 // The globs see command text only: a `tar -P` / `unzip -:` command is denied
 // when its text names binDir, and the runtime gate inspects the archive
@@ -87,13 +92,22 @@ var BinDirFlagWriters = []BinDirFlagWriter{
 }
 
 // BinDirEnvWriters are environment variables that name a directory a later
-// command writes into (`GOBIN=DIR go install`, `go env -w GOBIN=DIR`). The
-// OpenCode builder denies `*<var>=*<form>*` for each (#3879).
-var BinDirEnvWriters = []string{"GOBIN"}
+// command writes into (`GOBIN=DIR go install`, `go env -w GOBIN=DIR`), or a
+// file go writes and later reads its defaults from (GOENV) and default flags
+// carrying -o (GOFLAGS). The OpenCode builder denies `*<glob>=*<form>*` for
+// each entry, which are globs: `GO*` takes GOBIN, GOENV and GOFLAGS in one
+// pattern per form, shorter than the GOBIN one it replaced, keeping the
+// config under its size budget (#3627). It also refuses any other GO
+// variable assigned in a command that names binDir after it, accepted as
+// fail-safe (#3879, #3887).
+var BinDirEnvWriters = []string{"GO*"}
 
-// interpreterVerbRE matches the fail-closed interpreters: python, python3,
-// python3.12, ruby, node, nodejs and php (#3879).
-var interpreterVerbRE = regexp.MustCompile(`^(python[0-9.]*|ruby[0-9.]*|node|nodejs|php[0-9.]*)$`)
+// interpreterVerbRE matches the fail-closed interpreters: versioned python,
+// ruby, node, nodejs and php (python3.12, node22, nodejs20), bun, deno, lua
+// and luajit, awk and its gawk/mawk/nawk builds, and osascript (#3879,
+// #3887). It is anchored, so node_modules does not match.
+var interpreterVerbRE = regexp.MustCompile(
+	`^(python[0-9.]*|ruby[0-9.]*|node(js)?[0-9.]*|php[0-9.]*|bun|deno|lua(jit|[0-9.]*)|[gmn]?awk|osascript)$`)
 
 // binDirEnvVar is the variable that names the stage's nightgauge binary.
 const binDirEnvVar = "NIGHTGAUGE_BIN"
@@ -1105,11 +1119,23 @@ func parseUnzip(args []shVal) unzipOpts {
 // for `go install` ($GOBIN, else the first $GOPATH entry's bin, else
 // $HOME/go/bin), and the GOBIN/GOPATH a `go env -w` persists. A leading
 // `-C dir` makes every relative target relative to dir.
+//
+// #3887: go reads GOBIN, GOPATH and GOFLAGS from the GOENV file when the
+// environment leaves them empty, so a value persisted there steers a later
+// build. `go env -w`/`-u` rewrites that file, so the effective GOENV file is a
+// target of both, and `go env -w GOFLAGS=-o=DIR/gh` persists an -o. A GOENV
+// the script or environment sets is a target of any go command: one inside
+// binDir is denied rather than modelled.
 func (e *binDirEval) goTargets(args []shVal) []shVal {
-	var out []shVal
+	var out, envFile []shVal
+	if _, set := e.envVar("GOENV"); set {
+		if f, ok := e.goEnvFile(); ok {
+			envFile = append(envFile, f)
+		}
+	}
 	// GOFLAGS supplies default flags (`GOFLAGS=-o=DIR/gh go build`); an
 	// unresolved one is an unresolved target.
-	if f, set := e.envVar("GOFLAGS"); set {
+	if f, set := e.goVar("GOFLAGS"); set {
 		if !f.ok {
 			out = append(out, f)
 		} else {
@@ -1140,7 +1166,10 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 			chdir = &shVal{val: val, ok: true, tainted: a.tainted}
 		case sub == "" && !strings.HasPrefix(a.val, "-"):
 			sub = a.val
-		case sub == "env" && v == "w":
+		case sub == "env" && (v == "w" || v == "u"):
+			if f, ok := e.goEnvFile(); ok && !envWrite {
+				envFile = append(envFile, f)
+			}
 			envWrite = true
 		case envWrite && assignRE.MatchString(a.val):
 			name, val, _ := strings.Cut(a.val, "=")
@@ -1150,6 +1179,10 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 				out = append(out, t)
 			case "GOPATH":
 				out = append(out, goPathBin(t))
+			case "GOENV":
+				out = append(out, t)
+			case "GOFLAGS":
+				out = append(out, goFlagsOutputs(t)...)
 			}
 		case v == "-o" || v == "o":
 			if j+1 < len(args) {
@@ -1170,6 +1203,7 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 	if sub == "install" {
 		out = append(out, e.goInstallDir())
 	}
+	out = append(out, envFile...)
 	if chdir == nil {
 		return out
 	}
@@ -1188,10 +1222,10 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 // goInstallDir is where `go install` puts commands: $GOBIN, else the first
 // $GOPATH entry's bin, else $HOME/go/bin.
 func (e *binDirEval) goInstallDir() shVal {
-	if v, set := e.envVar("GOBIN"); set && (!v.ok || v.val != "") {
+	if v, set := e.goVar("GOBIN"); set && (!v.ok || v.val != "") {
 		return v
 	}
-	if v, set := e.envVar("GOPATH"); set && (!v.ok || v.val != "") {
+	if v, set := e.goVar("GOPATH"); set && (!v.ok || v.val != "") {
 		return goPathBin(v)
 	}
 	if v, set := e.envVar("HOME"); set && v.ok && v.val != "" {
@@ -1211,6 +1245,128 @@ func (e *binDirEval) envVar(name string) (shVal, bool) {
 	return shVal{}, false
 }
 
+// goVar is a go setting as cmd/go resolves it (#3887): a non-empty script or
+// environment value wins, else the value persisted in the GOENV file.
+func (e *binDirEval) goVar(name string) (shVal, bool) {
+	if v, set := e.envVar(name); set && (!v.ok || v.val != "") {
+		return v, true
+	}
+	if v, ok := e.goEnvFileVars()[name]; ok && (!v.ok || v.val != "") {
+		return v, true
+	}
+	return e.envVar(name)
+}
+
+// goEnvOff is the GOENV value that disables the file.
+const goEnvOff = "off"
+
+// goEnvFile is the effective GOENV file: $GOENV when set and non-empty
+// (unresolved stays unresolved), none for "off", else go/env under the user
+// config directory, derived from the HOME and XDG_CONFIG_HOME the script or
+// environment sets, as cmd/go derives it. The bool is false when there is no
+// file.
+func (e *binDirEval) goEnvFile() (shVal, bool) {
+	if g, set := e.envVar("GOENV"); set && (!g.ok || g.val != "") {
+		return g, !g.ok || g.val != goEnvOff
+	}
+	var dir shVal
+	switch runtime.GOOS {
+	case "windows", "plan9":
+		d, err := os.UserConfigDir()
+		if err != nil {
+			return shVal{}, false
+		}
+		dir = shVal{val: d, ok: true}
+	case "darwin", "ios":
+		h, set := e.envVar("HOME")
+		if !set || h.ok && h.val == "" {
+			return shVal{}, false
+		}
+		dir = shVal{val: filepath.Join(h.val, "Library", "Application Support"), ok: h.ok, tainted: h.tainted}
+	default:
+		if x, set := e.envVar("XDG_CONFIG_HOME"); set && (!x.ok || filepath.IsAbs(x.val)) {
+			dir = x
+		} else if h, set := e.envVar("HOME"); set && (!h.ok || h.val != "") {
+			dir = shVal{val: filepath.Join(h.val, ".config"), ok: h.ok, tainted: h.tainted}
+		} else {
+			return shVal{}, false
+		}
+	}
+	if !dir.ok {
+		return shVal{tainted: dir.tainted}, true
+	}
+	return shVal{val: filepath.Join(dir.val, "go", "env"), ok: true, tainted: dir.tainted}, true
+}
+
+// goEnvFileMax caps how much of a GOENV file the guard reads.
+const goEnvFileMax = 64 << 10
+
+// goEnvFileVars parses the effective GOENV file's KEY=VALUE lines (#3887).
+// No file, or a missing one, contributes nothing. A file the guard cannot
+// model (unresolved, relative, not a regular file, unreadable, over
+// goEnvFileMax) fails closed: GOBIN, GOPATH and GOFLAGS read as unresolved
+// targets. The file is opened once, non-blocking, so a FIFO cannot stall the
+// hook and the cap holds however the file changes.
+func (e *binDirEval) goEnvFileVars() map[string]shVal {
+	f, has := e.goEnvFile()
+	if !has {
+		return nil
+	}
+	if f.ok && filepath.IsAbs(f.val) {
+		if _, err := os.Lstat(f.val); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if out, ok := readGoEnvFile(f); ok {
+			return out
+		}
+	}
+	bad := shVal{tainted: true}
+	return map[string]shVal{"GOBIN": bad, "GOPATH": bad, "GOFLAGS": bad}
+}
+
+func readGoEnvFile(f shVal) (map[string]shVal, bool) {
+	fh, err := os.OpenFile(f.val, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer fh.Close()
+	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(fh, goEnvFileMax+1))
+	if err != nil || len(b) > goEnvFileMax {
+		return nil, false
+	}
+	out := map[string]shVal{}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && k != "" {
+			out[strings.TrimSpace(k)] = shVal{val: strings.TrimSpace(v), ok: true, tainted: f.tainted}
+		}
+	}
+	return out, true
+}
+
+// goFlagsOutputs are the -o values in a GOFLAGS value (#3887). go only
+// accepts the -flag=value form in GOFLAGS, but a split -o value is taken too.
+func goFlagsOutputs(t shVal) []shVal {
+	if !t.ok {
+		return []shVal{t}
+	}
+	var out []shVal
+	words := strings.Fields(t.val)
+	for i, w := range words {
+		v := strings.TrimPrefix(strings.TrimPrefix(w, "-"), "-")
+		switch {
+		case v == "o" && i+1 < len(words):
+			out = append(out, shVal{val: words[i+1], ok: true, tainted: t.tainted})
+		case strings.HasPrefix(v, "o="):
+			out = append(out, shVal{val: v[2:], ok: true, tainted: t.tainted})
+		}
+	}
+	return out
+}
+
 // goPathBin is the bin directory of a GOPATH value's first entry.
 func goPathBin(t shVal) shVal {
 	if !t.ok {
@@ -1221,9 +1377,9 @@ func goPathBin(t shVal) shVal {
 }
 
 // interpreter fails closed (#3613, #3879): a static check cannot tell a read
-// from a write in arbitrary Python, Ruby, JavaScript or PHP, so any argument
-// derived from NIGHTGAUGE_BIN or naming binDir, or a run whose cwd is binDir,
-// is denied.
+// from a write in arbitrary Python, Ruby, JavaScript, PHP, Lua, awk or
+// AppleScript (#3887), so any argument derived from NIGHTGAUGE_BIN or naming
+// binDir, or a run whose cwd is binDir, is denied.
 func (e *binDirEval) interpreter(verb string, args []shVal) bool {
 	if e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint {
 		return e.deny(verb, "from a working directory inside binDir")

@@ -42,6 +42,8 @@ func binDirFixture(t *testing.T) (bin, cwd string) {
 	}
 	t.Setenv("NIGHTGAUGE_ADAPTER", "opencode")
 	t.Setenv("NIGHTGAUGE_BIN", bin)
+	// A missing GOENV file keeps the developer's persisted go env out (#3887).
+	t.Setenv("GOENV", filepath.Join(root, "no-goenv"))
 	return bin, cwd
 }
 
@@ -265,8 +267,17 @@ func TestBinDirFlagWritersDispatched(t *testing.T) {
 		"ruby":   {"ruby -e 'File.write(\"" + dir + "/gh\",\"x\")'"},
 		"node":   {"node -e \"require('fs').writeFileSync('" + dir + "/gh','')\""},
 		"php":    {"php -r 'file_put_contents(\"" + dir + "/gh\",\"\");'"},
+		// #3887: versioned and further interpreters.
+		"node22":    {"node22 -e \"require('fs').writeFileSync('" + dir + "/gh','')\""},
+		"nodejs20":  {"nodejs20 -e \"require('fs').writeFileSync('" + dir + "/gh','')\""},
+		"bun":       {"bun -e \"await Bun.write('" + dir + "/gh','')\""},
+		"deno":      {"deno eval \"Deno.writeTextFileSync('" + dir + "/gh','')\""},
+		"lua":       {"lua -e 'io.open(\"" + dir + "/gh\",\"w\")'"},
+		"awk":       {"awk 'BEGIN{print > \"" + dir + "/gh\"}'"},
+		"osascript": {"osascript -e 'do shell script \"cp x " + dir + "/gh\"'"},
 	}
-	verbs := []string{"ruby", "node", "php"} // runtime-only interpreters (#3879)
+	// Runtime-only interpreters (#3879, #3887).
+	verbs := []string{"ruby", "node", "php", "node22", "nodejs20", "bun", "deno", "lua", "awk", "osascript"}
 	for _, w := range BinDirFlagWriters {
 		verbs = append(verbs, w.Verb)
 	}
