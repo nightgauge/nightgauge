@@ -3,6 +3,17 @@ name: CLA
 # First-party CLA gate. The workflow never checks out or executes fork code.
 # Signatures are stored in the private nightgauge/.cla-signatures repository.
 #
+# Trigger (#3899). Since 2026-12-02 GitHub blocks `pull_request_target` in
+# public repositories by default, so every run on it ended `startup_failure`.
+# Same-repository PRs now get `cla` on `pull_request`, which receives secrets
+# for them. The checkout pins the base commit, so the gate runs trusted code
+# and never the PR's own cla-check.mjs. Dependabot PRs get no repository
+# secrets on `pull_request`, but the job's `permissions:` still grants
+# `statuses: write`, and cla-check.mjs posts success for `[bot]` authors before
+# it needs CLA_SIGNATURES_TOKEN. Fork PRs skip the job; their `cla` is posted
+# when someone comments on the PR: `issue_comment` runs base-branch code with
+# full secrets.
+#
 # No push to main (#2055). A push-only `cla-main-observation` job used to
 # re-post `cla` on the merge commit so post-merge verification could observe
 # every required context there. Post-merge verification now reads the required
@@ -10,7 +21,7 @@ name: CLA
 # proving the merge commit's tree equals that head's tree, so the re-post
 # added nothing.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
   issue_comment:
     types: [created]
@@ -36,12 +47,14 @@ jobs:
     if: >
       github.event.repository.visibility == 'public' &&
       ((github.event_name == 'issue_comment' && github.event.issue.pull_request) ||
-      github.event_name == 'pull_request_target')
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
       - name: Verify CLA agreement
         run: node .github/scripts/cla-check.mjs

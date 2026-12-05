@@ -140,15 +140,15 @@ correctly, with the right metadata, and is anything left open".
 
 ### Verified live
 
-| Surface                 | Observation                                                                                                                                                                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GitHub Release `v0.2.2` | Latest, not draft, 11 assets (3 CLI archives + SPDX SBOMs, `checksums.txt`, `manifest.json`, 3 per-target VSIXs). `v0.2.1` below it; `v0.2.0` tagged, unpublished.                                                                    |
-| VS Code Marketplace     | `nightgauge.nightgauge` 0.2.2 for darwin-arm64, darwin-x64, linux-x64, each flagged pre-release; `ExtensionKind=workspace`, `Pricing=Free`, Q&A → Discussions, gallery banner `#0A0E1C` dark; engine `^1.85.0`.                       |
-| Marketplace artifact    | The served darwin-arm64 VSIX's SHA-256 equals the listing's `VsixSha256`; `gh attestation verify` passes and names `marketplace-publish.yml` at `1ac50c6f`, which **is** the `v0.2.2` commit.                                         |
-| Open VSX                | `nightgauge/nightgauge` 0.2.2 pre-release on the same three targets, license `Apache-2.0`, links to the site, repo and issues. Namespace still **unverified** (Open VSX issue 12972 pending).                                         |
-| `main` at the tag       | `1ac50c6f`'s own run: 18 success, 2 skipped, 0 failed. Tip `a5974a39`: 15/15.                                                                                                                                                         |
-| Repository posture      | `scripts/verify-public-hardening.sh`: all assertions pass. 0 open Dependabot, code-scanning or secret-scanning alerts. Actions restricted to an allowlist with SHA pinning enforced; default token read-only; fork PRs need approval. |
-| Workflows               | All 63 `uses:` SHA-pinned with version comments; top-level `contents: read` everywhere; no `${{ }}` inside any `run:`; `pull_request_target` only in the CLA gate, which never executes fork code.                                    |
+| Surface                 | Observation                                                                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub Release `v0.2.2` | Latest, not draft, 11 assets (3 CLI archives + SPDX SBOMs, `checksums.txt`, `manifest.json`, 3 per-target VSIXs). `v0.2.1` below it; `v0.2.0` tagged, unpublished.                                                                              |
+| VS Code Marketplace     | `nightgauge.nightgauge` 0.2.2 for darwin-arm64, darwin-x64, linux-x64, each flagged pre-release; `ExtensionKind=workspace`, `Pricing=Free`, Q&A → Discussions, gallery banner `#0A0E1C` dark; engine `^1.85.0`.                                 |
+| Marketplace artifact    | The served darwin-arm64 VSIX's SHA-256 equals the listing's `VsixSha256`; `gh attestation verify` passes and names `marketplace-publish.yml` at `1ac50c6f`, which **is** the `v0.2.2` commit.                                                   |
+| Open VSX                | `nightgauge/nightgauge` 0.2.2 pre-release on the same three targets, license `Apache-2.0`, links to the site, repo and issues. Namespace still **unverified** (Open VSX issue 12972 pending).                                                   |
+| `main` at the tag       | `1ac50c6f`'s own run: 18 success, 2 skipped, 0 failed. Tip `a5974a39`: 15/15.                                                                                                                                                                   |
+| Repository posture      | `scripts/verify-public-hardening.sh`: all assertions pass. 0 open Dependabot, code-scanning or secret-scanning alerts. Actions restricted to an allowlist with SHA pinning enforced; default token read-only; fork PRs need approval.           |
+| Workflows               | All 63 `uses:` SHA-pinned with version comments; top-level `contents: read` everywhere; no `${{ }}` inside any `run:`; no `pull_request_target`; the CLA gate runs on same-repo `pull_request` from the base commit, forks via `issue_comment`. |
 
 ### Inconsistencies found and fixed
 
