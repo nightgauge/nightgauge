@@ -78,6 +78,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The CLA gate posts the required `cla` status again on same-repository pull requests. GitHub
+  now blocks `pull_request_target` in public repositories, so `cla.yml` runs on `pull_request`;
+  fork pull requests get `cla` when someone comments on the pull request (#3899).
 - An OpenCode stage whose bin dir sits under a path holding `python` (for
   example `/home/pythondev/...`) can run its own binary again. The python
   bin-dir deny now needs a space before the bin-dir path, as the other

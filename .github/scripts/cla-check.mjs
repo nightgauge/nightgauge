@@ -12,7 +12,6 @@ const required = [
   "GITHUB_EVENT_PATH",
   "GITHUB_REPOSITORY",
   "GITHUB_TOKEN",
-  "CLA_SIGNATURES_TOKEN",
   "CLA_SIGNATURES_REPOSITORY",
   "CLA_SIGNATURES_PATH",
 ];
@@ -93,6 +92,15 @@ const allowlist = new Set(
     .filter(Boolean)
 );
 const exempt = login.endsWith("[bot]") || allowlist.has(login.toLowerCase());
+
+// An exempt author needs no signature store. Dependabot's `pull_request` run
+// (#3899) carries no repository secrets, so it must succeed without
+// CLA_SIGNATURES_TOKEN; every other author still requires it.
+if (exempt) {
+  await setStatus("success", "CLA exemption verified");
+  process.exit(0);
+}
+if (!signaturesToken) throw new Error("Missing required environment: CLA_SIGNATURES_TOKEN");
 
 const [signatureOwner, signatureRepo] = process.env.CLA_SIGNATURES_REPOSITORY.split("/");
 const signaturePath = process.env.CLA_SIGNATURES_PATH;

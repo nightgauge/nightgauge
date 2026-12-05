@@ -20,7 +20,7 @@ const agreement = "I have read the CLA Document and I hereby sign the CLA";
 // `globalThis.fetch` REJECTS instead of returning a response — the third
 // retryable class, which a status code cannot exercise.
 async function runGate(event, initialSignatures = [], corporateEntities = [], options = {}) {
-  const { faults = {}, expectFailure = false } = options;
+  const { faults = {}, expectFailure = false, author = "external-contributor", env = {} } = options;
   const state = {
     signatures: initialSignatures,
     prompts: [],
@@ -52,7 +52,7 @@ async function runGate(event, initialSignatures = [], corporateEntities = [], op
 
     if (request.url === "/repos/nightgauge/nightgauge/pulls/7") {
       return send({
-        user: { login: "external-contributor", id: 4242 },
+        user: { login: author, id: 4242 },
         head: { sha: "abc123" },
       });
     }
@@ -128,6 +128,7 @@ async function runGate(event, initialSignatures = [], corporateEntities = [], op
       CLA_SIGNATURES_REPOSITORY: "nightgauge/.cla-signatures",
       CLA_SIGNATURES_PATH: "signatures/version1/cla.json",
       CLA_CORPORATE_SIGNATURES_PATH: "signatures/version1/corporate.json",
+      ...env,
     },
     stdio: "pipe",
   });
@@ -155,6 +156,69 @@ test("prompts an unsigned contributor and publishes a pending status", async () 
   assert.match(state.prompts[0], /nightgauge-cla-gate/);
   assert.equal(state.statuses.at(-1).context, "cla");
   assert.equal(state.statuses.at(-1).state, "pending");
+});
+
+test("a pull_request payload posts cla on the PR's current head, not the event SHA", async () => {
+  // #3899: cla.yml triggers on `pull_request`. The status must land on the head
+  // the API reports (abc123), never on a stale SHA carried in the payload.
+  const state = await runGate({
+    action: "synchronize",
+    pull_request: {
+      number: 7,
+      head: { sha: "stale-event-sha", repo: { full_name: "nightgauge/nightgauge" } },
+      base: { repo: { full_name: "nightgauge/nightgauge" } },
+    },
+  });
+  assert.equal(state.statuses.length > 0, true);
+  assert.equal(state.hits["/repos/nightgauge/nightgauge/statuses/stale-event-sha"], undefined);
+  assert.equal(state.statuses.at(-1).context, "cla");
+});
+
+test("a comment on a Dependabot PR publishes success without a prompt or a write", async () => {
+  // #3899: Dependabot PRs skip the pull_request job and rely on this path.
+  const state = await runGate({ issue: { number: 7, pull_request: {} } }, [], [], {
+    author: "dependabot[bot]",
+  });
+  assert.equal(state.prompts.length, 0);
+  assert.equal(state.writes, 0);
+  assert.equal(state.statuses.at(-1).context, "cla");
+  assert.equal(state.statuses.at(-1).state, "success");
+});
+
+test("a Dependabot pull_request run without the signatures secret publishes success", async () => {
+  // #3899: Dependabot's pull_request run gets no repository secrets, so the
+  // exempt path must not need CLA_SIGNATURES_TOKEN.
+  const state = await runGate({ action: "opened", pull_request: { number: 7 } }, [], [], {
+    author: "dependabot[bot]",
+    env: { CLA_SIGNATURES_TOKEN: "" },
+  });
+  assert.equal(state.prompts.length, 0);
+  assert.equal(state.writes, 0);
+  assert.equal(state.statuses.at(-1).state, "success");
+});
+
+test("a non-exempt author without the signatures secret fails", async () => {
+  const state = await runGate({ action: "opened", pull_request: { number: 7 } }, [], [], {
+    env: { CLA_SIGNATURES_TOKEN: "" },
+    expectFailure: true,
+  });
+  assert.match(state.stderr, /CLA_SIGNATURES_TOKEN/);
+  assert.equal(state.statuses.length, 0);
+});
+
+test("cla.yml runs on same-repository pull_request and never on pull_request_target", async () => {
+  // #3899: GitHub blocks pull_request_target in public repositories by default.
+  const workflow = await fs.readFile(path.resolve(".github/workflows/cla.yml"), "utf8");
+  const code = workflow
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  assert.doesNotMatch(code, /pull_request_target/);
+  assert.match(code, /^ {2}pull_request:\n {4}types: \[opened, reopened, synchronize\]$/m);
+  assert.match(code, /^ {2}issue_comment:\n {4}types: \[created\]$/m);
+  assert.match(code, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.doesNotMatch(code, /dependabot/);
+  assert.match(code, /ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.sha \}\}/);
 });
 
 test("records an exact author agreement and publishes success", async () => {
