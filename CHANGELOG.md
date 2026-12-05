@@ -78,6 +78,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode bin-dir guard now reads `sed -f`/`--file` script files and
+  refuses one whose `w`/`W` command or `s///w` flag writes into the bin
+  directory, or that names the bin directory or `NIGHTGAUGE_BIN`. It also
+  refuses a missing, unreadable or unresolvable script file when the command
+  names the bin directory. A perl or sed script file that an earlier command in the
+  same shell command writes or extracts into is refused as a TOCTOU risk, and so
+  is any such script that follows a write whose destination the guard cannot
+  resolve (#3893).
 - The local gate's `machine state untouched by the run` check no longer fails
   when a live `nightgauge serve` prunes terminal attention cards older than 30
   days during the run. A fresh card or any other removal still fails (#3891).

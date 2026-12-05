@@ -104,6 +104,13 @@ func TestCarefulGateBinDir3877(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A real, harmless script: a missing -f file in a command naming the
+	// bin dir is denied since #3893.
+	sedScript := filepath.Join(arc, "s.sed")
+	if err := os.WriteFile(sedScript, []byte("p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	cases := []struct {
 		name string
 		cmd  string
@@ -141,7 +148,7 @@ func TestCarefulGateBinDir3877(t *testing.T) {
 		{"tar -fP names archive P", `tar -xfP -C /tmp`, false},
 		{"sed s///gw", `sed 's/a/b/gw ` + dir + `/gh' /tmp/x`, true},
 		{"sed --expression=", `sed --expression='w ` + dir + `/gh' /tmp/x`, true},
-		{"sed -f ignores operand", `sed -f /tmp/s.sed 'w ` + dir + `/gh'`, false},
+		{"sed -f ignores operand", `sed -f ` + sedScript + ` 'w ` + dir + `/gh'`, false},
 		{"perl -M skip", `perl -Mopen=:std -ne print ` + dir + `/gh`, false},
 		{"perl +< after cd", `cd ` + dir + ` && perl -e 'open(F,"+<gh")'`, true},
 		{"unzip -l: read-only", `unzip -l: ` + evilZip, false},
