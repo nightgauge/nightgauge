@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/gittest"
+	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/opencodeallow"
 	"github.com/nightgauge/nightgauge/internal/skillrender"
 )
@@ -1578,6 +1579,97 @@ func TestOpenCodeShellBinDirDenyListSize(t *testing.T) {
 	t.Logf("bin-dir deny list: %d patterns, %d bytes", len(patterns), total)
 	if total > openCodeShellBinDirDenyListBudget {
 		t.Errorf("bin-dir deny list is %d bytes, want <= %d", total, openCodeShellBinDirDenyListBudget)
+	}
+}
+
+// TestOpenCodeShellBinDirDenyInterpreters: every interpreter family the
+// careful gate fails closed on, versioned names included, is denied when its
+// command names binDir, through the link and the resolved form (#3890). The
+// same interpreter writing elsewhere stays allowed.
+func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
+	binDir, worktree := openCodeWorstCaseDirs(t)
+	pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}, WorktreeDir: worktree}, binDir, "").Shell
+	resolvedBin, err := filepath.EvalSymlinks(binDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interpreters := []string{"python", "python3.12", "ruby", "ruby3.3", "node", "node22", "nodejs",
+		"nodejs20", "php", "php8.2", "bun", "deno", "lua", "luajit", "osascript"}
+	for _, dir := range []string{binDir, resolvedBin} {
+		gh := dir + "/gh"
+		var cmds []string
+		for _, interp := range interpreters {
+			cmds = append(cmds, interp+" -e 'x' "+gh)
+		}
+		// No redirect token: only the awk glob can deny these.
+		for _, awk := range []string{"awk", "gawk", "mawk", "nawk"} {
+			cmds = append(cmds, awk+" -v f="+gh+` 'BEGIN{print "x" >f}'`)
+		}
+		// Accepted over-denies: a word holding an interpreter name before binDir.
+		cmds = append(cmds, "ls node_modules "+gh)
+		for _, cmd := range cmds {
+			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+				t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
+			}
+		}
+	}
+	// Bare verbs plus one character, the space and tab the `?` suffix takes
+	// (#3890), for write verbs and flag-gated writers alike.
+	var bare []string
+	for _, w := range hooks.BinDirFlagWriters {
+		bare = append(bare, w.Verb)
+	}
+	for _, verb := range append(bare, openCodeShellBinDirWriteVerbs...) {
+		for _, cmd := range []string{verb + " ", verb + "\t"} {
+			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+				t.Errorf("bare %q resolves to %q, want %q", cmd, got, openCodeDeny)
+			}
+		}
+	}
+	for _, cmd := range []string{"node22 -e 'x' /tmp/out", "ruby -e 'x' /tmp/out", "awk '{print}' /tmp/in",
+		binDir + "/gh pr view 1", resolvedBin + "/gh pr view 1"} {
+		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
+			t.Errorf("%q resolves to %q, want it allowed", cmd, got)
+		}
+	}
+}
+
+// TestOpenCodeShellBinDirInterpreterPathPrefix: a bin dir whose own path
+// holds an interpreter name (`/home/ubuntu` holds `bun`) still runs and reads
+// through every form, including the merged suffix forms whose path prefix
+// precedes them in a command, while an interpreter naming it is denied (#3890).
+func TestOpenCodeShellBinDirInterpreterPathPrefix(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home", "ubuntu")
+	realBin := filepath.Join(home, ".vscode", "extensions", "nightgauge.nightgauge-0.8.9", "dist", "bin")
+	realWorktree := filepath.Join(home, ".nightgauge", "state", "worktrees", "deno-node", "issue-1")
+	for _, d := range []string{realBin, realWorktree} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binDir := filepath.Join(t.TempDir(), "php-lua", "bin-link")
+	if err := os.MkdirAll(filepath.Dir(binDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realBin, binDir); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	resolvedBin, err := filepath.EvalSymlinks(binDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}, WorktreeDir: realWorktree}, binDir, "").Shell
+	for _, dir := range []string{binDir, resolvedBin, realBin} {
+		for _, cmd := range []string{dir + "/gh pr view 1", "cat " + dir + "/README", "ls " + dir} {
+			if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
+				t.Errorf("%q resolves to %q, want it allowed", cmd, got)
+			}
+		}
+		for _, cmd := range []string{"bun -e 'x' " + dir + "/gh", "gawk -v f=" + dir + "/gh 'BEGIN{}'"} {
+			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+				t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
+			}
+		}
 	}
 }
 

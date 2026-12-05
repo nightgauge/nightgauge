@@ -47,10 +47,10 @@ type BinDirFlagWriter struct {
 // each verb's flags itself, and TestBinDirFlagWritersDispatched requires a
 // dispatch case for every row (#3613). The interpreters (interpreterVerbRE)
 // are fail closed at runtime: any interpreter command naming binDir is denied
-// (#3879, #3887). Only python has a glob row: the OpenCode config is capped
-// below Linux's 128 KiB environment-string limit (#3628), so the other
-// interpreters, and perl's rename, link, system and backticks, are left to the
-// runtime gate.
+// (#3879, #3887). Python has a glob row here; the other interpreter families
+// are denied through BinDirInterpreterGlobs (#3890). The config is capped
+// below Linux's 128 KiB environment-string limit (#3628), so perl's rename,
+// link, system and backticks are left to the runtime gate.
 //
 // The globs see command text only: a `tar -P` / `unzip -:` command is denied
 // when its text names binDir, and the runtime gate inspects the archive
@@ -121,6 +121,16 @@ var BinDirEnvWriters = []string{"GO*"}
 // #3887). It is anchored, so node_modules does not match.
 var interpreterVerbRE = regexp.MustCompile(
 	`^(python[0-9.]*|ruby[0-9.]*|node(js)?[0-9.]*|php[0-9.]*|bun|deno|lua(jit|[0-9.]*)|[gmn]?awk|osascript)$`)
+
+// BinDirInterpreterGlobs drive the OpenCode interpreter denies: each is an
+// unanchored substring denied when a space and then a binDir form follow it,
+// so one glob covers the versioned and variant names
+// interpreterVerbRE matches (`node` takes nodejs and node22, `lua` takes
+// luajit, `awk` takes gawk, mawk and nawk). Python is absent: its writer row
+// already denies it. TestBinDirInterpreterGlobsCoverVerbs ties the two (#3890).
+var BinDirInterpreterGlobs = []string{
+	"ruby", "node", "php", "bun", "deno", "lua", "awk", "osascript",
+}
 
 // binDirEnvVar is the variable that names the stage's nightgauge binary.
 const binDirEnvVar = "NIGHTGAUGE_BIN"

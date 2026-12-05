@@ -50,6 +50,13 @@
 #  26-27. A ledger the writer compacted in place during the run (#2979): its
 #      stale lines trimmed and a current line naming the worktree appended
 #      → 0, listed; a compacted ledger naming only another worktree → 1.
+#  28-33. Attention cards a live daemon pruned (#3891): a card older than
+#      30 days removed → 0, listed; a fresh card removed → 1; an old card plus
+#      an unrelated STATE path removed → 1, naming only the unrelated path;
+#      the attention/<hash>/ directory removed → 1; a card 29.5 days old
+#      → 0 and one 28 days old → 1 (the cutoff); a non-card file removed
+#      → 1; the script's retention equals terminalCardRetention in
+#      internal/attention/store.go.
 #
 # Run: bash scripts/test-state-backstop.sh
 # Also run by scripts/ci-local.sh.
@@ -268,6 +275,53 @@ h="$(fixture wt-compacted-other)"; ledger_full "$h"
 expect "a compacted ledger naming only another worktree fails" 1 \
   "removed: $h/$STATE_REL/worktrees/abc/repo-issue-1" "$h" \
   "printf '%s\\trepo-issue-2\\n' \"\$(date +%s)\" > $L; rm -rf $STATE_REL/worktrees/abc/repo-issue-1"
+
+# 28-33 (#3891). A live daemon's PruneTerminal deletes terminal attention
+# cards older than 30 days; nothing else under attention/ is excused.
+A="$STATE_REL/attention/h1"
+card() { mkdir -p "$1/$A"; printf '{}' >"$1/$A/dr_old.json"; touch -t 202001010000 "$1/$A/dr_old.json"
+  printf '{}' >"$1/$A/dr_new.json"; printf 'j\n' >"$1/$A/journal.jsonl"; }
+h="$(fixture att-old)"; card "$h"
+expect "an attention card older than 30 days removed passes, listed" 0 \
+  "    removed: $h/$A/dr_old.json" "$h" "rm $A/dr_old.json"
+h="$(fixture att-new)"; card "$h"
+expect "a fresh attention card removed fails, named" 1 "removed: $h/$A/dr_new.json" "$h" "rm $A/dr_new.json"
+h="$(fixture att-mixed)"; card "$h"
+out="$(run_arm "$h" "rm $A/dr_old.json $STATE_REL/serve/claim-1.json" 2>&1)"
+rc=$?
+fails="$(sed -n '/removed paths from/,/^  (information)/p' <<<"$out")"
+if [ "$rc" -ne 1 ]; then
+  bad "an old card plus an unrelated removal fails (exit $rc, want 1)" "$out"
+elif ! names "$fails" "removed: $h/$STATE_REL/serve/claim-1.json" || names "$fails" "dr_old.json"; then
+  bad "an old card plus an unrelated removal names only the unrelated path as failing" "$out"
+else
+  ok "an old card plus an unrelated removal fails, naming only the unrelated path"
+fi
+h="$(fixture att-dir)"; mkdir -p "$h/$A"; printf '{}' >"$h/$A/dr_old.json"; touch -t 202001010000 "$h/$A/dr_old.json"
+out="$(run_arm "$h" "rm -rf $A" 2>&1)"
+rc=$?
+fails="$(sed -n '/removed paths from/,/^  (information)/p' <<<"$out")"
+if [ "$rc" -ne 1 ] || ! grep -qxF -- "    removed: $h/$A" <<<"$fails"; then
+  bad "the attention/<hash>/ directory removed fails, named (exit $rc)" "$out"
+else
+  ok "the attention/<hash>/ directory removed fails, named"
+fi
+# The cutoff boundary: 29.5 days old passes, 28 days old fails.
+ago() { local t=$(($(date +%s) - $1)); date -r "$t" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$t" +%Y%m%d%H%M.%S; }
+h="$(fixture att-edge-in)"; card "$h"; touch -t "$(ago $((59 * 12 * 3600)))" "$h/$A/dr_new.json"
+expect "a card 29.5 days old removed passes, listed" 0 "    removed: $h/$A/dr_new.json" "$h" "rm $A/dr_new.json"
+h="$(fixture att-edge-out)"; card "$h"; touch -t "$(ago $((28 * 24 * 3600)))" "$h/$A/dr_new.json"
+expect "a card 28 days old removed fails, named" 1 "removed: $h/$A/dr_new.json" "$h" "rm $A/dr_new.json"
+h="$(fixture att-noncard)"; card "$h"; touch -t 202001010000 "$h/$A/journal.jsonl"
+expect "an old non-card file under attention/ removed fails, named" 1 \
+  "removed: $h/$A/journal.jsonl" "$h" "rm $A/journal.jsonl"
+# shellcheck disable=SC2016 # a literal pattern
+if grep -q 'terminalCardRetention = 30 \* 24 \* time.Hour' "$REPO_ROOT/internal/attention/store.go" &&
+  grep -q '^ATTENTION_RETENTION_SECONDS=\$((30 \* 24 \* 3600))$' "$BACKSTOP"; then
+  ok "the backstop's attention retention matches terminalCardRetention"
+else
+  bad "the backstop's attention retention drifted from terminalCardRetention in internal/attention/store.go"
+fi
 
 # 23 (#3081). macOS Finder writes .DS_Store into any directory it shows,
 # the legacy root included. That is the operator's file browser, not a leak.

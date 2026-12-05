@@ -368,8 +368,11 @@ var openCodeShellContinuationBoundaries = append(
 
 // openCodeShellBareVerbSuffixes end a write verb that stands alone on a
 // command line (#3623). Newline is absent: OpenCode splits lines before it
-// matches, so no line it checks ends in one.
-var openCodeShellBareVerbSuffixes = []string{"", " ", "\t"}
+// matches, so no line it checks ends in one. `?` takes the trailing space or
+// tab in one pattern instead of two (#3890), paying for the interpreter
+// denies; a bare verb plus one character (`cpp` alone on a line) is denied
+// too, accepted as fail-safe.
+var openCodeShellBareVerbSuffixes = []string{"", "?"}
 
 // openCodeShellContinuation is the glob tail of a line that ends in a
 // line-continuation backslash (#3627).
@@ -503,15 +506,16 @@ func openCodeCommonPathSuffix(forms []string) string {
 // maps deny it. A path assembled from variables, or a relative path after
 // `cd`, routes around a glob; `nightgauge hook careful-gate` resolves those
 // at runtime and denies them (#3622), and the edit and write maps deny binDir.
-// Running a binary from binDir stays allowed: no write verb or `>` precedes
-// the path. A command that writes elsewhere and then runs the binary
+// Running a binary from binDir stays allowed: no write verb, `>` or
+// interpreter precedes the path. An interpreter is any command word holding a
+// hooks.BinDirInterpreterGlobs name, then a space, before binDir (#3890). A command that writes elsewhere and then runs the binary
 // (`rm -f x && <binDir>/gh …`) is denied too, accepted as fail-safe.
 //
 // OpenCode checks each line of a multi-line command as its own command, so a
 // split `cp\n<src> <binDir>/gh` leaves a bare `cp` line and an argument line
 // no binDir pattern can catch without denying a run of the binary (#3623).
-// Each write verb is therefore also denied as a bare command (`cp`, `cp `,
-// `cp\t`, `/bin/cp`, `\cp`, `"cp"`, `'cp'`): a write verb with no arguments
+// Each write verb is therefore also denied as a bare command (`cp`, `cp?`,
+// `/bin/cp`, `\cp`, `"cp"`, `'cp'`): a write verb with no arguments
 // writes nothing, and one denied line refuses the whole call. `which cp` and
 // `ls /bin/cp` stay allowed.
 //
@@ -630,6 +634,14 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 		// or a GOFLAGS carrying -o (#3887).
 		for _, v := range hooks.BinDirEnvWriters {
 			add("*" + v + "=*" + form + "*")
+		}
+		// An interpreter naming binDir (`node22 -e '…' <binDir>/gh`, #3890).
+		// The space keeps a form's path prefix (`/home/ubuntu` before a merged
+		// suffix form) from supplying the name, so running the binary stays
+		// allowed. A word merely containing one before binDir (`ls
+		// node_modules <binDir>`) is denied too, accepted as fail-safe.
+		for _, g := range hooks.BinDirInterpreterGlobs {
+			add("*" + g + "* *" + form + "*")
 		}
 	}
 	return out

@@ -78,6 +78,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The local gate's `machine state untouched by the run` check no longer fails
+  when a live `nightgauge serve` prunes terminal attention cards older than 30
+  days during the run. A fresh card or any other removal still fails (#3891).
+
+- OpenCode now denies, before the command runs, an interpreter command that names
+  the bin directory: `ruby`, `node` (including `nodejs` and versioned names such as
+  `node22`), `php`, `bun`, `deno`, `lua`/`luajit`, `awk` and its variants, and
+  `osascript`, alongside python, within the config's size budget. Accepted as
+  fail-safe: a command where a word merely containing one of those names precedes
+  the bin directory (`ls node_modules <bin-dir>`) is refused too, as is a write
+  verb plus one character alone on a line (`cpp`) (#3890).
 - The OpenCode bin-dir guard closes more bypasses: chained `tar -C`
   directories are composed as tar resolves them; `TAR_OPTIONS`, `UNZIP` and
   `UNZIPOPT` are read as options; zip members with backslashes are checked as
