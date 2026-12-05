@@ -3,10 +3,15 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
@@ -33,6 +38,20 @@ func failPlanningWithGate(t *testing.T, runID string, gate state.StageGateResult
 		calls = append(calls, decompositionCall{repo, issue, detail})
 		return nil
 	}
+	rec := driveGateFailure(t, s, dir, runID, gate, errMsg)
+	if n := len(readHistoryRecords(t, dir)); n != 1 {
+		t.Fatalf("want one run record, got %d", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return rec, calls
+}
+
+// driveGateFailure drives the extension's notify sequence for a run whose
+// feature-planning stage fails on gate, waits for the background forge
+// action, and returns the newest run record.
+func driveGateFailure(t *testing.T, s *Server, dir, runID string, gate state.StageGateResult, errMsg string) state.V2RunRecord {
+	t.Helper()
 	transition := s.methods["pipeline.notifyStageTransition"]
 	if _, err := transition(t.Context(), []byte(`{"repo":"nightgauge/acmeapp","issueNumber":3684,"stage":"feature-planning","status":"running","runId":"`+runID+`"}`)); err != nil {
 		t.Fatalf("notifyStageTransition(running): %v", err)
@@ -54,12 +73,10 @@ func failPlanningWithGate(t *testing.T, runID string, gate state.StageGateResult
 	}
 	s.needsDecompositionWG.Wait()
 	records := readHistoryRecords(t, dir)
-	if len(records) != 1 {
-		t.Fatalf("want one run record, got %d", len(records))
+	if len(records) == 0 {
+		t.Fatal("no run record written")
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	return records[0], calls
+	return records[len(records)-1]
 }
 
 // An extension run stopped by the planning gate as needs_decomposition labels
@@ -144,5 +161,122 @@ func TestLabelForDecomposition_SkipsMalformedTarget(t *testing.T) {
 	s.needsDecompositionWG.Wait()
 	if called != 0 {
 		t.Errorf("forge action called %d times for a malformed target", called)
+	}
+}
+
+// decompositionForge is an httptest GitHub for nightgauge/acmeapp#3684 that
+// records the needs-decomposition label and comment writes (#3693).
+type decompositionForge struct {
+	mu        sync.Mutex
+	labelAdds []map[string]interface{}
+	comments  []string
+	subjects  []string // addComment input.subjectId, in order
+}
+
+func (f *decompositionForge) handler(t *testing.T) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && p == "/repos/nightgauge/acmeapp/labels/needs-decomposition":
+			fmt.Fprint(w, `{"node_id":"LA_ND","name":"needs-decomposition","description":"d","color":"c"}`)
+		case r.Method == http.MethodGet && p == "/repos/nightgauge/acmeapp/issues/3684/comments":
+			out := make([]map[string]string, 0, len(f.comments))
+			for _, b := range f.comments {
+				out = append(out, map[string]string{"body": b})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case strings.HasPrefix(p, "/repos/"):
+			t.Errorf("unexpected REST %s %s", r.Method, p)
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			raw, _ := io.ReadAll(r.Body)
+			var req struct {
+				Query     string                 `json:"query"`
+				Variables map[string]interface{} `json:"variables"`
+			}
+			_ = json.Unmarshal(raw, &req)
+			switch {
+			case strings.Contains(req.Query, "addLabelsToLabelable"):
+				f.labelAdds = append(f.labelAdds, req.Variables)
+				fmt.Fprint(w, `{"data":{"addLabelsToLabelable":{"labelable":{"__typename":"Issue"}}}}`)
+			case strings.Contains(req.Query, "addComment"):
+				in, _ := req.Variables["input"].(map[string]interface{})
+				body, _ := in["body"].(string)
+				subject, _ := in["subjectId"].(string)
+				f.comments = append(f.comments, body)
+				f.subjects = append(f.subjects, subject)
+				fmt.Fprint(w, `{"data":{"addComment":{"commentEdge":{"node":{"id":"IC_1"}}}}}`)
+			case strings.Contains(req.Query, "issue(number"):
+				fmt.Fprint(w, `{"data":{"repository":{"issue":{"id":"I_3684","number":3684,"title":"t"}}}}`)
+			default:
+				t.Errorf("unexpected GraphQL request: %s", req.Query)
+				fmt.Fprint(w, `{"data":{}}`)
+			}
+		}
+	}
+}
+
+// The interactive path, with no forge seam, puts the needs-decomposition label
+// and one marker comment carrying the gate's evidence on the issue; a second
+// run finds the marker and posts no second comment (#3693).
+func TestNotifyComplete_NeedsDecompositionLabelsAndCommentsOnForge(t *testing.T) {
+	f := &decompositionForge{}
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	dir := layouttest.Repo(t)
+	s := NewServer(gh.NewClientWithURL("test-token", srv.URL), WithWorkspaceRoot(dir))
+	gate := state.StageGateResult{
+		GateName:     "feature-planning",
+		Passed:       false,
+		Reason:       gates.NeedsDecompositionMarker + " plan lists 31 files, over max_planned_files=25",
+		Evidence:     []string{"planned_files=31", "max_planned_files=25", "plan_size=XL", "issue_size=S"},
+		Timestamp:    "2026-11-28T00:00:00Z",
+		Kind:         string(gates.KindFail),
+		TerminalKind: gates.TerminalKindNeedsDecomposition,
+	}
+	rec := driveGateFailure(t, s, dir, "019001c1-0002-7000-8000-000000003684", gate, "stage feature-planning failed")
+	if rec.TerminalFailureKind != orchestrator.TerminalKindNeedsDecomposition {
+		t.Fatalf("TerminalFailureKind = %q, want %q", rec.TerminalFailureKind, orchestrator.TerminalKindNeedsDecomposition)
+	}
+
+	f.mu.Lock()
+	if len(f.labelAdds) != 1 {
+		t.Fatalf("addLabelsToLabelable called %d times, want 1", len(f.labelAdds))
+	}
+	vars, _ := json.Marshal(f.labelAdds[0])
+	for _, want := range []string{`"LA_ND"`, `"I_3684"`} {
+		if !strings.Contains(string(vars), want) {
+			t.Errorf("label write %s lacks %s", vars, want)
+		}
+	}
+	if len(f.comments) != 1 {
+		t.Fatalf("addComment called %d times, want 1", len(f.comments))
+	}
+	if f.subjects[0] != "I_3684" {
+		t.Errorf("comment posted on %q, want the issue node I_3684", f.subjects[0])
+	}
+	for _, want := range []string{
+		"<!-- nightgauge:needs-decomposition -->",
+		"- Planned files: 31 (`pipeline.size_gate.thresholds.max_planned_files`: 25)",
+		"- Plan size: XL",
+		"- Issue size label: S",
+	} {
+		if !strings.Contains(f.comments[0], want) {
+			t.Errorf("comment lacks %q:\n%s", want, f.comments[0])
+		}
+	}
+	f.mu.Unlock()
+
+	driveGateFailure(t, s, dir, "019001c1-0003-7000-8000-000000003684", gate, "stage feature-planning failed")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.comments) != 1 {
+		t.Errorf("second run posted %d comments in total, want 1 (marker dedupe)", len(f.comments))
+	}
+	if len(f.labelAdds) != 2 {
+		t.Errorf("second run label writes = %d in total, want 2", len(f.labelAdds))
 	}
 }
