@@ -81,7 +81,9 @@ changelog, and the release workflow refuses a tag that does not.
 - The OpenCode bin-dir guard now models persisted go settings: `go env -w`
   and `-u` writing the GOENV file, `go env -w GOENV=`/`GOFLAGS=-o=`, a GOENV
   pointing into the bin directory, and GOBIN, GOPATH or GOFLAGS read from the
-  GOENV file by a later `go install` or `go build`. Versioned `node22` and
+  GOENV file by a later `go install` or `go build`. A go command fails closed
+  when the same script writes its GOENV file, by any write or by `go env -w`
+  or `-u`. Versioned `node22` and
   `nodejs20`, `bun`, `deno`, `lua`, `awk` and `osascript` now fail closed like
   the other interpreters. OpenCode's static shell denies now refuse any
   `GO*=` assignment in a command that names the bin directory after it.
