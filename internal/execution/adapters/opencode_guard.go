@@ -625,6 +625,11 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 				add("*" + w.Verb + frag + form + "*")
 			}
 		}
+		// A variable naming a later write directory (`GOBIN=DIR go
+		// install`, `go env -w GOBIN=DIR`, #3879).
+		for _, v := range hooks.BinDirEnvWriters {
+			add("*" + v + "=*" + form + "*")
+		}
 	}
 	return out
 }
