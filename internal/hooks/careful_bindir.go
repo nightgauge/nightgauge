@@ -159,6 +159,23 @@ type binDirEval struct {
 	goEnv *goEnvTrack
 }
 
+// goEnvModelled are the GOENV file variables the guard reads for a later go
+// command (#3887).
+var goEnvModelled = map[string]bool{"GOBIN": true, "GOPATH": true, "GOFLAGS": true, "GOENV": true}
+
+// goEnvChanged records that a `go env -w`/`-u` of a modelled variable writes
+// the effective GOENV file: a later go command in the script reads a file the
+// guard has not seen, so it fails closed (#3887).
+func (e *binDirEval) goEnvChanged() {
+	if f, ok := e.goEnvFile(); !ok {
+		return
+	} else if f.ok && filepath.IsAbs(f.val) {
+		e.goEnv.writes = append(e.goEnv.writes, f.val)
+	} else {
+		e.goEnv.unresolved = true
+	}
+}
+
 // goEnvTrack pairs the GOENV files a go command reads with every write the
 // script makes, in any order: a loop, a background job or a later pipeline
 // stage can write the file before go reads it (#3887).
@@ -1174,7 +1191,9 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 		}
 	}
 	// GOFLAGS supplies default flags (`GOFLAGS=-o=DIR/gh go build`); an
-	// unresolved one is an unresolved target.
+	// unresolved one is an unresolved target. A `go env` builds nothing, so
+	// its read of the GOENV file is dropped below (#3887).
+	reads := len(e.goEnv.reads)
 	if f, set := e.goVar("GOFLAGS"); set {
 		if !f.ok {
 			out = append(out, f)
@@ -1191,6 +1210,11 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok {
+			if envWrite {
+				// An unresolved `go env -w`/`-u` argument may be any
+				// variable (#3887).
+				e.goEnvChanged()
+			}
 			continue
 		}
 		v := strings.TrimPrefix(a.val, "-") // Go's flag package accepts --o too.
@@ -1211,9 +1235,15 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 				envFile = append(envFile, f)
 			}
 			envWrite = true
+		case envWrite && goEnvModelled[a.val]:
+			// `go env -u GOBIN` changes what a later go reads (#3887).
+			e.goEnvChanged()
 		case envWrite && assignRE.MatchString(a.val):
 			name, val, _ := strings.Cut(a.val, "=")
 			t := shVal{val: val, ok: true, tainted: a.tainted}
+			if goEnvModelled[name] {
+				e.goEnvChanged()
+			}
 			switch name {
 			case "GOBIN":
 				out = append(out, t)
@@ -1242,6 +1272,9 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 	}
 	if sub == "install" {
 		out = append(out, e.goInstallDir())
+	}
+	if sub == "env" {
+		e.goEnv.reads = e.goEnv.reads[:reads]
 	}
 	out = append(out, envFile...)
 	if chdir == nil {
