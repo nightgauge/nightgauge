@@ -1884,3 +1884,41 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenCodeBinDirIgnoresDiscoveryCascade pins the #3613 Part A decision:
+// the protected bin dir is the running binary's directory, never a rung of
+// the skills' discovery cascade (per-user shim, NIGHTGAUGE_BIN, PATH).
+func TestOpenCodeBinDirIgnoresDiscoveryCascade(t *testing.T) {
+	plant := func(dir string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(dir, "nightgauge")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	home := t.TempDir()
+	shimDir := plant(filepath.Join(home, ".nightgauge", "bin"))
+	envDir := plant(t.TempDir())
+	pathDir := plant(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("NIGHTGAUGE_BIN", filepath.Join(envDir, "nightgauge"))
+	t.Setenv("PATH", pathDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	got := OpenCodeBinDir()
+	for name, dir := range map[string]string{"shim": shimDir, "NIGHTGAUGE_BIN": envDir, "PATH": pathDir} {
+		if got == dir {
+			t.Errorf("OpenCodeBinDir() = %q, the %s rung's dir; it must not run a discovery cascade", got, name)
+		}
+	}
+	if want := filepath.Dir(self); got != want {
+		t.Errorf("OpenCodeBinDir() = %q, want the running binary's dir %q", got, want)
+	}
+}

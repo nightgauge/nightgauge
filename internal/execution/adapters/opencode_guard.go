@@ -1208,15 +1208,23 @@ func OpenCodeStageBinDir(runRoot string) string {
 	return filepath.Join(runRoot, "bin")
 }
 
-// OpenCodeBinDir is the running nightgauge binary's directory
-// (NIGHTGAUGE_BIN's dir), the source of the permission map's
-// external_directory allow-list entry for it (#1638). Exported so the
-// adapter's PrepareRunRoot (opencode.go) and the `nightgauge opencode
-// config` verb (cmd/nightgauge/opencode.go) call the identical function —
-// TestOpenCodeConfigVerbMatchesTheAdapter checks their output byte for byte,
-// which a divergent BinDir between the two paths would break. Best-effort: a
-// failure to resolve the running binary never refuses the config, the same
-// way manager.go's hostBinaryPath's failure never blocks a spawn.
+// OpenCodeBinDir is the running nightgauge binary's directory (the binary
+// manager.go exports to stages as NIGHTGAUGE_BIN), the source of the
+// permission map's external_directory allow-list entry for it (#1638).
+// Exported so the adapter's PrepareRunRoot (opencode.go) and the `nightgauge
+// opencode config` verb (cmd/nightgauge/opencode.go) call the identical
+// function — TestOpenCodeConfigVerbMatchesTheAdapter checks their output
+// byte for byte, which a divergent BinDir between the two paths would break.
+// Best-effort: a failure to resolve the running binary never refuses the
+// config, the same way manager.go's hostBinaryPath's failure never blocks a
+// spawn.
+//
+// The protected directory comes only from the running binary
+// (os.Executable). This adapter runs no binary-discovery cascade, so it has
+// no per-user shim rung (~/.nightgauge/bin/nightgauge), and the
+// NIGHTGAUGE_BIN and PATH this process sees do not move it: discovery and
+// the shim rung live in the skills' preflight cascade and guard.sh step 3a
+// (#3613).
 func OpenCodeBinDir() string {
 	if dir := openCodeBinDirOverride.Load(); dir != nil {
 		return *dir
