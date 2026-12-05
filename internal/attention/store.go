@@ -1334,6 +1334,13 @@ func (s *Store) SweepExpired(ctx context.Context, exec VerbExecutor) (int, error
 // (#3494). The platform and the journal keep the record past that.
 const terminalCardRetention = 30 * 24 * time.Hour
 
+// PruneLedgerName is the file, in the store directory, where PruneTerminal
+// records each card it removes (#3903): "<unix-epoch-seconds>\t<card file
+// name>\n" per line, written by layout.RecordRemoval (append-only, compacted
+// in place, never deleted). scripts/state-backstop.sh reads it to excuse a
+// card a live daemon pruned during a gate run; its suite pins this name.
+const PruneLedgerName = ".pruned-cards"
+
 // terminalAt returns when req reached its terminal state. It reports false for
 // an open card, or a terminal card whose record is missing or unparsable.
 func terminalAt(req *DecisionRequest) (time.Time, bool) {
@@ -1369,7 +1376,8 @@ func terminalAt(req *DecisionRequest) (time.Time, bool) {
 // which suppresses a standing re-raise of the fingerprint a human resolved
 // (latestResolvedByKey), and the newest expired one, whose id a re-raise of the
 // key reuses (findExpiredByKey). A card it cannot date is kept.
-// No journal entry is written: the journal is the audit trail.
+// No journal entry is written: the journal is the audit trail. Each removal is
+// first recorded in the store's PruneLedgerName ledger, for the state backstop.
 func (s *Store) PruneTerminal(ctx context.Context) (int, error) {
 	if s.err != nil {
 		return 0, s.err
@@ -1424,6 +1432,9 @@ func (s *Store) PruneTerminal(ctx context.Context) (int, error) {
 		if !ok || !at.Before(cutoff) {
 			continue
 		}
+		// A lost ledger line only leaves the state backstop conservatively
+		// red, so a ledger failure never stops the prune (#3903).
+		_ = layout.RecordRemoval(rec.path, PruneLedgerName)
 		if err := os.Remove(rec.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return removed, fmt.Errorf("attention: prune %s: %w", rec.req.ID, err)
 		}

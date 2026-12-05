@@ -41,19 +41,18 @@
 #     start. The serve/ claims of the daemon that served that worktree go
 #     with it and are excused too (#3081). Anything else removed, ledger or
 #     not, still fails.
-#     A second exception (#3891): a terminal attention card,
+#     A second exception (#3891, #3903): a terminal attention card,
 #     attention/<hash>/dr_*.json, that a live `nightgauge serve` pruned. Its
-#     scheduler sweep calls attention.Store.PruneTerminal, which deletes
-#     terminal cards older than terminalCardRetention (30 days) and writes no
-#     ledger, so the evidence is the card's age. PruneTerminal ages a card
-#     by its in-card terminal time, and the terminal transition rewrites the
-#     file, so its mtime is at or after that time: an old mtime implies an
-#     old terminal time, never the reverse. The removal is excused, and
-#     printed as information, only when the snapshot recorded the card's
-#     mtime at least 30 days (less one day of slack) before the end of the
-#     run. A fresh card, a non-card file, or the attention/<hash>/ directory
-#     itself removed still fails. ATTENTION_RETENTION_SECONDS mirrors
-#     terminalCardRetention in internal/attention/store.go; the suite pins it.
+#     scheduler sweep calls attention.Store.PruneTerminal, which first
+#     appends "<epoch-seconds>\t<card file name>" to the ledger
+#     attention/<hash>/.pruned-cards (attention.PruneLedgerName, same writer
+#     and compaction as the worktree ledger). The removal is excused, and
+#     printed as information, only when that ledger holds a line naming
+#     exactly the card with an epoch no older than the snapshot's start. Not
+#     the card's mtime or terminal time: a card rewritten after it turned
+#     terminal has a fresh mtime and an old terminal time. A card with no
+#     such line, a non-card file, the ledger itself, or the attention/<hash>/
+#     directory removed still fails.
 #   - the agent homes the extension installs skills into (#2935):
 #     ~/.codex/skills, ~/.grok/skills, ~/.config/opencode and
 #     ~/.claude/plugins. Only Nightgauge's part of each, held to the legacy
@@ -75,13 +74,6 @@
 # Run by scripts/ci-local.sh around its steps; tested by
 # scripts/test-state-backstop.sh.
 set -uo pipefail
-
-# Mirrors terminalCardRetention (internal/attention/store.go); pinned by
-# scripts/test-state-backstop.sh. The slack absorbs a card file written a
-# little after its in-card terminal time and clock skew between the
-# daemon's clock and this one; it still refuses any card under 29 days old.
-ATTENTION_RETENTION_SECONDS=$((30 * 24 * 3600))
-ATTENTION_SLACK_SECONDS=$((24 * 3600))
 
 legacy_root() { printf '%s/.nightgauge\n' "$HOME"; }
 
@@ -279,18 +271,6 @@ list_state() { # list_state <root>
     done
 }
 
-# One "<mtime-epoch>\t<rel>" line per attention card under STATE (#3891).
-# One stat call for the batch, not a process per card: GNU, else BSD flags.
-list_attention() { # list_attention <root>
-  local root="$1" fmt
-  [ -d "$root/attention" ] || return 0
-  if stat -c %Y / >/dev/null 2>&1; then fmt=(--printf '%Y\t%n\n'); else fmt=(-f '%m%t%N'); fi
-  find "$root/attention" -mindepth 2 -maxdepth 2 -type f -name 'dr_*.json' -print0 2>/dev/null |
-    xargs -0 stat "${fmt[@]}" 2>/dev/null |
-    LC_ALL=C awk -F '\t' -v root="$root/" '$1 ~ /^[0-9]+$/ && index($2, root) == 1 { print $1 "\t" substr($2, length(root) + 1) }' |
-    LC_ALL=C sort -t "$(printf '\t')" -k2
-}
-
 snapshot() { # snapshot <dir>
   local dir="$1" legacy state root n=0
   legacy="$(legacy_root)"
@@ -301,7 +281,6 @@ snapshot() { # snapshot <dir>
   printf '%s\n' "$state" >"$dir/state.root"
   list_strict "$legacy" state >"$dir/legacy.list"
   list_state "$state" >"$dir/state.list"
-  list_attention "$state" >"$dir/attention.list"
   local kind
   while IFS=$'\t' read -r kind root; do
     n=$((n + 1))
@@ -385,16 +364,27 @@ worktree_serve_claims() {
   return 0
 }
 
-# attention_pruned <before-dir> <cutoff> <removed-paths>: print the removed
-# attention cards whose recorded mtime is at or before <cutoff> (see the
-# header), in one awk pass. No cutoff or no recorded list excuses nothing.
+# attention_pruned <state> <started> <removed-paths>: print the removed
+# attention cards PruneTerminal recorded in their store's .pruned-cards
+# ledger at or after <started> (see the header). An empty <started> excuses
+# nothing.
 attention_pruned() {
-  local list="$1/attention.list" cutoff="$2"
-  [ -n "$cutoff" ] && [ -f "$list" ] || return 0
-  LC_ALL=C awk -F '\t' -v c="$cutoff" '
-    NR == FNR { if ($1 ~ /^[0-9]+$/ && $1 + 0 <= c + 0) old[$2] = 1; next }
-    $0 ~ /^attention\/[^\/]+\/dr_[^\/]*\.json$/ && ($0 in old) { print }
-  ' "$list" - <<<"$3"
+  local state="$1" started="$2" rel hash name ledger
+  [ -n "$started" ] || return 0
+  while IFS= read -r rel; do
+    case "$rel" in attention/*/dr_*.json) ;; *) continue ;; esac
+    hash="${rel#attention/}"
+    name="${hash#*/}"
+    hash="${hash%%/*}"
+    case "$hash$name" in */* | "") continue ;; esac
+    ledger="$state/attention/$hash/.pruned-cards"
+    [ -f "$ledger" ] || continue
+    # The name goes through the environment: awk -v processes escapes.
+    CARD="$name" LC_ALL=C awk -F '\t' -v s="$started" \
+      '$2 == ENVIRON["CARD"] && $1 ~ /^[0-9]+$/ && $1 + 0 >= s + 0 { found = 1 } END { exit !found }' "$ledger" &&
+      printf '%s\n' "$rel"
+  done <<<"$3"
+  return 0
 }
 
 compare() { # compare <before> <after>
@@ -413,18 +403,13 @@ compare() { # compare <before> <after>
 
   # Default STATE: a removed path fails; an added one is information.
   removed="$(LC_ALL=C comm -23 "$before/state.list" "$after/state.list" | grep -vx ABSENT || true)"
-  # The after snapshot's "started" is when it was taken: the run's end, so
-  # the cutoff tracks the moment a daemon could have pruned.
-  local started="" ended="" cutoff="" excused="" claims="" cards=""
+  local started="" excused="" claims="" cards=""
   [ -f "$before/started" ] && started="$(cat "$before/started")"
-  [ -f "$after/started" ] && ended="$(cat "$after/started")"
-  [ -n "$ended" ] || ended="$started"
-  case "$ended" in '' | *[!0-9]*) ;; *) cutoff=$((ended - ATTENTION_RETENTION_SECONDS + ATTENTION_SLACK_SECONDS)) ;; esac
   if [ -n "$removed" ]; then
     excused="$(pipeline_removed "$state" "$started" "$removed")"
     claims="$(worktree_serve_claims "$excused" "$removed")"
     [ -n "$claims" ] && excused="$(printf '%s\n%s\n' "$excused" "$claims" | LC_ALL=C sort -u | grep -v '^$')"
-    cards="$(attention_pruned "$before" "$cutoff" "$removed")"
+    cards="$(attention_pruned "$state" "$started" "$removed")"
     [ -n "$excused$cards" ] &&
       removed="$(LC_ALL=C comm -23 <(printf '%s\n' "$removed") <(printf '%s\n%s\n' "$excused" "$cards" | LC_ALL=C sort -u) | grep -v '^$' || true)"
   fi
@@ -442,7 +427,7 @@ compare() { # compare <before> <after>
     printf '%s\n' "$excused" | sed "s|^|    removed: $state/|"
   fi
   if [ -n "$cards" ]; then
-    echo "  (information) attention cards a live daemon pruned (PruneTerminal, older than $((ATTENTION_RETENTION_SECONDS / 86400)) days):"
+    echo "  (information) attention cards a live daemon pruned (PruneTerminal ledger):"
     printf '%s\n' "$cards" | sed "s|^|    removed: $state/|"
   fi
   if [ -n "$added" ]; then

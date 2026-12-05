@@ -88,3 +88,51 @@ func TestRecordWorktreeRemoval_ConcurrentLinesStayWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordRemoval_NamedLedger(t *testing.T) {
+	base := t.TempDir()
+	old := removalNow
+	removalNow = func() time.Time { return time.Unix(1700000000, 0) }
+	t.Cleanup(func() { removalNow = old })
+
+	if err := RecordRemoval(filepath.Join(base, "dr_a.json"), ".pruned-cards"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(base, ".pruned-cards"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "1700000000\tdr_a.json\n" {
+		t.Fatalf("ledger = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(base, RemovalLedgerName)); !os.IsNotExist(err) {
+		t.Fatalf("worktree ledger touched: %v", err)
+	}
+}
+
+func TestRecordRemoval_RejectsInvalidLedgerName(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x")
+	for _, n := range []string{"", ".", "..", "a/b", "a\\b", "a\tb", "a\nb"} {
+		err := RecordRemoval(p, n)
+		if err == nil || !strings.Contains(err.Error(), "invalid ledger name") {
+			t.Errorf("RecordRemoval(_, %q) = %v, want invalid ledger name", n, err)
+		}
+	}
+	if err := RecordRemoval(filepath.Join(t.TempDir(), ".l"), ".l"); err == nil ||
+		!strings.Contains(err.Error(), "invalid path") {
+		t.Errorf("RecordRemoval of the ledger itself = %v, want invalid path", err)
+	}
+}
+
+func TestRecordRemoval_RejectsDelimiterInName(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a\tb.json", "a\nb.json"} {
+		err := RecordRemoval(filepath.Join(dir, n), ".l")
+		if err == nil || !strings.Contains(err.Error(), "invalid path") {
+			t.Errorf("RecordRemoval(%q) = %v, want invalid path", n, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".l")); !os.IsNotExist(err) {
+		t.Fatalf("ledger created for a rejected path: %v", err)
+	}
+}

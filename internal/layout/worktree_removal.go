@@ -100,22 +100,36 @@ func compactRemovalLedger(content string, nowSec int64) string {
 // RecordWorktreeRemoval appends the ledger line for the worktree at path.
 // Call it after deciding to remove the worktree and before removing it, so a
 // crash mid-removal still leaves the evidence.
+func RecordWorktreeRemoval(path string) error {
+	return RecordRemoval(path, RemovalLedgerName)
+}
+
+// RecordRemoval appends "<epoch>\t<base name of path>\n" to the ledger
+// ledgerName in path's parent directory. Every removal ledger shares the
+// bounds above (RemovalLedgerMaxBytes, RemovalLedgerRetention) and is
+// compacted in place, never deleted, as RemovalLedgerName documents. Call it before removing path, so a crash
+// mid-removal still leaves the evidence.
 //
 // The append and any compaction run under an advisory lock on the ledger's
 // own descriptor (no extra path). If the lock cannot be taken for any reason
 // it proceeds unlocked: a lost line only leaves the backstop conservatively red.
 // The TypeScript writer cannot take the lock; a race with it during a
 // compaction can lose one line, with the same conservative outcome.
-func RecordWorktreeRemoval(path string) error {
+func RecordRemoval(path, ledgerName string) error {
+	if ledgerName == "" || ledgerName == "." || ledgerName == ".." ||
+		strings.ContainsAny(ledgerName, "/\\\t\n") {
+		return fmt.Errorf("record removal: invalid ledger name %q", ledgerName)
+	}
 	clean := filepath.Clean(path)
 	name := filepath.Base(clean)
-	if name == "." || name == string(filepath.Separator) || name == RemovalLedgerName {
-		return fmt.Errorf("record worktree removal: invalid worktree path %q", path)
+	if name == "." || name == string(filepath.Separator) || name == ledgerName ||
+		strings.ContainsAny(name, "\t\n") {
+		return fmt.Errorf("record removal: invalid path %q", path)
 	}
-	ledger := filepath.Join(filepath.Dir(clean), RemovalLedgerName)
+	ledger := filepath.Join(filepath.Dir(clean), ledgerName)
 	f, err := os.OpenFile(ledger, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("record worktree removal: %w", err)
+		return fmt.Errorf("record removal: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	if flock.Exclusive(f, removalLedgerLockTimeout) == nil {
@@ -125,17 +139,17 @@ func RecordWorktreeRemoval(path string) error {
 	line := strconv.FormatInt(now, 10) + "\t" + name + "\n"
 	info, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("record worktree removal: %w", err)
+		return fmt.Errorf("record removal: %w", err)
 	}
 	if info.Size()+int64(len(line)) <= RemovalLedgerMaxBytes {
 		// One write per line: O_APPEND keeps concurrent writers' lines whole.
 		if _, err := f.WriteString(line); err != nil {
-			return fmt.Errorf("record worktree removal: %w", err)
+			return fmt.Errorf("record removal: %w", err)
 		}
 		return nil
 	}
 	if err := rewriteRemovalLedger(ledger, now, line); err != nil {
-		return fmt.Errorf("record worktree removal: %w", err)
+		return fmt.Errorf("record removal: %w", err)
 	}
 	return nil
 }
