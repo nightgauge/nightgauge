@@ -1635,41 +1635,58 @@ func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
 }
 
 // TestOpenCodeShellBinDirInterpreterPathPrefix: a bin dir whose own path
-// holds an interpreter name (`/home/ubuntu` holds `bun`) still runs and reads
-// through every form, including the merged suffix forms whose path prefix
-// precedes them in a command, while an interpreter naming it is denied (#3890).
+// holds an interpreter name (`/home/ubuntu` holds `bun`, `/home/pythondev`
+// holds `python`) still runs and reads through every form, including the
+// merged suffix forms whose path prefix precedes them in a command, while an
+// interpreter naming it is denied (#3890, #3613).
 func TestOpenCodeShellBinDirInterpreterPathPrefix(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "home", "ubuntu")
-	realBin := filepath.Join(home, ".vscode", "extensions", "nightgauge.nightgauge-0.8.9", "dist", "bin")
-	realWorktree := filepath.Join(home, ".nightgauge", "state", "worktrees", "deno-node", "issue-1")
-	for _, d := range []string{realBin, realWorktree} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	cases := []struct {
+		home, linkParent string
+		denied           func(dir string) []string
+	}{
+		{"ubuntu", "php-lua", func(dir string) []string {
+			return []string{"bun -e 'x' " + dir + "/gh", "gawk -v f=" + dir + "/gh 'BEGIN{}'"}
+		}},
+		{"pythondev", "python3-tools", func(dir string) []string {
+			return []string{"python3 -c 'x' " + dir + "/gh", "python -m mod " + dir + "/gh",
+				"python3 -c \"open('" + dir + "/gh','w')\""}
+		}},
 	}
-	binDir := filepath.Join(t.TempDir(), "php-lua", "bin-link")
-	if err := os.MkdirAll(filepath.Dir(binDir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(realBin, binDir); err != nil {
-		t.Skipf("cannot create a symlink here: %v", err)
-	}
-	resolvedBin, err := filepath.EvalSymlinks(binDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}, WorktreeDir: realWorktree}, binDir, "").Shell
-	for _, dir := range []string{binDir, resolvedBin, realBin} {
-		for _, cmd := range []string{dir + "/gh pr view 1", "cat " + dir + "/README", "ls " + dir} {
-			if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
-				t.Errorf("%q resolves to %q, want it allowed", cmd, got)
+	for _, tc := range cases {
+		t.Run(tc.home, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "home", tc.home)
+			realBin := filepath.Join(home, ".vscode", "extensions", "nightgauge.nightgauge-0.8.9", "dist", "bin")
+			realWorktree := filepath.Join(home, ".nightgauge", "state", "worktrees", "deno-node", "issue-1")
+			for _, d := range []string{realBin, realWorktree} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		for _, cmd := range []string{"bun -e 'x' " + dir + "/gh", "gawk -v f=" + dir + "/gh 'BEGIN{}'"} {
-			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
-				t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
+			binDir := filepath.Join(t.TempDir(), tc.linkParent, "bin-link")
+			if err := os.MkdirAll(filepath.Dir(binDir), 0o755); err != nil {
+				t.Fatal(err)
 			}
-		}
+			if err := os.Symlink(realBin, binDir); err != nil {
+				t.Skipf("cannot create a symlink here: %v", err)
+			}
+			resolvedBin, err := filepath.EvalSymlinks(binDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}, WorktreeDir: realWorktree}, binDir, "").Shell
+			for _, dir := range []string{binDir, resolvedBin, realBin} {
+				for _, cmd := range []string{dir + "/gh pr view 1", "cat " + dir + "/README", "ls " + dir} {
+					if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
+						t.Errorf("%q resolves to %q, want it allowed", cmd, got)
+					}
+				}
+				for _, cmd := range tc.denied(dir) {
+					if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+						t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
+					}
+				}
+			}
+		})
 	}
 }
 
