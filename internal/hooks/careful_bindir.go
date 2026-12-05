@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"io/fs"
@@ -65,6 +66,18 @@ type BinDirFlagWriter struct {
 // as fail-safe. A long cluster with a glued suffix (`-0777pi.bak`) is left
 // to the runtime gate, as is an old-style tar P past the fourth letter
 // (`tar xvzfP`).
+//
+// #3883: the runtime gate composes chained tar -C values, models
+// TAR_OPTIONS, UNZIP and UNZIPOPT as leading options (denying a value it
+// cannot model), checks zip members with `\` read as `/`, and reads perl's
+// program from PERL5OPT/PERL5DB, a script file, or stdin. Any interpreter
+// (perl, python, ruby, node, …) reading its program from stdin is denied when
+// the command names binDir or NIGHTGAUGE_BIN. A `tar -P`/`unzip -:` extract
+// in a script that runs another command, or a command substitution, is
+// denied: that command may rewrite the archive after the
+// inspection (TOCTOU). A rewrite by a process started by an earlier tool call
+// is outside what one command's check can see, an accepted limit. None of
+// these has a glob row; they are left to the runtime gate (#3628).
 var BinDirFlagWriters = []BinDirFlagWriter{
 	// sed's w command and s///w flag write the rest of the line (`w DIR/gh`,
 	// `'wDIR/gh'`); a perl -e program can open() a binDir file (#3877). A form
@@ -157,6 +170,38 @@ type binDirEval struct {
 	// goEnv records the GOENV files go consults and the paths the script
 	// writes; shared by clones, so a subshell or pipeline write counts (#3887).
 	goEnv *goEnvTrack
+	// arch records `tar -P`/`unzip -:` extracts and the commands the script
+	// runs; shared by clones, so a compound command that may rewrite an
+	// inspected archive is seen (#3883).
+	arch *archiveTrack
+	// namesBin is set when the command text names a binDir form.
+	namesBin bool
+	// inRedirect is set when the command text has an input redirect (`< f`),
+	// which lexShell drops, so a program read from it is never seen (#3883).
+	inRedirect bool
+	// heredoc is set when the command text has a heredoc, whose body the
+	// namesBin check already covers.
+	heredoc bool
+	// command is the full command text.
+	command string
+}
+
+// archiveTrack pairs archive inspections with the script's command count: an
+// archive inspected when the hook runs can be rewritten by another command of
+// the same script before the extract reads it (TOCTOU, #3883).
+type archiveTrack struct {
+	extracts []string // "verb archive"
+	// progs are perl programs read from a file the script itself names
+	// elsewhere, or from a pipe, so another command may supply them (#3883).
+	progs []string
+	cmds  int
+}
+
+// archiveNoop are builtins that run no program and so cannot rewrite an
+// archive; they do not count as commands for the TOCTOU check.
+var archiveNoop = map[string]bool{
+	"cd": true, "pushd": true, "popd": true, "export": true, "local": true,
+	"readonly": true, "declare": true, "typeset": true,
 }
 
 // goEnvModelled are the GOENV file variables the guard reads for a later go
@@ -228,7 +273,14 @@ func binDirWriteReason(command, cwd, binPath string) string {
 		mentions: strings.Contains(command, binDirEnvVar),
 
 		goEnv: &goEnvTrack{},
+		arch:  &archiveTrack{},
 	}
+	for _, f := range forms {
+		e.namesBin = e.namesBin || strings.Contains(command, f)
+	}
+	e.heredoc = strings.Contains(command, "<<")
+	e.command = command
+	e.inRedirect = inputRedirectRe.MatchString(command)
 	if e.cwdOK {
 		e.vars["PWD"] = shVal{val: cwd, ok: true}
 	}
@@ -239,6 +291,17 @@ func binDirWriteReason(command, cwd, binPath string) string {
 	// statements ran: go may read the written file (#3887).
 	if f := e.goEnv.conflict(); f != "" {
 		return "go reads the GOENV file " + f + ", which the script writes, so its GOBIN, GOPATH and GOFLAGS cannot be modelled inside " + binDirEnvVar + "'s directory " + dir
+	}
+	// An archive inspected now may be rewritten by another command of the
+	// same script before the extract reads it (#3883).
+	// Command and process substitutions run too, but are never dispatched.
+	subst := strings.Contains(command, "$(") || strings.ContainsAny(command, "`") ||
+		strings.Contains(command, "<(") || strings.Contains(command, ">(")
+	if len(e.arch.progs) > 0 && (e.arch.cmds > 1 || subst) {
+		return e.arch.progs[0] + " runs a program another command of the same script may write (TOCTOU), where " + binDirEnvVar + " is " + dir
+	}
+	if len(e.arch.extracts) > 0 && (e.arch.cmds > 1 || subst) {
+		return e.arch.extracts[0] + " extracts an archive inspected before a compound command that may rewrite it (TOCTOU) inside " + binDirEnvVar + "'s directory " + dir
 	}
 	return ""
 }
@@ -277,7 +340,9 @@ func (e *binDirEval) run(script string) bool {
 		}
 		// State at this chunk: replay the text through it on a throwaway
 		// clone (its decisions are already covered by the pass above).
+		// The replay counts nothing: its statements ran in the pass above.
 		pre := e.clone()
+		pre.arch = &archiveTrack{}
 		for _, st := range lexShell(strings.Join(texts[:k+1], "\n")) {
 			pre.stmt(st)
 		}
@@ -291,8 +356,10 @@ func (e *binDirEval) run(script string) bool {
 		if !stdinShell {
 			continue
 		}
+		e.arch.cmds-- // the shell itself; its body's commands count instead
 		for _, body := range ch.bodies {
 			sub := pre.clone()
+			sub.arch = e.arch
 			for _, c := range chdirs {
 				sub.chdirLiteral(c)
 			}
@@ -532,6 +599,7 @@ func (e *binDirEval) wrapped(argv []shVal, rawArgs []string, info wrapInfo, fed 
 // dispatch evaluates one stripped simple command.
 func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 	if !argv[0].ok {
+		e.arch.cmds++
 		// An unresolved verb could be any write verb: deny when the command
 		// derives from NIGHTGAUGE_BIN, allow otherwise.
 		for _, a := range argv {
@@ -546,6 +614,9 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 	}
 	verb := filepath.Base(argv[0].val)
 	args := argv[1:]
+	if !archiveNoop[verb] {
+		e.arch.cmds++
+	}
 	switch verb {
 	case "export", "local", "readonly", "declare", "typeset":
 		for _, w := range rawArgs[1:] {
@@ -581,6 +652,12 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 		}
 		return e.perlProgram(args)
 	case "tar", "unzip", "go":
+		if verb != "go" {
+			var deny bool
+			if args, deny = e.envOptions(verb, args); deny {
+				return true
+			}
+		}
 		for _, t := range e.flagWriterTargets(verb, args) {
 			if e.checkTarget(verb, t) {
 				return true
@@ -589,10 +666,17 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 		switch verb {
 		case "tar":
 			if o := parseTar(args); o.extract && o.absolute {
+				for _, a := range o.archive {
+					e.arch.extracts = append(e.arch.extracts, "tar -P "+a.val)
+				}
+				if len(o.archive) == 0 {
+					e.arch.extracts = append(e.arch.extracts, "tar -P -")
+				}
 				return e.tarAbsolute(o)
 			}
 		case "unzip":
 			if o := parseUnzip(args); o.dotdot && !o.readOnly {
+				e.arch.extracts = append(e.arch.extracts, "unzip -: "+o.archive.val)
 				return e.unzipDotDot(o)
 			}
 		}
@@ -612,6 +696,7 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 					}
 					return false
 				}
+				e.arch.cmds-- // the inner script's commands count instead
 				sub := e.clone()
 				sub.depth++
 				if sub.run(s.val) {
@@ -842,13 +927,34 @@ func isSedWordByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
 }
 
-// perlProgram fails closed on a perl -e/-E program, as interpreter does
-// (#3877, #3879): rename, link, system and backticks write as surely as open,
-// so a program that names binDir or derives from NIGHTGAUGE_BIN is denied,
-// and so is any program run from a cwd inside binDir.
+// perlProgram fails closed on a perl program, as interpreter does (#3877,
+// #3879, #3883): rename, link, symlink, sysopen, mkdir, system, backticks,
+// qx and File::Copy write as surely as open, so a program that names binDir or
+// derives from NIGHTGAUGE_BIN is denied, and so is any program run from a cwd
+// inside binDir. The program sources covered are -e/-E text, PERL5OPT and
+// PERL5DB, a script file operand (read, never run, up to perlScriptMax), and
+// stdin (`perl <<EOF`, `perl -`, `… | perl`), which is denied when the
+// command names binDir or NIGHTGAUGE_BIN anywhere. A script fed by input
+// redirection (`perl < f.pl`) is not read: lexShell drops input redirects, an
+// accepted limit.
 func (e *binDirEval) perlProgram(args []shVal) bool {
 	const verb = "perl -e"
 	cwdInside := e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint
+	for _, name := range []string{"PERL5OPT", "PERL5DB"} {
+		v, set := e.envVar(name)
+		if !set {
+			continue
+		}
+		if v.tainted || !v.ok && e.mentions {
+			return e.deny(perlVerb, name+" derived from "+binDirEnvVar)
+		}
+		for _, f := range e.forms {
+			if v.ok && strings.Contains(v.val, f) {
+				return e.deny(perlVerb, name+" naming "+f)
+			}
+		}
+	}
+	hasProg := false
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok || !strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, "--") {
@@ -859,6 +965,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		if i < 0 || letters[i] == 'M' || letters[i] == 'I' {
 			continue
 		}
+		hasProg = true
 		var prog shVal
 		if rest := letters[i+1:]; rest != "" {
 			prog = shVal{val: rest, ok: true, tainted: a.tainted}
@@ -886,7 +993,115 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 			return e.deny(verb, "a program run from the cwd "+e.cwd)
 		}
 	}
+	if hasProg {
+		return false
+	}
+	if e.interpreter("perl", args) {
+		return true
+	}
+	op, ok := firstOperand(perlSkipOptValues(args))
+	if !ok || op.ok && stdinScriptPaths[op.val] {
+		if e.mentions || e.namesBin {
+			return e.deny(perlVerb, stdinProgramReason)
+		}
+		// A program piped or redirected in from a file is never seen: a
+		// redirect is denied, a pipe counts as a compound command (#3883).
+		if e.inRedirect {
+			return e.deny(perlVerb, "a program read from an input redirect")
+		}
+		if !e.heredoc {
+			e.arch.progs = append(e.arch.progs, "perl -")
+		}
+		return false
+	}
+	// The script is inspected now; another command of the same script may
+	// write it before perl reads it (TOCTOU, #3883).
+	// Only a script the command names twice (written, copied or moved by
+	// another of its commands) is tracked, so `make && perl gen.pl` passes.
+	if op.ok && strings.Count(e.command, op.val) > 1 {
+		e.arch.progs = append(e.arch.progs, "perl "+op.val)
+	}
+	return e.perlScript(op)
+}
+
+// inputRedirectRe matches an input redirect (`< f`, `0< f`), not a heredoc,
+// herestring or process substitution.
+var inputRedirectRe = regexp.MustCompile(`(^|[^<])<[^<(&]`)
+
+// perlVerb labels denials from perl's non -e program sources.
+const perlVerb = "perl"
+
+// stdinProgramReason is the denial for an interpreter program read from stdin.
+const stdinProgramReason = "a program read from stdin in a command naming binDir"
+
+// perlScriptMax caps how much of a perl script file the guard reads.
+const perlScriptMax = 1 << 20
+
+// perlScript reads a perl script operand (never runs it) and denies one that
+// names binDir or NIGHTGAUGE_BIN. A file that cannot be read is denied only
+// when it derives from NIGHTGAUGE_BIN or the cwd is unknown and tainted.
+func (e *binDirEval) perlScript(op shVal) bool {
+	p := e.archivePath(op)
+	if p == "" {
+		if op.tainted || !e.cwdOK && e.cwdTaint {
+			return e.deny(perlVerb, "a script that cannot be resolved")
+		}
+		return false
+	}
+	// Non-blocking and regular-only, as readGoEnvFile: a FIFO must not hang
+	// the hook.
+	fh, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if op.tainted || !e.cwdOK && e.cwdTaint || e.mentions || e.namesBin {
+			return e.deny(perlVerb, "a script "+p+" that cannot be read: "+err.Error())
+		}
+		return false
+	}
+	defer fh.Close()
+	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return e.deny(perlVerb, "a script "+p+" that is not a regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(fh, perlScriptMax+1))
+	if err != nil || len(b) > perlScriptMax {
+		return e.deny(perlVerb, "a script "+p+" that cannot be inspected (unreadable or over 1 MiB)")
+	}
+	if bytes.Contains(b, []byte(binDirEnvVar)) {
+		return e.deny(perlVerb, "a script "+p+" naming "+binDirEnvVar)
+	}
+	for _, f := range e.forms {
+		if bytes.Contains(b, []byte(f)) {
+			return e.deny(perlVerb, "a script "+p+" naming "+f)
+		}
+	}
 	return false
+}
+
+// perlSkipOptValues drops the separate value of perl's -I and -M options, so
+// `perl -I lib x.pl` reads x.pl, not lib.
+func perlSkipOptValues(args []shVal) []shVal {
+	out := make([]shVal, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		out = append(out, args[i])
+		if a := args[i]; a.ok && (a.val == "-I" || a.val == "-M" || a.val == "-m") {
+			i++
+		}
+	}
+	return out
+}
+
+// firstOperand is the first argument that is not an option: an interpreter's
+// script operand. Options with a separate value are not modelled, so their
+// value counts as the operand (fail-safe for the stdin check).
+func firstOperand(args []shVal) (shVal, bool) {
+	for _, a := range args {
+		if a.ok && a.val == "--" {
+			continue
+		}
+		if !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			return a, true
+		}
+	}
+	return shVal{}, false
 }
 
 // flagWriterTargets returns the paths tar, unzip and go write under their
@@ -939,7 +1154,7 @@ type tarOpts struct {
 }
 
 // base is the directory a member is extracted relative to: the last C value,
-// or the cwd.
+// composed with the earlier ones (#3883), or the cwd.
 func (o tarOpts) base() shVal {
 	if len(o.dirs) > 0 {
 		return o.dirs[len(o.dirs)-1]
@@ -960,6 +1175,15 @@ func parseTar(args []shVal) tarOpts {
 	var out, operands []shVal
 	extract, create, dir, absolute, ignoreZeros, rewrite := false, false, false, false, false, false
 	var archive []shVal
+	// GNU tar resolves a relative -C against the previous one, so
+	// `-C /p -C bin` extracts into /p/bin (#3883).
+	var last *shVal
+	addDir := func(t shVal) {
+		if last != nil && t.ok && !filepath.IsAbs(t.val) {
+			t = shVal{val: filepath.Join(last.val, t.val), ok: last.ok, tainted: last.tainted || t.tainted}
+		}
+		out, dir, last = append(out, t), true, &t
+	}
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok {
@@ -1002,9 +1226,9 @@ func parseTar(args []shVal) tarOpts {
 				}
 				if val, has, ok := longPrefix(v, "--directory", 4); ok {
 					if has {
-						out, dir = append(out, shVal{val: val, ok: true, tainted: a.tainted}), true
+						addDir(shVal{val: val, ok: true, tainted: a.tainted})
 					} else if t, ok := next(); ok {
-						out, dir = append(out, t), true
+						addDir(t)
 					}
 				} else if val, has, ok := longPrefix(v, "--file", 6); ok {
 					if has {
@@ -1046,7 +1270,7 @@ func parseTar(args []shVal) tarOpts {
 				}
 				switch c {
 				case 'C':
-					out, dir = append(out, t), true
+					addDir(t)
 				case 'f':
 					archive = append(archive, t)
 				}
@@ -1065,7 +1289,7 @@ func parseTar(args []shVal) tarOpts {
 			}
 			switch c {
 			case 'C':
-				out, dir = append(out, t), true
+				addDir(t)
 			case 'f':
 				archive = append(archive, t)
 			}
@@ -1090,6 +1314,50 @@ func parseTar(args []shVal) tarOpts {
 		targets: out, extract: extract, absolute: absolute, archive: archive,
 		dirs: dirs, operands: operands, ignoreZeros: ignoreZeros, rewrite: rewrite,
 	}
+}
+
+// envOptionVars are the environment variables tar and unzip read as options
+// ahead of their argv: GNU tar's TAR_OPTIONS, Info-ZIP unzip's UNZIP and
+// UNZIPOPT (#3883).
+var envOptionVars = map[string][]string{"tar": {"TAR_OPTIONS"}, "unzip": {"UNZIP", "UNZIPOPT"}}
+
+// envOptions returns args with the options tar or unzip read from the
+// environment put in front, as the tools do. A value the guard cannot model
+// (unresolved, derived from NIGHTGAUGE_BIN, or quoted with tar's wordsplit
+// quoting) is denied whenever it is non-empty.
+func (e *binDirEval) envOptions(verb string, args []shVal) ([]shVal, bool) {
+	var words []shVal
+	for _, name := range envOptionVars[verb] {
+		v, set := e.envVar(name)
+		if !set || v.ok && strings.TrimSpace(v.val) == "" {
+			continue
+		}
+		if !v.ok || v.tainted || strings.ContainsAny(v.val, `'"\`) {
+			return args, e.deny(verb, name+" that cannot be modelled")
+		}
+		for _, w := range strings.Fields(v.val) {
+			words = append(words, shVal{val: w, ok: true})
+		}
+	}
+	if len(words) == 0 {
+		return args, false
+	}
+	if verb == "tar" && len(args) > 0 && args[0].ok && !strings.HasPrefix(args[0].val, "-") {
+		// GNU tar expands the old-style first word into dash options before
+		// it prepends TAR_OPTIONS, so expand it here too: the -C order
+		// decides where a chain lands.
+		var exp []shVal
+		j := 1
+		for _, c := range args[0].val {
+			exp = append(exp, shVal{val: "-" + string(c), ok: true, tainted: args[0].tainted})
+			if strings.ContainsRune(tarValueLetters, c) && j < len(args) {
+				exp = append(exp, args[j])
+				j++
+			}
+		}
+		args = append(exp, args[j:]...)
+	}
+	return append(words, args...), false
 }
 
 func containsVal(vs []shVal, v shVal) bool {
@@ -1461,10 +1729,15 @@ func goPathBin(t shVal) shVal {
 // interpreter fails closed (#3613, #3879): a static check cannot tell a read
 // from a write in arbitrary Python, Ruby, JavaScript, PHP, Lua, awk or
 // AppleScript (#3887), so any argument derived from NIGHTGAUGE_BIN or naming
-// binDir, or a run whose cwd is binDir, is denied.
+// binDir, or a run whose cwd is binDir, is denied. A program read from stdin
+// (no script operand, or `-`) is denied when the command names binDir or
+// NIGHTGAUGE_BIN anywhere, as a heredoc or pipe can carry it (#3883).
 func (e *binDirEval) interpreter(verb string, args []shVal) bool {
 	if e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint {
 		return e.deny(verb, "from a working directory inside binDir")
+	}
+	if op, ok := firstOperand(args); (!ok || op.ok && stdinScriptPaths[op.val]) && (e.mentions || e.namesBin) {
+		return e.deny(verb, stdinProgramReason)
 	}
 	for _, a := range args {
 		if a.tainted || !a.ok && e.mentions {
