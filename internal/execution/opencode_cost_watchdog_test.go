@@ -50,8 +50,10 @@ type costStageOutcome struct {
 	logged string
 	// pid is the stage's own process, the leader of its process group.
 	pid int
-	// elapsed is how long RunStage took.
-	elapsed time.Duration
+	// stopped reports whether the stage received a SIGTERM; stopLatency is
+	// the time from that signal to RunStage returning (#3844).
+	stopped     bool
+	stopLatency time.Duration
 }
 
 // runCostStage dispatches stage through Manager.RunStage. The fake answers
@@ -88,6 +90,10 @@ func runCostStage(t *testing.T, stage costStage) costStageOutcome {
 		exportRun = "echo 'export failed' >&2; exit 1"
 	}
 	pidFile := filepath.Join(dir, "stage.pid")
+	// The fake touches stopFile when the SIGTERM reaches it, then dies of the
+	// signal as before, so the stop moment is observable without timing the
+	// setup, provisioning and probes that precede the run (#3844).
+	stopFile := filepath.Join(dir, "stage.stopped")
 	script := fmt.Sprintf(`#!/bin/sh
 case "$1" in
 --version) echo 2.2.7; exit 0 ;;
@@ -104,9 +110,10 @@ if [ -n "$NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL" ]; then
   touch -t 197001010000 "$NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL" 2>/dev/null || true
 fi
 cat > /dev/null
+trap 'touch %q; trap - TERM; kill -TERM $$' TERM
 STEPS=%q
 %s
-`, rows, exportRun, pidFile, steps, stage.run)
+`, rows, exportRun, pidFile, stopFile, steps, stage.run)
 	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +126,6 @@ STEPS=%q
 	manager := NewManager(openCodeWorkspace(t), adapters.NewOpenCodeAdapter())
 	var result *adapters.RunResult
 	var err error
-	start := time.Now()
 	logged := captureStderr(t, func() {
 		done := make(chan struct{})
 		go func() {
@@ -137,11 +143,16 @@ STEPS=%q
 			<-done
 		}
 	})
-	elapsed := time.Since(start)
+	returned := time.Now()
 	if err != nil {
 		t.Fatalf("RunStage: %v\n%s", err, logged)
 	}
-	return costStageOutcome{result: result, logged: logged, pid: readPID(t, pidFile), elapsed: elapsed}
+	out := costStageOutcome{result: result, logged: logged, pid: readPID(t, pidFile)}
+	if fi, statErr := os.Stat(stopFile); statErr == nil {
+		out.stopped = true
+		out.stopLatency = returned.Sub(fi.ModTime())
+	}
+	return out
 }
 
 func readPID(t *testing.T, path string) int {
@@ -248,8 +259,13 @@ func TestOpenCodeCostWatchdog(t *testing.T) {
 		_ = syscall.Kill(-out.pid, syscall.SIGKILL)
 		t.Errorf("process %d or its group survived the budget stop", out.pid)
 	}
-	if out.elapsed > 8*time.Second {
-		t.Errorf("RunStage took %s: the stage ignored no SIGTERM, so it should end at once", out.elapsed)
+	// Measured from the SIGTERM, not around the whole RunStage call: setup
+	// and probes on a loaded runner are not the stop (#3844). The bound stays
+	// under openCodeCostKillGrace, so a stage that waits out the grace fails.
+	if !out.stopped {
+		t.Error("the stage never received a SIGTERM")
+	} else if limit := openCodeCostKillGrace / 2; out.stopLatency > limit {
+		t.Errorf("RunStage returned %s after the SIGTERM, over %s: the stage ignored no SIGTERM, so it should end at once", out.stopLatency, limit)
 	}
 }
 

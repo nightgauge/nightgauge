@@ -176,7 +176,10 @@ func TestOpenCodeRetryStormStopsStage(t *testing.T) {
 		_ = syscall.Kill(-out.pid, syscall.SIGKILL)
 		t.Errorf("process %d or its group survived the retry stop", out.pid)
 	}
-	if out.elapsed > 8*time.Second {
-		t.Errorf("RunStage took %s, want the stage stopped at once", out.elapsed)
+	// Measured from the SIGTERM, not around the whole RunStage call (#3844).
+	if !out.stopped {
+		t.Error("the stage never received a SIGTERM")
+	} else if limit := openCodeCostKillGrace / 2; out.stopLatency > limit {
+		t.Errorf("RunStage returned %s after the SIGTERM, over %s: want the stage stopped at once", out.stopLatency, limit)
 	}
 }

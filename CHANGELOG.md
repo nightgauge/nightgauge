@@ -86,6 +86,10 @@ changelog, and the release workflow refuses a tag that does not.
   same shell command writes or extracts into is refused as a TOCTOU risk, and so
   is any such script that follows a write whose destination the guard cannot
   resolve (#3893).
+- The OpenCode cost and retry watchdog tests time a stage from the SIGTERM it
+  receives to `RunStage` returning, instead of timing the whole call, so a
+  loaded CI runner's setup time no longer fails them while a stage that ignores
+  the SIGTERM still does (#3844).
 - The local gate's `machine state untouched by the run` check no longer fails
   when a live `nightgauge serve` prunes terminal attention cards older than 30
   days during the run. A fresh card or any other removal still fails (#3891).
