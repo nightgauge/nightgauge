@@ -78,6 +78,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode bin-dir guard closes more bypasses: chained `tar -C`
+  directories are composed as tar resolves them; `TAR_OPTIONS`, `UNZIP` and
+  `UNZIPOPT` are read as options; zip members with backslashes are checked as
+  unzip extracts them; a `tar -P` or `unzip -:` extract in a compound command
+  is refused, since another command could rewrite the archive after the
+  check; perl programs from stdin, a script file, `PERL5OPT` or `PERL5DB` are
+  checked like `-e` text; and any interpreter reading its program from stdin
+  is refused when the command names the bin directory (#3883).
+
 - The OpenCode bin-dir guard now models persisted go settings: `go env -w`
   and `-u` writing the GOENV file, `go env -w GOENV=`/`GOFLAGS=-o=`, a GOENV
   pointing into the bin directory, and GOBIN, GOPATH or GOFLAGS read from the

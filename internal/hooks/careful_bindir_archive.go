@@ -190,5 +190,12 @@ func (e *binDirEval) unzipDotDot(o unzipOpts) bool {
 	if err != nil {
 		return e.deny(verb, "members of "+p+" (cannot be inspected: "+err.Error()+")")
 	}
+	// Info-ZIP unzip turns `\` into `/` in names from FAT/NTFS hosts, so
+	// `..\..\bin\gh` escapes; check both forms (#3883).
+	for _, n := range names {
+		if strings.Contains(n, `\`) {
+			names = append(names, strings.ReplaceAll(n, `\`, "/"))
+		}
+	}
 	return e.memberTargets(verb, o.base(), names, true)
 }
