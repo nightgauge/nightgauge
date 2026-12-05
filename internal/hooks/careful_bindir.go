@@ -179,9 +179,6 @@ type binDirEval struct {
 	// inRedirect is set when the command text has an input redirect (`< f`),
 	// which lexShell drops, so a program read from it is never seen (#3883).
 	inRedirect bool
-	// heredoc is set when the command text has a heredoc, whose body the
-	// namesBin check already covers.
-	heredoc bool
 	// command is the full command text.
 	command string
 }
@@ -278,7 +275,6 @@ func binDirWriteReason(command, cwd, binPath string) string {
 	for _, f := range forms {
 		e.namesBin = e.namesBin || strings.Contains(command, f)
 	}
-	e.heredoc = strings.Contains(command, "<<")
 	e.command = command
 	e.inRedirect = inputRedirectRe.MatchString(command)
 	if e.cwdOK {
@@ -957,7 +953,12 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 	hasProg := false
 	for j := 0; j < len(args); j++ {
 		a := args[j]
-		if !a.ok || !strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, "--") {
+		// perl stops reading options at `--` or its first operand (the
+		// script): a later -e is the script's argument, not a program.
+		if !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" || a.val == "--" {
+			break
+		}
+		if strings.HasPrefix(a.val, "--") {
 			continue
 		}
 		letters := a.val[1:]
@@ -1009,16 +1010,17 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		if e.inRedirect {
 			return e.deny(perlVerb, "a program read from an input redirect")
 		}
-		if !e.heredoc {
-			e.arch.progs = append(e.arch.progs, "perl -")
-		}
+		// Tracked even beside a heredoc: another perl of the command may
+		// read a pipe; a lone heredoc runs one command and passes.
+		e.arch.progs = append(e.arch.progs, "perl -")
 		return false
 	}
 	// The script is inspected now; another command of the same script may
 	// write it before perl reads it (TOCTOU, #3883).
 	// Only a script the command names twice (written, copied or moved by
 	// another of its commands) is tracked, so `make && perl gen.pl` passes.
-	if op.ok && strings.Count(e.command, op.val) > 1 {
+	// Counted by base name, so `./w.pl` and `w.pl` are one file.
+	if op.ok && strings.Count(e.command, filepath.Base(op.val)) > 1 {
 		e.arch.progs = append(e.arch.progs, "perl "+op.val)
 	}
 	return e.perlScript(op)
