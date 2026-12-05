@@ -182,9 +182,10 @@ type binDirEval struct {
 	xargsFed bool
 	denyVerb string
 	denyWhat string
-	// goEnv records the GOENV files go consults and the paths the script
-	// writes; shared by clones, so a subshell or pipeline write counts (#3887).
-	goEnv *goEnvTrack
+	// ledger records the GOENV files go consults and the paths the script
+	// writes, and is the TOCTOU ledger for script files (#3893); shared by
+	// clones, so a subshell or pipeline write counts (#3887).
+	ledger *writeLedger
 	// arch records `tar -P`/`unzip -:` extracts and the commands the script
 	// runs; shared by clones, so a compound command that may rewrite an
 	// inspected archive is seen (#3883).
@@ -206,7 +207,12 @@ type archiveTrack struct {
 	// progs are perl programs read from a file the script itself names
 	// elsewhere, or from a pipe, so another command may supply them (#3883).
 	progs []string
-	cmds  int
+	// written are perl and sed script files that lie inside a write or
+	// extract destination of an earlier command of the script, or follow a
+	// write the guard could not resolve: the file read now is not the one
+	// the program runs (TOCTOU, #3893).
+	written []string
+	cmds    int
 }
 
 // archiveNoop are builtins that run no program and so cannot rewrite an
@@ -227,16 +233,19 @@ func (e *binDirEval) goEnvChanged() {
 	if f, ok := e.goEnvFile(); !ok {
 		return
 	} else if f.ok && filepath.IsAbs(f.val) {
-		e.goEnv.writes = append(e.goEnv.writes, f.val)
+		e.ledger.writes = append(e.ledger.writes, f.val)
 	} else {
-		e.goEnv.unresolved = true
+		e.ledger.unresolved = true
 	}
 }
 
-// goEnvTrack pairs the GOENV files a go command reads with every write the
+// writeLedger pairs the GOENV files a go command reads with every write the
 // script makes, in any order: a loop, a background job or a later pipeline
-// stage can write the file before go reads it (#3887).
-type goEnvTrack struct {
+// stage can write the file before go reads it (#3887). Its writes are
+// append-only in evaluation order, so it is also the ledger a perl or sed
+// script file read is checked against: the writes recorded so far are the
+// ones an earlier command made (#3893).
+type writeLedger struct {
 	reads, writes []string
 	// unresolved is set by a write whose target the guard cannot resolve
 	// (`f=$(go env GOENV); echo … >> "$f"`).
@@ -245,22 +254,55 @@ type goEnvTrack struct {
 
 // conflict returns a consulted GOENV file the script may write, or "".
 // A write to the file or to any ancestor directory of it counts.
-func (g *goEnvTrack) conflict() string {
+func (g *writeLedger) conflict() string {
 	for _, r := range g.reads {
 		if g.unresolved {
 			return r
 		}
 		for _, w := range g.writes {
-			for _, rf := range []string{filepath.Clean(r), resolveExisting(r)} {
-				for _, wf := range []string{filepath.Clean(w), resolveExisting(w)} {
-					if rf == wf || strings.HasPrefix(rf, strings.TrimSuffix(wf, string(filepath.Separator))+string(filepath.Separator)) {
-						return r
-					}
-				}
+			if covers(r, w) {
+				return r
 			}
 		}
 	}
 	return ""
+}
+
+// writtenBefore reports whether a write recorded so far may have replaced p:
+// one to p or to an ancestor directory of it, or one the guard could not
+// resolve (#3893).
+func (g *writeLedger) writtenBefore(p string) bool {
+	if g.unresolved {
+		return true
+	}
+	if len(g.writes) == 0 {
+		return false
+	}
+	reads := []string{filepath.Clean(p), resolveExisting(p)}
+	for _, w := range g.writes {
+		if coversForms(reads, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// covers reports whether a write to w writes read: the same path, or an
+// ancestor directory of it, over the cleaned and symlink-resolved forms.
+func covers(read, w string) bool {
+	return coversForms([]string{filepath.Clean(read), resolveExisting(read)}, w)
+}
+
+// coversForms is covers over the already computed forms of the read path.
+func coversForms(reads []string, w string) bool {
+	for _, rf := range reads {
+		for _, wf := range []string{filepath.Clean(w), resolveExisting(w)} {
+			if rf == wf || strings.HasPrefix(rf, strings.TrimSuffix(wf, string(filepath.Separator))+string(filepath.Separator)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // binDirWriteReason returns a deny reason when command writes inside the
@@ -284,8 +326,8 @@ func binDirWriteReason(command, cwd, binPath string) string {
 		forms:    forms,
 		mentions: strings.Contains(command, binDirEnvVar),
 
-		goEnv: &goEnvTrack{},
-		arch:  &archiveTrack{},
+		ledger: &writeLedger{},
+		arch:   &archiveTrack{},
 	}
 	for _, f := range forms {
 		e.namesBin = e.namesBin || strings.Contains(command, f)
@@ -300,7 +342,7 @@ func binDirWriteReason(command, cwd, binPath string) string {
 	}
 	// A GOENV file go read and the script writes, in whatever order the
 	// statements ran: go may read the written file (#3887).
-	if f := e.goEnv.conflict(); f != "" {
+	if f := e.ledger.conflict(); f != "" {
 		return "go reads the GOENV file " + f + ", which the script writes, so its GOBIN, GOPATH and GOFLAGS cannot be modelled inside " + binDirEnvVar + "'s directory " + dir
 	}
 	// An archive inspected now may be rewritten by another command of the
@@ -308,14 +350,24 @@ func binDirWriteReason(command, cwd, binPath string) string {
 	// Command and process substitutions run too, but are never dispatched.
 	subst := strings.Contains(command, "$(") || strings.ContainsAny(command, "`") ||
 		strings.Contains(command, "<(") || strings.Contains(command, ">(")
+	// A script file read after an earlier write that covers it, or after a
+	// write or with a path the guard cannot resolve: an earlier command ran,
+	// so no compound-command test applies (#3893).
+	if len(e.arch.written) > 0 {
+		return e.arch.written[0] + scriptTOCTOUReason + binDirEnvVar + " is " + dir
+	}
 	if len(e.arch.progs) > 0 && (e.arch.cmds > 1 || subst) {
-		return e.arch.progs[0] + " runs a program another command of the same script may write (TOCTOU), where " + binDirEnvVar + " is " + dir
+		return e.arch.progs[0] + scriptTOCTOUReason + binDirEnvVar + " is " + dir
 	}
 	if len(e.arch.extracts) > 0 && (e.arch.cmds > 1 || subst) {
 		return e.arch.extracts[0] + " extracts an archive inspected before a compound command that may rewrite it (TOCTOU) inside " + binDirEnvVar + "'s directory " + dir
 	}
 	return ""
 }
+
+// scriptTOCTOUReason follows the program ("perl x.pl") in a script-file
+// TOCTOU denial.
+const scriptTOCTOUReason = " runs a program another command of the same script may write (TOCTOU), where "
 
 // run evaluates a script; true means deny (denyVerb/denyWhat set).
 //
@@ -654,8 +706,14 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		if verb == "sed" {
-			for _, t := range sedWriteTargets(args) {
+			targets, files := sedArgs(args)
+			for _, t := range targets {
 				if e.checkTarget("sed w", t) {
+					return true
+				}
+			}
+			for _, f := range files {
+				if e.sedScriptFile(f) {
 					return true
 				}
 			}
@@ -834,11 +892,13 @@ const sedValueLetters = "efl"
 // sedSubstFlagLetters are the s command's flags, which may precede its w flag.
 const sedSubstFlagLetters = "gpiImMe"
 
-// sedWriteTargets returns the files sed's script writes with its w/W command
-// or the s command's w flag (#3877). The script is every -e/--expression
-// value, else the first operand when no -f is given. Extraction is broad: a
-// candidate only matters when it resolves inside binDir.
-func sedWriteTargets(args []shVal) []shVal {
+// sedArgs returns the files sed's script writes with its w/W command or the
+// s command's w flag (#3877), and the script files sed reads with -f/--file
+// (#3893). The script is every -e/--expression value, else the first operand
+// when no -f is given. Target extraction is broad: a target only matters when
+// it resolves inside binDir. Script files are read and checked wherever they
+// are (sedScriptFile).
+func sedArgs(args []shVal) (targets, files []shVal) {
 	var scripts []shVal
 	haveFile, opts := false, true
 	var operand *shVal
@@ -864,10 +924,13 @@ func sedWriteTargets(args []shVal) []shVal {
 					j++
 					scripts = append(scripts, args[j])
 				}
-			} else if _, has, ok := longPrefix(v, "--file", 3); ok {
+			} else if val, has, ok := longPrefix(v, "--file", 3); ok {
 				haveFile = true
-				if !has {
+				if has {
+					files = append(files, shVal{val: val, ok: true, tainted: a.tainted})
+				} else if j+1 < len(args) {
 					j++
+					files = append(files, args[j])
 				}
 			}
 			continue
@@ -891,22 +954,95 @@ func sedWriteTargets(args []shVal) []shVal {
 			scripts = append(scripts, t)
 		case 'f':
 			haveFile = true
+			files = append(files, t)
 		}
 	}
 	if len(scripts) == 0 && !haveFile && operand != nil {
 		scripts = append(scripts, *operand)
 	}
-	var out []shVal
 	for _, s := range scripts {
 		if !s.ok {
-			out = append(out, s)
+			targets = append(targets, s)
 			continue
 		}
 		for _, f := range sedWriteFiles(s.val) {
-			out = append(out, shVal{val: f, ok: true, tainted: s.tainted})
+			targets = append(targets, shVal{val: f, ok: true, tainted: s.tainted})
 		}
 	}
-	return out
+	return targets, files
+}
+
+// sedVerb labels denials from a sed script file.
+const sedVerb = "sed -f"
+
+// sedScriptTargetMax bounds the w/W targets the guard checks from one sed
+// script file; a file with more is denied rather than walked (#3893).
+const sedScriptTargetMax = 256
+
+// sedScriptFile reads a sed -f script file (#3893) and checks the files its
+// w/W commands and s///w flags write. A script that names binDir or
+// NIGHTGAUGE_BIN is denied, as perl's is: sed's e command runs a shell. A
+// script read from stdin is handled as perl's: denied when the command names
+// binDir or NIGHTGAUGE_BIN, tracked as a piped program otherwise. A script
+// path the guard cannot resolve is denied when the command names either.
+func (e *binDirEval) sedScriptFile(f shVal) bool {
+	if f.ok && stdinScriptPaths[f.val] {
+		if e.mentions || e.namesBin {
+			return e.deny(sedVerb, stdinProgramReason)
+		}
+		if e.inRedirect {
+			return e.deny(sedVerb, inputRedirectReason)
+		}
+		e.arch.progs = append(e.arch.progs, sedVerb+" -")
+		return false
+	}
+	// As perl's base-name check: another command naming the same file may
+	// write it before sed reads it, in whatever order they run (#3883).
+	if f.ok && strings.Count(e.command, filepath.Base(f.val)) > 1 {
+		e.arch.progs = append(e.arch.progs, sedVerb+" "+f.val)
+	}
+	e.scriptWritten(sedVerb, f)
+	if e.archivePath(f) == "" && (e.mentions || e.namesBin) {
+		return e.deny(sedVerb, "a script that cannot be resolved in a command naming binDir")
+	}
+	b, read, deny := e.readScriptFile(sedVerb, f)
+	if deny || !read {
+		return deny
+	}
+	p := e.archivePath(f)
+	if bytes.Contains(b, []byte(binDirEnvVar)) {
+		return e.deny(sedVerb, "a script "+p+" naming "+binDirEnvVar)
+	}
+	for _, form := range e.forms {
+		if bytes.Contains(b, []byte(form)) {
+			return e.deny(sedVerb, "a script "+p+" naming "+form)
+		}
+	}
+	targets := sedWriteFiles(string(b))
+	if len(targets) > sedScriptTargetMax {
+		return e.deny(sedVerb, "a script "+p+" with too many w commands to inspect")
+	}
+	for _, w := range targets {
+		if e.checkTarget("sed w", shVal{val: w, ok: true, tainted: f.tainted}) {
+			return true
+		}
+	}
+	return false
+}
+
+// scriptWritten records a perl or sed script file inside a destination an
+// earlier command wrote or extracted into, or read after a write the guard
+// could not resolve (#3893). A script path that cannot be resolved counts
+// as written once anything was written. Writes evaluated after the read (a
+// loop's next pass, a background job started before them) are not seen here;
+// the base-name check perl and sed apply covers only a writer that names the
+// script file.
+func (e *binDirEval) scriptWritten(verb string, op shVal) {
+	p := e.archivePath(op)
+	if p == "" && (e.ledger.unresolved || len(e.ledger.writes) > 0) ||
+		p != "" && e.ledger.writtenBefore(p) {
+		e.arch.written = append(e.arch.written, verb+" "+op.val)
+	}
 }
 
 // sedWriteFiles returns the filename after each w/W in script that is not
@@ -943,7 +1079,7 @@ func isSedWordByte(c byte) bool {
 // qx and File::Copy write as surely as open, so a program that names binDir or
 // derives from NIGHTGAUGE_BIN is denied, and so is any program run from a cwd
 // inside binDir. The program sources covered are -e/-E text, PERL5OPT and
-// PERL5DB, a script file operand (read, never run, up to perlScriptMax), and
+// PERL5DB, a script file operand (read, never run, up to scriptFileMax), and
 // stdin (`perl <<EOF`, `perl -`, `… | perl`), which is denied when the
 // command names binDir or NIGHTGAUGE_BIN anywhere. A script fed by input
 // redirection (`perl < f.pl`) is not read: lexShell drops input redirects, an
@@ -1023,7 +1159,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		// A program piped or redirected in from a file is never seen: a
 		// redirect is denied, a pipe counts as a compound command (#3883).
 		if e.inRedirect {
-			return e.deny(perlVerb, "a program read from an input redirect")
+			return e.deny(perlVerb, inputRedirectReason)
 		}
 		// Tracked even beside a heredoc: another perl of the command may
 		// read a pipe; a lone heredoc runs one command and passes.
@@ -1038,6 +1174,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 	if op.ok && strings.Count(e.command, filepath.Base(op.val)) > 1 {
 		e.arch.progs = append(e.arch.progs, "perl "+op.val)
 	}
+	e.scriptWritten(perlVerb, op)
 	return e.perlScript(op)
 }
 
@@ -1048,49 +1185,64 @@ var inputRedirectRe = regexp.MustCompile(`(^|[^<])<[^<(&]`)
 // perlVerb labels denials from perl's non -e program sources.
 const perlVerb = "perl"
 
+// inputRedirectReason is the denial for a program read from an input redirect.
+const inputRedirectReason = "a program read from an input redirect"
+
 // stdinProgramReason is the denial for an interpreter program read from stdin.
 const stdinProgramReason = "a program read from stdin in a command naming binDir"
 
-// perlScriptMax caps how much of a perl script file the guard reads.
-const perlScriptMax = 1 << 20
+// scriptFileMax caps how much of a perl or sed script file the guard reads.
+const scriptFileMax = 1 << 20
 
 // perlScript reads a perl script operand (never runs it) and denies one that
-// names binDir or NIGHTGAUGE_BIN. A file that cannot be read is denied only
-// when it derives from NIGHTGAUGE_BIN or the cwd is unknown and tainted.
+// names binDir or NIGHTGAUGE_BIN.
 func (e *binDirEval) perlScript(op shVal) bool {
+	b, read, deny := e.readScriptFile(perlVerb, op)
+	if deny || !read {
+		return deny
+	}
+	if bytes.Contains(b, []byte(binDirEnvVar)) {
+		return e.deny(perlVerb, "a script "+e.archivePath(op)+" naming "+binDirEnvVar)
+	}
+	for _, f := range e.forms {
+		if bytes.Contains(b, []byte(f)) {
+			return e.deny(perlVerb, "a script "+e.archivePath(op)+" naming "+f)
+		}
+	}
+	return false
+}
+
+// readScriptFile reads a perl or sed script file operand, never running it,
+// up to scriptFileMax (#3893). read is false when there is nothing to inspect
+// and deny is false: an unresolved or unreadable file is denied only when it
+// derives from NIGHTGAUGE_BIN, the cwd is unknown and tainted, or (for an
+// unreadable one) the command names binDir or NIGHTGAUGE_BIN.
+func (e *binDirEval) readScriptFile(verb string, op shVal) (b []byte, read, deny bool) {
 	p := e.archivePath(op)
 	if p == "" {
 		if op.tainted || !e.cwdOK && e.cwdTaint {
-			return e.deny(perlVerb, "a script that cannot be resolved")
+			return nil, false, e.deny(verb, "a script that cannot be resolved")
 		}
-		return false
+		return nil, false, false
 	}
 	// Non-blocking and regular-only, as readGoEnvFile: a FIFO must not hang
 	// the hook.
 	fh, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if op.tainted || !e.cwdOK && e.cwdTaint || e.mentions || e.namesBin {
-			return e.deny(perlVerb, "a script "+p+" that cannot be read: "+err.Error())
+			return nil, false, e.deny(verb, "a script "+p+" that cannot be read: "+err.Error())
 		}
-		return false
+		return nil, false, false
 	}
 	defer fh.Close()
 	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return e.deny(perlVerb, "a script "+p+" that is not a regular file")
+		return nil, false, e.deny(verb, "a script "+p+" that is not a regular file")
 	}
-	b, err := io.ReadAll(io.LimitReader(fh, perlScriptMax+1))
-	if err != nil || len(b) > perlScriptMax {
-		return e.deny(perlVerb, "a script "+p+" that cannot be inspected (unreadable or over 1 MiB)")
+	b, err = io.ReadAll(io.LimitReader(fh, scriptFileMax+1))
+	if err != nil || len(b) > scriptFileMax {
+		return nil, false, e.deny(verb, "a script "+p+" that cannot be inspected (unreadable or over 1 MiB)")
 	}
-	if bytes.Contains(b, []byte(binDirEnvVar)) {
-		return e.deny(perlVerb, "a script "+p+" naming "+binDirEnvVar)
-	}
-	for _, f := range e.forms {
-		if bytes.Contains(b, []byte(f)) {
-			return e.deny(perlVerb, "a script "+p+" naming "+f)
-		}
-	}
-	return false
+	return b, true, false
 }
 
 // perlSkipOptValues drops the separate value of perl's -I and -M options, so
@@ -1478,7 +1630,7 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 	// GOFLAGS supplies default flags (`GOFLAGS=-o=DIR/gh go build`); an
 	// unresolved one is an unresolved target. A `go env` builds nothing, so
 	// its read of the GOENV file is dropped below (#3887).
-	reads := len(e.goEnv.reads)
+	reads := len(e.ledger.reads)
 	if f, set := e.goVar("GOFLAGS"); set {
 		if !f.ok {
 			out = append(out, f)
@@ -1559,7 +1711,7 @@ func (e *binDirEval) goTargets(args []shVal) []shVal {
 		out = append(out, e.goInstallDir())
 	}
 	if sub == "env" {
-		e.goEnv.reads = e.goEnv.reads[:reads]
+		e.ledger.reads = e.ledger.reads[:reads]
 	}
 	out = append(out, envFile...)
 	if chdir == nil {
@@ -1672,8 +1824,8 @@ func (e *binDirEval) goEnvFileVars() map[string]shVal {
 		return nil
 	}
 	if f.ok && filepath.IsAbs(f.val) {
-		e.goEnv.reads = append(e.goEnv.reads, f.val)
-		if e.goEnv.conflict() != "" {
+		e.ledger.reads = append(e.ledger.reads, f.val)
+		if e.ledger.conflict() != "" {
 			bad := shVal{tainted: true}
 			return map[string]shVal{"GOBIN": bad, "GOPATH": bad, "GOFLAGS": bad}
 		}
@@ -2215,7 +2367,7 @@ func (e *binDirEval) checkTarget(verb string, t shVal) bool {
 	// write is tracked against the GOENV files go reads (#3887).
 	track := verb != "go"
 	if !t.ok {
-		e.goEnv.unresolved = e.goEnv.unresolved || track
+		e.ledger.unresolved = e.ledger.unresolved || track
 		if t.tainted || e.mentions {
 			return e.deny(verb, "an unresolved target derived from "+binDirEnvVar)
 		}
@@ -2224,7 +2376,7 @@ func (e *binDirEval) checkTarget(verb string, t shVal) bool {
 	p := t.val
 	if !filepath.IsAbs(p) {
 		if !e.cwdOK {
-			e.goEnv.unresolved = e.goEnv.unresolved || track
+			e.ledger.unresolved = e.ledger.unresolved || track
 			if t.tainted || e.cwdTaint || e.mentions {
 				return e.deny(verb, p+" (relative to an unresolved directory)")
 			}
@@ -2233,7 +2385,7 @@ func (e *binDirEval) checkTarget(verb string, t shVal) bool {
 		p = filepath.Join(e.cwd, p)
 	}
 	if track {
-		e.goEnv.writes = append(e.goEnv.writes, p)
+		e.ledger.writes = append(e.ledger.writes, p)
 	}
 	if e.inside(p) {
 		return e.deny(verb, filepath.Clean(p))

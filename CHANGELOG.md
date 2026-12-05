@@ -82,6 +82,18 @@ changelog, and the release workflow refuses a tag that does not.
   example `/home/pythondev/...`) can run its own binary again. The python
   bin-dir deny now needs a space before the bin-dir path, as the other
   interpreters' denies do since #3890 (#3613).
+- The OpenCode bin-dir guard now reads `sed -f`/`--file` script files and
+  refuses one whose `w`/`W` command or `s///w` flag writes into the bin
+  directory, or that names the bin directory or `NIGHTGAUGE_BIN`. It also
+  refuses a missing, unreadable or unresolvable script file when the command
+  names the bin directory. A perl or sed script file that an earlier command in the
+  same shell command writes or extracts into is refused as a TOCTOU risk, and so
+  is any such script that follows a write whose destination the guard cannot
+  resolve (#3893).
+- The OpenCode cost and retry watchdog tests time a stage from the SIGTERM it
+  receives to `RunStage` returning, instead of timing the whole call, so a
+  loaded CI runner's setup time no longer fails them while a stage that ignores
+  the SIGTERM still does (#3844).
 - The local gate's `machine state untouched by the run` check no longer fails
   when a live `nightgauge serve` prunes terminal attention cards older than 30
   days during the run. A fresh card or any other removal still fails (#3891).
