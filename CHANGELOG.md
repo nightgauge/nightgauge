@@ -78,6 +78,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- An OpenCode stage whose bin dir sits under a path holding `python` (for
+  example `/home/pythondev/...`) can run its own binary again. The python
+  bin-dir deny now needs a space before the bin-dir path, as the other
+  interpreters' denies do since #3890 (#3613).
 - The local gate's `machine state untouched by the run` check no longer fails
   when a live `nightgauge serve` prunes terminal attention cards older than 30
   days during the run. A fresh card or any other removal still fails (#3891).

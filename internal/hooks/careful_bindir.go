@@ -47,8 +47,9 @@ type BinDirFlagWriter struct {
 // each verb's flags itself, and TestBinDirFlagWritersDispatched requires a
 // dispatch case for every row (#3613). The interpreters (interpreterVerbRE)
 // are fail closed at runtime: any interpreter command naming binDir is denied
-// (#3879, #3887). Python has a glob row here; the other interpreter families
-// are denied through BinDirInterpreterGlobs (#3890). The config is capped
+// (#3879, #3887). Python has a glob row here, anchored by a space before
+// binDir; the other interpreter families are denied through
+// BinDirInterpreterGlobs (#3890). The config is capped
 // below Linux's 128 KiB environment-string limit (#3628), so perl's rename,
 // link, system and backticks are left to the runtime gate.
 //
@@ -101,7 +102,11 @@ var BinDirFlagWriters = []BinDirFlagWriter{
 	{Verb: "unzip", Globs: []string{"?*-d*", "?*-?d*", "?*-??d*", "?*-???d*", "?*-:*", "?*-?:*", "?*-??:*", "?*-???:*"}},
 	// go -C DIR moves every relative output into DIR (#3879).
 	{Verb: "go", Globs: []string{"?*-o*", "?*-C*"}},
-	{Verb: "python", Globs: []string{"*"}},
+	// "* *" puts a space between python and binDir, so a bin dir under a
+	// path such as /home/pythondev still runs (#3613, as #3890 for the rest).
+	// A spelling with no literal space (`python3${IFS}-c…`, a tab) is left
+	// to the runtime gate, which denies any interpreter naming binDir.
+	{Verb: "python", Globs: []string{"* *"}},
 }
 
 // BinDirEnvWriters are environment variables that name a directory a later
