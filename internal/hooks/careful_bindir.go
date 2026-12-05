@@ -154,9 +154,39 @@ type binDirEval struct {
 	xargsFed bool
 	denyVerb string
 	denyWhat string
-	// goEnvWritten is set once a statement writes the effective GOENV file;
-	// shared by clones, so a subshell or pipeline write counts (#3887).
-	goEnvWritten *bool
+	// goEnv records the GOENV files go consults and the paths the script
+	// writes; shared by clones, so a subshell or pipeline write counts (#3887).
+	goEnv *goEnvTrack
+}
+
+// goEnvTrack pairs the GOENV files a go command reads with every write the
+// script makes, in any order: a loop, a background job or a later pipeline
+// stage can write the file before go reads it (#3887).
+type goEnvTrack struct {
+	reads, writes []string
+	// unresolved is set by a write whose target the guard cannot resolve
+	// (`f=$(go env GOENV); echo … >> "$f"`).
+	unresolved bool
+}
+
+// conflict returns a consulted GOENV file the script may write, or "".
+// A write to the file or to any ancestor directory of it counts.
+func (g *goEnvTrack) conflict() string {
+	for _, r := range g.reads {
+		if g.unresolved {
+			return r
+		}
+		for _, w := range g.writes {
+			for _, rf := range []string{filepath.Clean(r), resolveExisting(r)} {
+				for _, wf := range []string{filepath.Clean(w), resolveExisting(w)} {
+					if rf == wf || strings.HasPrefix(rf, strings.TrimSuffix(wf, string(filepath.Separator))+string(filepath.Separator)) {
+						return r
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // binDirWriteReason returns a deny reason when command writes inside the
@@ -180,13 +210,18 @@ func binDirWriteReason(command, cwd, binPath string) string {
 		forms:    forms,
 		mentions: strings.Contains(command, binDirEnvVar),
 
-		goEnvWritten: new(bool),
+		goEnv: &goEnvTrack{},
 	}
 	if e.cwdOK {
 		e.vars["PWD"] = shVal{val: cwd, ok: true}
 	}
 	if e.run(command) {
 		return e.denyVerb + " writes " + e.denyWhat + " inside " + binDirEnvVar + "'s directory " + dir
+	}
+	// A GOENV file go read and the script writes, in whatever order the
+	// statements ran: go may read the written file (#3887).
+	if f := e.goEnv.conflict(); f != "" {
+		return "go reads the GOENV file " + f + ", which the script writes, so its GOBIN, GOPATH and GOFLAGS cannot be modelled inside " + binDirEnvVar + "'s directory " + dir
 	}
 	return ""
 }
@@ -1318,7 +1353,12 @@ func (e *binDirEval) goEnvFileVars() map[string]shVal {
 	if !has {
 		return nil
 	}
-	if f.ok && filepath.IsAbs(f.val) && !*e.goEnvWritten {
+	if f.ok && filepath.IsAbs(f.val) {
+		e.goEnv.reads = append(e.goEnv.reads, f.val)
+		if e.goEnv.conflict() != "" {
+			bad := shVal{tainted: true}
+			return map[string]shVal{"GOBIN": bad, "GOPATH": bad, "GOFLAGS": bad}
+		}
 		if _, err := os.Lstat(f.val); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -1848,7 +1888,11 @@ func writeTargets(verb string, args []shVal) []shVal {
 
 // checkTarget decides one write target; true denies.
 func (e *binDirEval) checkTarget(verb string, t shVal) bool {
+	// go's own targets are modelled value by value (goTargets); every other
+	// write is tracked against the GOENV files go reads (#3887).
+	track := verb != "go"
 	if !t.ok {
+		e.goEnv.unresolved = e.goEnv.unresolved || track
 		if t.tainted || e.mentions {
 			return e.deny(verb, "an unresolved target derived from "+binDirEnvVar)
 		}
@@ -1857,6 +1901,7 @@ func (e *binDirEval) checkTarget(verb string, t shVal) bool {
 	p := t.val
 	if !filepath.IsAbs(p) {
 		if !e.cwdOK {
+			e.goEnv.unresolved = e.goEnv.unresolved || track
 			if t.tainted || e.cwdTaint || e.mentions {
 				return e.deny(verb, p+" (relative to an unresolved directory)")
 			}
@@ -1864,23 +1909,13 @@ func (e *binDirEval) checkTarget(verb string, t shVal) bool {
 		}
 		p = filepath.Join(e.cwd, p)
 	}
-	if e.isGoEnvFile(p) {
-		*e.goEnvWritten = true
+	if track {
+		e.goEnv.writes = append(e.goEnv.writes, p)
 	}
 	if e.inside(p) {
 		return e.deny(verb, filepath.Clean(p))
 	}
 	return false
-}
-
-// isGoEnvFile reports whether p is the effective GOENV file, by either
-// spelling of its symlinks (#3887).
-func (e *binDirEval) isGoEnvFile(p string) bool {
-	f, has := e.goEnvFile()
-	if !has || !f.ok || !filepath.IsAbs(f.val) {
-		return false
-	}
-	return filepath.Clean(p) == filepath.Clean(f.val) || resolveExisting(p) == resolveExisting(f.val)
 }
 
 func (e *binDirEval) inside(p string) bool {

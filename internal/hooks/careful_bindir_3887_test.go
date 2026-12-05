@@ -59,6 +59,11 @@ func TestCarefulGateBinDir3887(t *testing.T) {
 		// A script that writes the GOENV file before go runs (#3887).
 		{"redirect into GOENV then install", "echo GOBIN=" + dir + " >> " + safeEnv + "; go install ./x", "", true},
 		{"tee into GOENV then build", "printf x | tee -a " + safeEnv + " && go build .", "", true},
+		{"unresolved write then install", "f=$(go env GOENV); echo GOBIN=" + dir + " >> \"$f\"; go install ./x", "", true},
+		{"write parent dir then install", "cp -r /tmp/cfg " + filepath.Dir(safeEnv) + " && go install ./x", "", true},
+		{"loop writes after install", "for i in 1 2; do go install ./x; echo GOBIN=" + dir + " >> " + safeEnv + "; done", "", true},
+		{"GOENV set after write", "echo GOBIN=" + dir + " > /tmp/e3887; GOENV=/tmp/e3887 go install ./x", "", true},
+		{"unrelated write then install", "echo x > /tmp/other3887; go install ./x", "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
