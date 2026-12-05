@@ -78,6 +78,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The local gate's `machine state untouched by the run` check no longer fails
+  when a live `nightgauge serve` prunes terminal attention cards older than 30
+  days during the run. A fresh card or any other removal still fails (#3891).
+
 - OpenCode now denies, before the command runs, an interpreter command that names
   the bin directory: `ruby`, `node` (including `nodejs` and versioned names such as
   `node22`), `php`, `bun`, `deno`, `lua`/`luajit`, `awk` and its variants, and
