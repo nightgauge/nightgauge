@@ -154,6 +154,9 @@ type binDirEval struct {
 	xargsFed bool
 	denyVerb string
 	denyWhat string
+	// goEnvWritten is set once a statement writes the effective GOENV file;
+	// shared by clones, so a subshell or pipeline write counts (#3887).
+	goEnvWritten *bool
 }
 
 // binDirWriteReason returns a deny reason when command writes inside the
@@ -176,6 +179,8 @@ func binDirWriteReason(command, cwd, binPath string) string {
 		cwdOK:    cwd != "" && filepath.IsAbs(cwd),
 		forms:    forms,
 		mentions: strings.Contains(command, binDirEnvVar),
+
+		goEnvWritten: new(bool),
 	}
 	if e.cwdOK {
 		e.vars["PWD"] = shVal{val: cwd, ok: true}
@@ -1302,7 +1307,8 @@ func (e *binDirEval) goEnvFile() (shVal, bool) {
 const goEnvFileMax = 64 << 10
 
 // goEnvFileVars parses the effective GOENV file's KEY=VALUE lines (#3887).
-// No file, or a missing one, contributes nothing. A file the guard cannot
+// No file, or a missing one, contributes nothing. A file the script itself
+// writes is no longer the one on disk, so it fails closed too. A file the guard cannot
 // model (unresolved, relative, not a regular file, unreadable, over
 // goEnvFileMax) fails closed: GOBIN, GOPATH and GOFLAGS read as unresolved
 // targets. The file is opened once, non-blocking, so a FIFO cannot stall the
@@ -1312,7 +1318,7 @@ func (e *binDirEval) goEnvFileVars() map[string]shVal {
 	if !has {
 		return nil
 	}
-	if f.ok && filepath.IsAbs(f.val) {
+	if f.ok && filepath.IsAbs(f.val) && !*e.goEnvWritten {
 		if _, err := os.Lstat(f.val); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -1337,11 +1343,14 @@ func readGoEnvFile(f shVal) (map[string]shVal, bool) {
 	if err != nil || len(b) > goEnvFileMax {
 		return nil, false
 	}
+	// Parsed as cmd/go reads it: a line counts only when its first byte is
+	// A-Z and it has an '='; key and value are raw, untrimmed, and the last
+	// line for a key wins. A spaced key is another variable to go.
 	out := map[string]shVal{}
 	for _, line := range strings.Split(string(b), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && k != "" {
-			out[strings.TrimSpace(k)] = shVal{val: strings.TrimSpace(v), ok: true, tainted: f.tainted}
+		k, v, ok := strings.Cut(line, "=")
+		if ok && line[0] >= 'A' && line[0] <= 'Z' {
+			out[k] = shVal{val: v, ok: true, tainted: f.tainted}
 		}
 	}
 	return out, true
@@ -1855,10 +1864,23 @@ func (e *binDirEval) checkTarget(verb string, t shVal) bool {
 		}
 		p = filepath.Join(e.cwd, p)
 	}
+	if e.isGoEnvFile(p) {
+		*e.goEnvWritten = true
+	}
 	if e.inside(p) {
 		return e.deny(verb, filepath.Clean(p))
 	}
 	return false
+}
+
+// isGoEnvFile reports whether p is the effective GOENV file, by either
+// spelling of its symlinks (#3887).
+func (e *binDirEval) isGoEnvFile(p string) bool {
+	f, has := e.goEnvFile()
+	if !has || !f.ok || !filepath.IsAbs(f.val) {
+		return false
+	}
+	return filepath.Clean(p) == filepath.Clean(f.val) || resolveExisting(p) == resolveExisting(f.val)
 }
 
 func (e *binDirEval) inside(p string) bool {

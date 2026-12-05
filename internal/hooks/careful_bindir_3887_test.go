@@ -53,6 +53,12 @@ func TestCarefulGateBinDir3887(t *testing.T) {
 		{"awk outside", "awk '{print}' /tmp/x", "", false},
 		{"node22 no mention", "node22 -e 1", "", false},
 		{"node_modules not an interpreter", "node_modules/.bin/tsc -p .", "", false},
+		// go reads the file raw: a spaced key is another variable (#3887).
+		{"file spaced key no override", "go install ./x", "GOBIN=" + dir + "\nGOBIN =/tmp/b\n", true},
+		{"file indented GOBIN ignored", "go install ./x", " GOBIN=" + dir + "\n", false},
+		// A script that writes the GOENV file before go runs (#3887).
+		{"redirect into GOENV then install", "echo GOBIN=" + dir + " >> " + safeEnv + "; go install ./x", "", true},
+		{"tee into GOENV then build", "printf x | tee -a " + safeEnv + " && go build .", "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
