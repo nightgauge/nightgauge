@@ -48,7 +48,8 @@ gh pr create --repo nightgauge/nightgauge --base main
 ```
 
 On your first pull request the CLA Assistant bot prompts you to agree to the
-individual [Contributor License Agreement](CLA/individual.md) — a one-time step. See
+individual [Contributor License Agreement](CLA/individual.md) — a one-time step.
+From a fork, comment on the pull request to trigger the prompt. See
 [Prerequisites](#prerequisites) for the toolchain, and
 [Finding something to work on](#finding-something-to-work-on) for good starter
 issues. Please also read the [Code of Conduct](CODE_OF_CONDUCT.md); for
@@ -781,7 +782,9 @@ itself.
 You don't sign anything up front. When you open your first pull request, the CLA
 Assistant bot comments with a one-line phrase; replying to it records your
 agreement against your GitHub account for all future contributions, and the
-`cla` check goes green.
+`cla` check goes green. On a pull request from a fork the check does not run
+when the pull request opens: post any comment on it to start the check and get
+the prompt.
 
 ---
 

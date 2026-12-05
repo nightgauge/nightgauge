@@ -78,6 +78,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The CLA gate posts the required `cla` status again on same-repository pull requests. GitHub
+  now blocks `pull_request_target` in public repositories, so `cla.yml` runs on `pull_request`;
+  fork pull requests get `cla` when someone comments on the pull request (#3899).
+
 - The OpenCode bin-dir guard now reads `sed -f`/`--file` script files and
   refuses one whose `w`/`W` command or `s///w` flag writes into the bin
   directory, or that names the bin directory or `NIGHTGAUGE_BIN`. It also

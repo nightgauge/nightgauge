@@ -2,8 +2,8 @@ name: CLA (merge queue)
 
 # Merge-queue pass-through for the required `cla` context.
 #
-# The CLA decision belongs to the pull request: cla.yml (pull_request_target +
-# issue_comment) runs cla-check.mjs, which posts the `cla` commit status on the
+# The CLA decision belongs to the pull request: cla.yml (same-repository pull_request
+# + issue_comment) runs cla-check.mjs, which posts the `cla` commit status on the
 # PR head, and the ruleset will not let a PR enter the merge queue until that
 # status passes. The merge-group commit (gh-readonly-queue/main/*) carries no
 # new signal to evaluate, but every required context must report on it, so
