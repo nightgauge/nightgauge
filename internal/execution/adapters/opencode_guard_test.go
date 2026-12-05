@@ -1834,6 +1834,10 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 			"GOBIN=" + dir + " go install ./cmd/x",
 			"export GOBIN=" + dir,
 			"go env -w GOBIN=" + dir,
+			// #3887: persisted go env.
+			"go env -w GOENV=" + dir + "/env",
+			"GOENV=" + dir + "/env go env -w X=y",
+			"go env -w GOFLAGS=-o=" + dir + "/gh",
 			"go -C " + dir + " build",
 		} {
 			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
@@ -1861,6 +1865,8 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 		"perl -e 'print 1' " + bin + "/gh",
 		"perl -lne 'print if /x/' " + bin + "/gh",
 		"GOBIN=/tmp/b go install ./x",
+		"GOFLAGS=-o=/tmp/gh go build .",
+		"GOENV=/tmp/env go env -w X=y",
 		"go -C /tmp build",
 	} {
 		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
