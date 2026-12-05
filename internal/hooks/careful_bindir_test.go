@@ -47,6 +47,9 @@ func binDirFixture(t *testing.T) (bin, cwd string) {
 
 func TestCarefulGateBinDirRuntime(t *testing.T) {
 	bin, cwd := binDirFixture(t)
+	t.Setenv("GOBIN", "")
+	t.Setenv("GOPATH", "/tmp/gopath")
+	t.Setenv("GOFLAGS", "")
 	dir := filepath.Dir(bin)
 	cases := []struct {
 		name string
@@ -191,6 +194,48 @@ func TestCarefulGateBinDirRuntime(t *testing.T) {
 		{"#3613 go version allowed", `go version ` + dir + `/nightgauge`, false},
 		{"#3613 python write elsewhere allowed", `python3 -c "open('/tmp/gh','w')"`, false},
 		{"#3613 sed -i elsewhere allowed", `sed -i s/a/b/ /tmp/gh`, false},
+		{"#3879 perl -0777pi", `perl -0777pi -e s/a/b/ ` + dir + `/gh`, true},
+		{"#3879 perl -0777lpi.bak", `perl -0777lpi.bak -e s/a/b/ ` + dir + `/gh`, true},
+		{"#3879 sed -nrsuEi", `sed -nrsuEi s/a/b/ ` + dir + `/gh`, true},
+		{"#3879 sed --in", `sed --in s/a/b/ ` + dir + `/gh`, true},
+		{"#3879 sed --in-pl=.bak", `sed --in-pl=.bak s/a/b/ ` + dir + `/gh`, true},
+		{"#3879 tar --ext after cd", `cd ` + dir + ` && tar --ext -f /tmp/a.tar`, true},
+		{"#3879 tar --ge -C", `tar --ge -f /tmp/a.tar -C ` + dir, true},
+		{"#3879 tar --ab --ext unreadable", `tar --ab --ext -f /nonexistent/a.tar -C /tmp/out`, true},
+		{"#3879 tar xvzfP unreadable", `tar xvzfP /nonexistent/a.tgz`, true},
+		{"#3879 GOBIN prefix go install", `GOBIN=` + dir + ` go install ./cmd/x`, true},
+		{"#3879 env GOBIN go install", `env GOBIN=` + dir + ` go install ./cmd/x`, true},
+		{"#3879 export GOBIN then install", `export GOBIN=` + dir + `; go install ./cmd/x`, true},
+		{"#3879 bare GOBIN then install", `GOBIN=` + dir + `; go install ./cmd/x`, true},
+		{"#3879 GOPATH prefix go install", `GOPATH=` + filepath.Dir(dir) + ` go install ./cmd/x`, true},
+		{"#3879 go env -w GOBIN", `go env -w GOBIN=` + dir, true},
+		{"#3879 go -C build", `go -C ` + dir + ` build`, true},
+		{"#3879 go -C build -o", `go -C ` + dir + ` build -o gh`, true},
+		{"#3879 go -C= via var", `go -C="$(dirname "$NIGHTGAUGE_BIN")" build`, true},
+		{"#3879 perl -e rename", `perl -e 'rename "a","` + dir + `/gh"'`, true},
+		{"#3879 perl -e system", `perl -e 'system "cp a ` + dir + `/gh"'`, true},
+		{"#3879 perl -e after cd", `cd ` + dir + ` && perl -e 'rename "a","gh"'`, true},
+		{"#3879 ruby -e", `ruby -e 'File.write("` + dir + `/gh","x")'`, true},
+		{"#3879 node -e", `node -e "require('fs').writeFileSync('` + dir + `/gh','')"`, true},
+		{"#3879 php -r", `php -r 'file_put_contents("` + dir + `/gh","");'`, true},
+		{"#3879 env quoted GOBIN", `env "GOBIN=` + dir + `" go install ./x`, true},
+		{"#3879 go env -w GOPATH", `go env -w GOPATH=` + filepath.Dir(dir), true},
+		{"#3879 GOPATH first entry", `GOPATH=` + filepath.Dir(dir) + `:/tmp/o go install ./x`, true},
+		{"#3879 GOFLAGS -o", `GOFLAGS=-o=` + dir + `/gh go build ./x`, true},
+		{"#3879 nodejs -e", `nodejs -e "require('fs').writeFileSync('` + dir + `/gh','')"`, true},
+		{"#3879 ruby3.3 -e", `ruby3.3 -e 'File.write("` + dir + `/gh","x")'`, true},
+		{"#3879 php8.2 -r", `php8.2 -r 'file_put_contents("` + dir + `/gh","");'`, true},
+		{"#3879 phpunit allowed", `phpunit ` + dir + `/gh`, false},
+		{"#3879 GOPATH second entry allowed", `GOPATH=/tmp/o:` + filepath.Dir(dir) + ` go install ./x`, false},
+		{"#3879 go -C absolute -o allowed", `go -C ` + dir + ` build -o /tmp/x`, false},
+		{"#3879 env GOBIN does not leak", `env GOBIN=` + dir + ` true; go install ./x`, false},
+		{"#3879 GOBIN elsewhere allowed", `GOBIN=/tmp/b go install ./x`, false},
+		{"#3879 go -C tmp allowed", `go -C /tmp build`, false},
+		{"#3879 prefix GOBIN does not leak", `GOBIN=` + dir + ` true; go install ./x`, false},
+		{"#3879 perl -e print allowed", `perl -e 'print 1' ` + dir + `/gh`, false},
+		{"#3879 ruby -e allowed", `ruby -e 'puts 1'`, false},
+		{"#3879 node -e allowed", `node -e 1`, false},
+		{"#3879 sed --null-data allowed", `sed --null-data p ` + dir + `/gh`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,21 +256,28 @@ func TestBinDirFlagWritersDispatched(t *testing.T) {
 	bin, cwd := binDirFixture(t)
 	dir := filepath.Dir(bin)
 	cmds := map[string][]string{
-		"sed":    {"sed -i s/a/b/ " + dir + "/gh", "sed -n 'w " + dir + "/gh' /tmp/x"},
-		"perl":   {"perl -pi -e s/a/b/ " + dir + "/gh", "perl -e 'open(F,\">\",\"" + dir + "/gh\")'"},
-		"tar":    {"tar -xf /tmp/a.tar -C " + dir, "tar -xPf /tmp/a.tar " + dir + "/gh"},
+		"sed":    {"sed -i s/a/b/ " + dir + "/gh", "sed -n 'w " + dir + "/gh' /tmp/x", "sed --in s/a/b/ " + dir + "/gh"},
+		"perl":   {"perl -pi -e s/a/b/ " + dir + "/gh", "perl -e 'open(F,\">\",\"" + dir + "/gh\")'", "perl -0777pi -e s/a/b/ " + dir + "/gh", "perl -e 'rename \"a\",\"" + dir + "/gh\"'"},
+		"tar":    {"tar -xf /tmp/a.tar -C " + dir, "tar -xPf /tmp/a.tar " + dir + "/gh", "tar --ext -f /tmp/a.tar -C " + dir},
 		"unzip":  {"unzip /tmp/a.zip -d " + dir, "unzip -: /nonexistent/a.zip -d /tmp/out"},
-		"go":     {"go build -o " + dir + "/gh ."},
+		"go":     {"go build -o " + dir + "/gh .", "go -C " + dir + " build", "GOBIN=" + dir + " go install ./x"},
 		"python": {"python -c \"open('" + dir + "/gh','w')\""},
+		"ruby":   {"ruby -e 'File.write(\"" + dir + "/gh\",\"x\")'"},
+		"node":   {"node -e \"require('fs').writeFileSync('" + dir + "/gh','')\""},
+		"php":    {"php -r 'file_put_contents(\"" + dir + "/gh\",\"\");'"},
 	}
+	verbs := []string{"ruby", "node", "php"} // runtime-only interpreters (#3879)
 	for _, w := range BinDirFlagWriters {
-		list, ok := cmds[w.Verb]
+		verbs = append(verbs, w.Verb)
+	}
+	for _, verb := range verbs {
+		list, ok := cmds[verb]
 		if !ok {
-			t.Fatalf("flag writer %q has no dispatch test command", w.Verb)
+			t.Fatalf("flag writer %q has no dispatch test command", verb)
 		}
 		for _, cmd := range list {
 			if d := EvaluateCarefulGate(carefulPayload(t, cwd, cmd)); d.Decision != "block" {
-				t.Errorf("%s: in-binDir write allowed: %q %+v", w.Verb, cmd, d)
+				t.Errorf("%s: in-binDir write allowed: %q %+v", verb, cmd, d)
 			}
 		}
 	}

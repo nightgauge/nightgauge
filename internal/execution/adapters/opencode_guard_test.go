@@ -1826,6 +1826,15 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 			"tar xPf /tmp/a.tar " + dir + "/gh",
 			"unzip -: " + dir + "/a.zip",
 			"unzip -o: /tmp/a.zip -d " + dir,
+			// #3878/#3879: long clusters, abbreviations, go -C and GOBIN.
+			"perl -0777pi -e s/a/b/ " + dir + "/gh",
+			"sed -nrsuEi s/a/b/ " + dir + "/gh",
+			"sed --in s/a/b/ " + dir + "/gh",
+			"tar --ab --ext -f /tmp/a.tar " + dir + "/gh",
+			"GOBIN=" + dir + " go install ./cmd/x",
+			"export GOBIN=" + dir,
+			"go env -w GOBIN=" + dir,
+			"go -C " + dir + " build",
 		} {
 			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
 				t.Errorf("shell %q resolves to %q, want %q", cmd, got, openCodeDeny)
@@ -1848,6 +1857,11 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 		"unzip -: /tmp/a.zip -d /tmp/out",
 		"tar -xPf /tmp/a.tar",
 		"sed -n 'w /tmp/o' /tmp/i",
+		"perl -ne 'print' " + bin + "/gh",
+		"perl -e 'print 1' " + bin + "/gh",
+		"perl -lne 'print if /x/' " + bin + "/gh",
+		"GOBIN=/tmp/b go install ./x",
+		"go -C /tmp build",
 	} {
 		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
 			t.Errorf("shell %q resolves to deny, want allowed", cmd)

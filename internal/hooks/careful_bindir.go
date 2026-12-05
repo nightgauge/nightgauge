@@ -39,37 +39,61 @@ type BinDirFlagWriter struct {
 // `sed -n p` and `tar -tf` on a binDir file would be refused. The table drives
 // the OpenCode globs (adapters/opencode_guard.go); binDirEval.dispatch parses
 // each verb's flags itself, and TestBinDirFlagWritersDispatched requires a
-// dispatch case for every row (#3613). "python" covers every python*
-// interpreter (pythonVerbRE) and is fail closed: any python command naming
-// binDir is denied.
+// dispatch case for every row (#3613). The interpreters (interpreterVerbRE:
+// python, ruby, node, php) are fail closed at runtime: any interpreter command
+// naming binDir is denied (#3879). Only python has a glob row: the OpenCode
+// config is capped below Linux's 128 KiB environment-string limit (#3628),
+// so ruby/node/php, and perl's rename, link, system and backticks, are left
+// to the runtime gate.
 //
 // The globs see command text only: a `tar -P` / `unzip -:` command is denied
 // when its text names binDir, and the runtime gate inspects the archive
 // members, failing closed on an archive it cannot read (stdin, xz/zstd, a
 // link member, past the caps). Accepted over-denies: a -P listing of a binDir
-// archive, a perl one-liner using open that names binDir (#3877).
+// archive, a perl one-liner using open that names binDir (#3877); a
+// read-only `go -C DIR vet` (#3879).
+//
+// An `i` past the fourth letter of a perl/sed cluster (`-0777pi`) is pinned
+// to a following space: an unpinned fragment would match a word such as
+// `-ne 'print' DIR/x` (#3878). The pin spans words, so a sed/perl script
+// with a word ending in i (`/api /p`) before binDir is denied too, accepted
+// as fail-safe. A long cluster with a glued suffix (`-0777pi.bak`) is left
+// to the runtime gate, as is an old-style tar P past the fourth letter
+// (`tar xvzfP`).
 var BinDirFlagWriters = []BinDirFlagWriter{
 	// sed's w command and s///w flag write the rest of the line (`w DIR/gh`,
 	// `'wDIR/gh'`); a perl -e program can open() a binDir file (#3877). A form
 	// is a path suffix, so a glob cannot pin w right before the path: any
 	// `w ` before binDir in a sed command is denied (fail-safe), and a glued
 	// w counts only after a quote, since `w/` occurs inside ordinary paths.
-	{Verb: "sed", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*", "?*--in-place*",
+	// ?*-i* also takes --in-place and its abbreviations (--i). -*i takes i
+	// at any cluster position before a space; a glued suffix past the third
+	// letter (`-nrEi.bak`) is left to the runtime gate, which keeps the deny
+	// list under the OpenCode config budget.
+	{Verb: "sed", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-*i *",
 		"?*w *", "?*W *", "?*'w/*", "?*'W/*", "?*'w.*", "?*\"w/*", "?*\"w.*"}},
-	{Verb: "perl", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-???i*", "?*open*"}},
+	{Verb: "perl", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-*i *",
+		"?*open*"}},
 	// A cluster puts C or d up to four letters after the dash (`-xC`, `-xvC`,
 	// `-od`); old-style tar puts C in its first word (`tar xC`).
 	{Verb: "tar", Globs: []string{"?*-C*", "?*-?C*", "?*-??C*", "?*-???C*", "?*-????C*", "?*--di*", " ?C*", " ??C*", " ???C*", " ????C*",
 		// -P/--absolute-names: members keep absolute and .. names (#3877).
-		"?*-P*", "?*-?P*", "?*-??P*", "?*-???P*", "?*-????P*", "?*--abs*", " ?P*", " ??P*", " ???P*"}},
+		"?*-P*", "?*-?P*", "?*-??P*", "?*-???P*", "?*-????P*", "?*--ab*", " ?P*", " ??P*", " ???P*"}},
 	// -: keeps ../ member components (#3877).
 	{Verb: "unzip", Globs: []string{"?*-d*", "?*-?d*", "?*-??d*", "?*-???d*", "?*-:*", "?*-?:*", "?*-??:*", "?*-???:*"}},
-	{Verb: "go", Globs: []string{"?*-o*"}},
+	// go -C DIR moves every relative output into DIR (#3879).
+	{Verb: "go", Globs: []string{"?*-o*", "?*-C*"}},
 	{Verb: "python", Globs: []string{"*"}},
 }
 
-// pythonVerbRE matches python, python3 and python3.12.
-var pythonVerbRE = regexp.MustCompile(`^python[0-9.]*$`)
+// BinDirEnvWriters are environment variables that name a directory a later
+// command writes into (`GOBIN=DIR go install`, `go env -w GOBIN=DIR`). The
+// OpenCode builder denies `*<var>=*<form>*` for each (#3879).
+var BinDirEnvWriters = []string{"GOBIN"}
+
+// interpreterVerbRE matches the fail-closed interpreters: python, python3,
+// python3.12, ruby, node, nodejs and php (#3879).
+var interpreterVerbRE = regexp.MustCompile(`^(python[0-9.]*|ruby[0-9.]*|node|nodejs|php[0-9.]*)$`)
 
 // binDirEnvVar is the variable that names the stage's nightgauge binary.
 const binDirEnvVar = "NIGHTGAUGE_BIN"
@@ -344,6 +368,7 @@ func (e *binDirEval) stmt(st shStmt) bool {
 		}
 		return false
 	}
+	prefix := words[:i]
 	words = words[i:]
 
 	argv := make([]shVal, len(words))
@@ -351,17 +376,34 @@ func (e *binDirEval) stmt(st shStmt) bool {
 		argv[j] = e.expand(w)
 	}
 	argv, rawArgs, info := e.stripWrappers(argv, words)
-	return e.wrapped(argv, rawArgs, info, fed)
+	if len(prefix) == 0 {
+		return e.wrapped(argv, rawArgs, info, fed)
+	}
+	// The command sees its prefix assignments (`GOBIN=DIR go install`);
+	// later statements do not (#3879).
+	c := e.clone()
+	for _, w := range prefix {
+		c.assign(w)
+	}
+	if c.wrapped(argv, rawArgs, info, fed) {
+		e.denyVerb, e.denyWhat = c.denyVerb, c.denyWhat
+		return true
+	}
+	return false
 }
 
 // wrapped applies what the stripped wrappers do to the inner command — their
-// chdirs, output files, `env -S` string and the xargs stdin item — then
-// evaluates it. Chdirs apply to a clone, so they never leak to later
-// statements.
+// chdirs, NAME=value assignments, output files, `env -S` string and the xargs
+// stdin item — then evaluates it. Chdirs and assignments apply to a clone, so
+// they never leak to later statements.
 func (e *binDirEval) wrapped(argv []shVal, rawArgs []string, info wrapInfo, fed bool) bool {
 	ev := e
-	if len(info.chdirs) > 0 {
+	if len(info.chdirs) > 0 || len(info.assigns) > 0 {
 		ev = e.clone()
+		for _, a := range info.assigns {
+			name, val, _ := strings.Cut(a.val, "=")
+			ev.vars[name] = shVal{val: val, ok: true, tainted: a.tainted}
+		}
 	}
 	denied := func() bool {
 		if ev != e {
@@ -466,9 +508,9 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 			return false
 		}
-		return e.perlProgramWrites(args)
+		return e.perlProgram(args)
 	case "tar", "unzip", "go":
-		for _, t := range flagWriterTargets(verb, args) {
+		for _, t := range e.flagWriterTargets(verb, args) {
 			if e.checkTarget(verb, t) {
 				return true
 			}
@@ -485,8 +527,8 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 		}
 		return false
 	}
-	if pythonVerbRE.MatchString(verb) {
-		return e.python(verb, args)
+	if interpreterVerbRE.MatchString(verb) {
+		return e.interpreter(verb, args)
 	}
 	if shellWrappers[verb] {
 		for j := 0; j < len(args); j++ {
@@ -602,13 +644,14 @@ func (e *binDirEval) chdirLiteral(t shVal) {
 }
 
 // inPlace reports whether sed's or perl's arguments edit files in place: a
-// short cluster holding `i` (`-i`, `-pi`, `-i.bak`), or sed's `--in-place`.
+// short cluster holding `i` (`-i`, `-pi`, `-i.bak`), or sed's `--in-place`
+// or an abbreviation of it (`--in`, #3879).
 func inPlace(verb string, args []shVal) bool {
 	for _, a := range args {
 		if !a.ok {
 			continue
 		}
-		if verb == "sed" && strings.HasPrefix(a.val, "--in-place") {
+		if _, _, ok := longPrefix(a.val, "--in-place", 3); verb == "sed" && ok {
 			return true
 		}
 		if strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsRune(a.val, 'i') {
@@ -728,11 +771,12 @@ func isSedWordByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
 }
 
-// perlProgramWrites denies a perl -e/-E program that opens a file inside
-// binDir (#3877): the program names binDir, derives from NIGHTGAUGE_BIN, or
-// opens for writing while the cwd is inside binDir.
-func (e *binDirEval) perlProgramWrites(args []shVal) bool {
-	const verb = "perl -e open"
+// perlProgram fails closed on a perl -e/-E program, as interpreter does
+// (#3877, #3879): rename, link, system and backticks write as surely as open,
+// so a program that names binDir or derives from NIGHTGAUGE_BIN is denied,
+// and so is any program run from a cwd inside binDir.
+func (e *binDirEval) perlProgram(args []shVal) bool {
+	const verb = "perl -e"
 	cwdInside := e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint
 	for j := 0; j < len(args); j++ {
 		a := args[j]
@@ -759,9 +803,6 @@ func (e *binDirEval) perlProgramWrites(args []shVal) bool {
 			}
 			continue
 		}
-		if !strings.Contains(prog.val, "open") {
-			continue
-		}
 		if prog.tainted {
 			return e.deny(verb, "a program derived from "+binDirEnvVar)
 		}
@@ -770,8 +811,8 @@ func (e *binDirEval) perlProgramWrites(args []shVal) bool {
 				return e.deny(verb, "a file under "+f)
 			}
 		}
-		if cwdInside && strings.ContainsAny(prog.val, ">|") || cwdInside && strings.Contains(prog.val, "+<") {
-			return e.deny(verb, "a file relative to the cwd "+e.cwd)
+		if cwdInside {
+			return e.deny(verb, "a program run from the cwd "+e.cwd)
 		}
 	}
 	return false
@@ -780,16 +821,15 @@ func (e *binDirEval) perlProgramWrites(args []shVal) bool {
 // flagWriterTargets returns the paths tar, unzip and go write under their
 // flags (#3613): tar's C option or --directory (or "." when it extracts without
 // one) and its archive when it creates one, unzip's d option (or "." unless it
-// only lists or tests), and go's -o (or "." for `go build` / `go test -c`
-// without one).
-func flagWriterTargets(verb string, args []shVal) []shVal {
+// only lists or tests), and go's targets (goTargets).
+func (e *binDirEval) flagWriterTargets(verb string, args []shVal) []shVal {
 	switch verb {
 	case "tar":
 		return tarTargets(args)
 	case "unzip":
 		return unzipTargets(args)
 	}
-	return goTargets(args)
+	return e.goTargets(args)
 }
 
 // tarValueLetters are tar's short options that take a value; in a dash
@@ -838,6 +878,12 @@ func (o tarOpts) base() shVal {
 
 func tarTargets(args []shVal) []shVal { return parseTar(args).targets }
 
+// isLong reports whether arg is name or an abbreviation of it, without a value.
+func isLong(arg, name string, minLen int) bool {
+	_, has, ok := longPrefix(arg, name, minLen)
+	return ok && !has
+}
+
 // parseTar reads tar's mode, value options and operands into tarOpts.
 func parseTar(args []shVal) tarOpts {
 	var out, operands []shVal
@@ -861,7 +907,7 @@ func parseTar(args []shVal) tarOpts {
 		}
 		if strings.HasPrefix(v, "--") {
 			switch {
-			case v == "--extract" || v == "--get":
+			case isLong(v, "--extract", 5) || isLong(v, "--get", 4):
 				extract = true
 			case v == "--create" || v == "--append" || v == "--update":
 				create = true
@@ -1054,9 +1100,28 @@ func parseUnzip(args []shVal) unzipOpts {
 	return o
 }
 
-func goTargets(args []shVal) []shVal {
+// goTargets returns the paths go writes (#3613, #3879): -o, the working
+// directory for `go build` / `go test -c` without it, the install directory
+// for `go install` ($GOBIN, else the first $GOPATH entry's bin, else
+// $HOME/go/bin), and the GOBIN/GOPATH a `go env -w` persists. A leading
+// `-C dir` makes every relative target relative to dir.
+func (e *binDirEval) goTargets(args []shVal) []shVal {
 	var out []shVal
-	sub, compileTest := "", false
+	// GOFLAGS supplies default flags (`GOFLAGS=-o=DIR/gh go build`); an
+	// unresolved one is an unresolved target.
+	if f, set := e.envVar("GOFLAGS"); set {
+		if !f.ok {
+			out = append(out, f)
+		} else {
+			var flags []shVal
+			for _, w := range strings.Fields(f.val) {
+				flags = append(flags, shVal{val: w, ok: true, tainted: f.tainted})
+			}
+			args = append(flags, args...)
+		}
+	}
+	sub, compileTest, envWrite := "", false, false
+	var chdir *shVal
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok {
@@ -1064,8 +1129,28 @@ func goTargets(args []shVal) []shVal {
 		}
 		v := strings.TrimPrefix(a.val, "-") // Go's flag package accepts --o too.
 		switch {
+		case sub == "" && (v == "-C" || v == "C"):
+			if j+1 < len(args) {
+				j++
+				c := args[j]
+				chdir = &c
+			}
+		case sub == "" && (strings.HasPrefix(v, "-C=") || strings.HasPrefix(v, "C=")):
+			_, val, _ := strings.Cut(v, "=")
+			chdir = &shVal{val: val, ok: true, tainted: a.tainted}
 		case sub == "" && !strings.HasPrefix(a.val, "-"):
 			sub = a.val
+		case sub == "env" && v == "w":
+			envWrite = true
+		case envWrite && assignRE.MatchString(a.val):
+			name, val, _ := strings.Cut(a.val, "=")
+			t := shVal{val: val, ok: true, tainted: a.tainted}
+			switch name {
+			case "GOBIN":
+				out = append(out, t)
+			case "GOPATH":
+				out = append(out, goPathBin(t))
+			}
 		case v == "-o" || v == "o":
 			if j+1 < len(args) {
 				j++
@@ -1082,13 +1167,64 @@ func goTargets(args []shVal) []shVal {
 		// Without -o the executable lands in the working directory.
 		out = append(out, shVal{val: ".", ok: true})
 	}
+	if sub == "install" {
+		out = append(out, e.goInstallDir())
+	}
+	if chdir == nil {
+		return out
+	}
+	for k, t := range out {
+		switch {
+		case !t.ok || filepath.IsAbs(t.val):
+		case !chdir.ok:
+			out[k] = shVal{tainted: chdir.tainted || t.tainted}
+		default:
+			out[k] = shVal{val: filepath.Join(chdir.val, t.val), ok: true, tainted: chdir.tainted || t.tainted}
+		}
+	}
 	return out
 }
 
-// python fails closed (#3613): a static check cannot tell a read from a write
-// in arbitrary Python, so any argument derived from NIGHTGAUGE_BIN or naming
-// binDir, or a run whose cwd is binDir, is denied.
-func (e *binDirEval) python(verb string, args []shVal) bool {
+// goInstallDir is where `go install` puts commands: $GOBIN, else the first
+// $GOPATH entry's bin, else $HOME/go/bin.
+func (e *binDirEval) goInstallDir() shVal {
+	if v, set := e.envVar("GOBIN"); set && (!v.ok || v.val != "") {
+		return v
+	}
+	if v, set := e.envVar("GOPATH"); set && (!v.ok || v.val != "") {
+		return goPathBin(v)
+	}
+	if v, set := e.envVar("HOME"); set && v.ok && v.val != "" {
+		return shVal{val: filepath.Join(v.val, "go", "bin"), ok: true, tainted: v.tainted}
+	}
+	return shVal{}
+}
+
+// envVar is a variable's value and whether the script or environment sets it.
+func (e *binDirEval) envVar(name string) (shVal, bool) {
+	if v, ok := e.vars[name]; ok {
+		return v, true
+	}
+	if v, ok := os.LookupEnv(name); ok {
+		return shVal{val: v, ok: true}, true
+	}
+	return shVal{}, false
+}
+
+// goPathBin is the bin directory of a GOPATH value's first entry.
+func goPathBin(t shVal) shVal {
+	if !t.ok {
+		return t
+	}
+	first, _, _ := strings.Cut(t.val, string(filepath.ListSeparator))
+	return shVal{val: filepath.Join(first, "bin"), ok: true, tainted: t.tainted}
+}
+
+// interpreter fails closed (#3613, #3879): a static check cannot tell a read
+// from a write in arbitrary Python, Ruby, JavaScript or PHP, so any argument
+// derived from NIGHTGAUGE_BIN or naming binDir, or a run whose cwd is binDir,
+// is denied.
+func (e *binDirEval) interpreter(verb string, args []shVal) bool {
 	if e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint {
 		return e.deny(verb, "from a working directory inside binDir")
 	}
@@ -1266,6 +1402,7 @@ type wrapInfo struct {
 	outputs    []wrapOutput
 	split      *shVal   // env -S STRING: the command is STRING then splitRest
 	splitRest  []string // raw words after the -S option
+	assigns    []shVal  // expanded NAME=value words (env, sudo) the command sees
 }
 
 // role records what option key (a short letter or canonical long name) of
@@ -1330,6 +1467,9 @@ func (e *binDirEval) stripWrappers(argv []shVal, raw []string) ([]shVal, []strin
 				j++
 				break opts
 			case o.assignments && assignRE.MatchString(v):
+				// The expanded word: `env "GOBIN=DIR"` assigns as surely as
+				// `env GOBIN=DIR`.
+				info.assigns = append(info.assigns, a)
 				j++
 				continue
 			case !strings.HasPrefix(v, "-"):

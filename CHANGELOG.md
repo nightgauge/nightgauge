@@ -78,6 +78,19 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode bin-dir guard now refuses more writes into the stage binary's
+  directory: an in-place `i` deep in a perl or sed cluster (`perl -0777pi`,
+  `sed -nrsuEi`), abbreviated long options (`sed --in`, `tar --ab`,
+  `tar --ext`, `tar --ge`), `go install` with `GOBIN`, `GOPATH` or the
+  default `$HOME/go/bin`, `go env -w GOBIN=…`/`GOPATH=…`, `-o` in
+  `GOFLAGS`, `go -C DIR build`, and any `perl -e`, `ruby -e`, `node -e` or
+  `php -r` program naming that directory. Prefix assignments
+  (`GOBIN=DIR go install`, `env GOBIN=DIR …`) now reach the command they
+  prefix. To keep the OpenCode config under its size limit, the OpenCode
+  permission globs add only the long perl/sed clusters, `sed --in`,
+  `tar --ab`, `go -C` and `GOBIN=`, and drop the glob for a sed or perl `i`
+  glued to a suffix past the third cluster letter (`sed -nrEi.bak`); every
+  other form above is refused by the runtime gate. (#3878, #3879)
 - The OpenCode bin-dir guard now refuses four more ways to write a file next to
   the stage's `nightgauge` binary: sed's `w` command and `s///w` flag, a `perl -e`
   program that calls `open`, a `tar -P` / `--absolute-names` extract and an `unzip -:`
