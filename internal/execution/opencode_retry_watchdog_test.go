@@ -146,7 +146,8 @@ func TestOpenCodeRetryStormStopsStage(t *testing.T) {
 	}
 	out := runCostStage(t, costStage{
 		model: "anthropic/claude-sonnet-5",
-		run:   fmt.Sprintf("cat %q; sleep 30", storm),
+		// "& wait": bash defers a trapped TERM behind a foreground sleep (#3904).
+		run: fmt.Sprintf("cat %q; sleep 30 & wait", storm),
 	})
 	res := out.result
 	if res.Cancelled {

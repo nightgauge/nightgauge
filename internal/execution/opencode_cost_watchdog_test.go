@@ -110,7 +110,9 @@ if [ -n "$NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL" ]; then
   touch -t 197001010000 "$NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL" 2>/dev/null || true
 fi
 cat > /dev/null
-trap 'touch %q; trap - TERM; kill -TERM $$' TERM
+# #3904: signal the whole group (0), so a child forked after the stop's
+# SIGTERM (the cat-to-sleep window) dies with the shell.
+trap 'touch %q; trap - TERM; kill -TERM 0' TERM
 STEPS=%q
 %s
 `, rows, exportRun, pidFile, stopFile, steps, stage.run)
