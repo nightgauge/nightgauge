@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -328,4 +329,34 @@ func quoteJoin(vs []string) string {
 		q[i] = fmt.Sprintf("%q", v)
 	}
 	return strings.Join(q, ", ")
+}
+
+// productionOpenCodeModelsCatalogReader is the reader as package
+// initialization left it, before TestMain memoizes the catalog (#3926).
+var productionOpenCodeModelsCatalogReader = openCodeModelsCatalogReader
+
+// The binary streams the catalog from the embed on every write, holding no
+// decoded copy, and the streamed bytes are the ones the memoized tests check.
+func TestOpenCodeModelsCatalogStreamsInProduction(t *testing.T) {
+	if reflect.ValueOf(productionOpenCodeModelsCatalogReader).Pointer() != reflect.ValueOf(streamOpenCodeModelsCatalog).Pointer() {
+		t.Fatal("openCodeModelsCatalogReader does not default to streamOpenCodeModelsCatalog")
+	}
+	memoized, err := openCodeModelsCatalogJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := openCodeModelsCatalogReader
+	openCodeModelsCatalogReader = streamOpenCodeModelsCatalog
+	t.Cleanup(func() { openCodeModelsCatalogReader = saved })
+	dir := t.TempDir()
+	if err := writeOpenCodeModelsCatalog(dir); err != nil {
+		t.Fatal(err)
+	}
+	streamed, err := os.ReadFile(OpenCodeModelsCatalogPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(streamed, memoized) {
+		t.Fatalf("streamed catalog (%d bytes) differs from the memoized one (%d bytes)", len(streamed), len(memoized))
+	}
 }
