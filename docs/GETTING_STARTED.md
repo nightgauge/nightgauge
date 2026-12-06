@@ -1,7 +1,7 @@
 # Getting Started
 
-This guide explains how to install and use the nightgauge for your AI
-coding assistant.
+This guide explains how to use Nightgauge with your AI coding assistant once
+it is installed from the [README Quick Start](../README.md#quick-start).
 
 ## Prerequisites
 
@@ -15,92 +15,24 @@ Minimum versions and macOS and Linux install commands for each tool are in the
   - OpenAI Codex
   - Cursor IDE
   - Kiro IDE
-- For Claude Code in a terminal: the `nightgauge` binary, installed below
+- For Claude Code in a terminal: the `nightgauge` binary, from
+  [Install the binary](../README.md#install-the-binary)
 
 ## Installation
 
-### Claude Code (Recommended)
+Install and first-run steps live in one place, the
+[README Quick Start](../README.md#quick-start):
 
-Install the `nightgauge` binary first. It is required: skills call it directly,
-and binary-backed hooks do nothing without it.
-
-```bash
-brew install --cask nightgauge/tap/nightgauge    # macOS
-# or, with Go 1.27.4+ and $GOPATH/bin on PATH:
-go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest
-```
-
-Confirm it with `nightgauge doctor`. [GO_BINARY.md](GO_BINARY.md) has release
-binaries and the full install matrix.
-
-Then add the marketplace and install the plugin. It includes the pipeline and
-utility commands, including smart setup and documentation maintenance:
-
-```bash
-claude plugin marketplace add https://github.com/nightgauge/nightgauge.git#stable
-claude plugin install nightgauge@nightgauge-plugins
-```
-
-These commands are the only route that has been run and shown to install the
-plugin, in a scratch `CLAUDE_CONFIG_DIR` on the Claude Code version that
-`internal/adaptercompat/manifests/claude-headless.json` pins, and
-`scripts/check-plugin-install-docs.sh` re-runs them. Editing `settings.json`
-alone does not: the CLI then reports the plugin not found in the marketplace, and
-neither `claude -p` nor a logged-out interactive startup materializes it. An
-authenticated interactive startup has not been checked.
-
-### GitHub Copilot, OpenAI Codex, Cursor, and Kiro
-
-Copy the AGENTS.md template to your repository:
-
-```bash
-curl -o AGENTS.md https://raw.githubusercontent.com/nightgauge/nightgauge/main/standards/AGENTS_TEMPLATE.md
-```
-
-These tools consume the tool-neutral `AGENTS.md` contract. Claude Code projects
-add a thin `CLAUDE.md` containing `@AGENTS.md` plus any Claude-only behavior.
-
-### OpenAI Codex
-
-#### Codex CLI Quickstart (Beta Adapter)
-
-Codex currently supports the core Nightgauge pipeline via adapter wrappers.
-
-Prerequisites:
-
-- Node.js 24+ (see the repository's `.nvmrc`)
-- `gh` authenticated (`gh auth status`)
-- Built Nightgauge SDK CLI output
-
-From the repository root:
-
-```bash
-# Build the SDK once
-npm run -w @nightgauge/sdk build
-
-# Run the full issue-to-PR path
-scripts/run-stage.sh codex issue-pickup 42
-scripts/run-stage.sh codex feature-planning 42
-scripts/run-stage.sh codex feature-dev 42
-scripts/run-stage.sh codex feature-validate 42
-scripts/run-stage.sh codex pr-create 42
-scripts/run-stage.sh codex pr-merge 42
-```
-
-Known beta limitations:
-
-- Queue/project-sync and some plugin-level automations remain Claude-first
-- Wrappers require built SDK output:
-  `npm run -w @nightgauge/sdk build`
-
-### Cursor IDE
-
-Copy the Cursor rules:
-
-```bash
-mkdir -p .cursor/rules
-curl -o .cursor/rules/nightgauge-standards.mdc https://raw.githubusercontent.com/nightgauge/nightgauge/main/configs/cursor/nightgauge-standards.mdc
-```
+- [Install the binary](../README.md#install-the-binary), required for terminal
+  use
+- [Terminal (Claude Code CLI)](../README.md#terminal-claude-code-cli): the
+  ordered steps from GitHub authentication through the plugin install,
+  `nightgauge doctor` and the first stage
+- [VSCode Extension](../README.md#vscode-extension-recommended-ui)
+- [Other AI assistants](../README.md#other-ai-assistants-copilot-codex-cursor-kiro):
+  the `AGENTS.md` template and Cursor rules
+- [OpenAI Codex CLI](../README.md#openai-codex-cli-beta-adapter): the beta
+  adapter and its stage runner
 
 ## Usage
 
@@ -222,11 +154,9 @@ After installation, verify the setup:
 
 ### Claude Code
 
-```text
-/smart-setup - just show me what's missing
-```
-
-You should see a report of your repository's AI-readiness status.
+Run the read-only `/nightgauge:smart-setup` audit from
+[step 5 of the terminal Quick Start](../README.md#terminal-claude-code-cli). You
+should see a report of your repository's AI-readiness status.
 
 ### Other Tools
 

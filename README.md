@@ -124,7 +124,9 @@ Linux amd64 CLI and VSIX binaries are tested on Debian and Alpine; live
 provider-driven Linux pipelines still have less coverage. Windows is not
 currently supported; use WSL2.
 
-## Install the binary
+## Quick Start
+
+### Install the binary
 
 The `nightgauge` binary is required for terminal use. Skills call it directly, so
 without it a slash command fails at its first `nightgauge` call.
@@ -166,8 +168,6 @@ and 2 when broken.
 Signed release binaries and checksums are available from
 [GitHub Releases](https://github.com/nightgauge/nightgauge/releases). See
 [docs/GO_BINARY.md](docs/GO_BINARY.md) for the full install matrix.
-
-## Quick Start
 
 ### VSCode Extension (Recommended UI)
 
@@ -231,6 +231,9 @@ The terminal path works the same on macOS and Linux. Follow the steps in order.
 
 5. **Check the environment** with `nightgauge doctor` again. It exits 0 when
    healthy, 1 with warnings and 2 when broken, and names each failing check.
+   Then start `claude` in your repository and run
+   `/nightgauge:smart-setup - just show me what's missing` for a read-only
+   audit of what the repository still needs.
 
 6. **Point at your board (optional).** Only the scheduler and board views need
    it; single issues run without it, and doctor only warns (NGD011). To create
@@ -279,6 +282,26 @@ covers moving an older install.
 claude plugin marketplace update nightgauge-plugins
 claude plugin update nightgauge@nightgauge-plugins
 ```
+
+### Other AI assistants (Copilot, Codex, Cursor, Kiro)
+
+These tools read the tool-neutral `AGENTS.md` contract. Copy the template into
+your repository; Claude Code projects add a thin `CLAUDE.md` containing
+`@AGENTS.md` plus any Claude-only behavior.
+
+```bash
+curl -o AGENTS.md https://raw.githubusercontent.com/nightgauge/nightgauge/main/standards/AGENTS_TEMPLATE.md
+```
+
+For Cursor, also copy the rules:
+
+```bash
+mkdir -p .cursor/rules
+curl -o .cursor/rules/nightgauge-standards.mdc https://raw.githubusercontent.com/nightgauge/nightgauge/main/configs/cursor/nightgauge-standards.mdc
+```
+
+To run the pipeline stages from Codex, follow
+[OpenAI Codex CLI (Beta Adapter)](#openai-codex-cli-beta-adapter) below.
 
 <details>
 <summary><strong>Other ways to run it: Grok Build, Codex CLI, Copilot CLI, local models</strong></summary>
@@ -864,6 +887,8 @@ Nightgauge is built on these principles:
 
 - **[Nightgauge Guide](docs/NIGHTGAUGE_SDLC.md)** — Complete adoption
   guide
+- [Getting Started](docs/GETTING_STARTED.md) — Usage, verification and next
+  steps after the Quick Start install
 - [Adapter Selection Guide](docs/ADAPTER_GUIDE.md) — Choose, set up, and
   troubleshoot adapters
 - [Architecture](docs/ARCHITECTURE.md) — System design and patterns

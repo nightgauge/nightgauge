@@ -4,7 +4,9 @@
 # (#2759).
 #
 # Static arm: each install doc states a binary install and `nightgauge doctor`,
-# and no install doc carries a settings-based route, which installs nothing.
+# no install doc carries a settings-based route, which installs nothing, and a
+# pointer doc, which links to the README Quick Start, carries no install
+# command of its own (#3777).
 #
 # Live arm: takes the `claude plugin marketplace add` and `claude plugin install`
 # lines from each doc's fenced bash blocks and runs them, in that doc's order,
@@ -42,11 +44,14 @@ cd "$REPO_ROOT" || exit 2
 MANIFEST="internal/adaptercompat/manifests/claude-headless.json"
 PLUGIN_ID="nightgauge@nightgauge-plugins"
 URL="https://github.com/nightgauge/nightgauge.git"
-INSTALL_DOCS=(README.md claude-plugins/nightgauge/README.md docs/GETTING_STARTED.md)
+INSTALL_DOCS=(README.md claude-plugins/nightgauge/README.md)
 COMMAND_DOCS=("${INSTALL_DOCS[@]}" configs/claude/README.md)
-ALL_DOCS=("${COMMAND_DOCS[@]}" docs/TROUBLESHOOTING.md docs/TESTING.md)
+POINTER_DOCS=(docs/GETTING_STARTED.md)
+ALL_DOCS=("${COMMAND_DOCS[@]}" "${POINTER_DOCS[@]}" docs/TROUBLESHOOTING.md docs/TESTING.md)
 ADD_RE="^claude plugin marketplace add ${URL//./\\.}#stable( --scope project)?$"
 INSTALL_RE="^claude plugin install ${PLUGIN_ID}( --scope project)?$"
+BINARY_INSTALL_RE='brew install --cask nightgauge/tap/nightgauge|go install [^ ]*cmd/nightgauge'
+PLUGIN_COMMAND_RE='claude plugin (marketplace add|install) '
 CLAUDE_TIMEOUT_SECS="${PLUGIN_INSTALL_TIMEOUT_SECS:-300}"
 
 # HARNESS ERROR: ci-local.sh reports the step as INFRASTRUCTURE, not a finding.
@@ -75,9 +80,13 @@ for f in configs/claude/*.json; do
   [ -e "$f" ] && SCANNED+=("$f")
 done
 for doc in "${INSTALL_DOCS[@]}"; do
-  grep -Eq 'brew install --cask nightgauge/tap/nightgauge|go install [^ ]*cmd/nightgauge' "$doc" ||
+  grep -Eq "$BINARY_INSTALL_RE" "$doc" ||
     violation "$doc: no step installs the nightgauge binary"
   grep -q 'nightgauge doctor' "$doc" || violation "$doc: no nightgauge doctor confirmation"
+done
+for doc in "${POINTER_DOCS[@]}"; do
+  grep -Eq "$BINARY_INSTALL_RE|$PLUGIN_COMMAND_RE" "$doc" &&
+    violation "$doc: pointer doc carries an install command; link the README Quick Start instead"
 done
 for doc in "${SCANNED[@]}"; do
   grep -Eq '"plugins"[[:space:]]*:' "$doc" &&

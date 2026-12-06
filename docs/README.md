@@ -10,7 +10,7 @@ repository.
 | [AGENT_GUIDANCE.md](./AGENT_GUIDANCE.md)             | Tool-neutral agent architecture and doc routing    |
 | [NIGHTGAUGE_SDLC.md](./NIGHTGAUGE_SDLC.md)           | **Complete adoption guide for new teams**          |
 | [ARCHITECTURE.md](./ARCHITECTURE.md)                 | Repository structure and design decisions          |
-| [GETTING_STARTED.md](./GETTING_STARTED.md)           | How to install and use plugins                     |
+| [GETTING_STARTED.md](./GETTING_STARTED.md)           | Usage, verification and next steps after install   |
 | [CODE_STANDARDS.md](./CODE_STANDARDS.md)             | Standards for contributing to this repository      |
 | [TESTING.md](./TESTING.md)                           | How to test plugins and configurations             |
 | [GIT_WORKFLOW.md](./GIT_WORKFLOW.md)                 | Branch naming, commit messages, PR guidelines      |
