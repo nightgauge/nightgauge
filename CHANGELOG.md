@@ -22,6 +22,7 @@ changelog, and the release workflow refuses a tag that does not.
   Center card or with `nightgauge autonomous resume` (#3769).
 - `nightgauge doctor` now records, from captured CLI evidence, why gemini, copilot, grok and
   opencode get no login check: none has a status command whose exit code tracks login state.
+  The gemini and copilot evidence comes from the real CLIs (gemini 0.72.0, Copilot CLI 1.0.121).
   A test fails if a CLI adapter has neither a login check nor a recorded reason (#3767).
 - Dependabot alert and stale-remediation card bodies now escape forge-supplied
   package names, advisory IDs, CVE IDs and version ranges, so a hostile value can no longer

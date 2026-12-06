@@ -1479,8 +1479,8 @@ func TestAdapterSpecs_LoginCheckWiredOrSkipped(t *testing.T) {
 // TestNoAuthStatusEvidence_ReasonsNameExistingEvidence (#3767).
 func TestNoAuthStatusEvidence_ReasonsNameExistingEvidence(t *testing.T) {
 	cases := map[string]string{
-		"gemini":   "README.md",
-		"copilot":  "README.md",
+		"gemini":   "gemini-help.txt",
+		"copilot":  "copilot-cli-help.txt",
 		"grok":     "grok-help.txt",
 		"opencode": "opencode-auth-list-no-integrations.txt",
 	}
@@ -1544,5 +1544,69 @@ func TestNoAuthStatusEvidence_OpenCodeAuthListIsNotAStatusCheck(t *testing.T) {
 	}
 	if got := strings.TrimSpace(readNoCatalogFixture(t, "opencode-auth-list-no-integrations.txt")); got != "No authenticated integrations" {
 		t.Errorf("logged-out `opencode auth list` fixture changed: %q", got)
+	}
+}
+
+func TestNoAuthStatusEvidence_GeminiHelpHasNoStatusCommand(t *testing.T) {
+	help := readNoCatalogFixture(t, "gemini-help.txt")
+	start := strings.Index(help, "\nCommands:\n")
+	end := strings.Index(help, "\nPositionals:\n")
+	if start < 0 || end < start {
+		t.Fatal("gemini-help.txt has no Commands section")
+	}
+	// Gemini lists each command as "  gemini <name> ...", so the name is the second word.
+	cmds := map[string]bool{}
+	for _, line := range strings.Split(help[start:end], "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[0] == "gemini" {
+			cmds[f[1]] = true
+		}
+	}
+	if !cmds["models"] || !cmds["mcp"] {
+		t.Errorf("gemini help must list models and mcp, got %v", cmds)
+	}
+	for _, c := range []string{"auth", "status", "whoami", "login"} {
+		if cmds[c] {
+			t.Errorf("gemini help lists %q: revisit geminiNoAuthStatusReason", c)
+		}
+	}
+	out := readNoCatalogFixture(t, "gemini-auth-status-logged-out.txt")
+	if !strings.Contains(out, "Please set an Auth method") {
+		t.Errorf("logged-out `gemini auth status` fixture changed: %q", out)
+	}
+}
+
+func TestNoAuthStatusEvidence_CopilotHelpHasNoStatusCommand(t *testing.T) {
+	help := readNoCatalogFixture(t, "copilot-cli-help.txt")
+	start := strings.Index(help, "\nCommands:\n")
+	end := strings.Index(help, "\nOptions:\n")
+	if start < 0 || end < start {
+		t.Fatal("copilot-cli-help.txt has no Commands section")
+	}
+	cmds := commandNames(help[start:end])
+	if !cmds["login"] {
+		t.Errorf("copilot help must list login, got %v", cmds)
+	}
+	for _, c := range []string{"auth", "status", "whoami", "logout"} {
+		if cmds[c] {
+			t.Errorf("copilot help lists %q: revisit copilotNoAuthStatusReason", c)
+		}
+	}
+	out := readNoCatalogFixture(t, "copilot-auth-status-logged-out.txt")
+	if !strings.Contains(out, "error: Invalid command format.") {
+		t.Errorf("`copilot auth status` fixture changed: %q", out)
+	}
+}
+
+// TestNoAuthStatusEvidence_FixturesHoldNoHostPaths guards the redaction the
+// README promises for the #3767 captures.
+func TestNoAuthStatusEvidence_FixturesHoldNoHostPaths(t *testing.T) {
+	for _, f := range []string{"gemini-help.txt", "gemini-auth-status-logged-out.txt",
+		"copilot-cli-help.txt", "copilot-auth-status-logged-out.txt"} {
+		body := readNoCatalogFixture(t, f)
+		for _, leak := range []string{"/Users/", "/var/folders/", "/private/", "/tmp/"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("%s contains host path %q: redact it", f, leak)
+			}
+		}
 	}
 }

@@ -103,11 +103,42 @@ subcommand whose exit code tracks login state (`adapterSpec.authStatusArgs`,
 arm64) with `perl -e 'alarm 20; exec @ARGV' -- <cmd>` and stdin from
 `/dev/null`.
 
-### gemini and copilot — no CLI installed
+### gemini — no status subcommand
 
-`command -v gemini` and `command -v copilot` both returned nothing. No status
-subcommand can be verified without a CLI, and no output is committed because
-none exists.
+| Field       | Value                                                  |
+| ----------- | ------------------------------------------------------ |
+| Commands    | `gemini --help`, `gemini auth status`                  |
+| CLI version | `0.72.0` (`@google/gemini-cli`, `gemini --version`)    |
+| Exit codes  | 0, 41                                                  |
+| Captured to | `gemini-help.txt`, `gemini-auth-status-logged-out.txt` |
+
+The command list has `mcp`, `extensions`, `skills`, `hooks`, `gemma` and
+`models`, and no `auth`, `login`, `status` or `whoami`. `gemini auth status`
+is not a subcommand: the default `gemini [query..]` command takes it as a
+prompt. Logged out it exits 41 asking for an auth method; logged in it would
+send a model request, so it must never be used as a probe. Pinned by
+`TestNoAuthStatusEvidence_GeminiHelpHasNoStatusCommand`.
+
+### copilot — no status subcommand
+
+| Field       | Value                                                        |
+| ----------- | ------------------------------------------------------------ |
+| Commands    | `copilot --help`, `copilot auth status`                      |
+| CLI version | `GitHub Copilot CLI 1.0.121.` (`@github/copilot`)            |
+| Exit codes  | 0, 1                                                         |
+| Captured to | `copilot-cli-help.txt`, `copilot-auth-status-logged-out.txt` |
+
+The command list has `login` and no `logout`, `auth`, `status` or `whoami`.
+`copilot auth status` exits 1 with `error: Invalid command format.`
+`copilot-help.txt` above is the VS Code shim capture behind the catalog
+decision; `copilot-cli-help.txt` is the real CLI. Pinned by
+`TestNoAuthStatusEvidence_CopilotHelpHasNoStatusCommand`.
+
+Both CLIs were installed with `npm install --prefix <tmp>` (never `-g`) and
+run with `HOME` set to an empty temporary directory and `GEMINI_API_KEY`,
+`GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`GH_TOKEN`, `GITHUB_TOKEN` and `COPILOT_GITHUB_TOKEN` unset, so every capture
+is logged out. Temporary paths are redacted to `<tmp-home>`.
 
 ### grok — no status subcommand
 

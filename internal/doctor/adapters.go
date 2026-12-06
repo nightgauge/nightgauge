@@ -305,14 +305,16 @@ const (
 // no free status subcommand exists whose exit code tracks login state. Full
 // provenance lives in testdata/no-catalog-cli-probes/README.md.
 const (
-	geminiNoAuthStatusReason = "no gemini CLI was installed on the machine used to capture login-check evidence " +
-		"(2026-12-06) — `gemini` was not on PATH, so no status subcommand could be verified " +
-		"(evidence: testdata/no-catalog-cli-probes/README.md). Wire authStatusArgs once a real " +
-		"logged-in and logged-out capture exists (#3767)."
-	copilotNoAuthStatusReason = "no standalone Copilot CLI was installed on the machine used to capture login-check " +
-		"evidence (2026-12-06) — `copilot` was not on PATH, so no status subcommand could be verified " +
-		"(evidence: testdata/no-catalog-cli-probes/README.md). Wire authStatusArgs once a real " +
-		"logged-in and logged-out capture exists (#3767)."
+	geminiNoAuthStatusReason = "gemini CLI has no login-status subcommand — `gemini --help` (0.72.0, captured " +
+		"2026-12-06) lists mcp, extensions, skills, hooks, gemma and models but no auth, status or whoami, and " +
+		"`gemini auth status` is taken as a prompt by the default command: logged out it exits 41 asking for an " +
+		"auth method, logged in it would send a model request " +
+		"(evidence: testdata/no-catalog-cli-probes/gemini-help.txt). " +
+		"Revisit if a future gemini release adds one (#3767)."
+	copilotNoAuthStatusReason = "copilot CLI has no login-status subcommand — `copilot --help` (GitHub Copilot CLI " +
+		"1.0.121, captured 2026-12-06) lists `login` but no logout, status or whoami, and `copilot auth status` " +
+		"exits 1 with `Invalid command format` (evidence: testdata/no-catalog-cli-probes/copilot-cli-help.txt). " +
+		"Revisit if a future copilot release adds one (#3767)."
 	grokNoAuthStatusReason = "grok CLI has no login-status subcommand — `grok help` (grok 1.0.88, captured " +
 		"2026-12-06) lists `login` and `logout` but no status or whoami, and `grok auth status` exits 2 with " +
 		"`unrecognized subcommand` (evidence: testdata/no-catalog-cli-probes/grok-help.txt). " +
