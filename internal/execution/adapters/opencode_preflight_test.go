@@ -1,9 +1,11 @@
 package adapters
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +41,12 @@ var openCodeIntegrationBuild bool
 // makes discovery of a local model's limits find nothing, so no test asks
 // whatever model server this machine runs; a test that discovers swaps in a
 // discovery of its own.
+//
+// And it decodes the pinned models catalog once for the whole binary: each
+// write otherwise bzip2-decodes 9 MB, about a second under -race, and the
+// package writes it some forty times (#3926).
 func TestMain(m *testing.M) {
+	restoreCatalog := memoizeOpenCodeModelsCatalog()
 	cleanup := hometest.Isolate()
 	restorePath := func() {}
 	if !openCodeIntegrationBuild {
@@ -54,7 +61,27 @@ func TestMain(m *testing.M) {
 	restoreForge()
 	restorePath()
 	cleanup()
+	restoreCatalog()
 	os.Exit(code)
+}
+
+// memoizeOpenCodeModelsCatalog serves the catalog from one decode while the
+// embed is the original. A test that swaps in a corrupt stream gets the real
+// streaming reader, so its mid-copy failure still happens.
+func memoizeOpenCodeModelsCatalog() func() {
+	embed := bytes.Clone(openCodeModelsCatalogBzip2)
+	decoded, err := io.ReadAll(streamOpenCodeModelsCatalog())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "opencode_preflight_test: decode the pinned models catalog:", err)
+		os.Exit(1)
+	}
+	openCodeModelsCatalogReader = func() io.Reader {
+		if bytes.Equal(openCodeModelsCatalogBzip2, embed) {
+			return bytes.NewReader(decoded)
+		}
+		return streamOpenCodeModelsCatalog()
+	}
+	return func() { openCodeModelsCatalogReader = streamOpenCodeModelsCatalog }
 }
 
 func installPackageOpenCodeFake() func() {

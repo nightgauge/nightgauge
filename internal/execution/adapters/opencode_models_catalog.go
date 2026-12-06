@@ -63,10 +63,17 @@ var openCodeListedModelTypes = []string{"chat", "decision", "image"}
 // its bundled catalog (TestOpenCodeAnthropicModelsMatchTheBinary, #3608).
 const openCodeUnlistedModelStatus = "deprecated"
 
-// openCodeModelsCatalogReader streams the pinned catalog's JSON out of the
+// openCodeModelsCatalogReader yields the pinned catalog's JSON. In the binary
+// it is streamOpenCodeModelsCatalog, so every write decodes from the embed and
+// nothing holds the decoded 9 MB afterwards. It is a variable only so the
+// adapters test binary can decode once instead of once per write: bzip2 under
+// the race detector costs about a second a write (#3926).
+var openCodeModelsCatalogReader = streamOpenCodeModelsCatalog
+
+// streamOpenCodeModelsCatalog streams the pinned catalog's JSON out of the
 // embedded bzip2. bzip2 has no header to check up front, so a corrupt stream
 // surfaces as an error from Read, and the callers wrap it.
-func openCodeModelsCatalogReader() io.Reader {
+func streamOpenCodeModelsCatalog() io.Reader {
 	return bzip2.NewReader(bytes.NewReader(openCodeModelsCatalogBzip2))
 }
 
