@@ -29,6 +29,8 @@ const (
 // AlertSeverity is the advisory's own severity, normalised to lower case so a
 // GitHub `HIGH` and a hypothetical GitLab `high` compare equal. UNKNOWN is a
 // real value the forge emits, not a parse failure, and is preserved as such.
+// Adapters pass any other forge string through unvalidated, so this is not a
+// closed vocabulary: card Body writers must escape it (#3918).
 type AlertSeverity string
 
 const (

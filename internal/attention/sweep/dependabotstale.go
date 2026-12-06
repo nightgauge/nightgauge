@@ -520,7 +520,7 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 
 	fmt.Fprintf(&b, "\nAdvisories this PR fixes (%d):\n", len(g.alerts))
 	for _, a := range g.alerts {
-		fmt.Fprintf(&b, "- %s — %s severity", attention.EscapeMarkdown(advisoryKey(a)), a.Severity)
+		fmt.Fprintf(&b, "- %s — %s severity", attention.EscapeMarkdown(advisoryKey(a)), attention.EscapeMarkdown(string(a.Severity)))
 		if a.Package != "" {
 			fmt.Fprintf(&b, " in %s", attention.EscapeMarkdown(a.Package))
 		}
