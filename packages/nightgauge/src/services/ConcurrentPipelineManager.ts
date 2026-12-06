@@ -246,7 +246,7 @@ import { getConcurrentPipelineConfig } from "../utils/nightgaugeConfig";
 import type { WorkspaceManager } from "./WorkspaceManager";
 import { throttleInForce, type WorkspaceThrottle } from "./WorkspaceThrottle";
 import { IpcClient } from "./IpcClient";
-import { confirmAndReportPrivateRun, visibilityOption, withVisibility } from "./RunVisibility";
+import { confirmAndReportPrivateRun, visibilityOption } from "./RunVisibility";
 import type { AbandonedDispatchSituation, AttentionEvent, QueueHandBackRef } from "./IpcClientBase";
 import type { TerminalFailureKind } from "../schemas/executionHistory";
 import { endedPartialNoOp, PARTIAL_NO_OP_TERMINAL_KIND } from "./partialNoOp";
@@ -636,6 +636,62 @@ export interface ConcurrentPipelineCallbacks {
     totalPhases: number,
     repo?: string
   ) => void;
+}
+
+/** Lines of git stderr kept in the worktree-failure log. */
+const GIT_STDERR_TAIL_LINES = 5;
+/** Prefix execFile puts before the command line in a rejection message. */
+const EXEC_FAILED_PREFIX = "Command failed:";
+/** git's checkout progress, which says nothing about why the command failed. */
+const GIT_CHECKOUT_PROGRESS_RE = /^\s*Updating files:/;
+
+/** What a failed git child process reported, for the worktree-failure log. */
+export interface GitFailureDescription {
+  exitCode?: number;
+  signal?: string;
+  stderrTail?: string;
+}
+
+/**
+ * Extracts the exit code, signal and last meaningful stderr lines from an
+ * execFile rejection. Checkout progress (`Updating files:`) is dropped so the
+ * log shows the git output that explains the failure (#3907).
+ */
+export function describeGitFailure(error: unknown): GitFailureDescription {
+  if (typeof error !== "object" || error === null) return {};
+  const execError = error as {
+    code?: unknown;
+    signal?: unknown;
+    stderr?: unknown;
+    message?: unknown;
+  };
+  const failure: GitFailureDescription = {};
+  if (typeof execError.code === "number") failure.exitCode = execError.code;
+  if (typeof execError.signal === "string" && execError.signal !== "") {
+    failure.signal = execError.signal;
+  }
+  let text = "";
+  if (typeof execError.stderr === "string" && execError.stderr.trim() !== "") {
+    text = execError.stderr;
+  } else if (typeof execError.message === "string") {
+    const message = execError.message;
+    const newline = message.indexOf("\n");
+    text = message.startsWith(EXEC_FAILED_PREFIX) && newline >= 0 ? message.slice(newline + 1) : "";
+  }
+  const lines = text
+    .split(/[\r\n]+/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "" && !GIT_CHECKOUT_PROGRESS_RE.test(line));
+  if (lines.length > 0) failure.stderrTail = lines.slice(-GIT_STDERR_TAIL_LINES).join("\n");
+  return failure;
+}
+
+function gitFailureLogFields(failure: GitFailureDescription): Record<string, unknown> {
+  return {
+    ...(failure.exitCode !== undefined ? { gitExitCode: failure.exitCode } : {}),
+    ...(failure.signal !== undefined ? { gitSignal: failure.signal } : {}),
+    ...(failure.stderrTail !== undefined ? { gitStderr: failure.stderrTail } : {}),
+  };
 }
 
 /**
@@ -1451,7 +1507,9 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
                     item.title,
                     item.labels,
                     undefined,
-                    withVisibility(undefined, item.visibility)
+                    // Keep the repository: without repoOverride the retry runs
+                    // this issue number in the default repo (#3907).
+                    this.requeueOptions(item)
                   );
                 }
                 this.fillAgain = true;
@@ -2068,6 +2126,7 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           issueNumber: item.issueNumber,
           repoRoot: slotWorktreeManager.getRepoRoot(),
           error: errMsg,
+          ...gitFailureLogFields(describeGitFailure(error)),
           attempt,
         });
 

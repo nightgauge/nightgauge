@@ -23,6 +23,12 @@ and this project adheres to
   changes or a slot frees; a blocker closed meanwhile is still noticed within one
   poll at the current delay (#3518).
 
+### Fixed
+
+- A concurrent slot whose start failed is retried in its own repository, not
+  the default one, and the worktree-failure log shows git's exit code, signal
+  and last error lines (#3907).
+
 ## [0.8.10] - 2026-12-01
 
 ### Added
