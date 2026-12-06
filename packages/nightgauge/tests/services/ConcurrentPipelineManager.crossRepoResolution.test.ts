@@ -360,6 +360,87 @@ describe("ConcurrentPipelineManager — per-command cross-repo worktree resoluti
 
     // The unresolvable item is re-enqueued rather than silently dropped, so
     // it isn't lost — matching the existing slot-start-failure recovery path.
-    expect(queue.enqueue).toHaveBeenCalledWith(99, "Issue #99", undefined, undefined, undefined);
+    // ...under its own repository, never the default one (#3907).
+    expect(queue.enqueue).toHaveBeenCalledWith(99, "Issue #99", undefined, undefined, {
+      repoOverride: { owner: "org", repo: "repo-missing" },
+    });
+  });
+
+  it("re-enqueues a local slot-start failure under its own repository (#3907)", async () => {
+    const workspaceManager = makeWorkspaceManager({
+      "org/repo-a": "/workspace/repo-a",
+      "org/repo-b": "/workspace/repo-b",
+    });
+    const item = makeItem(20, "org/repo-b");
+    const queue = makeQueueService([item]);
+    queue.dequeueIndependent.mockReset();
+    queue.dequeueIndependent
+      .mockResolvedValueOnce([item])
+      // The retry dequeues what was re-enqueued, so a lost repository shows.
+      .mockImplementationOnce(async () => {
+        const call = queue.enqueue.mock.calls.at(-1);
+        if (!call) return [];
+        const repo = (call[4] as { repoOverride?: { owner: string; repo: string } } | undefined)
+          ?.repoOverride;
+        return [makeItem(call[0] as number, repo ? `${repo.owner}/${repo.repo}` : undefined)];
+      })
+      .mockResolvedValue([]);
+    const logger = makeLogger();
+    const manager = new ConcurrentPipelineManager(
+      "/workspace/repo-a",
+      queue as any,
+      createPendingFactory(),
+      logger as any,
+      { maxConcurrent: 3 },
+      workspaceManager as any
+    );
+
+    // repo-b's first worktree creation fails; every later one succeeds.
+    let repoBFailed = false;
+    let repoBCreates = 0;
+    const origCreate = (WorktreeManager as unknown as Mock).getMockImplementation()!;
+    (WorktreeManager as unknown as Mock).mockImplementation(function (
+      this: unknown,
+      repoRoot: string
+    ) {
+      const real = origCreate.call(this, repoRoot);
+      const create = real.create;
+      real.create = vi.fn(async (...args: unknown[]) => {
+        if (repoRoot === "/workspace/repo-b") repoBCreates++;
+        if (repoRoot === "/workspace/repo-b" && !repoBFailed) {
+          repoBFailed = true;
+          throw Object.assign(new Error("Command failed: git worktree add"), {
+            code: 128,
+            stderr: "Updating files: 100% (2/2), done.\nfatal: boom\n",
+          });
+        }
+        return create(...args);
+      });
+      return real;
+    });
+    try {
+      // fillAgain retries the re-enqueued item inside the same fill.
+      await manager.fillSlots();
+      expect(repoBFailed).toBe(true);
+      expect(queue.enqueue).toHaveBeenCalledWith(20, "Issue #20", undefined, undefined, {
+        repoOverride: { owner: "org", repo: "repo-b" },
+      });
+      expect(logger.error).toHaveBeenCalledWith(
+        "Failed to create worktree for concurrent pipeline",
+        expect.objectContaining({ gitExitCode: 128, gitStderr: "fatal: boom" })
+      );
+      // The retried slot runs in repo-b's checkout.
+      expect(repoBCreates).toBe(2);
+      expect(manager.isRunning(20)).toBe(true);
+      // No worktree for #20 is ever made in the default repository.
+      const repoAManagers = (WorktreeManager as unknown as Mock).mock.results
+        .map((r) => r.value)
+        .filter((m) => m.getRepoRoot() === "/workspace/repo-a");
+      for (const m of repoAManagers) {
+        expect(m.create).not.toHaveBeenCalledWith(20, expect.anything(), expect.anything());
+      }
+    } finally {
+      (WorktreeManager as unknown as Mock).mockImplementation(origCreate);
+    }
   });
 });

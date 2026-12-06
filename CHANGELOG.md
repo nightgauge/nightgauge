@@ -78,6 +78,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A concurrent slot whose start failed is re-enqueued under its own
+  repository, requested adapter and model, and open pull request; before, the
+  retry ran the same issue number in the default repository. The
+  worktree-failure log now records git's exit code, signal and last stderr
+  lines instead of checkout progress (#3907).
 - The local gate's `machine state untouched by the run` check no longer fails
   when a live `nightgauge serve` prunes terminal attention cards during the run.
   `PruneTerminal` records each card it removes in the store's `.pruned-cards`

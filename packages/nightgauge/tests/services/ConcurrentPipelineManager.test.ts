@@ -95,7 +95,10 @@ vi.mock("../../src/services/IpcClient", () => ({
   },
 }));
 
-import { ConcurrentPipelineManager } from "../../src/services/ConcurrentPipelineManager";
+import {
+  ConcurrentPipelineManager,
+  describeGitFailure,
+} from "../../src/services/ConcurrentPipelineManager";
 import { fakeCloneLayout } from "../helpers/cloneLayout";
 import * as path from "node:path";
 
@@ -764,5 +767,51 @@ describe("ConcurrentPipelineManager", () => {
 
       expect(orchestratorMocks.mockOrchestrator.stop).toHaveBeenCalled();
     });
+  });
+});
+
+describe("describeGitFailure (#3907)", () => {
+  it("keeps the exit code and drops checkout progress", () => {
+    const d = describeGitFailure(
+      Object.assign(new Error("Command failed: git worktree add"), {
+        code: 128,
+        stderr: "Updating files:  50% (1/2)\rUpdating files: 100% (2/2), done.\n",
+      })
+    );
+    expect(d.exitCode).toBe(128);
+    expect(d.stderrTail).toBeUndefined();
+  });
+
+  it("reports the signal of a killed git", () => {
+    const d = describeGitFailure(Object.assign(new Error("x"), { code: null, signal: "SIGTERM" }));
+    expect(d).toEqual({ signal: "SIGTERM" });
+  });
+
+  it("keeps the fatal lines that follow progress", () => {
+    const d = describeGitFailure(
+      Object.assign(new Error("Command failed"), {
+        code: 128,
+        stderr: "Updating files: 100% (2/2), done.\nfatal: could not lock config file\n",
+      })
+    );
+    expect(d.stderrTail).toBe("fatal: could not lock config file");
+  });
+
+  it("falls back to the message body after Command failed:", () => {
+    const d = describeGitFailure(new Error("Command failed: git x\nfatal: bad ref"));
+    expect(d.stderrTail).toBe("fatal: bad ref");
+  });
+
+  it("keeps only the last five lines", () => {
+    const stderr = ["a", "b", "c", "d", "e", "f", "g"].join("\n");
+    expect(describeGitFailure(Object.assign(new Error("x"), { stderr })).stderrTail).toBe(
+      "c\nd\ne\nf\ng"
+    );
+  });
+
+  it("ignores non-numeric codes and non-object input", () => {
+    expect(describeGitFailure(Object.assign(new Error("x"), { code: "ENOENT" }))).toEqual({});
+    expect(describeGitFailure(null)).toEqual({});
+    expect(describeGitFailure("boom")).toEqual({});
   });
 });
