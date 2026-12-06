@@ -1742,7 +1742,7 @@ func TestProducerReviewCapFallsBackToTheFailureText(t *testing.T) {
 	as := newAttentionProducerScheduler(t)
 	as.raiseReviewCapReached("octocat/acme", 2865, "Capped", "[review-cap-reached] stopped")
 	reqs := openRequests(t, as)
-	if len(reqs) != 1 || !strings.Contains(reqs[0].Body, "[review-cap-reached] stopped") {
+	if len(reqs) != 1 || !strings.Contains(reqs[0].Body, attention.EscapeMarkdown("[review-cap-reached] stopped")) {
 		t.Fatalf("no fallback card: %+v", reqs)
 	}
 }
@@ -2091,7 +2091,7 @@ func TestNotPipelineActionableCard_OtherEndingsStayAckOnly(t *testing.T) {
 			as.raiseNotPipelineActionable("o/r", 7, "title", tc.detail, tc.booked)
 			req := onlyNoOpCard(t, as)
 			if len(req.Options) != 1 || req.Context.PR != 0 || req.Context.Blocker != tc.detail ||
-				!strings.HasPrefix(req.Body, tc.detail+"\n\nThe issue is parked in Backlog") || strings.Contains(req.Body, "still open") {
+				!strings.HasPrefix(req.Body, attention.EscapeMarkdown(tc.detail)+"\n\nThe issue is parked in Backlog") || strings.Contains(req.Body, "still open") {
 				t.Errorf("card = %+v, want the ack-only card of any other ending", req)
 			}
 		})

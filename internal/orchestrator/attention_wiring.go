@@ -456,7 +456,7 @@ func (as *AutonomousScheduler) raiseBlockedByDeferral(repo string, issue int, ti
 		Kind:           attention.KindChoose,
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("Deferred: #%d blocked by an open dependency", issue),
-		Body:           fmt.Sprintf("%s\nRemove a stale blockedBy edge, requeue, or leave deferred.", detail),
+		Body:           fmt.Sprintf("%s\nRemove a stale blockedBy edge, requeue, or leave deferred.", attention.EscapeMarkdown(detail)),
 		Producer:       "blocked-by-deferral",
 		Context:        attention.Context{Repo: repo, Issue: issue, Blocker: detail},
 		Options: []attention.Option{
@@ -512,7 +512,7 @@ func (as *AutonomousScheduler) raiseNotPipelineActionable(repo string, issue int
 		// publication-boundary verdict); the body adds only the way back in.
 		Body: fmt.Sprintf("%s\n\nThe issue is parked in Backlog and will not be retried. "+
 			"Revise the issue or its plan so there is something to build, remove any "+
-			"`owner-action` label, and move it to Ready.", detail),
+			"`owner-action` label, and move it to Ready.", attention.EscapeMarkdown(detail)),
 		Producer: attention.ProducerNotPipelineActionable,
 		Context:  attention.Context{Repo: repo, Issue: issue, Blocker: detail},
 		Options: []attention.Option{
@@ -608,7 +608,7 @@ func cardEvidence(root, evidence string) string {
 func partialNoOpCardBody(detail string, pr int, open []attention.RemainderCriterion) string {
 	reason, _, _ := strings.Cut(detail, unmetDetailSeparator)
 	head := fmt.Sprintf("%s\n\nOpen criteria after PR #%d, with the judge's evidence:\n",
-		clipBytes(reason, noOpReasonMaxBytes), pr)
+		clipEscaped(attention.EscapeMarkdown(reason), noOpReasonMaxBytes), pr)
 	tail := "\nIf they are met, choose close to close the issue as completed. Otherwise revise the issue, " +
 		"remove any `owner-action` label, and move it to Ready, " + parkedReleaseStep + ": Ready alone " +
 		"does not lift its hold. It will not be retried until then."
@@ -634,12 +634,30 @@ func partialNoOpCardBody(detail string, pr int, open []attention.RemainderCriter
 	return head + clipBytes(b.String(), attentionBodyMaxBytes-len(head)-len(tail)) + tail
 }
 
+// clipMarker is the mark clipBytes leaves where it cut.
+const clipMarker = "…"
+
+// clipEscaped clips already-escaped Markdown (#3743). A cut that splits an
+// escape pair leaves an odd run of backslashes before the marker; the unpaired
+// one is dropped so it cannot escape the marker. A complete pair is kept.
+func clipEscaped(s string, n int) string {
+	clipped := clipBytes(s, n)
+	body, cut := strings.CutSuffix(clipped, clipMarker)
+	if !cut {
+		return clipped
+	}
+	if run := len(body) - len(strings.TrimRight(body, `\`)); run%2 == 1 {
+		body = body[:len(body)-1]
+	}
+	return body + clipMarker
+}
+
 // clipBytes shortens s to at most n bytes on a rune boundary, marking the cut.
 func clipBytes(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	const cut = "…"
+	const cut = clipMarker
 	end := n - len(cut)
 	if end <= 0 {
 		return ""
@@ -675,7 +693,7 @@ func (as *AutonomousScheduler) raiseArchitectureApproval(repo string, issue int,
 		Body: fmt.Sprintf("%s\n\nApproving applies the architecture-approval label and requeues the issue; "+
 			"the next run passes the gate and proceeds to feature-dev. "+
 			"Leaving it parks the issue off the dispatch path (In progress, no PR exists) — nothing re-dispatches it and the rest of the queue keeps flowing.",
-			detail),
+			attention.EscapeMarkdown(detail)),
 		Producer: producerArchitectureApprove,
 		Standing: true,
 		// The condition is binary — the issue is either approved or it is not —
@@ -730,7 +748,7 @@ func (as *AutonomousScheduler) raiseReviewCapReached(repo string, issue int, tit
 		fingerprint = "review-cap:" + rec.RunID
 		writeReviewCapRecord(&body, rec, probeReviewCapLocation(as.steerRootFor(repo), rec.Worktree, issue))
 	} else {
-		fmt.Fprintf(&body, "No review record was found: %s\n\n", detail)
+		fmt.Fprintf(&body, "No review record was found: %s\n\n", attention.EscapeMarkdown(detail))
 	}
 	body.WriteString("Release re-runs the pipeline with a fresh round count. It does not resume from the worktree.")
 
@@ -827,7 +845,7 @@ func hostSleptCardBody(repo string, issue int, title, detail string) string {
 	b.WriteString("It was booked as infrastructure, not as a failure of the issue: no lifetime attempt was charged, ")
 	b.WriteString("the repository keeps dispatching, and the issue returns to Ready and retries after a backoff.\n\n")
 	if strings.TrimSpace(detail) != "" {
-		b.WriteString(strings.TrimSpace(strings.TrimPrefix(detail, HostSleptMarker)))
+		b.WriteString(attention.EscapeMarkdown(strings.TrimSpace(strings.TrimPrefix(detail, HostSleptMarker))))
 		b.WriteString("\n\n")
 	} else {
 		b.WriteString(HostSleptPrevention + "\n\n")
@@ -940,7 +958,7 @@ func (as *AutonomousScheduler) raiseUntrustedAuthorSkip(owner, repo string, issu
 		Body: fmt.Sprintf("#%d (\"%s\") was skipped by the eligibility gate at %s. %s. "+
 			"Review the issue. Where the pipeline runs as a GitHub App, a user with write access can "+
 			"apply `%s` to approve it; any later edit to its title or body voids the approval.",
-			issue, attention.EscapeMarkdown(title), gateSite, d.Reason, trust.ApprovedLabel),
+			issue, attention.EscapeMarkdown(title), gateSite, attention.EscapeMarkdown(d.Reason), trust.ApprovedLabel),
 		Producer: producerUntrustedAuthor,
 		Standing: true,
 		// Constant fingerprint: the verdict for a given issue does not change
@@ -1071,7 +1089,7 @@ func (as *AutonomousScheduler) raiseSafetyRailTrip(reason string, epicRef string
 	body := fmt.Sprintf("Autonomous dispatch is stopped across every repository: %s\n\n"+
 		"This is a machine-raised halt — it survives a restart, and Start will refuse to "+
 		"resume it. Resolve this card, or resume explicitly, once you have decided the "+
-		"fleet should continue.", reason)
+		"fleet should continue.", attention.EscapeMarkdown(reason))
 	if epicRef != "" {
 		body = fmt.Sprintf("Epic %s finished and the between-epic checkpoint paused the fleet for "+
 			"human review.\n\n%s\n\nThe checkpoint is `autonomous.safety_rails.epic_checkpoint` "+
@@ -1267,7 +1285,7 @@ func (as *AutonomousScheduler) RaiseTerminalFailure(repo string, issue int, stag
 	}
 	if terminalKind == TerminalKindMergeConflict && haltReason != "" {
 		// #2841: the halt reason carries the conflicting files.
-		b.WriteString(haltReason + "\n\n")
+		b.WriteString(attention.EscapeMarkdown(haltReason) + "\n\n")
 	}
 	if terminalKind == TerminalKindCommitOrphaned {
 		b.WriteString("A killed stage's commit landed off the expected feature branch (most likely a stray `temp-pre-push-<n>` branch left over from a SIGKILL mid pre-push validation) and self-heal could not check out the feature branch to recover it. The commit itself was NOT deleted — the worktree/branch cleanup guard preserves anything ahead of the base branch. Push the stranded branch and open a PR from it by hand before retrying; a plain Retry re-dispatches into a fresh worktree and re-derives the work from scratch instead of reusing the commit.\n\n")
@@ -1508,7 +1526,7 @@ func BuildBranchProtectionBlock(repo string, issue, prNumber int, runID, reason 
 		Kind:           attention.KindUnblock,
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("PR #%d blocked by branch protection", prNumber),
-		Body:           fmt.Sprintf("pr-merge could not merge PR #%d: %s. Fix the failing check / approval on GitHub, then retry.", prNumber, reason),
+		Body:           fmt.Sprintf("pr-merge could not merge PR #%d: %s. Fix the failing check / approval on GitHub, then retry.", prNumber, attention.EscapeMarkdown(reason)),
 		Producer:       "branch-protection",
 		// PR is what the sweep's human-gate producer dedupes against: the same
 		// blocked PR seen from a run and from a repo scan is one fact.
@@ -1547,7 +1565,7 @@ func BuildPrMergeParkedBlock(repo string, issue, prNumber int, runID, reason str
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("#%d: PR #%d parked in In review — pr-merge failed", issue, prNumber),
 		Body: fmt.Sprintf("pr-merge failed and PR #%d was parked in In review: %s. Fix the PR or its checks on GitHub, then retry.",
-			prNumber, reason),
+			prNumber, attention.EscapeMarkdown(reason)),
 		Producer: ProducerPrMergeParked,
 		Context:  attention.Context{Repo: repo, Issue: issue, PR: prNumber, RunID: runID, Stage: "pr-merge", Blocker: reason, TraceRef: runTraceRef(runID)},
 		// Standing so the scheduler can retract it once the PR merges or the
@@ -1945,7 +1963,7 @@ func (s *Scheduler) raiseUnverifiedDeliverable(repo string, issue int, runID str
 	}
 	for _, t := range f.Tiers {
 		if reason := f.TierReasons[t]; reason != "" {
-			b.WriteString(fmt.Sprintf("\n%s tier: %s\n", t, reason))
+			b.WriteString(fmt.Sprintf("\n%s tier: %s\n", t, attention.EscapeMarkdown(reason)))
 		}
 	}
 	b.WriteString("\nVerify the suite manually before relying on it. Each run that ships this way makes the next skip easier to justify and the eventual first execution larger.")
@@ -2015,7 +2033,7 @@ func (s *Scheduler) raiseUnverifiedDeliverableStreak(repo string, tier deliverab
 	body := fmt.Sprintf("The %s tier has now shipped unexecuted %d consecutive time(s) for %s — most recently on #%d.\n\n",
 		tier, next, repo, issue)
 	if reason != "" {
-		body += fmt.Sprintf("Latest reason: %s\n\n", reason)
+		body += fmt.Sprintf("Latest reason: %s\n\n", attention.EscapeMarkdown(reason))
 	}
 	body += "Each consecutive skip makes the precedent argument for the next one stronger while this card's severity is the only thing tracking that. It clears the moment this tier actually executes for any issue in this repo."
 
@@ -2095,7 +2113,7 @@ func (s *Scheduler) raiseAuthFailure(repo string, issue int, runID, reason strin
 		Kind:           attention.KindProvideInput,
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("Authentication failed for %s", repo),
-		Body:           fmt.Sprintf("A definitive auth/permission failure blocked #%d: %s. Re-authenticate the configured identity, then retry.", issue, reason),
+		Body:           fmt.Sprintf("A definitive auth/permission failure blocked #%d: %s. Re-authenticate the configured identity, then retry.", issue, attention.EscapeMarkdown(reason)),
 		Producer:       "auth-preflight",
 		Context:        attention.Context{Repo: repo, Issue: issue, RunID: runID, Blocker: reason, TraceRef: runTraceRef(runID)},
 		Options: []attention.Option{
@@ -2131,7 +2149,7 @@ func gatePluginMissingRequest(repo string, issue int, runID, stage, detail strin
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("#%d stopped: safety gates did not load", issue),
 		Body: fmt.Sprintf("%s#%d stopped at %s before doing any work: %s\n\nNext: %s.",
-			repo, issue, stage, detail, ParkedRemediation(TerminalKindGatePluginMissing, detail)),
+			repo, issue, stage, attention.EscapeMarkdown(detail), ParkedRemediation(TerminalKindGatePluginMissing, detail)),
 		Producer: producerGatePluginMissing,
 		Context: attention.Context{Repo: repo, Issue: issue, RunID: runID, Stage: stage,
 			Blocker: TerminalKindGatePluginMissing, TraceRef: runTraceRef(runID)},
@@ -2193,7 +2211,7 @@ func providerBillingRequest(repo string, issue int, runID, stage, detail string)
 		Severity:       attention.SeverityBlockingRun,
 		Title:          fmt.Sprintf("#%d stopped: the model provider rejected it for billing", issue),
 		Body: fmt.Sprintf("%s#%d stopped at %s. The provider said: %s\n\nNext: %s.",
-			repo, issue, stage, providerBillingMessage(detail), ParkedRemediation(TerminalKindProviderBilling, detail)),
+			repo, issue, stage, attention.EscapeMarkdown(providerBillingMessage(detail)), ParkedRemediation(TerminalKindProviderBilling, detail)),
 		Producer: producerProviderBilling,
 		Context: attention.Context{Repo: repo, Issue: issue, RunID: runID, Stage: stage,
 			Blocker: TerminalKindProviderBilling, TraceRef: runTraceRef(runID)},
@@ -2245,7 +2263,7 @@ func (s *Scheduler) raiseBranchForked(repo string, issue int, runID, branch stri
 			"#%d cannot push: %s\n\n%s"+
 				"No retry clears this. Decide which side survives — reset the local branch onto %s, "+
 				"or delete %s if the remote commit is an orphan from a killed run — then retry.",
-			issue, fork.Detail, preserved, remoteBranch, remoteBranch),
+			issue, attention.EscapeMarkdown(fork.Detail), preserved, remoteBranch, remoteBranch),
 		Producer: "branch-fork",
 		Context: attention.Context{
 			Repo: repo, Issue: issue, RunID: runID,
@@ -2718,7 +2736,7 @@ func (s *Scheduler) raiseEpicIntegration(repo string, epic int, in gh.EpicIntegr
 		body += "\n\nConflicting files: " + strings.Join(files, ", ")
 	}
 	if in.Error != "" {
-		body += "\n\nError: " + in.Error
+		body += "\n\nError: " + attention.EscapeMarkdown(in.Error)
 	}
 	s.raiseAttention(attention.DecisionRequest{
 		IdempotencyKey: keyEpicIntegration(repo, epic),
