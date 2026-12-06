@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- Install and first-run steps now live only in the README Quick Start, which gained the
+  `AGENTS.md` template, the Cursor rules and a `/nightgauge:smart-setup` first check;
+  `docs/GETTING_STARTED.md` links to them instead of repeating them, and a docs check keeps
+  install commands out of it.
+
 ### Fixed
 
 - The first stage a model provider rejects for billing now pauses dispatch across the whole

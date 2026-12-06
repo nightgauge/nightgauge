@@ -102,10 +102,11 @@ fixture() {
   echo '{"max_tested":"9.9.9"}' >"$TMP/internal/adaptercompat/manifests/claude-headless.json"
   cp "$GATE" "$REPO_ROOT/scripts/install-npm-cli.sh" "$TMP/scripts/"
   echo x >"$TMP/claude-plugins/nightgauge/skills/a/SKILL.md"
-  for d in README.md claude-plugins/nightgauge/README.md docs/GETTING_STARTED.md \
-    configs/claude/README.md; do
+  for d in README.md claude-plugins/nightgauge/README.md configs/claude/README.md; do
     printf '%s' "$GOOD" >"$TMP/$d"
   done
+  echo 'Install from the [README Quick Start](../README.md#quick-start).' \
+    >"$TMP/docs/GETTING_STARTED.md"
   echo ok >"$TMP/docs/TROUBLESHOOTING.md"
   echo ok >"$TMP/docs/TESTING.md"
   git -C "$TMP" init -q -b main
@@ -153,8 +154,21 @@ sed -i.bak '/go install/d' "$TMP/README.md"
 expect "missing binary step" 1 "README.md: no step installs"
 
 fixture
-sed -i.bak '/nightgauge doctor/d' "$TMP/docs/GETTING_STARTED.md"
-expect "missing doctor step" 1 "GETTING_STARTED.md: no nightgauge doctor"
+sed -i.bak '/nightgauge doctor/d' "$TMP/claude-plugins/nightgauge/README.md"
+expect "missing doctor step" 1 "nightgauge/README.md: no nightgauge doctor"
+
+# A pointer doc that regrows an install command duplicates the README (#3777).
+fixture
+printf '%s' "$GOOD" >"$TMP/docs/GETTING_STARTED.md"
+expect "pointer doc with install commands" 1 "GETTING_STARTED.md: pointer doc carries an install command"
+
+# Each alternative of the pointer pattern must go red on its own.
+for line in 'brew install --cask nightgauge/tap/nightgauge' \
+  'go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest' "$ADD" "$INSTALL"; do
+  fixture
+  echo "$line" >>"$TMP/docs/GETTING_STARTED.md"
+  expect "pointer doc with only: $line" 1 "GETTING_STARTED.md: pointer doc carries"
+done
 
 fixture
 echo '{"plugins": ["nightgauge"]}' >>"$TMP/docs/TESTING.md"
@@ -182,8 +196,8 @@ fixture
 expect "plugin has no skills" 1 "installed plugin has 0 skills" STUB_NO_SKILLS=1
 
 fixture
-sed -i.bak 's/^claude plugin/  - claude plugin/' "$TMP/docs/GETTING_STARTED.md"
-expect "no commands to run" 1 "GETTING_STARTED.md: no marketplace add command"
+sed -i.bak 's/^claude plugin/  - claude plugin/' "$TMP/claude-plugins/nightgauge/README.md"
+expect "no commands to run" 1 "nightgauge/README.md: no marketplace add command"
 
 fixture
 expect "claude unavailable is a harness error" 2 "HARNESS ERROR" STUB_BROKEN=1
