@@ -1,5 +1,12 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { ACQUIRE_ATTEMPTS, ACQUIRE_BACKOFF_MS, acquireVSCode } from "./acquireVSCode";
+import {
+  ACQUIRE_ATTEMPTS,
+  ACQUIRE_BACKOFF_MS,
+  VSCODE_VERSION,
+  acquireVSCode,
+} from "./acquireVSCode";
 import type { AcquireDeps } from "./acquireVSCode";
 
 /**
@@ -38,6 +45,7 @@ describe("acquireVSCode retry", () => {
 
     expect(await acquireVSCode(deps)).toBe("/tmp/vscode/code");
     expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(VSCODE_VERSION);
     // The healthy path must stay silent: a retry that narrates itself on every
     // green run trains readers to skim past the message that matters.
     expect(slept).toEqual([]);
@@ -93,5 +101,24 @@ describe("acquireVSCode retry", () => {
 
   it("has one backoff fewer than it has attempts", () => {
     expect(ACQUIRE_BACKOFF_MS).toHaveLength(ACQUIRE_ATTEMPTS - 1);
+  });
+});
+
+describe("VSCODE_VERSION pin", () => {
+  it("is an exact MAJOR.MINOR.PATCH, not stable, insiders or a range", () => {
+    expect(VSCODE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("is not older than the extension's engines.vscode floor", () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8")
+    ) as { engines: { vscode: string } };
+    const floor = pkg.engines.vscode
+      .replace(/^[\^~>=]+/, "")
+      .split(".")
+      .map(Number);
+    const pin = VSCODE_VERSION.split(".").map(Number);
+    const cmp = pin[0] - floor[0] || pin[1] - floor[1] || pin[2] - floor[2];
+    expect(cmp).toBeGreaterThanOrEqual(0);
   });
 });

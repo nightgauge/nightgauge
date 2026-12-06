@@ -1234,8 +1234,10 @@ ERROR: the in-host test module never wrote its transcript.
 ```
 
 **Root cause**: the runner could not open a TCP connection to
-`update.code.visualstudio.com`, which `@vscode/test-electron` contacts to
-resolve the VSCode version before downloading it. Roughly 300ms elapses between
+`update.code.visualstudio.com`, which `@vscode/test-electron` contacted to
+resolve the latest VSCode version before downloading it. Since #3705 the tier
+runs a pinned build, so it contacts the service only when that build is not
+already cached in `.vscode-test/`. Roughly 300ms elapses between
 the two lines — that is the Happy Eyeballs attempt timeout expiring with every
 candidate address unreachable, not a slow or truncated download. Nothing in the
 repository is at fault and the change under test is irrelevant.
@@ -1252,11 +1254,11 @@ is this working as designed and needs no action. Three of them followed by
 whether the update service is reachable before re-running, and do not treat it
 as a flaky test.
 
-**Deliberately not done**: caching or pinning the VSCode build. Neither helps.
-The version is resolved over the network on every run before the cache is
-consulted, so a cache does not remove the failing call; pinning would remove it
-but would also stop the tier from answering the question it exists to answer —
-does the extension come up in the VSCode people actually have.
+**Pinned since #3705**: the tier runs `VSCODE_VERSION` from
+`tests/launcher/acquireVSCode.ts`. An explicit version skips the latest-stable
+lookup, and a cached build needs no network at all. The trade-off is that new
+VS Code releases reach the tier only through a deliberate bump; see
+[TESTING.md](TESTING.md).
 
 ### A tree view collapses every expanded node on refresh (#1277)
 
