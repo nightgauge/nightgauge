@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
+	"github.com/nightgauge/nightgauge/internal/state"
+	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
 // fakeDecompositionOps records labels and comments per issue.
@@ -192,5 +195,117 @@ func TestSchedulerLabelIfNeedsDecomposition_BoundedDeadline(t *testing.T) {
 	s.labelIfNeedsDecomposition(context.Background(), "acme/repo", 1, TerminalKindNeedsDecomposition, "x")
 	if !hasDeadline {
 		t.Error("the forge action must run under a deadline")
+	}
+}
+
+// terminalKindGate is a post-condition gate that always fails with a fixed
+// terminal kind, reason and evidence.
+type terminalKindGate struct {
+	res gates.GateResult
+}
+
+func (g terminalKindGate) Name() string { return g.res.GateName }
+
+func (g terminalKindGate) Verify(_ context.Context, _ int, _ string) gates.GateResult {
+	return g.res
+}
+
+// TestRunPipeline_NeedsDecompositionLabelsIssue drives runPipeline through a
+// gate failure and pins the stage-failure call to labelIfNeedsDecomposition
+// (#3698): needs_decomposition labels once with the gate's evidence, and
+// another parked kind does not label.
+//
+// Serial: swaps package var reconcileExecGh (via stubReconcileGhUnreachable).
+func TestRunPipeline_NeedsDecompositionLabelsIssue(t *testing.T) {
+	cases := []struct {
+		name      string
+		stage     state.PipelineStage
+		res       gates.GateResult
+		wantKind  string
+		wantCalls int
+	}{
+		{
+			name:  "needs_decomposition",
+			stage: state.StageFeaturePlanning,
+			res: gates.GateResult{
+				GateName: "planning-size",
+				Reason: gates.NeedsDecompositionMarker + " plan lists 31 files, over max_planned_files=25; " +
+					"plan is size XL but the issue is labelled size:S",
+				Evidence:     []string{"planned_files=31", "max_planned_files=25", "plan_size=XL", "issue_size=S"},
+				Kind:         gates.KindFail,
+				TerminalKind: gates.TerminalKindNeedsDecomposition,
+			},
+			wantKind:  TerminalKindNeedsDecomposition,
+			wantCalls: 1,
+		},
+		{
+			name:  "review_cap_reached",
+			stage: state.StageFeatureValidate,
+			res: gates.GateResult{
+				GateName:     "feature-validate",
+				Reason:       gates.ReviewCapMarker + " review round cap of 3 reached",
+				Kind:         gates.KindFail,
+				TerminalKind: gates.TerminalKindReviewCapReached,
+			},
+			wantKind:  TerminalKindReviewCapReached,
+			wantCalls: 0,
+		},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stubReconcileGhUnreachable(t)
+			root := gitWorkspace(t)
+			// pr-merge is never reached: the gate stops the run earlier.
+			runner := &cliFailureStageRunner{failStage: state.StagePRMerge, errText: "unreachable"}
+			s := buildStallTestScheduler(t, root, runner)
+			s.WithStageGates(map[state.PipelineStage]gates.StageGate{c.stage: terminalKindGate{res: c.res}})
+
+			type call struct {
+				repo   string
+				issue  int
+				detail string
+			}
+			var mu sync.Mutex
+			var calls []call
+			s.applyNeedsDecompositionFn = func(_ context.Context, repo string, issue int, detail string) error {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, call{repo, issue, detail})
+				return nil
+			}
+			item := types.BoardItem{
+				Number: 36980 + i,
+				Repo:   "nightgauge/nightgauge",
+				ID:     "item-3698",
+				Title:  "an oversized plan",
+				Labels: []string{"type:feature"},
+			}
+			s.runPipeline(context.Background(), item)
+
+			var kind string
+			for _, r := range readDailyJSONLRecords(t, root) {
+				if r.IssueNumber == item.Number {
+					kind = r.TerminalFailureKind
+				}
+			}
+			if kind != c.wantKind {
+				t.Fatalf("terminal_failure_kind = %q, want %q", kind, c.wantKind)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(calls) != c.wantCalls {
+				t.Fatalf("applyNeedsDecomposition calls = %d, want %d: %+v", len(calls), c.wantCalls, calls)
+			}
+			for _, got := range calls {
+				if got.repo != item.Repo || got.issue != item.Number {
+					t.Errorf("labelled %s#%d, want %s#%d", got.repo, got.issue, item.Repo, item.Number)
+				}
+				for _, ev := range c.res.Evidence {
+					if !strings.Contains(got.detail, ev) {
+						t.Errorf("detail %q lacks evidence %q", got.detail, ev)
+					}
+				}
+			}
+		})
 	}
 }
