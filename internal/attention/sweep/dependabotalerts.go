@@ -306,7 +306,8 @@ func alertTitle(a forgetypes.SecurityAlert) string {
 // stays open — and a title reading "unknown severity in  — no remediation PR
 // exists" is a card the operator cannot even identify. Falling through
 // package → advisory id → CVE → alert number always leaves something that
-// distinguishes this card from the next one.
+// distinguishes this card from the next one. It returns raw forge text: Title
+// and Blocker stay raw (#3076 ADR-001); Body callers escape it.
 func alertSubject(a forgetypes.SecurityAlert) string {
 	switch {
 	case a.Package != "":
@@ -358,12 +359,12 @@ func alertURL(a forgetypes.SecurityAlert) string {
 func alertBody(repo string, a forgetypes.SecurityAlert) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "%s severity advisory against %s in %s.\n\n", a.Severity, alertSubject(a), repo)
+	fmt.Fprintf(&b, "%s severity advisory against %s in %s.\n\n", a.Severity, attention.EscapeMarkdown(alertSubject(a)), repo)
 	if a.Summary != "" {
 		fmt.Fprintf(&b, "%s\n\n", attention.EscapeMarkdown(a.Summary))
 	}
 
-	fmt.Fprintf(&b, "- Advisory: %s", identifierLine(a))
+	fmt.Fprintf(&b, "- Advisory: %s", attention.EscapeMarkdown(identifierLine(a)))
 	if a.AdvisoryURL != "" {
 		fmt.Fprintf(&b, "\n  %s", a.AdvisoryURL)
 	}
@@ -376,10 +377,10 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 		b.WriteString("\n")
 	}
 	if a.VulnerableRange != "" {
-		fmt.Fprintf(&b, "- Affected versions: %s\n", a.VulnerableRange)
+		fmt.Fprintf(&b, "- Affected versions: %s\n", attention.EscapeMarkdown(a.VulnerableRange))
 	}
 	if a.FirstPatchedVersion != "" {
-		fmt.Fprintf(&b, "- First patched version: %s\n", a.FirstPatchedVersion)
+		fmt.Fprintf(&b, "- First patched version: %s\n", attention.EscapeMarkdown(a.FirstPatchedVersion))
 	} else {
 		b.WriteString("- First patched version: none published\n")
 	}
@@ -416,7 +417,8 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 }
 
 // identifierLine renders the advisory identifier plus its CVE when the forge
-// reported one, and says so plainly when it did not.
+// reported one, and says so plainly when it did not. Raw text; Body callers
+// escape it.
 func identifierLine(a forgetypes.SecurityAlert) string {
 	switch {
 	case a.AdvisoryID != "" && a.CVE != "":

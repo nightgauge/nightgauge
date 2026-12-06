@@ -392,7 +392,8 @@ func staleFingerprint(g *staleRemediation, buckets int, threshold time.Duration)
 func thresholdDays(threshold time.Duration) int { return int(threshold / (24 * time.Hour)) }
 
 // advisoryKey identifies one advisory in a way that survives the forge omitting
-// fields, falling through the same chain dependabot-alerts uses for its prose.
+// fields, falling through the same chain dependabot-alerts uses for its prose. It returns raw forge text: it feeds the
+// raw Title and the fingerprint, so Body callers escape it (#3076 ADR-001).
 func advisoryKey(a forgetypes.SecurityAlert) string {
 	switch {
 	case a.AdvisoryID != "":
@@ -519,12 +520,12 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 
 	fmt.Fprintf(&b, "\nAdvisories this PR fixes (%d):\n", len(g.alerts))
 	for _, a := range g.alerts {
-		fmt.Fprintf(&b, "- %s — %s severity", advisoryKey(a), a.Severity)
+		fmt.Fprintf(&b, "- %s — %s severity", attention.EscapeMarkdown(advisoryKey(a)), a.Severity)
 		if a.Package != "" {
-			fmt.Fprintf(&b, " in %s", a.Package)
+			fmt.Fprintf(&b, " in %s", attention.EscapeMarkdown(a.Package))
 		}
 		if a.FirstPatchedVersion != "" {
-			fmt.Fprintf(&b, ", fixed in %s", a.FirstPatchedVersion)
+			fmt.Fprintf(&b, ", fixed in %s", attention.EscapeMarkdown(a.FirstPatchedVersion))
 		}
 		if advisoryAlreadyCarded(in, a) {
 			b.WriteString("\n  Already in the Action Center as its own advisory card.")
