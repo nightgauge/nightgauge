@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- The local gate (`scripts/ci-local.sh`) now runs the Prettier check
+  concurrently with the build. The contributions generator writes
+  `packages/nightgauge/package.json` atomically (temp file plus rename), so
+  Prettier can never read it half-written (#3748).
+
 ### Fixed
 
 - Dependabot alert and stale-remediation card bodies now escape forge-supplied
