@@ -4,7 +4,7 @@
  *
  * | Dimension | File | Fields |
  * | --- | --- | --- |
- * | learning-effectiveness | `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize`, `terminalKind` |
+ * | learning-effectiveness | `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize`, `terminalKind`, `predictedSize5`, `actualSize5` |
  * | learning-effectiveness | `<clone>/pipeline/calibration.json` | `updated_at` |
  * | skill-drift | `<git-dir>/nightgauge-worktree/health/skill-effectiveness.jsonl` | latest record per (`skill_file`, `commit_hash`) |
  *
@@ -61,6 +61,8 @@ export async function readLearningSignals(
     const completedAt = str(row.completedAt);
     if (!completedAt || !inRange(completedAt, filter)) continue;
     const terminalKind = str(row.terminalKind);
+    const predictedSize5 = str(row.predictedSize5);
+    const actualSize5 = str(row.actualSize5);
     outcomes.push({
       completedAt,
       predictedModel: str(row.predictedModel),
@@ -69,6 +71,9 @@ export async function readLearningSignals(
       actualSize: str(row.actualSize),
       // Absent on rows written before #3687; the SDK reads absence as success.
       ...(terminalKind ? { terminalKind } : {}),
+      // Five-bucket pair (#3687); absent on older rows, read as no pair (#3715).
+      ...(predictedSize5 ? { predictedSize5 } : {}),
+      ...(actualSize5 ? { actualSize5 } : {}),
     });
   }
 

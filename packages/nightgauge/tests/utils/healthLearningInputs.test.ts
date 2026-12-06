@@ -71,6 +71,27 @@ describe("readLearningSignals", () => {
     });
   });
 
+  it("carries the five-bucket size pair when the row has it (#3715)", async () => {
+    fs.mkdirSync(path.join(pipeline, "history"), { recursive: true });
+    const base = {
+      completedAt: "2026-03-10T00:00:00Z",
+      predictedSize: "small",
+      actualSize: "small",
+    };
+    const rows = [{ ...base, predictedSize5: "S", actualSize5: "XS" }, { ...base }];
+    fs.writeFileSync(
+      path.join(pipeline, "history", "outcomes.jsonl"),
+      rows.map((r) => JSON.stringify(r)).join("\n") + "\n"
+    );
+
+    const signals = await readLearningSignals(root, filter);
+    const [current, legacy] = signals!.outcomes;
+    expect(current.predictedSize5).toBe("S");
+    expect(current.actualSize5).toBe("XS");
+    expect(legacy).not.toHaveProperty("predictedSize5");
+    expect(legacy).not.toHaveProperty("actualSize5");
+  });
+
   it("carries terminalKind so failed runs are excluded from size accuracy (#3716)", async () => {
     fs.mkdirSync(path.join(pipeline, "history"), { recursive: true });
     const base = {

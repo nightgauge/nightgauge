@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- The learning-effectiveness health dimension now reports five-bucket size
+  accuracy (`size5Accuracy`, `size5Pairs`) from the `predictedSize5`/`actualSize5`
+  outcome pair beside the three-bucket one. It is reported, not scored, so the
+  dimension score is unchanged, and it is absent when there is no complete
+  successful pair (#3715).
 - A keychain-stored provider API key now reaches stages the VS Code extension
   runs, not just Go-direct runs, under the same scope, spend cap and expiry. The key
   is handed over through a one-shot private file. It never appears in an IPC
