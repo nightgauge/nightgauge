@@ -208,3 +208,103 @@ describe("learning-effectiveness — scored from prediction accuracy", () => {
     expect(r.findings.some((f) => f.title.toLowerCase().includes("worsening"))).toBe(true);
   });
 });
+
+describe("learning-effectiveness — pre-#3687 rows and three-bucket output (#3715)", () => {
+  const threeBucket = (metrics: Record<string, number>) => {
+    const { size5Pairs: _p, size5Accuracy: _a, ...rest } = metrics;
+    return rest;
+  };
+  const SIZE_ACC = ["size", "Accuracy"].join("");
+
+  const fiveBucketRows = Array.from({ length: 6 }, (_, i) =>
+    outcome({
+      completedAt: day(i),
+      terminalKind: "success",
+      predictedSize5: "M",
+      actualSize5: i < 4 ? "M" : "L",
+    })
+  );
+  // Pre-#3687 rows: no terminalKind, no five-bucket fields; some three-bucket misses.
+  const legacyRows = Array.from({ length: 6 }, (_, i) =>
+    outcome({ completedAt: day(6 + i), actualSize: i < 2 ? "large" : "medium" })
+  );
+  const mixed = [...fiveBucketRows, ...legacyRows];
+
+  it("AC 2: pre-#3687 rows contribute no five-bucket pair", () => {
+    const r = run(dataset(mixed, day(11)));
+    expect(r.metrics.size5Pairs).toBe(6);
+    expect(r.metrics.size5Accuracy).toBeCloseTo(4 / 6);
+    const alone = run(dataset(fiveBucketRows, day(11)));
+    expect(alone.metrics.size5Pairs).toBe(r.metrics.size5Pairs);
+    expect(alone.metrics.size5Accuracy).toBe(r.metrics.size5Accuracy);
+  });
+
+  it("AC 2: pre-#3687 rows do not change the three-bucket output", () => {
+    const r = run(dataset(mixed, day(11)));
+    const stripped = mixed.map(({ predictedSize5: _p, actualSize5: _a, ...rest }) => rest);
+    const s = run(dataset(stripped, day(11)));
+    expect(s.metrics.size5Pairs).toBe(0);
+    expect(threeBucket(r.metrics)).toEqual(threeBucket(s.metrics));
+    expect(r.metrics[SIZE_ACC]).toBeCloseTo(10 / 12);
+    expect(r.score).toBe(s.score);
+    expect(r.sampleSize).toBe(s.sampleSize);
+    expect(r.hasEnoughData).toBe(s.hasEnoughData);
+    expect(r.findings).toEqual(s.findings);
+  });
+
+  it("AC 3: existing fixtures keep their pre-#3715 output", () => {
+    const fixtures: Array<{
+      rows: LearningOutcomeEntry[];
+      at: string;
+      expected: Record<string, number>;
+      score: number;
+    }> = [
+      {
+        rows: Array.from({ length: 10 }, (_, i) => outcome({ completedAt: day(i) })),
+        at: day(9),
+        expected: { routingAccuracy: 1, [SIZE_ACC]: 1, routingPairs: 10, sizePairs: 10 },
+        score: 100,
+      },
+      {
+        rows: Array.from({ length: 10 }, (_, i) =>
+          outcome({ completedAt: day(i), actualSize: i < 5 ? "large" : "medium" })
+        ),
+        at: day(9),
+        expected: { [SIZE_ACC]: 0.5, sizePairs: 10 },
+        score: 75,
+      },
+      {
+        rows: Array.from({ length: 8 }, (_, i) =>
+          outcome({ completedAt: day(i), predictedModel: i < 2 ? "opus" : "", actualSize: "large" })
+        ),
+        at: day(7),
+        expected: { routingPairs: 2, [SIZE_ACC]: 0 },
+        score: 0,
+      },
+      {
+        rows: [
+          ...Array.from({ length: 6 }, (_, i) =>
+            outcome({ completedAt: day(i), terminalKind: "success" })
+          ),
+          ...Array.from({ length: 6 }, (_, i) =>
+            outcome({
+              completedAt: day(i),
+              terminalKind: "review_cap_reached",
+              actualSize: "small",
+            })
+          ),
+        ],
+        at: day(6),
+        expected: { sizePairs: 6, [SIZE_ACC]: 1 },
+        score: 100,
+      },
+    ];
+    for (const f of fixtures) {
+      const r = run(dataset(f.rows, f.at));
+      expect(r.metrics.size5Pairs).toBe(0);
+      expect(r.metrics).not.toHaveProperty("size5Accuracy");
+      expect(threeBucket(r.metrics)).toEqual(expect.objectContaining(f.expected));
+      expect(r.score).toBe(f.score);
+    }
+  });
+});
