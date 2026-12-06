@@ -9,6 +9,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.11] - 2026-12-06
+
 ### Changed
 
 - Pipeline stages the extension spawns for `claude` now use the keychain-stored
@@ -1823,7 +1825,8 @@ shipped as [0.2.1].
 - Settings for authentication provider, model selection, and paths
 - Settings for notification sounds, volume, and Do Not Disturb respect
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...HEAD
+[0.8.11]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/nightgauge/nightgauge/compare/v0.8.7...v0.8.8
