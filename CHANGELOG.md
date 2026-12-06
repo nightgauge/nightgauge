@@ -51,6 +51,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- The extension's host smoke tier now runs a pinned VS Code build (1.149.0)
+  and logs the version at startup, so a new VS Code release can no longer turn
+  `main` red on its own. Bump it deliberately; see `docs/TESTING.md`.
 - The read-only `pipeline-researcher` agent now gets only read `gh` verbs (`issue view`,
   `issue list`, `pr view`, `pr list`, `pr diff`) instead of `Bash(gh *)`, so it can no longer
   edit, comment on, close or merge issues and PRs, or POST through `gh api`; a test fails if

@@ -10,7 +10,8 @@
  *   2. Create a throwaway workspace folder — empty, so nothing in
  *      `activationEvents` matches and the extension stays inert until the
  *      activation suite says otherwise.
- *   3. Acquire VSCode — resolve the version and download the build — with a
+ *   3. Acquire the pinned VSCode build (VSCODE_VERSION, logged at startup;
+ *      from `.vscode-test/` or by download) — with a
  *      bounded retry, then launch it with `--extensionDevelopmentPath` at this
  *      package and `--extensionTestsPath` at the bundled entry point.
  *      This happens twice: the main window runs every suite but the two
@@ -38,7 +39,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { downloadAndUnzipVSCode, runTests } from "@vscode/test-electron";
-import { ACQUIRE_ATTEMPTS, acquireVSCode } from "../launcher/acquireVSCode";
+import { ACQUIRE_ATTEMPTS, VSCODE_VERSION, acquireVSCode } from "../launcher/acquireVSCode";
 import { agentHomeEnv, scrubInheritedHostEnv, secretStoreArgs } from "../launcher/hostIsolation";
 import {
   LAUNCH_ATTEMPTS,
@@ -179,10 +180,11 @@ async function main(): Promise<void> {
     process.exit(code);
   }
 
+  console.log(`VSCode host smoke tier: VS Code ${VSCODE_VERSION} (pinned)`);
   let vscodeExecutablePath: string;
   try {
     vscodeExecutablePath = await acquireVSCode({
-      download: () => downloadAndUnzipVSCode(),
+      download: (version) => downloadAndUnzipVSCode(version),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       log: (message) => console.log(message),
       warn: (message) => console.error(`WARN: ${message}`),

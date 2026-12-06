@@ -1,7 +1,9 @@
 /**
  * Acquiring VSCode is the only part of the host smoke tier that talks to a
- * host we do not control: `downloadAndUnzipVSCode()` resolves the version
- * against `update.code.visualstudio.com` and then fetches the build.
+ * host we do not control: `downloadAndUnzipVSCode(VSCODE_VERSION)` fetches the
+ * pinned build from `update.code.visualstudio.com` when it is not already
+ * cached in `.vscode-test/`. Before the pin (#3705) it also resolved the
+ * latest stable version there on every run.
  *
  * That step failed once on `main` (#770). The launcher fix that landed first
  * captured the evidence on its next occurrence — a TCP connect timeout, not a
@@ -32,6 +34,19 @@
  * without hiding a trend.
  */
 
+/**
+ * The VS Code build the host smoke tier runs against (#3705). Pinned so a red
+ * run is attributable to the change under test, not to a VS Code release that
+ * shipped the same day, and so a kept scratch dir can be replayed against the
+ * exact build. An explicit version also skips the latest-stable lookup and
+ * reuses a cached `.vscode-test/` build, so repeat runs need no network.
+ *
+ * To bump: change this value, run `npm run test:host` in packages/nightgauge,
+ * and add a CHANGELOG entry. Keep it an exact MAJOR.MINOR.PATCH, never
+ * `stable` or `insiders`: the test beside this file enforces that.
+ */
+export const VSCODE_VERSION = "1.149.0";
+
 export const ACQUIRE_ATTEMPTS = 3;
 
 /** Delay before attempt N+1. One entry shorter than ACQUIRE_ATTEMPTS: there is
@@ -39,8 +54,8 @@ export const ACQUIRE_ATTEMPTS = 3;
 export const ACQUIRE_BACKOFF_MS = [2_000, 6_000];
 
 export interface AcquireDeps {
-  /** Resolves the version and downloads the build; returns the executable. */
-  download: () => Promise<string>;
+  /** Acquires the given VS Code build (cache or download); returns the executable. */
+  download: (version: string) => Promise<string>;
   sleep: (ms: number) => Promise<void>;
   log: (message: string) => void;
   warn: (message: string) => void;
@@ -51,7 +66,7 @@ export async function acquireVSCode(deps: AcquireDeps): Promise<string> {
 
   for (let attempt = 1; attempt <= ACQUIRE_ATTEMPTS; attempt++) {
     try {
-      const executable = await deps.download();
+      const executable = await deps.download(VSCODE_VERSION);
       if (attempt > 1) {
         deps.log(`VSCode acquired on attempt ${attempt}/${ACQUIRE_ATTEMPTS}.`);
       }

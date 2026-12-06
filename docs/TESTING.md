@@ -108,6 +108,13 @@ because of what it asserts, not how it runs.
 | Extension host smoke (real headless VSCode)                    | `tests/vscode-host/**`                     | `*.host.ts` (entry point), `*.suite.ts` (cases)             | `@vscode/test-electron` via `tests/vscode-host/launch.ts` | `vscode-host` (`.github/workflows/ci.yml`)                |
 | Clean-install release gate (packaged VSIX, real agent + forge) | `tests/clean-install/**` (repo root)       | `driver/driver.js` (in-host driver), `fixture/`, `issue.md` | `scripts/clean-install-e2e.sh` (Docker + Xvfb)            | `clean-install-e2e.yml` (dispatch + weekly; never on PRs) |
 
+The host smoke tier runs a pinned VS Code build, `VSCODE_VERSION` in
+`tests/launcher/acquireVSCode.ts` (#3705), and prints it at startup. Pinning
+keeps a red run attributable to the change under test rather than to a VS Code
+release, lets a kept scratch dir be replayed against the same build, and skips
+the latest-stable lookup so a cached build needs no network. To bump it, edit
+the constant, run `npm run test:host`, and add a CHANGELOG entry.
+
 The clean-install gate also has an offline replay (#3501):
 `go test ./tests/clean-install/`, the `clean-install AC judge replay` step of
 `scripts/ci-local.sh`, judges `issue.md` against the recorded G1 diff in
