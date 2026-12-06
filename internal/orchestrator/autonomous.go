@@ -1256,6 +1256,9 @@ type AutonomousScheduler struct {
 	// releaseMoveStatus overrides the architecture release's board write in
 	// tests; nil writes through projectService.
 	releaseMoveStatus func(ctx context.Context, owner, repoName string, project int, ownerType gh.OwnerType, issue int, status string) error
+	// parkedMoveStatus overrides moveParkedToBacklog's board write in tests
+	// (#3698); nil uses the project service.
+	parkedMoveStatus func(ctx context.Context, owner, repoName string, project int, ownerType gh.OwnerType, issue int, status string) error
 	// inReviewMoveStatus overrides moveIssueToInReview's board write in tests
 	// (#3345); nil uses the project service.
 	inReviewMoveStatus func(ctx context.Context, owner, repoName string, project int, ownerType gh.OwnerType, issue int) error
@@ -8895,7 +8898,16 @@ func (as *AutonomousScheduler) moveParkedToBacklog(parent context.Context, repo 
 	}
 	ctx, cancel := context.WithTimeout(parent, boardRecoveryTimeout)
 	defer cancel()
-	if err := as.projectService(owner, projectNum, ownerType).MoveStatus(ctx, owner, repoName, issue, "Backlog"); err != nil {
+	const status = "Backlog"
+	move := func() error {
+		return as.projectService(owner, projectNum, ownerType).MoveStatus(ctx, owner, repoName, issue, status)
+	}
+	if as.parkedMoveStatus != nil {
+		move = func() error {
+			return as.parkedMoveStatus(ctx, owner, repoName, projectNum, ownerType, issue, status)
+		}
+	}
+	if err := move(); err != nil {
 		log.Printf("autonomous: could not move parked %s#%d to Backlog: %v", repo, issue, err)
 	}
 }
