@@ -14,6 +14,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+## [0.8.11] - 2026-12-06
+
 ### Added
 
 - The learning-effectiveness health dimension now reports five-bucket size
@@ -10139,7 +10141,8 @@ with GitHub Project board integration, dashboard, context file viewer, and
 the first set of commands and settings. Recorded so the extension's changelog
 and this one name the same versions.
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...HEAD
+[0.8.11]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/nightgauge/nightgauge/compare/v0.8.7...v0.8.8
