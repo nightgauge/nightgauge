@@ -863,15 +863,15 @@ func TestOpenCodeTamperGateSpawnsNothing(t *testing.T) {
 
 // openCodePatternAction is what opencode 1.18.30 resolves request to under
 // pm: the action of the LAST pattern that matches it (ADR-022 § 8), "" when
-// none does.
+// none does. Scanning from the last key and stopping at the first match
+// gives the same answer without matching the keys before it (#3929).
 func openCodePatternAction(pm *openCodePatternMap, request string) string {
-	action := ""
-	for _, k := range pm.keys {
-		if openCodeWildcardMatch(request, k) {
-			action = pm.values[k]
+	for i := len(pm.keys) - 1; i >= 0; i-- {
+		if k := pm.keys[i]; openCodeWildcardMatch(request, k) {
+			return pm.values[k]
 		}
 	}
-	return action
+	return ""
 }
 
 // #1651 AC7 finding: a worktree reached through a symlink was refused when a
@@ -1713,63 +1713,81 @@ func TestOpenCodeShellBinDirDenyWorstCaseBypasses(t *testing.T) {
 			}
 		}
 	}
-	denied := func(t *testing.T, cmd string) {
-		t.Helper()
-		if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
-			t.Errorf("whole text %q resolves to %q, want %q", cmd, got, openCodeDeny)
-		}
-		for _, line := range strings.Split(cmd, "\n") {
-			if openCodePatternAction(pm, line) == openCodeDeny {
-				return
-			}
-		}
-		t.Errorf("no line of %q resolves to %q", cmd, openCodeDeny)
-	}
 	seen := map[string]bool{}
 	for _, f := range forms {
 		if seen[f.dir] {
 			continue
 		}
 		seen[f.dir] = true
-		gh := f.dir + "/gh"
-		// The continuation lands inside the bin dir, before "bin/gh", so no
-		// line names a whole bin-dir form.
-		splitAt := len(gh) - len("bin/gh") - 1
-		cases := []struct{ name, cmd string }{
-			{"braced", "{cp,src," + gh + "}"},
-			{"split backslash", "c\\p src " + gh},
-			{"split double quotes", `c""p src ` + gh},
-			{"split single quote", "'c'p src " + gh},
-			{"joined", "cp \\\nsrc " + gh},
-		}
-		for _, verb := range openCodeShellBinDirWriteVerbs {
-			cases = append(cases,
-				struct{ name, cmd string }{verb + " escaped", "\\" + verb + " src " + gh},
-				struct{ name, cmd string }{verb + " double-quoted", `"` + verb + `" src ` + gh},
-				struct{ name, cmd string }{verb + " single-quoted", "'" + verb + "' src " + gh},
-			)
-			for _, spelling := range []string{verb, "/bin/" + verb, "x=1 /bin/" + verb, "\t" + verb,
-				"`" + verb, "\\" + verb, `"` + verb + `"`, "'" + verb + "'"} {
+		// Each distinct form runs in parallel: under -race the matching is
+		// CPU-bound and the forms share no state but pm, which is read-only.
+		t.Run(f.label, func(t *testing.T) {
+			t.Parallel()
+			// Lines repeat across cases, and pm never changes, so each distinct
+			// request is resolved once (#3929).
+			memo := map[string]string{}
+			action := func(request string) string {
+				got, ok := memo[request]
+				if !ok {
+					got = openCodePatternAction(pm, request)
+					memo[request] = got
+				}
+				return got
+			}
+			// A plain loop instead of one subtest per case: ~2,000 subtests spent a
+			// third of the run on goroutine handoff (#3929). label names the case.
+			denied := func(label, cmd string) {
+				t.Helper()
+				if got := action(cmd); got != openCodeDeny {
+					t.Errorf("%s: whole text %q resolves to %q, want %q", label, cmd, got, openCodeDeny)
+				}
+				for _, line := range strings.Split(cmd, "\n") {
+					if action(line) == openCodeDeny {
+						return
+					}
+				}
+				t.Errorf("%s: no line of %q resolves to %q", label, cmd, openCodeDeny)
+			}
+			gh := f.dir + "/gh"
+			// The continuation lands inside the bin dir, before "bin/gh", so no
+			// line names a whole bin-dir form.
+			splitAt := len(gh) - len("bin/gh") - 1
+			cases := []struct{ name, cmd string }{
+				{"braced", "{cp,src," + gh + "}"},
+				{"split backslash", "c\\p src " + gh},
+				{"split double quotes", `c""p src ` + gh},
+				{"split single quote", "'c'p src " + gh},
+				{"joined", "cp \\\nsrc " + gh},
+			}
+			for _, verb := range openCodeShellBinDirWriteVerbs {
 				cases = append(cases,
-					struct{ name, cmd string }{
-						fmt.Sprintf("%q continued", spelling), spelling + " src \\\n" + gh,
-					},
-					struct{ name, cmd string }{
-						fmt.Sprintf("%q path split across continuation", spelling),
-						spelling + " src " + gh[:splitAt] + "\\\n" + gh[splitAt:],
-					},
+					struct{ name, cmd string }{verb + " escaped", "\\" + verb + " src " + gh},
+					struct{ name, cmd string }{verb + " double-quoted", `"` + verb + `" src ` + gh},
+					struct{ name, cmd string }{verb + " single-quoted", "'" + verb + "' src " + gh},
 				)
+				for _, spelling := range []string{verb, "/bin/" + verb, "x=1 /bin/" + verb, "\t" + verb,
+					"`" + verb, "\\" + verb, `"` + verb + `"`, "'" + verb + "'"} {
+					cases = append(cases,
+						struct{ name, cmd string }{
+							fmt.Sprintf("%q continued", spelling), spelling + " src \\\n" + gh,
+						},
+						struct{ name, cmd string }{
+							fmt.Sprintf("%q path split across continuation", spelling),
+							spelling + " src " + gh[:splitAt] + "\\\n" + gh[splitAt:],
+						},
+					)
+				}
 			}
-		}
-		for _, c := range cases {
-			t.Run(f.label+"/"+c.name, func(t *testing.T) { denied(t, c.cmd) })
-		}
-		for _, cmd := range []string{gh + " pr view", "which cp", "ls /bin/cp", "go test ./... \\",
-			gh + " pr create --title x \\"} {
-			if got := openCodePatternAction(pm, cmd); got != openCodeAllow {
-				t.Errorf("%s: %q resolves to %q, want %q", f.label, cmd, got, openCodeAllow)
+			for _, c := range cases {
+				denied(f.label+"/"+c.name, c.cmd)
 			}
-		}
+			for _, cmd := range []string{gh + " pr view", "which cp", "ls /bin/cp", "go test ./... \\",
+				gh + " pr create --title x \\"} {
+				if got := action(cmd); got != openCodeAllow {
+					t.Errorf("%s: %q resolves to %q, want %q", f.label, cmd, got, openCodeAllow)
+				}
+			}
+		})
 	}
 	// Accepted fail-safe (#3638): a continued line naming a verb after `/`.
 	if got := openCodePatternAction(pm, "ls /usr/bin/install \\"); got != openCodeDeny {
