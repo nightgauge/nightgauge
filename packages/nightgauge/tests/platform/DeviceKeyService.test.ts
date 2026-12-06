@@ -137,15 +137,19 @@ function harness(
   };
 }
 
-/** Let the fire-and-forget pass a session event starts run to completion. */
 /**
  * Wait for the fire-and-forget pass a session event starts to log its
  * outcome, and return that line. It never starts a pass of its own, so a
  * trigger that subscribed to nothing stays red.
+ *
+ * The pass derives a key fingerprint with scrypt on the libuv threadpool,
+ * which takes wall-clock time, so the wait is bounded by a deadline rather
+ * than a tick count: 200 zero-delay ticks ran out on a loaded CI runner.
  */
 async function settle(h: Harness): Promise<string | undefined> {
   const info = h.deps.logger.info as unknown as ReturnType<typeof vi.fn>;
-  for (let i = 0; i < 200; i++) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
     const line = info.mock.calls
       .map((c) => String(c[0]))
       .find((m) => /device key issued|no device key requested|not issued/.test(m));
