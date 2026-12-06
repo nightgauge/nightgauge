@@ -86,6 +86,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Attention card bodies render failure details and reasons as literal text.
+  Stage errors, branch-fork details, trust refusals, halt reasons and other
+  pipeline-built detail strings quote git and forge output, so a newline, link
+  or bare URL in them no longer renders as Markdown structure (#3743).
 - A concurrent slot whose start failed is re-enqueued under its own
   repository, requested adapter and model, and open pull request; before, the
   retry ran the same issue number in the default repository. The
