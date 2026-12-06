@@ -39,6 +39,19 @@ func TestSweepBodiesEscapeUntrustedText(t *testing.T) {
 	headRef := "a`b`/" + hostile
 	_, trackingBody := strandedTrackingIssue(forge.OpenPRSummary{Number: 9, HeadRef: headRef}, 3)
 	strandedCard := strandedFollowUpRequest("o/r", forge.OpenPRSummary{Number: 9, HeadRef: headRef}, 3, &forgetypes.Issue{Number: 4}).Body
+	bare := alert
+	bare.Summary = ""
+	pkgAlert := bare
+	pkgAlert.Package = hostile
+	idAlert := bare
+	idAlert.Package, idAlert.AdvisoryID, idAlert.CVE = "", hostile, "CVE-2024-0001"
+	cveAlert := bare
+	cveAlert.Package, cveAlert.CVE = "", hostile
+	verAlert := bare
+	verAlert.VulnerableRange, verAlert.FirstPatchedVersion = hostile, hostile
+	staleOf := func(a forgetypes.SecurityAlert) string {
+		return staleBody(Input{}, &staleRemediation{pr: 9, prTitle: "t", alerts: []forgetypes.SecurityAlert{a}}, 24*time.Hour)
+	}
 	reasoned := notPossible
 	reasoned.Remediation.Reason = hostile
 
@@ -49,6 +62,14 @@ func TestSweepBodiesEscapeUntrustedText(t *testing.T) {
 		"alert reason detail":   {alertBody("o/r", notPossible), escaped},
 		"alert remediation PR":  {alertBody("o/r", prOpen), escaped},
 		"stale PR and summary":  {staleBody(Input{}, &staleRemediation{pr: 9, prTitle: hostile, alerts: []forgetypes.SecurityAlert{alert}}, 24*time.Hour), escaped},
+		"alert package":         {alertBody("o/r", pkgAlert), escaped},
+		"alert advisory id":     {alertBody("o/r", idAlert), escaped},
+		"alert CVE":             {alertBody("o/r", cveAlert), escaped},
+		"alert versions":        {alertBody("o/r", verAlert), escaped},
+		"stale patched version": {staleOf(verAlert), escaped},
+		"stale package":         {staleOf(pkgAlert), escaped},
+		"stale advisory id":     {staleOf(idAlert), escaped},
+		"stale CVE":             {staleOf(cveAlert), escaped},
 		"default-branch checks": {checks.String(), escaped},
 		"stranded tracking":     {trackingBody, attention.CodeSpan(headRef)},
 		"stranded card":         {strandedCard, attention.CodeSpan(headRef)},
@@ -65,5 +86,9 @@ func TestSweepBodiesEscapeUntrustedText(t *testing.T) {
 	}
 	if body := alertBody("o/r", alert); !strings.Contains(body, advisoryURL) {
 		t.Errorf("advisory URL no longer renders as given:\n%s", body)
+	}
+	// Title stays raw: its renderer escapes it (#3076 ADR-001).
+	if title := alertTitle(pkgAlert); !strings.Contains(title, hostile) {
+		t.Errorf("alert title no longer carries the raw package: %q", title)
 	}
 }

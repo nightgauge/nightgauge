@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- Dependabot alert and stale-remediation card bodies now escape forge-supplied
+  package names, advisory IDs, CVE IDs and version ranges, so a hostile value can no longer
+  render as a link, emphasis or HTML (#3744).
+
 ## [0.8.11] - 2026-12-06
 
 ### Added
