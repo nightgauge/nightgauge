@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The first stage a model provider rejects for billing now pauses dispatch across the whole
+  fleet, naming the provider and the issue, instead of starting and parking every other issue
+  on the same account in turn. Runs already in flight finish. Resume dispatch from the Action
+  Center card or with `nightgauge autonomous resume` (#3769).
+
 ## [0.8.11] - 2026-12-06
 
 ### Changed

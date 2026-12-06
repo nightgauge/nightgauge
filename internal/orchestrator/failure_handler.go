@@ -897,7 +897,8 @@ func TerminalKindRemediation(kind string) string {
 			"or update Claude Code if it rejected the plugin, " + parkedReleaseStep + " — a retry meets the same install"
 	case TerminalKindProviderBilling:
 		return "the model provider rejected the stage for billing (the failure text carries its message); add credit " +
-			"to the provider account, or switch the adapter to a subscription login or another provider, " +
+			"to the provider account, or switch the adapter to a subscription login or another provider; if autonomous " +
+			"dispatch paused fleet-wide on the rejection, run `nightgauge autonomous resume`; " +
 			parkedReleaseStep + " — a retry meets the same account"
 	case TerminalKindContextWindowExceeded:
 		return "the prompt outgrew the context the model server has the model loaded with; " +

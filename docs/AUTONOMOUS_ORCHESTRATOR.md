@@ -601,7 +601,8 @@ before completing its first cycle must not leave `state.json` claiming
 #### The machine-halt latch (Issue #405)
 
 When the scheduler halts the fleet _on its own_ — a terminal stage failure
-(`haltQueueOnSlotFailure`), a safety-rail trip, a cascading-failure trip — it
+(`haltQueueOnSlotFailure`), a provider billing rejection (`providerBilling`,
+Issue #3769), a safety-rail trip, a cascading-failure trip — it
 raises a blocking card and waits for a person. That fact is recorded as its own
 persisted field, `machineHalt: { tag, status }`, **not** inferred from
 `status`:
@@ -619,6 +620,12 @@ end of a session, and the standing card retracted on the next cycle with
 nobody having triaged anything. On load, `machineHalt.status` is restored over
 whatever the exit wrote; `Run()` does the same, so the loop comes up
 alive-but-halted and dispatches nothing.
+
+The provider-billing halt is raised by the first stage the provider rejects for
+billing while the fleet is running: every other issue on the account would meet
+the same rejection. Runs in flight finish; a later rejection parks only its own
+issue and keeps the first issue as the named trigger. The fleet card's
+**Resume dispatch** option, like `nightgauge autonomous resume`, clears it.
 
 **Operator rule — Start is not Resume.** `autonomous run`, the Start button,
 and the IPC `autonomous.start` method all bring the backend **up** and come
