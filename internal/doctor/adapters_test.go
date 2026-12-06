@@ -1455,3 +1455,94 @@ func TestAdapterFindings_RegisteredGroup(t *testing.T) {
 		}
 	}
 }
+
+// TestAdapterSpecs_LoginCheckWiredOrSkipped (#3767): every kindCLI adapter
+// declares exactly one of authStatusArgs or authStatusSkipReason, and a wired
+// one also names its login command for the NGD106 remedy.
+func TestAdapterSpecs_LoginCheckWiredOrSkipped(t *testing.T) {
+	for name, spec := range adapterSpecs {
+		if spec.kind != kindCLI {
+			continue
+		}
+		wired := len(spec.authStatusArgs) > 0
+		skipped := spec.authStatusSkipReason != ""
+		if wired == skipped {
+			t.Errorf("adapter %q: exactly one of authStatusArgs/authStatusSkipReason must be set, got wired=%v skipped=%v",
+				name, wired, skipped)
+		}
+		if wired && spec.login == "" {
+			t.Errorf("adapter %q: a wired login check needs a login command", name)
+		}
+	}
+}
+
+// TestNoAuthStatusEvidence_ReasonsNameExistingEvidence (#3767).
+func TestNoAuthStatusEvidence_ReasonsNameExistingEvidence(t *testing.T) {
+	cases := map[string]string{
+		"gemini":   "README.md",
+		"copilot":  "README.md",
+		"grok":     "grok-help.txt",
+		"opencode": "opencode-auth-list-no-integrations.txt",
+	}
+	for name, file := range cases {
+		reason := adapterSpecs[name].authStatusSkipReason
+		if !strings.Contains(reason, "testdata/no-catalog-cli-probes/"+file) || !strings.Contains(reason, "#3767") {
+			t.Errorf("adapter %q: skip reason must name %s and #3767, got %q", name, file, reason)
+		}
+		if _, err := os.Stat(filepath.Join("testdata", "no-catalog-cli-probes", file)); err != nil {
+			t.Errorf("adapter %q: evidence file missing: %v", name, err)
+		}
+	}
+}
+
+func readNoCatalogFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "no-catalog-cli-probes", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// commandNames returns the first word of each indented line in a help listing.
+func commandNames(text string) map[string]bool {
+	names := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		if f := strings.Fields(line); len(f) > 0 && strings.HasPrefix(line, "  ") {
+			names[f[0]] = true
+		}
+	}
+	return names
+}
+
+func TestNoAuthStatusEvidence_GrokHelpHasNoStatusCommand(t *testing.T) {
+	help := readNoCatalogFixture(t, "grok-help.txt")
+	i := strings.Index(help, "\nCommands:\n")
+	if i < 0 {
+		t.Fatal("grok-help.txt has no Commands section")
+	}
+	cmds := commandNames(help[i:])
+	if !cmds["login"] || !cmds["logout"] {
+		t.Errorf("grok help must list login and logout, got %v", cmds)
+	}
+	for _, c := range []string{"status", "whoami", "auth"} {
+		if cmds[c] {
+			t.Errorf("grok help lists %q: revisit grokNoAuthStatusReason", c)
+		}
+	}
+}
+
+func TestNoAuthStatusEvidence_OpenCodeAuthListIsNotAStatusCheck(t *testing.T) {
+	help := readNoCatalogFixture(t, "opencode-auth-help.txt")
+	i := strings.Index(help, "\nSUBCOMMANDS\n")
+	if i < 0 {
+		t.Fatal("opencode-auth-help.txt has no SUBCOMMANDS section")
+	}
+	cmds := commandNames(help[i:])
+	if !cmds["list"] || cmds["status"] || cmds["whoami"] {
+		t.Errorf("opencode auth must list `list` and no status command, got %v", cmds)
+	}
+	if got := strings.TrimSpace(readNoCatalogFixture(t, "opencode-auth-list-no-integrations.txt")); got != "No authenticated integrations" {
+		t.Errorf("logged-out `opencode auth list` fixture changed: %q", got)
+	}
+}

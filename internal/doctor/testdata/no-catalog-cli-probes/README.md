@@ -93,3 +93,53 @@ against, wire it the same way `grok` was wired in #602: a real invocation,
 committed verbatim, parsed by a dedicated `parse<Adapter>Catalog` function,
 with drift tests built by mutating the captured fixture — never a shape
 authored from memory.
+
+## Login-check evidence (#3767)
+
+`nightgauge doctor` raises NGD106 only for adapters with a free status
+subcommand whose exit code tracks login state (`adapterSpec.authStatusArgs`,
+#3758). The rows below back each `authStatusSkipReason` in
+`internal/doctor/adapters.go`. Captured 2026-12-06 on macOS (Darwin 27.2.0,
+arm64) with `perl -e 'alarm 20; exec @ARGV' -- <cmd>` and stdin from
+`/dev/null`.
+
+### gemini and copilot — no CLI installed
+
+`command -v gemini` and `command -v copilot` both returned nothing. No status
+subcommand can be verified without a CLI, and no output is committed because
+none exists.
+
+### grok — no status subcommand
+
+| Field       | Value                                 |
+| ----------- | ------------------------------------- |
+| Command     | `grok help`                           |
+| CLI version | `grok 1.0.88 (2fe3608f7398) [stable]` |
+| Exit code   | 0                                     |
+| Captured to | `grok-help.txt` (verbatim)            |
+
+The command list has `login` and `logout` and no `status` or `whoami`.
+`grok auth status` exits 2 with `error: unrecognized subcommand 'status'`.
+`grok usage` makes a network call; it was not adopted because no logged-out
+capture shows its exit code tracks login state. Pinned by
+`TestNoAuthStatusEvidence_GrokHelpHasNoStatusCommand`.
+
+### opencode — `auth list` is not a status check
+
+| Field       | Value                                                              |
+| ----------- | ------------------------------------------------------------------ |
+| Commands    | `opencode auth --help`, `opencode auth list`                       |
+| CLI version | `opencode v2.4.2`                                                  |
+| Exit codes  | 0, 0                                                               |
+| Captured to | `opencode-auth-help.txt`, `opencode-auth-list-no-integrations.txt` |
+
+`opencode auth` offers `list, login, logout, export, import, switch`, no
+status. With nothing stored, `opencode auth list` prints `No authenticated
+integrations` and exits 0, which breaks the `authStatusArgs` contract (exit 0
+means logged in). opencode also authenticates providers from environment
+variables that `auth list` does not report, so a text match would raise a
+false NGD106. Pinned by
+`TestNoAuthStatusEvidence_OpenCodeAuthListIsNotAStatusCheck`.
+
+Revisit each row when a vendor release adds a status subcommand: capture it
+logged in and logged out, commit both verbatim, then set `authStatusArgs`.

@@ -157,7 +157,14 @@ type adapterSpec struct {
 	// exit 0 means logged in, the contract the SDK's validateCLIAuth uses.
 	// Unset when no such subcommand is known; that adapter gets no login check.
 	authStatusArgs []string
-	mcp            bool // codex: provisions an MCP managed block in config.toml
+	// authStatusSkipReason (kindCLI, #3767) records why a CLI has no
+	// authStatusArgs, naming the captured evidence, in the same form as
+	// catalogSkipReason. Exactly one of authStatusArgs/authStatusSkipReason is
+	// set for every kindCLI adapter. It is declarative and not rendered: a
+	// "no login check" line on every such row would give the operator nothing
+	// to act on.
+	authStatusSkipReason string
+	mcp                  bool // codex: provisions an MCP managed block in config.toml
 	// usableBelowFloor (kindCLI) reports a CLI below minVersion (VersionOK
 	// false, a remediation naming the floor) and leaves it usable. It is
 	// honoured only while floorPolicy is FloorWarn, so a fail_closed manifest
@@ -210,22 +217,24 @@ var adapterSpecs = map[string]adapterSpec{
 		mcp: true, login: "codex login", authStatusArgs: []string{"login", "status"}, catalogSkipReason: codexNoCatalogReason},
 	"gemini": {binary: "gemini", kind: kindCLI,
 		minVersion: compatMinVersion("gemini"), floorPolicy: compatFloorPolicy("gemini"),
-		catalogSkipReason: geminiNoCatalogReason},
+		catalogSkipReason: geminiNoCatalogReason, authStatusSkipReason: geminiNoAuthStatusReason},
 	"gemini-sdk": {kind: kindSDK, apiKeyEnvs: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}},
 	"copilot": {binary: "copilot", kind: kindCLI,
 		minVersion: compatMinVersion("copilot"), floorPolicy: compatFloorPolicy("copilot"),
-		catalogSkipReason: copilotNoCatalogReason},
+		catalogSkipReason: copilotNoCatalogReason, authStatusSkipReason: copilotNoAuthStatusReason},
 	"grok": {binary: "grok", kind: kindCLI,
 		minVersion: compatMinVersion("grok"), floorPolicy: compatFloorPolicy("grok"),
-		login:       "grok login",
-		catalogArgs: []string{"models"}, catalogParser: parseGrokCatalog},
+		login:                "grok login",
+		authStatusSkipReason: grokNoAuthStatusReason,
+		catalogArgs:          []string{"models"}, catalogParser: parseGrokCatalog},
 	// opencode is one adapter over many providers, so its row is its own
 	// (checkOpenCode, opencode.go): the catalog probe runs `opencode models`
 	// under the per-run config and looks for the configured provider/model,
 	// rather than diffing against one registry provider's served models.
 	"opencode": {binary: "opencode", kind: kindCLI,
 		minVersion: compatMinVersion("opencode"), floorPolicy: compatFloorPolicy("opencode"),
-		catalogArgs: []string{"models"}, catalogParser: parseOpenCodeCatalog},
+		authStatusSkipReason: opencodeNoAuthStatusReason,
+		catalogArgs:          []string{"models"}, catalogParser: parseOpenCodeCatalog},
 }
 
 // compatMinVersion and compatFloorPolicy read a CLI adapter's floor from its
@@ -290,6 +299,29 @@ const (
 		"bootstrap shim that fails immediately without a real CLI installed (`Cannot find GitHub Copilot CLI`), " +
 		"not a genuine CLI (evidence: testdata/no-catalog-cli-probes/copilot-help.txt). Wire a probe once real " +
 		"copilot catalog-command output is captured (#604)."
+)
+
+// No-login-check skip reasons (#3767): each names the captured evidence that
+// no free status subcommand exists whose exit code tracks login state. Full
+// provenance lives in testdata/no-catalog-cli-probes/README.md.
+const (
+	geminiNoAuthStatusReason = "no gemini CLI was installed on the machine used to capture login-check evidence " +
+		"(2026-12-06) — `gemini` was not on PATH, so no status subcommand could be verified " +
+		"(evidence: testdata/no-catalog-cli-probes/README.md). Wire authStatusArgs once a real " +
+		"logged-in and logged-out capture exists (#3767)."
+	copilotNoAuthStatusReason = "no standalone Copilot CLI was installed on the machine used to capture login-check " +
+		"evidence (2026-12-06) — `copilot` was not on PATH, so no status subcommand could be verified " +
+		"(evidence: testdata/no-catalog-cli-probes/README.md). Wire authStatusArgs once a real " +
+		"logged-in and logged-out capture exists (#3767)."
+	grokNoAuthStatusReason = "grok CLI has no login-status subcommand — `grok help` (grok 1.0.88, captured " +
+		"2026-12-06) lists `login` and `logout` but no status or whoami, and `grok auth status` exits 2 with " +
+		"`unrecognized subcommand` (evidence: testdata/no-catalog-cli-probes/grok-help.txt). " +
+		"Revisit if a future grok release adds one (#3767)."
+	opencodeNoAuthStatusReason = "opencode CLI has no login-status subcommand whose exit code tracks login state — " +
+		"`opencode auth list` (opencode v2.4.2, captured 2026-12-06) prints `No authenticated integrations` " +
+		"and exits 0, and opencode also authenticates from provider environment variables it does not list " +
+		"(evidence: testdata/no-catalog-cli-probes/opencode-auth-list-no-integrations.txt). " +
+		"Revisit if a future opencode release adds one (#3767)."
 )
 
 // adapterAliases maps user-facing aliases to the canonical adapterSpecs key,
