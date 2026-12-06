@@ -180,3 +180,90 @@ func TestNGD106SelectsAIAdapter(t *testing.T) {
 		t.Fatal("ai_adapter must own NGD106")
 	}
 }
+
+// wiredLoginAdapters lists every adapter with a free login check, so a future
+// wiring (gemini, copilot) is covered by the tests below automatically.
+func wiredLoginAdapters(t *testing.T) []string {
+	t.Helper()
+	var names []string
+	for name, spec := range adapterSpecs {
+		if len(spec.authStatusArgs) > 0 {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		t.Fatal("precondition: at least one adapter wires authStatusArgs")
+	}
+	return names
+}
+
+// AC 4 (#3767): an installed, logged-out wired adapter raises one NGD106 that
+// names the adapter and its login command.
+func TestAdapterLoginFinding_WiredAdapterLoggedOutIsNGD106(t *testing.T) {
+	for _, name := range wiredLoginAdapters(t) {
+		t.Run(name, func(t *testing.T) {
+			spec := adapterSpecs[name]
+			probe := fakeProbe{}.toProbe()
+			probe.runAuthStatus = func(string, []string) (string, error) { return "Not logged in\n", exitErr(t) }
+			f, ok := adapterLoginFinding(AdapterHealth{Adapter: name, OK: true, Path: "/opt/" + spec.binary}, probe)
+			if !ok || f.Code != "NGD106" {
+				t.Fatalf("want NGD106, got ok=%v %+v", ok, f)
+			}
+			text := findingsText([]Finding{f})
+			if !strings.Contains(f.Title, name) || !strings.Contains(text, spec.login) {
+				t.Errorf("finding must name %q and %q, got %q", name, spec.login, text)
+			}
+		})
+	}
+}
+
+// AC 5 (#3767): the login check runs exactly authStatusArgs, once, and never
+// the catalog or the paid model probe.
+func TestAdapterLoginFinding_RunsOnlyAuthStatusArgs(t *testing.T) {
+	for _, name := range wiredLoginAdapters(t) {
+		t.Run(name, func(t *testing.T) {
+			spec := adapterSpecs[name]
+			probe := fakeProbe{}.toProbe()
+			probe.runCatalog = func(string, []string) (string, error) { t.Fatal("catalog must not run"); return "", nil }
+			probe.runModelProbe = func(string, []string) (string, error) { t.Fatal("model probe must not run"); return "", nil }
+			var calls [][]string
+			probe.runAuthStatus = func(_ string, args []string) (string, error) {
+				calls = append(calls, args)
+				return `{"loggedIn": true}`, nil
+			}
+			if _, ok := adapterLoginFinding(AdapterHealth{Adapter: name, OK: true, Path: "/opt/x"}, probe); ok {
+				t.Fatal("a logged-in adapter must raise nothing")
+			}
+			if len(calls) != 1 || strings.Join(calls[0], " ") != strings.Join(spec.authStatusArgs, " ") {
+				t.Fatalf("want one call with %v, got %v", spec.authStatusArgs, calls)
+			}
+		})
+	}
+}
+
+// AC 6 (#3767): a CLI without the status subcommand raises nothing, and a
+// skip-path adapter is never asked.
+func TestAdapterLoginFinding_UnknownCommandAndSkipPathRaiseNothing(t *testing.T) {
+	for _, name := range wiredLoginAdapters(t) {
+		probe := fakeProbe{}.toProbe()
+		probe.runAuthStatus = func(string, []string) (string, error) {
+			return "error: unknown command 'status'", exitErr(t)
+		}
+		if f, ok := adapterLoginFinding(AdapterHealth{Adapter: name, OK: true, Path: "/opt/x"}, probe); ok {
+			t.Errorf("%s: unknown command must raise nothing, got %+v", name, f)
+		}
+	}
+	for name, spec := range adapterSpecs {
+		if spec.authStatusSkipReason == "" {
+			continue
+		}
+		probe := fakeProbe{}.toProbe()
+		probe.runAuthStatus = func(string, []string) (string, error) {
+			t.Fatalf("%s: auth status must not run on a skip-path adapter", name)
+			return "", nil
+		}
+		if _, ok := adapterLoginFinding(AdapterHealth{Adapter: name, OK: true, Path: "/opt/x"}, probe); ok {
+			t.Errorf("%s: skip-path adapter must raise nothing", name)
+		}
+	}
+}

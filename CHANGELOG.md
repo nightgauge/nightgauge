@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge doctor` now records, from captured CLI evidence, why gemini, copilot, grok and
+  opencode get no login check: none has a status command whose exit code tracks login state.
+  A test fails if a CLI adapter has neither a login check nor a recorded reason (#3767).
 - Dependabot alert and stale-remediation card bodies now escape forge-supplied
   package names, advisory IDs, CVE IDs and version ranges, so a hostile value can no longer
   render as a link, emphasis or HTML (#3744).
