@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The first stage a model provider rejects for billing now pauses dispatch across the whole
+  fleet, naming the provider and the issue, instead of starting and parking every other issue
+  on the same account in turn. Runs already in flight finish. Resume dispatch from the Action
+  Center card or with `nightgauge autonomous resume` (#3769).
 - `nightgauge doctor` now records, from captured CLI evidence, why gemini, copilot, grok and
   opencode get no login check: none has a status command whose exit code tracks login state.
   A test fails if a CLI adapter has neither a login check nor a recorded reason (#3767).

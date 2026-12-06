@@ -3173,29 +3173,65 @@ func (as *AutonomousScheduler) fireStatusChangeLocked() {
 func (as *AutonomousScheduler) Pause(reason, triggeredBy string) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	if as.state.Status == "running" {
-		// #3444: skip haltQueueOnSlotFailure pause when a fresh quota
-		// cooldown is in effect — the cooldown is sufficient to prevent
-		// further dispatch and is the auto-recovery path.
-		if triggeredBy == haltTagSlotFailure && as.state.QuotaCooldownUntil != "" {
-			if until, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil && time.Now().UTC().Before(until) {
-				log.Printf("autonomous: declining haltQueueOnSlotFailure pause — quota cooldown active until %s (%s)",
-					as.state.QuotaCooldownUntil, reason)
-				return
-			}
+	if as.state.Status != "running" {
+		return
+	}
+	// #3444: skip haltQueueOnSlotFailure pause when a fresh quota
+	// cooldown is in effect — the cooldown is sufficient to prevent
+	// further dispatch and is the auto-recovery path.
+	if triggeredBy == haltTagSlotFailure && as.state.QuotaCooldownUntil != "" {
+		if until, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil && time.Now().UTC().Before(until) {
+			log.Printf("autonomous: declining haltQueueOnSlotFailure pause — quota cooldown active until %s (%s)",
+				as.state.QuotaCooldownUntil, reason)
+			return
 		}
-		as.state.Status = "paused"
-		as.state.PauseReason = reason
-		as.state.PauseTriggeredBy = triggeredBy
-		as.state.PausedAt = time.Now().UTC().Format(time.RFC3339)
-		// #405 — a machine-raised pause is a halt: latch it so no exit path
-		// can launder it. An operator's own pause is not latched; Start
-		// resumes it exactly as it always has.
-		if machineRaisedHalts[triggeredBy] {
-			as.latchMachineHaltLocked("paused", triggeredBy)
-		}
-		as.persistStateLocked()
-		as.fireStatusChangeLocked()
+	}
+	as.pauseFleetLocked(reason, triggeredBy)
+}
+
+// pauseFleetLocked moves a running fleet to "paused" with its provenance,
+// latching the halt when the tag is machine-raised (#405). It reports whether
+// it paused. Callers hold as.mu: completeRun raises the provider-billing halt
+// (#3769) from under the lock, where Pause() would deadlock.
+func (as *AutonomousScheduler) pauseFleetLocked(reason, triggeredBy string) bool {
+	if as.state.Status != "running" {
+		return false
+	}
+	as.state.Status = "paused"
+	as.state.PauseReason = reason
+	as.state.PauseTriggeredBy = triggeredBy
+	as.state.PausedAt = time.Now().UTC().Format(time.RFC3339)
+	// #405 — a machine-raised pause is a halt: latch it so no exit path
+	// can launder it. An operator's own pause is not latched; Start
+	// resumes it exactly as it always has.
+	if machineRaisedHalts[triggeredBy] {
+		as.latchMachineHaltLocked("paused", triggeredBy)
+	}
+	as.persistStateLocked()
+	as.fireStatusChangeLocked()
+	return true
+}
+
+// raiseProviderBillingHaltLocked pauses the whole fleet on the first stage a
+// provider rejects for billing (#3769): every other issue on the account would
+// meet the same rejection, so dispatching them only parks each in turn. Runs
+// in flight are not aborted, and queued issues are skipped, not touched. When
+// the fleet is already halted or not running, a later rejection parks only its
+// own issue and leaves the first reason — the triggering issue — in place.
+// Caller holds as.mu.
+func (as *AutonomousScheduler) raiseProviderBillingHaltLocked(repo string, issue int, detail string) {
+	if machineHalted(as.state) || as.state.Status != "running" {
+		log.Printf("autonomous: %s#%d %s — fleet already %s; parking this issue only",
+			repo, issue, TerminalKindProviderBilling, as.state.Status)
+		return
+	}
+	provider := billingProvider(detail)
+	reason := fmt.Sprintf("%s rejected %s#%d for billing — dispatch paused fleet-wide until resumed: %s",
+		provider, repo, issue, providerBillingMessage(detail))
+	if as.pauseFleetLocked(reason, haltTagProviderBilling) {
+		log.Printf("autonomous: %s", reason)
+		pausedAt := as.state.PausedAt
+		as.dispatchAttention(func() { as.raiseProviderBillingHalt(provider, repo, issue, detail, pausedAt) })
 	}
 }
 
@@ -3417,6 +3453,7 @@ func (as *AutonomousScheduler) Resume() {
 		// running while the Action Center still says it is stopped. Dispatched:
 		// as.mu is held here, and on a verb path the store lock is too (#2750).
 		as.dispatchAttention(as.resolveSafetyRailTrip)
+		as.dispatchAttention(as.resolveProviderBillingHalt)
 		// #3605 bullet C: clearing the cascading-failure breaker is gated on
 		// explicit user Resume — never on an automatic / self-clear path. We
 		// land here only from operator action, so reset is appropriate.
@@ -4533,13 +4570,19 @@ dispatchLoop:
 // key off it.
 const haltTagSlotFailure = "haltQueueOnSlotFailure"
 
+// haltTagProviderBilling is the PauseTriggeredBy tag of the fleet-wide halt
+// the scheduler raises on itself when a provider rejects a stage for billing
+// (#3769). Only Resume() clears it.
+const haltTagProviderBilling = "providerBilling"
+
 // machineRaisedHalts is the set of PauseTriggeredBy tags that make a Pause()
 // a HALT: a pause a human must clear, raised by the scheduler rather than
-// requested by a person. Pause() latches one (MachineHalt) so no exit path
-// can launder it (#405).
+// requested by a person. pauseFleetLocked latches one (MachineHalt) so no
+// exit path can launder it (#405).
 //
-// Exactly one member, because it is the only machine trigger that arrives
-// through Pause(). The two safety-rail triggers ("safety:rail-check",
+// Two members: the terminal-stage-failure halt, which arrives through Pause(),
+// and the provider-billing halt (#3769), which completeRun raises through
+// pauseFleetLocked. The two safety-rail triggers ("safety:rail-check",
 // CascadePauseReason) write Status="safety_tripped" inline at their trip
 // sites and latch there — same latch, same clearer, different status.
 //
@@ -4558,7 +4601,8 @@ const haltTagSlotFailure = "haltQueueOnSlotFailure"
 // the "Fleet idle" card stays suppressed. Adding a tag here is a deliberate
 // act, not bookkeeping.
 var machineRaisedHalts = map[string]bool{
-	haltTagSlotFailure: true,
+	haltTagSlotFailure:     true,
+	haltTagProviderBilling: true,
 }
 
 // machineHalted reports whether a machine-raised halt is latched — the single
@@ -6691,6 +6735,9 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			as.recordFailureLocked(repo, issue, title, now, reason, terminalFailureKind)
 			log.Printf("autonomous: %s#%d %s — parked for an operator: no retry, no lifetime-cap increment, no cascade feed, no pause — %s",
 				repo, issue, terminalFailureKind, ParkedRemediation(terminalFailureKind, detail))
+			if terminalFailureKind == TerminalKindProviderBilling {
+				as.raiseProviderBillingHaltLocked(repo, issue, detail)
+			}
 			if terminalFailureKind == TerminalKindReviewCapReached {
 				as.dispatchAttention(func() { as.raiseReviewCapReached(repo, issue, title, detail) })
 			}

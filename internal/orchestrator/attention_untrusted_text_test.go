@@ -318,6 +318,14 @@ var untrustedDetailBuilders = map[string]struct {
 		s.raiseProviderBilling("octocat/acme", 51, "run-1", "feature-dev", untrustedBillingDetail)
 		return onlyBody(t, openRunRequests(t, s))
 	}, true, untrustedBillingLine},
+	"providerBillingHaltRequest": {func(t *testing.T) string {
+		return providerBillingHaltRequest("Anthropic", "octocat/acme", 51, untrustedBillingDetail, "t0").Body
+	}, true, untrustedBillingLine},
+	"raiseProviderBillingHalt": {func(t *testing.T) string {
+		as := newAttentionProducerScheduler(t)
+		as.raiseProviderBillingHalt("Anthropic", "octocat/acme", 51, untrustedBillingDetail, "t0")
+		return onlyBody(t, openRequests(t, as))
+	}, true, untrustedBillingLine},
 	"RaiseProviderBilling": {func(t *testing.T) string {
 		s := newAttentionProducerRunScheduler(t)
 		RaiseProviderBilling(s.attention, "octocat/acme", 51, "run-1", "feature-dev", untrustedBillingDetail)

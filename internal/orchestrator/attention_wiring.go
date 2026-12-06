@@ -62,6 +62,7 @@ const (
 	producerEpicIntegration     = "epic-integration"
 	producerGatePluginMissing   = "gate-plugin-missing"
 	producerProviderBilling     = "provider-billing"
+	producerProviderBillingHalt = "provider-billing-halt"
 	producerReviewCap           = "review-cap"
 	producerResumeNoOp          = "resume-no-op"
 	producerHostSlept           = "host-slept"
@@ -2182,7 +2183,10 @@ func (s *Scheduler) raiseGatePluginMissing(repo string, issue int, runID, stage,
 // providerBillingMessageMaxBytes caps the provider's message on the card.
 const providerBillingMessageMaxBytes = 1000
 
-var providerBillingMarkers = []string{"[provider-billing]", "provider_billing", "billing_error", "credit balance is too low"}
+// anthropicBillingMarkers are the markers that name Anthropic as the provider.
+var anthropicBillingMarkers = []string{"billing_error", "credit balance is too low"}
+
+var providerBillingMarkers = append([]string{"[provider-billing]", "provider_billing"}, anthropicBillingMarkers...)
 
 // providerBillingMessage returns the failure text's line that carries the
 // provider's billing rejection. With none it returns a fixed sentence: the raw
@@ -2223,6 +2227,67 @@ func providerBillingRequest(repo string, issue int, runID, stage, detail string)
 		DefaultAction: "park",
 		ExpiresAt:     expiryFromNow(24 * time.Hour),
 		Steer:         &attention.Steer{Enabled: true, Hint: "Note what you changed before releasing the issue"},
+	}
+}
+
+// keyProviderBillingHalt is the fleet card's key: one pause, one card.
+const keyProviderBillingHalt = producerProviderBillingHalt + ":fleet"
+
+// billingProvider names the provider behind a billing rejection. Anthropic's
+// markers are the only ones the classifier recognises (#3761); anything else
+// is named generically rather than guessed.
+func billingProvider(detail string) string {
+	lower := strings.ToLower(detail)
+	for _, m := range anthropicBillingMarkers {
+		if strings.Contains(lower, m) {
+			return "Anthropic"
+		}
+	}
+	return "the model provider"
+}
+
+// providerBillingHaltRequest is the fleet card for the dispatch pause a
+// billing rejection raises (#3769). The per-issue card releases one issue;
+// this one resumes dispatch.
+func providerBillingHaltRequest(provider, repo string, issue int, detail, pausedAt string) attention.DecisionRequest {
+	return attention.DecisionRequest{
+		IdempotencyKey: keyProviderBillingHalt,
+		Kind:           attention.KindUnblock,
+		Severity:       attention.SeverityBlockingRun,
+		Title:          fmt.Sprintf("Dispatch paused: %s rejected #%d for billing", provider, issue),
+		Body: fmt.Sprintf("%s rejected %s#%d for billing, so no new stage starts on any repository: "+
+			"every other issue would meet the same rejection. Runs already in flight continue. The provider said: %s\n\n"+
+			"Next: add credit or fix the account, then resume dispatch.",
+			attention.EscapeMarkdown(provider), repo, issue, attention.EscapeMarkdown(providerBillingMessage(detail))),
+		Producer: producerProviderBillingHalt,
+		Standing: true,
+		// One card per pause: a later pause on the same issue, after the
+		// operator resolved this one, must alert again rather than be
+		// suppressed as an already-answered standing card.
+		Fingerprint: fmt.Sprintf("%s#%d@%s", repo, issue, pausedAt),
+		Context:     attention.Context{Repo: repo, Issue: issue, Blocker: TerminalKindProviderBilling},
+		Options: []attention.Option{
+			{ID: "resume", Label: "Resume dispatch", Verb: attention.VerbAutonomousResume, Style: attention.StylePrimary},
+			noopOption("keep-paused", "Keep paused"),
+		},
+		DefaultAction: "keep-paused",
+		ExpiresAt:     standingExpiry(),
+		Steer:         &attention.Steer{Enabled: true, Hint: "Note what you changed on the account"},
+	}
+}
+
+// raiseProviderBillingHalt raises the fleet card. Dispatched, never inline.
+func (as *AutonomousScheduler) raiseProviderBillingHalt(provider, repo string, issue int, detail, pausedAt string) {
+	as.raiseAttention(providerBillingHaltRequest(provider, repo, issue, detail, pausedAt))
+}
+
+// resolveProviderBillingHalt retracts the fleet card once dispatch resumes.
+func (as *AutonomousScheduler) resolveProviderBillingHalt() {
+	if as == nil || as.attention == nil {
+		return
+	}
+	if _, err := as.attention.AutoResolveKey(producerProviderBillingHalt, keyProviderBillingHalt); err != nil {
+		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producerProviderBillingHalt, err)
 	}
 }
 
