@@ -49,6 +49,8 @@ func TestSweepBodiesEscapeUntrustedText(t *testing.T) {
 	cveAlert.Package, cveAlert.CVE = "", hostile
 	verAlert := bare
 	verAlert.VulnerableRange, verAlert.FirstPatchedVersion = hostile, hostile
+	sevAlert := bare
+	sevAlert.Severity = forgetypes.AlertSeverity(hostile)
 	staleOf := func(a forgetypes.SecurityAlert) string {
 		return staleBody(Input{}, &staleRemediation{pr: 9, prTitle: "t", alerts: []forgetypes.SecurityAlert{a}}, 24*time.Hour)
 	}
@@ -70,6 +72,8 @@ func TestSweepBodiesEscapeUntrustedText(t *testing.T) {
 		"stale package":         {staleOf(pkgAlert), escaped},
 		"stale advisory id":     {staleOf(idAlert), escaped},
 		"stale CVE":             {staleOf(cveAlert), escaped},
+		"alert severity":        {alertBody("o/r", sevAlert), escaped},
+		"stale severity":        {staleOf(sevAlert), escaped},
 		"default-branch checks": {checks.String(), escaped},
 		"stranded tracking":     {trackingBody, attention.CodeSpan(headRef)},
 		"stranded card":         {strandedCard, attention.CodeSpan(headRef)},

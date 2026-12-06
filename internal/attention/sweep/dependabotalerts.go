@@ -359,7 +359,7 @@ func alertURL(a forgetypes.SecurityAlert) string {
 func alertBody(repo string, a forgetypes.SecurityAlert) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "%s severity advisory against %s in %s.\n\n", a.Severity, attention.EscapeMarkdown(alertSubject(a)), repo)
+	fmt.Fprintf(&b, "%s severity advisory against %s in %s.\n\n", attention.EscapeMarkdown(string(a.Severity)), attention.EscapeMarkdown(alertSubject(a)), repo)
 	if a.Summary != "" {
 		fmt.Fprintf(&b, "%s\n\n", attention.EscapeMarkdown(a.Summary))
 	}
