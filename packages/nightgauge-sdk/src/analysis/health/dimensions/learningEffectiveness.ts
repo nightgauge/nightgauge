@@ -9,7 +9,7 @@
  *
  * | Input | Path | Fields |
  * | --- | --- | --- |
- * | Outcome corpus | `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize` |
+ * | Outcome corpus | `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize`, `terminalKind`, `predictedSize5`, `actualSize5` |
  * | Calibration | `<clone>/pipeline/calibration.json` | `updated_at` |
  *
  * Rules:
@@ -25,6 +25,10 @@
  * - Calibration that lags the newest outcome by more than
  *   {@link CALIBRATION_STALE_DAYS} days (or is absent) costs 10 points: the
  *   loop is recording outcomes it is not learning from.
+ * - Five-bucket size accuracy (`predictedSize5`/`actualSize5`, #3715) follows
+ *   the same pair and success rules but is reported, not scored: it never
+ *   enters the score, `sampleSize`, findings or the baseline comparison.
+ *   `size5Accuracy` is absent when there is no complete successful pair.
  *
  * @see Issue #1900 - re-base learning-effectiveness
  */
@@ -67,13 +71,22 @@ function pairStats(
 }
 
 /**
- * The row's measured size when it is a size outcome. A failed run's diff is
+ * Whether the row's measured size is a size outcome. A failed run's diff is
  * partial work, not the size the change turned out to be (#3687), so a row
  * with a non-success `terminalKind` yields no size pair.
  */
+function isSizeOutcome(r: LearningOutcomeEntry): boolean {
+  return !r.terminalKind || r.terminalKind === "success";
+}
+
+/** The row's three-bucket measured size, or "" when it is not a size outcome. */
 function measuredSize(r: LearningOutcomeEntry): string {
-  if (r.terminalKind && r.terminalKind !== "success") return "";
-  return r.actualSize;
+  return isSizeOutcome(r) ? r.actualSize : "";
+}
+
+/** Five-bucket counterpart of {@link measuredSize} (#3715). */
+function measuredSize5(r: LearningOutcomeEntry): string {
+  return isSizeOutcome(r) ? (r.actualSize5 ?? "") : "";
 }
 
 /** Rows carrying at least one complete predicted/actual pair. */
@@ -105,6 +118,8 @@ export function analyzeLearningEffectiveness(
     (r) => r.actualModel
   );
   const size = pairStats(rows, (r) => r.predictedSize, measuredSize);
+  // Reported only; kept out of accuracyScore, findings and the baseline (#3715).
+  const size5 = pairStats(rows, (r) => r.predictedSize5 ?? "", measuredSize5);
   const sampleSize = pairedRows(rows);
   const predicted = rows.filter((r) => r.predictedModel || r.predictedSize).length;
   const predictionCoverage = rows.length > 0 ? predicted / rows.length : 0;
@@ -113,6 +128,7 @@ export function analyzeLearningEffectiveness(
     outcomeRows: rows.length,
     routingPairs: routing.pairs,
     sizePairs: size.pairs,
+    size5Pairs: size5.pairs,
     predictionCoverage,
     sampleSize,
   };
@@ -136,6 +152,7 @@ export function analyzeLearningEffectiveness(
 
   if (routing.pairs > 0) metrics.routingAccuracy = routing.hits / routing.pairs;
   if (size.pairs > 0) metrics.sizeAccuracy = size.hits / size.pairs;
+  if (size5.pairs > 0) metrics.size5Accuracy = size5.hits / size5.pairs;
 
   const findings: Finding[] = [];
   let score = accuracy * 100;

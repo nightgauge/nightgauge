@@ -104,6 +104,52 @@ describe("learning-effectiveness — scored from prediction accuracy", () => {
     expect(r.metrics.sizeAccuracy).toBe(1);
   });
 
+  it("five-bucket size accuracy is reported beside, not in, the score (#3715)", () => {
+    const miss5 = { predictedSize5: "S", actualSize5: "L" };
+    const rows = [
+      // Enough five-bucket pairs, mostly misses, that scoring them would move the score.
+      ...Array.from({ length: 5 }, (_, i) => outcome({ completedAt: day(i), ...miss5 })),
+      outcome({ completedAt: day(5), predictedSize5: "M", actualSize5: "M" }),
+      // Pre-#3687 row: no five-bucket fields, no terminalKind.
+      outcome({ completedAt: day(6) }),
+      // Failed run: its five-bucket pair is not a size outcome.
+      outcome({
+        completedAt: day(7),
+        terminalKind: "review_cap_reached",
+        actualSize: "small",
+        predictedSize5: "M",
+        actualSize5: "M",
+      }),
+      // Only a five-bucket pair: must not count as a paired row.
+      outcome({
+        completedAt: day(8),
+        predictedModel: "",
+        actualModel: "",
+        predictedSize: "",
+        actualSize: "",
+        ...miss5,
+      }),
+    ];
+    const r = run(dataset(rows, day(8)));
+    expect(r.metrics.size5Pairs).toBe(7);
+    expect(r.metrics.size5Accuracy).toBeCloseTo(1 / 7);
+
+    const stripped = rows.map(({ predictedSize5: _p, actualSize5: _a, ...rest }) => rest);
+    const s = run(dataset(stripped, day(8)));
+    expect(r.score).toBe(s.score);
+    expect(r.sampleSize).toBe(s.sampleSize);
+    expect(r.findings).toEqual(s.findings);
+    expect(r.metrics.sizePairs).toBe(s.metrics.sizePairs);
+    expect(r.metrics.sizeAccuracy).toBe(s.metrics.sizeAccuracy);
+  });
+
+  it("no five-bucket fields: size5Accuracy is absent, not zero (#3715)", () => {
+    const r = run(dataset(Array.from({ length: 6 }, (_, i) => outcome({ completedAt: day(i) }))));
+    expect(r.hasEnoughData).toBe(true);
+    expect(r.metrics.size5Pairs).toBe(0);
+    expect(r.metrics).not.toHaveProperty("size5Accuracy");
+  });
+
   it("misses lower the score", () => {
     const rows = Array.from({ length: 10 }, (_, i) =>
       outcome({ completedAt: day(i), actualSize: i < 5 ? "large" : "medium" })

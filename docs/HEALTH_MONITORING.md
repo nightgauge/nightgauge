@@ -502,10 +502,10 @@ their accuracy is the learning signal (#1900).
 
 **Inputs** (read by `packages/nightgauge/src/utils/healthLearningInputs.ts`):
 
-| File                                      | Fields                                                                        |
-| ----------------------------------------- | ----------------------------------------------------------------------------- |
-| `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize` |
-| `<clone>/pipeline/calibration.json`       | `updated_at`                                                                  |
+| File                                      | Fields                                                                                                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `<clone>/pipeline/history/outcomes.jsonl` | `completedAt`, `predictedModel`, `actualModel`, `predictedSize`, `actualSize`, `terminalKind`, `predictedSize5`, `actualSize5` |
+| `<clone>/pipeline/calibration.json`       | `updated_at`                                                                                                                   |
 
 **Sample**: outcome rows in the period with at least one complete
 predicted/actual pair. A pair with an empty half is an unknown, excluded from
@@ -516,6 +516,10 @@ is excluded and says why.
 **Key metrics**: `outcomeRows`, `routingPairs`, `sizePairs`, `routingAccuracy`,
 `sizeAccuracy`, `predictionCoverage` (rows with any prediction / rows), and
 `calibrationLagDays` (newest outcome minus `calibration.json` `updated_at`).
+`size5Pairs` and `size5Accuracy` report the five-bucket (XS..XL)
+`predictedSize5`/`actualSize5` pair under the same pair and success rules; they
+are reported, not scored, and `size5Accuracy` is absent when there is no
+complete successful pair (#3715).
 
 **Scoring**: mean of the accuracies that met the minimum, × 100; −10 when
 calibration is absent or lags the newest outcome by more than 14 days.
