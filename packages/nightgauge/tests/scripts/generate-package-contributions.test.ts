@@ -353,8 +353,16 @@ describe("writeFileAtomic (#3748)", () => {
     const dir = mkdtempSync(join(tmpdir(), "ng-atomic-"));
     try {
       const target = join(dir, "package.json");
-      writeFileSync(target, "old");
-      const before = statSync(target).ino;
+      // Take the inode from the descriptor that wrote the file, not from a
+      // path stat, so no path check precedes the write under test.
+      const fd = openSync(target, "w");
+      let before: number;
+      try {
+        writeFileSync(fd, "old");
+        before = fstatSync(fd).ino;
+      } finally {
+        closeSync(fd);
+      }
       writeFileAtomic(target, "new");
       expect(readFileSync(target, "utf8")).toBe("new");
       expect(statSync(target).ino).not.toBe(before);
