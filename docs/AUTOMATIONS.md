@@ -31,8 +31,8 @@ issues change status. This enables:
 │                    AUTOMATION FLOW                               │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
-│  1. Project Status field changes (via nightgauge project         │
-│     sync-status)                                                 │
+│  1. nightgauge project sync-status writes the Status field,     │
+│     then runs scripts/automation-trigger.sh                     │
 │                              │                                   │
 │                              ▼                                   │
 │  2. automation-trigger.sh detects matching triggers             │
@@ -352,16 +352,36 @@ jq 'select(.action == "post_slack")' "$LOG"
 
 ## How Triggers Work
 
-The automation system is invoked by running `scripts/automation-trigger.sh`
-directly with `<issue-number> <new-status> [previous-status]` after a project
-board status change. It is **not** driven by GitHub webhook events directly.
+`nightgauge project sync-status` runs
+`scripts/automation-trigger.sh <issue-number> <new-status> <previous-status>`
+of the git repository holding the working directory after it writes the Status
+field (#3959). It is skipped, with a warning, when that repository's `origin`
+is missing or not an `owner/repo` remote, and silently when it is not the
+`--repo` target. Statuses are the normalized tokens
+(`in-review`, `in-progress`). Automations are **not** driven by GitHub webhook
+events, and `nightgauge project move-status` does not run them.
+
+- A repository without `scripts/automation-trigger.sh` has no automations; the
+  verb skips the step.
+- A re-sync to the status the issue already holds is not a change: the
+  trigger is skipped.
+- The previous status is read before the write, best-effort; when unreadable it
+  is passed empty, so triggers with a `from:` filter do not match.
+- Script output goes to stderr, so `--json` stdout stays parseable. `--json`
+  carries `"automation": "ok" | "failed" | "skipped"`.
+- A failing trigger prints a warning and keeps the status change; the verb
+  still exits 0. The script is stopped after 30 seconds and reported
+  `"failed"`, so callers with their own time limit still see the write succeed.
 
 ### Invocation
 
 ```bash
-# Run after a status change (e.g. nightgauge project sync-status):
+# Run by nightgauge project sync-status; can also be run by hand:
 scripts/automation-trigger.sh <issue-number> <new-status> [previous-status]
 ```
+
+Exit codes: `0` triggers dispatched or none matched, `1` an action failed, `2`
+config or dependency error, `3` template expansion error.
 
 ### Trigger Matching
 
@@ -509,7 +529,7 @@ automations:
 
 3. **Enable debug logging:**
    ```bash
-   bash -x scripts/automation-trigger.sh 137 "In review"
+   bash -x scripts/automation-trigger.sh 137 in-review
    ```
 
 ### Slack Webhook Not Working

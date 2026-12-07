@@ -198,3 +198,6 @@ go-test-race.log
 # Clean-install release gate (scripts/clean-install-e2e.sh) — per-run logs,
 # the packaged VSIX copy and the exported agent credentials live here.
 .clean-install-e2e/
+
+# `go build ./cmd/nightgauge/` output at the repository root
+/nightgauge

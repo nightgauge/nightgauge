@@ -55,7 +55,7 @@ log_entry() {
   fi
 
   local entry
-  entry=$(jq -n \
+  entry=$(jq -nc \
     --arg timestamp "$timestamp" \
     --arg trigger "$TRIGGER_NAME" \
     --arg action "$ACTION_TYPE" \

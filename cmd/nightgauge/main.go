@@ -4101,7 +4101,13 @@ Valid statuses: backlog, ready, in-progress, in-review, done, blocked, needs-inf
 The board's own casing ("In progress", "In review") is accepted and normalized.
 in-review is refused unless an open PR whose head branch names the issue exists.
 --only-from writes only when the issue currently holds that status; otherwise it
-writes nothing and exits non-zero with a "yielding <status>" error.`,
+writes nothing and exits non-zero with a "yielding <status>" error.
+
+After the write, the verb runs scripts/automation-trigger.sh of the git
+repository holding the working directory, when it exists and that repository is
+the target, with <issue> <new-status> <previous-status>. Its output goes to
+stderr. A trigger failure is a warning: the status change is kept and the verb
+exits 0. --json reports "automation": ok, failed or skipped.`,
 		Args: exactStatusArgs("sync-status"),
 		Example: `  nightgauge project sync-status 103 in-progress
   nightgauge project sync-status 103 "In progress"
@@ -4154,10 +4160,20 @@ writes nothing and exits non-zero with a "yielding <status>" error.`,
 			if err := requireOpenPRForInReview(cmd.Context(), client, ownerPart, repoPart, number, status); err != nil {
 				return err
 			}
+			// Status-change automations (#3959): read the previous status only
+			// when the repository has the trigger script, then run it after the
+			// write. Its failure is a warning; the written status stands.
+			// --only-from has already proved the previous status.
+			triggerScript := automationTriggerScript(cmd.Context(), cmd.ErrOrStderr(), ownerPart, repoPart)
+			prevStatus := onlyFrom
+			if triggerScript != "" && prevStatus == "" {
+				prevStatus = previousStatusToken(cmd.Context(), cmd.ErrOrStderr(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, number)
+			}
 			svc := gh.NewProjectService(client, ownerPart, projectNumber)
 			if err := svc.SyncStatus(cmd.Context(), ownerPart, repoPart, number, status); err != nil {
 				return fmt.Errorf("sync-status #%d in %s/%s: %w", number, ownerPart, repoPart, enrichError(err))
 			}
+			automation := runAutomationTrigger(cmd.Context(), cmd.ErrOrStderr(), triggerScript, number, status, prevStatus)
 
 			if outputJSON {
 				return printJSON(map[string]interface{}{
@@ -4165,6 +4181,7 @@ writes nothing and exits non-zero with a "yielding <status>" error.`,
 					"status":        status,
 					"result":        "synced",
 					"projectNumber": projectNumber,
+					"automation":    automation,
 				})
 			}
 
