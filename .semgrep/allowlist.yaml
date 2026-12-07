@@ -25,14 +25,6 @@ entries:
     match: gh issue create --title
     reason: Hand-escaped with escapeShell; to move to execFile.
   - rule: ts-exec-interpolated
-    path: packages/nightgauge-sdk/src/analysis/health/FindingToIssueEngine.ts
-    match: "${addToProject}"
-    reason: Script path and issue number computed by the engine; to move to execFile.
-  - rule: ts-exec-interpolated
-    path: packages/nightgauge-sdk/src/analysis/health/FindingToIssueEngine.ts
-    match: "${script}"
-    reason: Hand-escaped with escapeShell; to move to execFile.
-  - rule: ts-exec-interpolated
     path: packages/nightgauge-sdk/src/analysis/health/RecommendationTracker.ts
     match: gh issue view
     reason: The issue number is numeric, read from the tracker's own record; to move to execFile.
