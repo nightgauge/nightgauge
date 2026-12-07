@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -763,7 +764,8 @@ const sigtermTrapHelperEnv = "NIGHTGAUGE_TEST_SIGTERM_TRAP_READY"
 // runSigtermTrapHelperIfAsked turns this process into sigtermTrapAdapter's
 // fake CLI when sigtermTrapHelperEnv is set. TestMain calls it first, so the
 // helper never runs a test. It never returns in that mode: SIGTERM prints the
-// proof line and exits 0, and with no SIGTERM it exits 1 after 60s.
+// proof line and exits 0, and with no SIGTERM it exits 1 after
+// sigtermHelperMaxWait.
 func runSigtermTrapHelperIfAsked() {
 	ready := os.Getenv(sigtermTrapHelperEnv)
 	if ready == "" {
@@ -779,13 +781,96 @@ func runSigtermTrapHelperIfAsked() {
 	case <-term:
 		fmt.Fprintln(os.Stderr, "received SIGTERM")
 		os.Exit(0)
-	case <-time.After(60 * time.Second):
+	case <-time.After(sigtermHelperMaxWait):
 		os.Exit(1)
 	}
 }
 
 func (sigtermTrapAdapter) UsesStdin() bool { return false }
 func (sigtermTrapAdapter) Agentic() bool   { return true }
+
+// sigtermHelperMaxWait bounds how long a helper mode waits for a SIGTERM.
+const sigtermHelperMaxWait = 60 * time.Second
+
+// The stop-recorder mode runCostStage execs its fake opencode into (#3962).
+// sigtermStopRunEnv is the path of the script the recorder runs under
+// /bin/sh as its child; sigtermStopFileEnv is the file it writes on SIGTERM.
+// The recorder stays the group leader. A shell TERM trap could defer the
+// signal until the SIGKILL no trap sees (#3904), and a recorder that is not
+// the leader is SIGKILLed with the group once the leader dies (#3303).
+const (
+	sigtermStopFileEnv = "NIGHTGAUGE_TEST_SIGTERM_STOP_FILE"
+	sigtermStopRunEnv  = "NIGHTGAUGE_TEST_SIGTERM_STOP_RUN"
+)
+
+// runSigtermStopRecorderIfAsked is the stop-recorder mode, selected by
+// sigtermStopFileEnv. TestMain calls it before any test runs. It never
+// returns in that mode: it exits as the script did, or records the SIGTERM
+// and dies of it.
+func runSigtermStopRecorderIfAsked() {
+	stop := os.Getenv(sigtermStopFileEnv)
+	if stop == "" {
+		return
+	}
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	cmd := exec.Command("/bin/sh", os.Getenv(sigtermStopRunEnv))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "sigterm stop recorder: %v\n", err)
+		os.Exit(2)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-term:
+	case err := <-exited:
+		awaitGroupSigterm(err, term)
+	}
+	if err := os.WriteFile(stop, nil, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "sigterm stop recorder: %v\n", err)
+	}
+	dieOf(syscall.SIGTERM, 0)
+}
+
+// awaitGroupSigterm handles the script's exit. A group SIGTERM also kills
+// the script, so both select cases can be ready and either may win. A script
+// killed by SIGTERM means the signal is pending here too, so this waits for
+// it and returns; any other ending is mirrored and never returns.
+func awaitGroupSigterm(err error, term <-chan os.Signal) {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sigterm stop recorder: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	ws, ok := exitErr.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		os.Exit(exitErr.ExitCode())
+	}
+	if ws.Signal() != syscall.SIGTERM {
+		dieOf(ws.Signal(), os.Getpid())
+	}
+	select {
+	case <-term:
+	case <-time.After(sigtermHelperMaxWait):
+		os.Exit(1)
+	}
+}
+
+// dieOf resets sig to its default action and sends it to pid (0: the
+// process group), so this process dies of it as the script did.
+func dieOf(sig syscall.Signal, pid int) {
+	signal.Reset(sig)
+	if err := syscall.Kill(pid, sig); err != nil {
+		fmt.Fprintf(os.Stderr, "sigterm stop recorder: kill %d %s: %v\n", pid, sig, err)
+		os.Exit(2)
+	}
+	time.Sleep(sigtermHelperMaxWait)
+	os.Exit(1)
+}
 
 // TestRunStage_GracefulStopExitZeroIsReportedCancelled is the #564 red test:
 // operator cancel goes through Manager.CancelWithGrace, which SIGTERMs the

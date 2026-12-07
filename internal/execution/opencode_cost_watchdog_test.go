@@ -90,10 +90,20 @@ func runCostStage(t *testing.T, stage costStage) costStageOutcome {
 		exportRun = "echo 'export failed' >&2; exit 1"
 	}
 	pidFile := filepath.Join(dir, "stage.pid")
-	// The fake touches stopFile when the SIGTERM reaches it, then dies of the
-	// signal as before, so the stop moment is observable without timing the
-	// setup, provisioning and probes that precede the run (#3844).
+	// The fake execs into the test binary's stop recorder, which writes
+	// stopFile when the SIGTERM reaches it, so the stop moment is observable
+	// without timing the setup, provisioning and probes that precede the run
+	// (#3844). It is a Go signal handler in the group leader, not a shell TERM
+	// trap, which bash can defer until the SIGKILL no trap sees (#3904, #3962).
 	stopFile := filepath.Join(dir, "stage.stopped")
+	testBin, binErr := os.Executable()
+	if binErr != nil {
+		t.Fatal(binErr)
+	}
+	runScript := filepath.Join(dir, "run.sh")
+	if err := os.WriteFile(runScript, []byte(fmt.Sprintf("STEPS=%q\n%s\n", steps, stage.run)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	script := fmt.Sprintf(`#!/bin/sh
 case "$1" in
 --version) echo 2.2.7; exit 0 ;;
@@ -110,12 +120,8 @@ if [ -n "$NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL" ]; then
   touch -t 197001010000 "$NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL" 2>/dev/null || true
 fi
 cat > /dev/null
-# #3904: signal the whole group (0), so a child forked after the stop's
-# SIGTERM (the cat-to-sleep window) dies with the shell.
-trap 'touch %q; trap - TERM; kill -TERM 0' TERM
-STEPS=%q
-%s
-`, rows, exportRun, pidFile, stopFile, steps, stage.run)
+exec env `+sigtermStopFileEnv+`=%q `+sigtermStopRunEnv+`=%q %q
+`, rows, exportRun, pidFile, stopFile, runScript, testBin)
 	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
