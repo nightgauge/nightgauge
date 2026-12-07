@@ -23,6 +23,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The README Linux install recipe no longer says the release archive carries `skills/`, and
+  the install-docs check now fails when the README's Claude Code, Go or Node.js minimum drifts
+  from the Claude Code manifest, `go.mod` or `.nvmrc`, or when the recipe's archive glob stops
+  matching the name `.goreleaser.yml` renders (#3778).
 - The first stage a model provider rejects for billing now pauses dispatch across the whole
   fleet, naming the provider and the issue, instead of starting and parking every other issue
   on the same account in turn. Runs already in flight finish. Resume dispatch from the Action

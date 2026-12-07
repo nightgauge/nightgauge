@@ -8,6 +8,14 @@
 # pointer doc, which links to the README Quick Start, carries no install
 # command of its own (#3777).
 #
+# Prerequisites arm: the README table's Claude Code, Go and Node.js minimums
+# (and the Quick Start's "with Go X+") match the manifest's min_version, the
+# go.mod go directive and .nvmrc (#3778).
+#
+# Tarball arm: the Linux recipe's archive globs match the linux/amd64 name
+# .goreleaser.yml renders, which is a tar.gz with files at its root, and the
+# recipe does not claim the archive carries skills/ (#3778).
+#
 # Live arm: takes the `claude plugin marketplace add` and `claude plugin install`
 # lines from each doc's fenced bash blocks and runs them, in that doc's order,
 # in a scratch CLAUDE_CONFIG_DIR. The user and `--scope project` routes each get
@@ -42,6 +50,11 @@ REPO_ROOT="${CHECK_PLUGIN_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "$REPO_ROOT" || exit 2
 
 MANIFEST="internal/adaptercompat/manifests/claude-headless.json"
+GO_MOD=go.mod
+NVMRC=.nvmrc
+GORELEASER_CONFIG=.goreleaser.yml
+# Any version renders the name: the README globs wildcard it.
+SAMPLE_VERSION=1.2.3
 PLUGIN_ID="nightgauge@nightgauge-plugins"
 URL="https://github.com/nightgauge/nightgauge.git"
 INSTALL_DOCS=(README.md claude-plugins/nightgauge/README.md)
@@ -58,7 +71,7 @@ CLAUDE_TIMEOUT_SECS="${PLUGIN_INSTALL_TIMEOUT_SECS:-300}"
 cannot_run() { echo "HARNESS ERROR: check-plugin-install-docs: $1" >&2; exit 2; }
 
 FAIL=0
-violation() { echo "VIOLATION: $1" >&2; FAIL=1; }
+violation() { echo "VIOLATION: $*" >&2; FAIL=1; }
 
 TMP=""
 CLAUDE_PREFIX=""
@@ -71,6 +84,7 @@ cleanup() {
 trap cleanup EXIT
 
 # --- Static arm -------------------------------------------------------------
+command -v jq >/dev/null || cannot_run "jq is required"
 for doc in "${ALL_DOCS[@]}"; do
   [ -r "$doc" ] || cannot_run "cannot read $doc"
 done
@@ -95,6 +109,92 @@ for doc in "${SCANNED[@]}"; do
     violation "$doc: documents a settings-based marketplace, which the CLI does not read"
 done
 
+# --- Prerequisites arm ------------------------------------------------------
+# The README table copies floors the code enforces; each must match its source.
+# readme_minimum TOOL — the second cell of the README row whose first is **TOOL**.
+readme_minimum() {
+  awk -F'|' -v t="**$1**" '{ c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c) }
+    c == t { m = $3; gsub(/^[[:space:]]+|[[:space:]]+$/, "", m); print m; exit }' README.md
+}
+# check_minimum TOOL SOURCE_NAME SOURCE_VALUE
+check_minimum() {
+  local listed
+  listed="$(readme_minimum "$1")"
+  if [ -z "$listed" ]; then
+    violation "README.md: prerequisites table has no $1 minimum"
+  elif [ "$listed" != "$3" ]; then
+    violation "README.md: prerequisites table lists $1 minimum '$listed'; $2 is '$3'"
+  fi
+}
+CLAUDE_MIN="$(jq -r '.min_version // empty' "$MANIFEST" 2>/dev/null)"
+[ -n "$CLAUDE_MIN" ] || cannot_run "cannot read min_version from $MANIFEST"
+[ -r "$GO_MOD" ] || cannot_run "cannot read $GO_MOD"
+GO_MIN="$(awk '$1 == "go" { print $2; exit }' "$GO_MOD")"
+[ -n "$GO_MIN" ] || cannot_run "$GO_MOD has no go directive"
+[ -r "$NVMRC" ] || cannot_run "cannot read $NVMRC"
+NODE_MIN="$(head -n 1 "$NVMRC" | tr -d '[:space:]')"
+NODE_MIN="${NODE_MIN#v}"
+[[ "$NODE_MIN" =~ ^[0-9]+(\.[0-9]+)*$ ]] || cannot_run "$NVMRC '$NODE_MIN' is not a version"
+check_minimum "Claude Code" "$MANIFEST min_version" "$CLAUDE_MIN"
+check_minimum "Go" "$GO_MOD go directive" "$GO_MIN"
+check_minimum "Node.js" "$NVMRC" "$NODE_MIN"
+# The Quick Start repeats the Go floor in a comment; it must be present and match.
+QUICK_GO="$(grep -oE 'with Go [0-9][0-9.]*\+' README.md | sed -E 's/^with Go //; s/\+$//')"
+[ -n "$QUICK_GO" ] || violation "README.md: Quick Start states no 'with Go X+' floor"
+while IFS= read -r v; do
+  [ -z "$v" ] || [ "$v" = "$GO_MIN" ] ||
+    violation "README.md: Quick Start says 'with Go $v+'; $GO_MOD go directive is '$GO_MIN'"
+done <<<"$QUICK_GO"
+
+# --- Tarball arm ------------------------------------------------------------
+# The Linux recipe's archive globs must match the name .goreleaser.yml renders.
+[ -r "$GORELEASER_CONFIG" ] || cannot_run "cannot read $GORELEASER_CONFIG"
+PROJECT_NAME="$(awk '/^project_name:/ {
+  sub(/^project_name:[[:space:]]*/, ""); gsub(/"/, ""); print; exit }' "$GORELEASER_CONFIG")"
+[ -n "$PROJECT_NAME" ] || cannot_run "$GORELEASER_CONFIG has no project_name"
+ARCHIVES="$(awk '/^archives:/ { on = 1; next } on && /^[a-z_]+:/ { exit } on' "$GORELEASER_CONFIG")"
+[ -n "$ARCHIVES" ] || cannot_run "$GORELEASER_CONFIG has no archives block"
+NAME_TEMPLATE="$(awk '/^[[:space:]-]*name_template:/ {
+  sub(/^[[:space:]-]*name_template:[[:space:]]*/, "")
+  gsub(/^"|"[[:space:]]*$/, ""); print; exit }' <<<"$ARCHIVES")"
+[ -n "$NAME_TEMPLATE" ] || cannot_run "$GORELEASER_CONFIG archives block has no name_template"
+FORMATS="$(awk '/^[[:space:]-]*formats:/ {
+  sub(/^[[:space:]-]*formats:[[:space:]]*/, ""); gsub(/[][[:space:]"]/, ""); print; exit }' <<<"$ARCHIVES")"
+[ -n "$FORMATS" ] || cannot_run "$GORELEASER_CONFIG archives block has no formats list"
+[ "$FORMATS" = "tar.gz" ] ||
+  violation "$GORELEASER_CONFIG: archives formats is '$FORMATS';" \
+    "the README Linux recipe extracts tar.gz only"
+grep -Eq '^[[:space:]-]*wrap_in_directory:[[:space:]]*"?true' <<<"$ARCHIVES" &&
+  violation "$GORELEASER_CONFIG: archives wrap_in_directory is true;" \
+    "the README Linux recipe expects files at the archive root"
+RENDERED="$(printf '%s' "$NAME_TEMPLATE" | sed -E \
+  -e "s/\{\{ *\.ProjectName *\}\}/$PROJECT_NAME/g" -e "s/\{\{ *\.Version *\}\}/$SAMPLE_VERSION/g" \
+  -e 's/\{\{ *\.Os *\}\}/linux/g' -e 's/\{\{ *\.Arch *\}\}/amd64/g')"
+case "$RENDERED" in
+  *'{{'*) cannot_run "unsupported name_template token in $GORELEASER_CONFIG: $NAME_TEMPLATE" ;;
+esac
+RENDERED="$RENDERED.tar.gz"
+# The recipe runs from "On Linux (amd64)" to the end of the next fenced block.
+RECIPE="$(awk '/^On Linux \(amd64\)/ { on = 1 } on { print }
+  on && /^```/ { f++; if (f == 2) exit }' README.md)"
+if [ -z "$RECIPE" ]; then
+  violation "README.md: no Linux (amd64) install recipe"
+else
+  GLOBS="$(printf '%s\n' "$RECIPE" | grep -oE '[A-Za-z0-9_.*-]*_linux_amd64\.tar\.gz' | sort -u)"
+  [ -n "$GLOBS" ] || violation "README.md: Linux recipe names no linux/amd64 archive"
+  while IFS= read -r glob; do
+    [ -n "$glob" ] || continue
+    # shellcheck disable=SC2053 # the unquoted RHS is a deliberate glob match
+    [[ "$RENDERED" == $glob ]] ||
+      violation "README.md: Linux recipe glob '$glob'" \
+        "does not match $GORELEASER_CONFIG archive '$RENDERED'"
+  done <<<"$GLOBS"
+  # Archives no longer carry skills/ (scripts/verify-archive-binaries.sh, #3798).
+  grep -q 'skills/' <<<"$RECIPE" &&
+    violation "README.md: Linux recipe says the archive carries skills/," \
+      "which release archives reject (#3798)"
+fi
+
 # --- Live arm ---------------------------------------------------------------
 # doc_commands DOC — install lines in fenced bash blocks, first use only.
 doc_commands() {
@@ -104,7 +204,6 @@ doc_commands() {
   ' "$1" | awk '!seen[$0]++'
 }
 
-command -v jq >/dev/null || cannot_run "jq is required"
 command -v perl >/dev/null || cannot_run "perl is required"
 CLAUDE_CODE_VERSION="$(jq -r '.max_tested // empty' "$MANIFEST" 2>/dev/null)"
 [ -n "$CLAUDE_CODE_VERSION" ] || cannot_run "cannot read max_tested from $MANIFEST"
