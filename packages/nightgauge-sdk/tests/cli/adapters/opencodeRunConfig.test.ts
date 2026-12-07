@@ -435,6 +435,13 @@ describe("running the verb (#1648)", () => {
         stage: "feature-dev",
       })
     ).rejects.toThrow(/NIGHTGAUGE_BIN "bin\/nightgauge" is not an absolute path/);
+    await expect(
+      createOpenCodeRunConfigProvider({ env: { NIGHTGAUGE_BIN: "bin/nightgauge" }, execFile })({
+        model: golden.inputs.model,
+        worktree: "/w",
+        stage: "feature-dev",
+      })
+    ).rejects.toMatchObject({ category: "CONFIG_INVALID" });
   });
 });
 

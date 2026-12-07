@@ -29,6 +29,10 @@ import type {
   OpenCodeRunConfigRequest,
 } from "./OpenCodeAdapter.js";
 import { isRunIdentity } from "../../context/runIdentity.js";
+import {
+  NightgaugeBinaryError,
+  resolveNightgaugeBinary as resolveBinary,
+} from "../../utils/nightgaugeBinary.js";
 
 const ADAPTER_NAME = "OpenCode";
 const ADR = "docs/decisions/022-opencode-multi-provider-adapter.md";
@@ -91,21 +95,16 @@ export interface OpenCodeRunConfigProviderOptions {
 }
 
 /**
- * The nightgauge binary: NIGHTGAUGE_BIN (the extension exports it), which
- * must be an absolute path, else `nightgauge` looked up on the environment's
- * PATH.
+ * The nightgauge binary (see utils/nightgaugeBinary), with a refused
+ * NIGHTGAUGE_BIN reported as this adapter's CONFIG_INVALID.
  */
 export function resolveNightgaugeBinary(env: NodeJS.ProcessEnv): string {
-  const bin = env.NIGHTGAUGE_BIN;
-  if (bin === undefined || bin === "") return "nightgauge";
-  if (!isAbsolute(bin)) {
-    fail(
-      `NIGHTGAUGE_BIN ${JSON.stringify(bin)} is not an absolute path; set it to the nightgauge ` +
-        "binary's absolute path, or unset it to use the nightgauge on PATH",
-      "CONFIG_INVALID"
-    );
+  try {
+    return resolveBinary(env);
+  } catch (err) {
+    if (err instanceof NightgaugeBinaryError) fail(err.message, "CONFIG_INVALID");
+    throw err;
   }
-  return bin;
 }
 
 /** `owner/name`, the form the verb's --repo takes. */

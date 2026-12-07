@@ -12,7 +12,7 @@
  */
 
 import { execFileSync, execSync } from "node:child_process";
-import { resolveNightgaugeBinary } from "../../cli/adapters/opencodeRunConfig.js";
+import { resolveNightgaugeBinary } from "../../utils/nightgaugeBinary.js";
 import type {
   HealthAnalysisResult,
   Finding,
@@ -194,8 +194,10 @@ export class FindingToIssueEngine {
     }
 
     // Create the epic issue first
-    const epicNumber = await this.createIssue(epicTitle, epicBody, epicLabels);
+    const epic = await this.createIssue(epicTitle, epicBody, epicLabels);
+    const epicNumber = epic.issueNumber;
     epicGroup.epicNumber = epicNumber;
+    if (epic.error) epicGroup.epicError = epic.error;
 
     // Create sub-issues linked to the epic
     for (const finding of findings) {
@@ -236,6 +238,7 @@ export class FindingToIssueEngine {
         issueNumber: subIssueResult.issueNumber,
         issueUrl: subIssueResult.issueUrl,
         epicNumber,
+        ...creationErrors(subIssueResult),
       });
     }
 
@@ -292,6 +295,7 @@ export class FindingToIssueEngine {
       dimension: finding.dimension,
       issueNumber: result.issueNumber,
       issueUrl: result.issueUrl,
+      ...creationErrors(result),
     };
   }
 
@@ -331,25 +335,29 @@ export class FindingToIssueEngine {
 
   /**
    * Create a GitHub issue via `gh issue create`.
-   * Returns the created issue number.
+   * Returns the created issue number, or why it could not be created.
    */
   private async createIssue(
     title: string,
     body: string,
     labels: string[]
-  ): Promise<number | undefined> {
+  ): Promise<{ issueNumber?: number; error?: string }> {
     const repoFlag = this.config.repository ? `--repo ${this.config.repository}` : "";
     const labelFlags = labels.map((l) => `--label "${l}"`).join(" ");
 
     try {
       const stdout = execSync(
         `gh issue create --title "${this.escapeShell(title)}" --body "${this.escapeShell(body)}" ${labelFlags} ${repoFlag}`,
-        { encoding: "utf-8", timeout: 30000 }
+        { encoding: "utf-8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] }
       ).trim();
 
-      return parseIssueNumber(stdout);
-    } catch {
-      return undefined;
+      const issueNumber = parseIssueNumber(stdout);
+      if (issueNumber === undefined) {
+        return { error: `gh issue create printed no issue URL: ${excerpt(stdout)}` };
+      }
+      return { issueNumber };
+    } catch (err) {
+      return { error: `gh issue create failed: ${verbError(err)}` };
     }
   }
 
@@ -360,13 +368,14 @@ export class FindingToIssueEngine {
     title: string,
     body: string,
     labels: string[]
-  ): Promise<{ issueNumber?: number; issueUrl?: string }> {
-    const issueNumber = await this.createIssue(title, body, labels);
+  ): Promise<IssueCreation> {
+    const created = await this.createIssue(title, body, labels);
+    const issueNumber = created.issueNumber;
     if (issueNumber === undefined) {
-      return {};
+      return { error: created.error };
     }
 
-    this.addToProject(issueNumber);
+    const projectAddError = this.addToProject(issueNumber);
 
     const repoUrl = this.config.repository
       ? `https://github.com/${this.config.repository}`
@@ -375,6 +384,7 @@ export class FindingToIssueEngine {
     return {
       issueNumber,
       issueUrl: repoUrl ? `${repoUrl}/issues/${issueNumber}` : undefined,
+      ...(projectAddError ? { projectAddError } : {}),
     };
   }
 
@@ -387,9 +397,10 @@ export class FindingToIssueEngine {
     title: string,
     body: string,
     labels: string[]
-  ): Promise<{ issueNumber?: number; issueUrl?: string }> {
+  ): Promise<IssueCreation> {
+    let stdout: string;
     try {
-      const stdout = this.runNightgauge([
+      stdout = this.runNightgauge([
         "issue",
         "create-sub",
         String(parentIssueNumber),
@@ -401,24 +412,43 @@ export class FindingToIssueEngine {
         ...this.repoArgs(),
         "--json",
       ]).trim();
-
-      const parsed = JSON.parse(stdout) as { number?: number; url?: string };
-      if (typeof parsed.number !== "number") {
-        return {};
-      }
-      this.addToProject(parsed.number);
-      return { issueNumber: parsed.number, issueUrl: parsed.url };
-    } catch {
-      return {};
+    } catch (err) {
+      return {
+        error: `nightgauge issue create-sub ${parentIssueNumber} failed: ${verbError(err)}`,
+      };
     }
+
+    let parsed: { number?: unknown; url?: unknown };
+    try {
+      parsed = JSON.parse(stdout) as { number?: unknown; url?: unknown };
+    } catch {
+      return {
+        error: `nightgauge issue create-sub printed non-JSON output: ${excerpt(stdout)}`,
+      };
+    }
+    if (typeof parsed.number !== "number") {
+      return {
+        error: `nightgauge issue create-sub output has no numeric "number": ${excerpt(stdout)}`,
+      };
+    }
+    const projectAddError = this.addToProject(parsed.number);
+    return {
+      issueNumber: parsed.number,
+      issueUrl: typeof parsed.url === "string" ? parsed.url : undefined,
+      ...(projectAddError ? { projectAddError } : {}),
+    };
   }
 
-  /** Add an issue to the configured project board. Failure is non-fatal. */
-  private addToProject(issueNumber: number): void {
+  /**
+   * Add an issue to the configured project board. The issue exists either
+   * way, so a failure is returned for the caller to report, not thrown.
+   */
+  private addToProject(issueNumber: number): string | undefined {
     try {
       this.runNightgauge(["project", "add", String(issueNumber), ...this.repoArgs()]);
-    } catch {
-      // Project sync failure is non-fatal
+      return undefined;
+    } catch (err) {
+      return `nightgauge project add ${issueNumber} failed: ${verbError(err)}`;
     }
   }
 
@@ -436,6 +466,7 @@ export class FindingToIssueEngine {
     return execFileSync(resolveNightgaugeBinary(process.env), args, {
       encoding: "utf-8",
       timeout: 30000,
+      stdio: ["ignore", "pipe", "pipe"],
     });
   }
 
@@ -472,4 +503,42 @@ export class FindingToIssueEngine {
       .replace(/!/g, "\\!")
       .replace(/\r?\n/g, " "); // collapse newlines to spaces
   }
+}
+
+/** How much of a verb's stdout an error quotes. */
+const MAX_OUTPUT_EXCERPT_CHARS = 200;
+/** How much of a failed verb's stderr an error quotes. */
+const MAX_STDERR_CHARS = 500;
+
+function excerpt(text: string): string {
+  return text.slice(0, MAX_OUTPUT_EXCERPT_CHARS);
+}
+
+/** Outcome of creating one issue: its identity, or why it is missing. */
+interface IssueCreation {
+  issueNumber?: number;
+  issueUrl?: string;
+  /** Why the issue was not created. */
+  error?: string;
+  /** Why the created issue was not added to the project board. */
+  projectAddError?: string;
+}
+
+function creationErrors(
+  creation: IssueCreation
+): Pick<GeneratedIssue, "error" | "projectAddError"> {
+  return {
+    ...(creation.error ? { error: creation.error } : {}),
+    ...(creation.projectAddError ? { projectAddError: creation.projectAddError } : {}),
+  };
+}
+
+/** A failed verb's stderr when it wrote any, else the error message. */
+function verbError(err: unknown): string {
+  const stderr = (err as { stderr?: unknown })?.stderr;
+  const text =
+    typeof stderr === "string" ? stderr : Buffer.isBuffer(stderr) ? stderr.toString("utf-8") : "";
+  const trimmed = text.trim();
+  if (trimmed) return trimmed.slice(0, MAX_STDERR_CHARS);
+  return err instanceof Error ? err.message : String(err);
 }

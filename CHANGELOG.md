@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Health-finding issue creation now says why an issue is missing instead of silently
+  returning no issue number: each generated issue carries `error` (not created, with the
+  failing command's stderr) or `projectAddError` (created but not on the board), and an epic
+  that could not be created carries `epicError`. A relative `NIGHTGAUGE_BIN` is reported the
+  same way (#3939).
 - Health findings now create sub-issues with `nightgauge issue create-sub` and add issues to
   the project board with `nightgauge project add`. Both steps previously failed silently
   against deleted hook scripts, so no sub-issue was created and no issue reached the board.

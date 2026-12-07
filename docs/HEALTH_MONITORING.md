@@ -785,6 +785,10 @@ Converts `HealthAnalysisResult` findings into well-structured GitHub issues.
 7. Create sub-issues and link them to the parent epic via
    `nightgauge issue create-sub <epic> --json`, then add each to the board
    via `nightgauge project add <n>`
+8. A failure never throws: an issue that was not created carries `error`, one
+   created but not added to the board carries `projectAddError`, and an epic
+   that could not be created carries `epicError`. Check these rather than
+   relying on a missing `issueNumber`.
 
 ### Epic Grouping
 
