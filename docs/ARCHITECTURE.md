@@ -577,7 +577,7 @@ development, ensuring optimal accuracy, cost, and performance.
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                    SCRIPTS (Deterministic)                       │
-│  - Project board sync (add-to-project.sh)                       │
+│  - Project board sync (nightgauge project add)                  │
 │  - Formatting (format-on-save.sh)                               │
 │  - Validation (version-check.sh)                                │
 │  - Label/field mapping                                          │
@@ -1017,10 +1017,10 @@ the project field via `gh project item-edit`.
 | Done        | Built-in workflow (closed/merged)      |
 | Backlog     | Manual board management                |
 
-**Note:** Priority and Size are set directly as project board fields via GraphQL
-at issue creation (by `create-sub-issue.sh` or the issue-create workflow).
-`add-to-project.sh` adds issues to the board but does not map labels to
-Priority/Size fields. Labels remain for classification (`type:*`, `component:*`)
+**Note:** `nightgauge project add` and `nightgauge issue create-sub --project N`
+both add the issue to the board and map its `priority:*` and `size:*` labels to
+the Priority, Size and Estimate board fields. Custom-field mapping is not applied
+by either command. Labels remain for classification (`type:*`, `component:*`)
 — board fields are the source of truth for project management (priority, size,
 status).
 
