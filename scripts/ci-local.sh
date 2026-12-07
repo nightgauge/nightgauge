@@ -656,6 +656,8 @@ REQUIRED_FILES=(
   packages/nightgauge/scripts/check-engine-types.mjs
   scripts/check-md-links.sh
   scripts/test-check-md-links.sh
+  scripts/check-doc-script-refs.sh
+  scripts/test-check-doc-script-refs.sh
   scripts/test-credential-scan-rules.sh
   scripts/test-credential-scan.sh
   scripts/credential-scan.sh
@@ -2668,6 +2670,8 @@ run_step "@types/vscode <= engines.vscode" \
 #     no longer failing on a dead internal link.
 run_group "Link-check gate regression suite" bash scripts/test-check-md-links.sh
 run_group --fast "Markdown link check" bash scripts/check-md-links.sh
+run_group "Doc script-ref gate regression suite" bash scripts/test-check-doc-script-refs.sh
+run_group --fast "Doc script references resolve" bash scripts/check-doc-script-refs.sh
 run_group "Decisions index regression suite" bash scripts/test-check-decisions-index.sh
 run_group --fast "Decisions index matches docs/decisions" bash scripts/check-decisions-index.sh
 run_group "Agent-guidance gate regression suite" \

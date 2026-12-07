@@ -243,22 +243,12 @@ the `addSubIssue` mutation that creates the actual relationship.
 ### Migrating legacy repos
 
 Repositories that used the body-based "Part of #X" pattern before native
-sub-issues were adopted can be migrated using the migration script:
+sub-issues were adopted have no bulk migration script. Link each child to its
+parent with the `addSubIssue` mutation:
 
 ```bash
-# Preview what will be linked
-./scripts/migrate-body-to-native-sub-issues.sh --repo <owner/repo> --dry-run
-
-# Run the migration
-./scripts/migrate-body-to-native-sub-issues.sh --repo <owner/repo>
-
-# Include closed issues too
-./scripts/migrate-body-to-native-sub-issues.sh --repo <owner/repo> --include-closed
+nightgauge issue link-sub <parent-number> <child-number>
 ```
-
-The script parses "Part of #X" from issue bodies and creates native sub-issue
-links via the `addSubIssue` mutation. It is idempotent — already-linked issues
-are skipped.
 
 ## Troubleshooting
 

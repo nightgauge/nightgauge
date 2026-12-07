@@ -16,10 +16,20 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- Docs now cite only scripts that exist: `CONTRIBUTING.md`, `docs/TESTING.md`,
+  `docs/RELEASE_CHECKLIST.md`, `docs/CONFIGURATION.md` (log cleanup is
+  `nightgauge logs prune`), `docs/SUB_ISSUES.md` and the repo-init skill
+  (`nightgauge issue link-sub`) were corrected. `scripts/check-doc-script-refs.sh` now
+  fails the local gate and CI when a Markdown file cites a missing `scripts/` or `docker/`
+  path.
 - Install and first-run steps now live only in the README Quick Start, which gained the
   `AGENTS.md` template, the Cursor rules and a `/nightgauge:smart-setup` first check;
   `docs/GETTING_STARTED.md` links to them instead of repeating them, and a docs check keeps
   install commands out of it.
+- The Claude plugin's version is now 1.29.7, because the repo-init skill's
+  summary-and-migration include changed after 0.8.11 (#3780). Without the bump,
+  `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every
+  0.8.12 release candidate, and installed plugins would not receive the change.
 
 ### Fixed
 

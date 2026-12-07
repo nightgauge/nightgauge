@@ -589,11 +589,11 @@ npm run setup-hooks
 
 The pre-commit hook validates that three generated files match their source inputs:
 
-| Generated File                                            | Regeneration Command                                                       |
-| --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `packages/nightgauge/src/services/IpcClient.generated.ts` | `make generate-ipc-client`                                                 |
-| `api/generated/ts/platform-api.ts`                        | `npm run generate:types`                                                   |
-| `packages/nightgauge/package.json` (contributions)        | `npx -w packages/nightgauge tsx scripts/generate-package-contributions.ts` |
+| Generated File                                            | Regeneration Command                                    |
+| --------------------------------------------------------- | ------------------------------------------------------- |
+| `packages/nightgauge/src/services/IpcClient.generated.ts` | `make generate-ipc-client`                              |
+| `api/generated/ts/platform-api.ts`                        | `npm run generate:types`                                |
+| `packages/nightgauge/package.json` (contributions)        | `npm run -w packages/nightgauge generate:contributions` |
 
 If any file is out of sync, the commit is blocked with an error message showing the exact command to fix it.
 

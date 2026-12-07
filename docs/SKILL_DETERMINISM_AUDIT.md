@@ -381,11 +381,11 @@ Counts: deterministic 4, probabilistic 2, borderline 3.
 
 Counts: deterministic 4, probabilistic 2, borderline 3.
 
-| #   | Phase                                        | Lines     | Recommendation | Proposed mechanism                                                                                                                                          |
-| --- | -------------------------------------------- | --------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 47  | Phase 1 / 2 / 3 — Fetch index, snapshot diff | L103-L187 | **adopt**      | `nightgauge docs snapshot-diff --source <url> --snapshot <path>` (already partially extracted into `scripts/snapshot-diff.sh` per L197 — promote to binary) |
-| —   | Phase 5 — Categorize findings by relevance   | L210-L243 | **defer**      | Tiny lookup; bundle with snapshot-diff verb.                                                                                                                |
-| —   | Phase 5.5 — Release correlation              | L247-L392 | **defer**      | Coupled to release-watch fetch/classify verbs landing first.                                                                                                |
+| #   | Phase                                        | Lines     | Recommendation | Proposed mechanism                                                                                                                                                                                      |
+| --- | -------------------------------------------- | --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 47  | Phase 1 / 2 / 3 — Fetch index, snapshot diff | L103-L187 | **adopt**      | `nightgauge docs snapshot-diff --source <url> --snapshot <path>` (already partially extracted into `claude-plugins/nightgauge/skills/docs-watch/scripts/snapshot-diff.sh` per L197 — promote to binary) |
+| —   | Phase 5 — Categorize findings by relevance   | L210-L243 | **defer**      | Tiny lookup; bundle with snapshot-diff verb.                                                                                                                                                            |
+| —   | Phase 5.5 — Release correlation              | L247-L392 | **defer**      | Coupled to release-watch fetch/classify verbs landing first.                                                                                                                                            |
 
 ### Documentation Skills (4)
 
