@@ -263,7 +263,7 @@ flowchart TB
 
     subgraph Deterministic["DETERMINISTIC (Shell Scripts)"]
         direction TB
-        D1["sync-project-status.sh<br/>• Updates project Status field directly<br/>• Via gh project item-edit (GraphQL)<br/>• No label manipulation"]
+        D1["nightgauge project sync-status<br/>• Updates project Status field directly<br/>• Status is a positional argument<br/>• No label manipulation"]
         D2["signal-stage-start.sh<br/>• Create running-*.json<br/>• Timestamp injection"]
         D3["cleanup-context-files.sh<br/>• Delete all context files<br/>• Delete plan files"]
         D4["nightgauge project add<br/>• Add issue to project<br/>• Set priority/size fields"]
@@ -288,16 +288,16 @@ flowchart TB
 
 ### Deterministic Operations Matrix
 
-| Operation                   | Type          | Script                     | Called By               |
-| --------------------------- | ------------- | -------------------------- | ----------------------- |
-| Stage start signal          | Deterministic | `signal-stage-start.sh`    | All skills              |
-| Stage complete signal       | Deterministic | `signal-stage-complete.sh` | All skills              |
-| Project Status field update | Deterministic | `sync-project-status.sh`   | issue-pickup, pr-create |
-| Add issue to project        | Deterministic | `nightgauge project add`   | issue-create            |
-| Context file cleanup        | Deterministic | `cleanup-context-files.sh` | pr-merge                |
-| Code generation             | Probabilistic | SKILL.md instructions      | feature-dev             |
-| PR description generation   | Probabilistic | SKILL.md instructions      | pr-create               |
-| Requirements analysis       | Probabilistic | SKILL.md instructions      | feature-planning        |
+| Operation                   | Type          | Script                           | Called By               |
+| --------------------------- | ------------- | -------------------------------- | ----------------------- |
+| Stage start signal          | Deterministic | `signal-stage-start.sh`          | All skills              |
+| Stage complete signal       | Deterministic | `signal-stage-complete.sh`       | All skills              |
+| Project Status field update | Deterministic | `nightgauge project sync-status` | issue-pickup, pr-create |
+| Add issue to project        | Deterministic | `nightgauge project add`         | issue-create            |
+| Context file cleanup        | Deterministic | `cleanup-context-files.sh`       | pr-merge                |
+| Code generation             | Probabilistic | SKILL.md instructions            | feature-dev             |
+| PR description generation   | Probabilistic | SKILL.md instructions            | pr-create               |
+| Requirements analysis       | Probabilistic | SKILL.md instructions            | feature-planning        |
 
 ### Benefits of Separation
 
