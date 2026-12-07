@@ -109,12 +109,12 @@ describe("SkillSelfAssessmentSynthesizer", () => {
     it("generates proposal when same friction appears in ≥2 distinct issues", () => {
       const records = [
         makeRecord("issue-pickup", 100, [
-          friction("command_failure", "add-to-project.sh not found", "high", "Use Go binary"),
+          friction("command_failure", "legacy-hook.sh not found", "high", "Use Go binary"),
         ]),
         makeRecord("issue-pickup", 200, [
           friction(
             "command_failure",
-            "add-to-project.sh not found",
+            "legacy-hook.sh not found",
             "high",
             "Replace with nightgauge project add"
           ),

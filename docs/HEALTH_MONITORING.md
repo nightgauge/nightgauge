@@ -780,9 +780,11 @@ Converts `HealthAnalysisResult` findings into well-structured GitHub issues.
      sub-issues
    - **< 3 findings**: Create standalone issues
 5. Check for duplicates via `gh issue list --search` (fuzzy title match)
-6. Create issues via `gh issue create`; add to project board via
-   `add-to-project.sh`
-7. Sub-issues linked to parent epic via `create-sub-issue.sh`
+6. Create standalone issues via `gh issue create`; add each to the project
+   board via `nightgauge project add <n>`
+7. Create sub-issues and link them to the parent epic via
+   `nightgauge issue create-sub <epic> --json`, then add each to the board
+   via `nightgauge project add <n>`
 
 ### Epic Grouping
 

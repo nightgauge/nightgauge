@@ -11,7 +11,8 @@
  * @see Issue #1102 - Finding-to-Issue Generation Engine
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
+import { resolveNightgaugeBinary } from "../../cli/adapters/opencodeRunConfig.js";
 import type {
   HealthAnalysisResult,
   Finding,
@@ -220,7 +221,7 @@ export class FindingToIssueEngine {
         continue;
       }
 
-      // Create sub-issue via create-sub-issue.sh
+      // Create sub-issue via `nightgauge issue create-sub`
       const subIssueResult = epicNumber
         ? await this.createSubIssue(epicNumber, title, body, labels)
         : await this.createIssueWithProject(title, body, labels);
@@ -280,7 +281,7 @@ export class FindingToIssueEngine {
       };
     }
 
-    // Create standalone issue via gh + add-to-project.sh
+    // Create standalone issue via gh + `nightgauge project add`
     const result = await this.createIssueWithProject(title, body, labels);
     return {
       findingId: finding.id,
@@ -353,7 +354,7 @@ export class FindingToIssueEngine {
   }
 
   /**
-   * Create an issue and add it to the project board via `add-to-project.sh`.
+   * Create an issue and add it to the project board via `nightgauge project add`.
    */
   private async createIssueWithProject(
     title: string,
@@ -365,19 +366,7 @@ export class FindingToIssueEngine {
       return {};
     }
 
-    // Sync to project board
-    const hooksDir = this.resolveHooksDir();
-    const addToProject = `${hooksDir}/add-to-project.sh`;
-    const repoFlag = this.config.repository ? `--repo ${this.config.repository}` : "";
-
-    try {
-      execSync(`"${addToProject}" ${issueNumber} ${repoFlag}`, {
-        encoding: "utf-8",
-        timeout: 30000,
-      });
-    } catch {
-      // Project sync failure is non-fatal
-    }
+    this.addToProject(issueNumber);
 
     const repoUrl = this.config.repository
       ? `https://github.com/${this.config.repository}`
@@ -390,7 +379,8 @@ export class FindingToIssueEngine {
   }
 
   /**
-   * Create a sub-issue linked to a parent epic via `create-sub-issue.sh`.
+   * Create a sub-issue linked to a parent epic via `nightgauge issue create-sub`,
+   * then add it to the project board via `nightgauge project add`.
    */
   private async createSubIssue(
     parentIssueNumber: number,
@@ -398,34 +388,55 @@ export class FindingToIssueEngine {
     body: string,
     labels: string[]
   ): Promise<{ issueNumber?: number; issueUrl?: string }> {
-    const hooksDir = this.resolveHooksDir();
-    const script = `${hooksDir}/create-sub-issue.sh`;
-    const repoFlag = this.config.repository ? `--repo ${this.config.repository}` : "";
-    const labelFlags = labels.map((l) => `--label "${l}"`).join(" ");
-
     try {
-      const stdout = execSync(
-        `"${script}" ${parentIssueNumber} "${this.escapeShell(title)}" "${this.escapeShell(body)}" ${repoFlag} ${labelFlags}`,
-        { encoding: "utf-8", timeout: 30000 }
-      ).trim();
+      const stdout = this.runNightgauge([
+        "issue",
+        "create-sub",
+        String(parentIssueNumber),
+        "--title",
+        title,
+        "--body",
+        body,
+        ...labels.flatMap((l) => ["--labels", l]),
+        ...this.repoArgs(),
+        "--json",
+      ]).trim();
 
-      const parsed = JSON.parse(stdout) as {
-        issue_number: number;
-        issue_url: string;
-      };
-      return {
-        issueNumber: parsed.issue_number,
-        issueUrl: parsed.issue_url,
-      };
+      const parsed = JSON.parse(stdout) as { number?: number; url?: string };
+      if (typeof parsed.number !== "number") {
+        return {};
+      }
+      this.addToProject(parsed.number);
+      return { issueNumber: parsed.number, issueUrl: parsed.url };
     } catch {
       return {};
     }
   }
 
-  /** Resolve the hooks directory path. */
-  private resolveHooksDir(): string {
-    if (this.config.hooksDir) return this.config.hooksDir;
-    return "claude-plugins/nightgauge/hooks/lib";
+  /** Add an issue to the configured project board. Failure is non-fatal. */
+  private addToProject(issueNumber: number): void {
+    try {
+      this.runNightgauge(["project", "add", String(issueNumber), ...this.repoArgs()]);
+    } catch {
+      // Project sync failure is non-fatal
+    }
+  }
+
+  /** `--repo owner/name` when a repository is configured. */
+  private repoArgs(): string[] {
+    return this.config.repository ? ["--repo", this.config.repository] : [];
+  }
+
+  /**
+   * Run the nightgauge binary with an argv array (no shell). Resolution
+   * happens per call so a misconfigured NIGHTGAUGE_BIN throws inside the
+   * caller's try/catch and degrades like any other failed call.
+   */
+  private runNightgauge(args: string[]): string {
+    return execFileSync(resolveNightgaugeBinary(process.env), args, {
+      encoding: "utf-8",
+      timeout: 30000,
+    });
   }
 
   /** Get the current repository URL. */

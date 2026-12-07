@@ -9,10 +9,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("node:child_process", () => ({
   execSync: vi.fn(),
+  execFileSync: vi.fn(),
 }));
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 const mockExecSync = vi.mocked(execSync);
+const mockExecFileSync = vi.mocked(execFileSync);
 
 import { FindingToIssueEngine } from "../../../src/analysis/health/FindingToIssueEngine.js";
 import type {
@@ -93,6 +95,12 @@ function makeAnalysisResult(
 describe("FindingToIssueEngine — dry-run mode", () => {
   beforeEach(() => {
     mockExecSync.mockReset();
+    mockExecFileSync.mockReset();
+    // nightgauge verbs run through execFileSync with an argv array; route them
+    // through the execSync mock as "nightgauge <argv…>" so every case below
+    // sees one call log.
+    mockExecFileSync.mockImplementation(((_file: string, args: readonly string[]) =>
+      mockExecSync(`nightgauge ${args.join(" ")}`)) as unknown as typeof execFileSync);
   });
 
   it("returns an empty result when there are no findings", async () => {
@@ -490,8 +498,8 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
    *
    *   gh issue list --search  → '[]' (no duplicates)
    *   gh issue create         → 'https://github.com/owner/repo/issues/123'
-   *   add-to-project.sh       → '{}'
-   *   create-sub-issue.sh     → JSON with issue_number / issue_url
+   *   nightgauge project add  → ''
+   *   nightgauge issue create-sub → JSON with number / url
    */
   function setupDefaultMocks(): void {
     mockExecSync.mockImplementation((cmd: unknown) => {
@@ -502,15 +510,13 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       if (command.includes("gh issue create")) {
         return "https://github.com/owner/repo/issues/123\n";
       }
-      if (command.includes("create-sub-issue.sh")) {
+      if (command.includes("nightgauge issue create-sub")) {
         return JSON.stringify({
-          issue_number: 124,
-          issue_url: "https://github.com/owner/repo/issues/124",
-          parent_number: 123,
-          sync_status: "synced",
+          number: 124,
+          url: "https://github.com/owner/repo/issues/124",
         });
       }
-      if (command.includes("add-to-project.sh")) {
+      if (command.includes("nightgauge project add")) {
         return "{}";
       }
       if (command.includes("gh repo view")) {
@@ -520,13 +526,12 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     });
   }
 
-  it("creates a standalone issue and calls gh issue create + add-to-project.sh", async () => {
+  it("creates a standalone issue and calls gh issue create + nightgauge project add", async () => {
     setupDefaultMocks();
 
     const engine = new FindingToIssueEngine({
       dryRun: false,
       severityThreshold: "high",
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
     const finding = makeFinding({ id: "standalone-issue", severity: "high" });
@@ -544,11 +549,11 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     // Verify gh issue create was called
     const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
     expect(calls.some((c) => c.includes("gh issue create"))).toBe(true);
-    // Verify add-to-project.sh was called
-    expect(calls.some((c) => c.includes("add-to-project.sh"))).toBe(true);
+    // Verify the board add ran
+    expect(calls.some((c) => c.includes("nightgauge project add"))).toBe(true);
   });
 
-  it("creates an epic and sub-issues calling gh issue create + create-sub-issue.sh", async () => {
+  it("creates an epic and sub-issues calling gh issue create + nightgauge issue create-sub", async () => {
     let issueCreateCallCount = 0;
     mockExecSync.mockImplementation((cmd: unknown) => {
       const command = String(cmd);
@@ -560,16 +565,14 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
         // First call = epic (123), subsequent calls won't happen for sub-issues
         return "https://github.com/owner/repo/issues/123\n";
       }
-      if (command.includes("create-sub-issue.sh")) {
+      if (command.includes("nightgauge issue create-sub")) {
         const subNum = 130 + issueCreateCallCount;
         return JSON.stringify({
-          issue_number: subNum,
-          issue_url: `https://github.com/owner/repo/issues/${subNum}`,
-          parent_number: 123,
-          sync_status: "synced",
+          number: subNum,
+          url: `https://github.com/owner/repo/issues/${subNum}`,
         });
       }
-      if (command.includes("add-to-project.sh")) {
+      if (command.includes("nightgauge project add")) {
         return "{}";
       }
       if (command.includes("gh repo view")) {
@@ -582,7 +585,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       dryRun: false,
       severityThreshold: "high",
       epicGroupingThreshold: 3,
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
 
@@ -618,8 +620,8 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
     // Epic creation uses gh issue create
     expect(calls.some((c) => c.includes("gh issue create"))).toBe(true);
-    // Sub-issues use create-sub-issue.sh
-    expect(calls.some((c) => c.includes("create-sub-issue.sh"))).toBe(true);
+    // Sub-issues use nightgauge issue create-sub
+    expect(calls.some((c) => c.includes("nightgauge issue create-sub"))).toBe(true);
   });
 
   it("skips a standalone issue when the deduplication check finds an existing match", async () => {
@@ -637,7 +639,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     const engine = new FindingToIssueEngine({
       dryRun: false,
       severityThreshold: "high",
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
     const finding = makeFinding({ id: "dup-finding", severity: "high" });
@@ -672,15 +673,13 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       if (command.includes("gh issue create")) {
         return "https://github.com/owner/repo/issues/123\n";
       }
-      if (command.includes("create-sub-issue.sh")) {
+      if (command.includes("nightgauge issue create-sub")) {
         return JSON.stringify({
-          issue_number: 200,
-          issue_url: "https://github.com/owner/repo/issues/200",
-          parent_number: 123,
-          sync_status: "synced",
+          number: 200,
+          url: "https://github.com/owner/repo/issues/200",
         });
       }
-      if (command.includes("add-to-project.sh")) {
+      if (command.includes("nightgauge project add")) {
         return "{}";
       }
       if (command.includes("gh repo view")) {
@@ -693,7 +692,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       dryRun: false,
       severityThreshold: "high",
       epicGroupingThreshold: 3,
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
 
@@ -739,7 +737,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       if (command.includes("gh issue create")) {
         return "https://github.com/owner/repo/issues/123\n";
       }
-      if (command.includes("add-to-project.sh")) {
+      if (command.includes("nightgauge project add")) {
         return "{}";
       }
       if (command.includes("gh repo view")) {
@@ -751,7 +749,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     const engine = new FindingToIssueEngine({
       dryRun: false,
       severityThreshold: "high",
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
     const finding = makeFinding({ id: "resilient", severity: "high" });
@@ -780,7 +777,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     const engine = new FindingToIssueEngine({
       dryRun: false,
       severityThreshold: "high",
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
     const finding = makeFinding({ id: "create-fails", severity: "high" });
@@ -798,7 +794,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     const engine = new FindingToIssueEngine({
       dryRun: false,
       severityThreshold: "high",
-      hooksDir: "/fake/hooks",
       repository: "myorg/myrepo",
     });
     const finding = makeFinding({ id: "repo-flag", severity: "high" });
@@ -810,21 +805,19 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     expect(ghCreateCall).toContain("--repo myorg/myrepo");
   });
 
-  it("uses the configured hooksDir for script paths", async () => {
+  it("adds a standalone issue to the board with nightgauge project add <n>", async () => {
     setupDefaultMocks();
 
     const engine = new FindingToIssueEngine({
       dryRun: false,
       severityThreshold: "high",
-      hooksDir: "/custom/hooks/dir",
+      repository: "owner/repo",
     });
-    const finding = makeFinding({ id: "hooks-dir", severity: "high" });
-    await engine.generate(makeAnalysisResult([finding]));
+    await engine.generate(makeAnalysisResult([makeFinding({ id: "board", severity: "high" })]));
 
-    const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
-    const projectCall = calls.find((c) => c.includes("add-to-project.sh"));
-    expect(projectCall).toBeDefined();
-    expect(projectCall).toContain("/custom/hooks/dir/add-to-project.sh");
+    expect(mockExecFileSync.mock.calls.map((c) => c[1])).toEqual([
+      ["project", "add", "123", "--repo", "owner/repo"],
+    ]);
   });
 
   it("counts issuesCreated and epicsCreated correctly in a mixed scenario", async () => {
@@ -837,16 +830,14 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       if (command.includes("gh issue create")) {
         return "https://github.com/owner/repo/issues/123\n";
       }
-      if (command.includes("create-sub-issue.sh")) {
+      if (command.includes("nightgauge issue create-sub")) {
         subIssueCounter++;
         return JSON.stringify({
-          issue_number: subIssueCounter,
-          issue_url: `https://github.com/owner/repo/issues/${subIssueCounter}`,
-          parent_number: 123,
-          sync_status: "synced",
+          number: subIssueCounter,
+          url: `https://github.com/owner/repo/issues/${subIssueCounter}`,
         });
       }
-      if (command.includes("add-to-project.sh")) {
+      if (command.includes("nightgauge project add")) {
         return "{}";
       }
       if (command.includes("gh repo view")) {
@@ -859,7 +850,6 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
       dryRun: false,
       severityThreshold: "high",
       epicGroupingThreshold: 3,
-      hooksDir: "/fake/hooks",
       repository: "owner/repo",
     });
 
