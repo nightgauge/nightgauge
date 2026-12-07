@@ -119,29 +119,40 @@ fi
 
 # ---------------------------------------------------------------------------
 # Template expansion function
-# Uses bash parameter substitution instead of sed to avoid injection from
-# user-controlled values (issue titles, labels, etc.) containing sed
-# metacharacters like |, &, or \.
+# Expands {{placeholders}} inside the string VALUES of the parsed action JSON,
+# never in its text: each value (issue title, labels, ...) is passed to jq with
+# --arg and inserted as string content, so it cannot add, remove or rewrite a
+# key. Expansion is a single pass, so a value containing "{{issue.url}}" is
+# inserted literally rather than expanded again. Unknown placeholders are left
+# as written. Returns non-zero when jq fails; the caller exits 3.
+# TEMPLATE_VARS is built once per run, so every action shares one timestamp.
 # ---------------------------------------------------------------------------
+TEMPLATE_VARS=$(jq -nc \
+  --arg number "$ISSUE_NUMBER" \
+  --arg title "$ISSUE_TITLE" \
+  --arg url "$ISSUE_URL" \
+  --arg labels "$ISSUE_LABELS" \
+  --arg assignee "$ISSUE_ASSIGNEE" \
+  --arg new "$NEW_STATUS" \
+  --arg prev "$PREV_STATUS" \
+  --arg owner "$REPO_OWNER" \
+  --arg name "$REPO_NAME" \
+  --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{"issue.number": $number, "issue.title": $title, "issue.url": $url,
+    "issue.labels": $labels, "issue.assignee": $assignee,
+    "status.current": $new, "status.new": $new,
+    "status.previous": $prev, "status.old": $prev,
+    "repo.owner": $owner, "repo.name": $name, "timestamp": $timestamp}') || {
+  echo "ERROR: template expansion failed building variables" >&2
+  exit 3
+}
+
 expand_template() {
-  local template="$1"
-  local timestamp
-  timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-
-  template="${template//\{\{issue.number\}\}/$ISSUE_NUMBER}"
-  template="${template//\{\{issue.title\}\}/$ISSUE_TITLE}"
-  template="${template//\{\{issue.url\}\}/$ISSUE_URL}"
-  template="${template//\{\{issue.labels\}\}/$ISSUE_LABELS}"
-  template="${template//\{\{issue.assignee\}\}/$ISSUE_ASSIGNEE}"
-  template="${template//\{\{status.current\}\}/$NEW_STATUS}"
-  template="${template//\{\{status.new\}\}/$NEW_STATUS}"
-  template="${template//\{\{status.previous\}\}/$PREV_STATUS}"
-  template="${template//\{\{status.old\}\}/$PREV_STATUS}"
-  template="${template//\{\{repo.owner\}\}/$REPO_OWNER}"
-  template="${template//\{\{repo.name\}\}/$REPO_NAME}"
-  template="${template//\{\{timestamp\}\}/$timestamp}"
-
-  echo "$template"
+  # shellcheck disable=SC2016 # jq program, not shell expansion
+  printf '%s' "$1" | jq -c --argjson vars "$TEMPLATE_VARS" '
+    walk(if type == "string"
+      then gsub("\\{\\{(?<k>[a-z_.]+)\\}\\}"; $vars[.k] // "{{\(.k)}}")
+      else . end)'
 }
 
 # ---------------------------------------------------------------------------
@@ -178,7 +189,10 @@ for ((i = 0; i < TRIGGER_COUNT; i++)); do
     ACTION_JSON=$(yq -o=json ".automations.triggers[$i].actions[$j]" "$CONFIG_FILE")
 
     # Expand templates in the action JSON
-    EXPANDED_JSON=$(expand_template "$ACTION_JSON")
+    if ! EXPANDED_JSON=$(expand_template "$ACTION_JSON"); then
+      echo "ERROR: template expansion failed for action $ACTION_TYPE" >&2
+      exit 3
+    fi
 
     echo "  Dispatching action: $ACTION_TYPE"
     if ! "${SCRIPT_DIR}/automation-dispatch.sh" \

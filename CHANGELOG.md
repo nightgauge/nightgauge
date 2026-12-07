@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `scripts/automation-trigger.sh` expands template placeholders inside the action's string
+  values instead of its JSON text, so an issue title, label or assignee containing quotes can no
+  longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A
+  failed expansion now exits 3. (#3967)
 - Health-finding epics are now added to the project board with `nightgauge project add`, like
   their sub-issues; an epic that was created but not added carries `projectAddError` on its
   `EpicGroup` (#3950).
