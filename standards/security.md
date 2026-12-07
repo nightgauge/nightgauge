@@ -297,15 +297,14 @@ The validator uses an allowlist: only `[a-zA-Z0-9\-_/.]` are permitted.
 Dangerous characters (`$`, `` ` ``, `;`, `&`, `|`, `>`, `<`, spaces, `@{`,
 `..`, etc.) cause an immediate rejection.
 
-### When Shell Strings Are Unavoidable
+### Text Arguments to CLIs
 
-For legacy code that must use shell strings (e.g., AI-generated content passed
-to `gh` CLI), escape inside double quotes. This is defense-in-depth only —
-prefer array arguments whenever possible:
+Pass free text (issue titles, bodies, labels, search terms) as argv elements,
+never through a shell string with a hand-written escaper. An escaper misses
+input and mangles newlines; argv reaches the program verbatim:
 
 ```typescript
-// Less preferred — only for AI-generated/trusted content, never for user input
-execSync(`gh issue create --title "${escapeShell(title)}"`, { ... });
+execFileSync("gh", ["issue", "create", "--title", title, "--body", body], { ... });
 ```
 
 ### Reference
@@ -313,5 +312,6 @@ execSync(`gh issue create --title "${escapeShell(title)}"`, { ... });
 - `packages/nightgauge/src/utils/BranchNameValidator.ts` — allowlist validator
 - `packages/nightgauge/src/utils/WorktreeManager.ts` — safe pattern example
 - Issue #2491 — original vulnerability report and fix
+- `packages/nightgauge-sdk/src/analysis/health/FindingToIssueEngine.ts` (`runGh`) — argv for `gh` text arguments (#3949)
 
 **Source:** [Nightgauge](https://github.com/nightgauge/nightgauge)

@@ -8,13 +8,25 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("node:child_process", () => ({
-  execSync: vi.fn(),
   execFileSync: vi.fn(),
 }));
 
-import { execFileSync, execSync } from "node:child_process";
-const mockExecSync = vi.mocked(execSync);
+import { execFileSync } from "node:child_process";
 const mockExecFileSync = vi.mocked(execFileSync);
+/**
+ * One command log for every subprocess: gh and nightgauge both run through
+ * execFileSync with an argv array, and are logged here as "<tool> <argv…>".
+ */
+const mockCommand = vi.fn<(cmd: string) => string>();
+
+beforeEach(() => {
+  mockCommand.mockReset();
+  mockExecFileSync.mockReset();
+  mockExecFileSync.mockImplementation(((file: string, args: readonly string[]) =>
+    mockCommand(
+      `${file === "gh" ? "gh" : "nightgauge"} ${args.join(" ")}`
+    )) as unknown as typeof execFileSync);
+});
 
 import { FindingToIssueEngine } from "../../../src/analysis/health/FindingToIssueEngine.js";
 import type {
@@ -93,16 +105,6 @@ function makeAnalysisResult(
 // ── Dry-run mode ──────────────────────────────────────────────────
 
 describe("FindingToIssueEngine — dry-run mode", () => {
-  beforeEach(() => {
-    mockExecSync.mockReset();
-    mockExecFileSync.mockReset();
-    // nightgauge verbs run through execFileSync with an argv array; route them
-    // through the execSync mock as "nightgauge <argv…>" so every case below
-    // sees one call log.
-    mockExecFileSync.mockImplementation(((_file: string, args: readonly string[]) =>
-      mockExecSync(`nightgauge ${args.join(" ")}`)) as unknown as typeof execFileSync);
-  });
-
   it("returns an empty result when there are no findings", async () => {
     const engine = new FindingToIssueEngine({ dryRun: true });
     const result = await engine.generate(makeAnalysisResult([]));
@@ -400,7 +402,7 @@ describe("FindingToIssueEngine — dry-run mode", () => {
     expect(result.generatedIssues[0].body).not.toContain("Cross-References");
   });
 
-  it("never calls execSync in dry-run mode", async () => {
+  it("never runs a subprocess in dry-run mode", async () => {
     const engine = new FindingToIssueEngine({
       dryRun: true,
       severityThreshold: "high",
@@ -434,7 +436,7 @@ describe("FindingToIssueEngine — dry-run mode", () => {
     ];
     await engine.generate(makeAnalysisResult(findings));
 
-    expect(mockExecSync).not.toHaveBeenCalled();
+    expect(mockExecFileSync).not.toHaveBeenCalled();
   });
 
   it("tracks totalFindings vs filteredFindings correctly", async () => {
@@ -489,10 +491,6 @@ describe("FindingToIssueEngine — dry-run mode", () => {
 // ── Non-dry-run mode ──────────────────────────────────────────────
 
 describe("FindingToIssueEngine — non-dry-run mode", () => {
-  beforeEach(() => {
-    mockExecSync.mockReset();
-  });
-
   /**
    * Default mock responses:
    *
@@ -502,7 +500,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
    *   nightgauge issue create-sub → JSON with number / url
    */
   function setupDefaultMocks(): void {
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         return "[]";
@@ -547,7 +545,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     expect(issue.skipped).toBeUndefined();
 
     // Verify gh issue create was called
-    const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
+    const calls = mockCommand.mock.calls.map((c) => String(c[0]));
     expect(calls.some((c) => c.includes("gh issue create"))).toBe(true);
     // Verify the board add ran
     expect(calls.some((c) => c.includes("nightgauge project add"))).toBe(true);
@@ -555,7 +553,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
 
   it("creates an epic and sub-issues calling gh issue create + nightgauge issue create-sub", async () => {
     let issueCreateCallCount = 0;
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         return "[]";
@@ -617,7 +615,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     expect(group.subIssues).toHaveLength(3);
     expect(result.epicsCreated).toBe(1);
 
-    const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
+    const calls = mockCommand.mock.calls.map((c) => String(c[0]));
     // Epic creation uses gh issue create
     expect(calls.some((c) => c.includes("gh issue create"))).toBe(true);
     // Sub-issues use nightgauge issue create-sub
@@ -625,7 +623,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
   });
 
   it("skips a standalone issue when the deduplication check finds an existing match", async () => {
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         return JSON.stringify([{ number: 99, title: "[HEALTH] High token usage detected" }]);
@@ -654,13 +652,13 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     expect(issue.issueNumber).toBeUndefined();
 
     // gh issue create should NOT have been called
-    const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
+    const calls = mockCommand.mock.calls.map((c) => String(c[0]));
     expect(calls.some((c) => c.includes("gh issue create"))).toBe(false);
   });
 
   it("skips a sub-issue when deduplication finds an existing match for it", async () => {
     let searchCallCount = 0;
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         searchCallCount++;
@@ -729,7 +727,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
   });
 
   it("is resilient when gh issue list --search throws — proceeds without dedup", async () => {
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         throw new Error("gh: command not found");
@@ -760,7 +758,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
   });
 
   it("is resilient when gh issue create throws — returns issue without number", async () => {
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         return "[]";
@@ -799,7 +797,7 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     const finding = makeFinding({ id: "repo-flag", severity: "high" });
     await engine.generate(makeAnalysisResult([finding]));
 
-    const calls = mockExecSync.mock.calls.map((c) => String(c[0]));
+    const calls = mockCommand.mock.calls.map((c) => String(c[0]));
     const ghCreateCall = calls.find((c) => c.includes("gh issue create"));
     expect(ghCreateCall).toBeDefined();
     expect(ghCreateCall).toContain("--repo myorg/myrepo");
@@ -815,14 +813,14 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     });
     await engine.generate(makeAnalysisResult([makeFinding({ id: "board", severity: "high" })]));
 
-    expect(mockExecFileSync.mock.calls.map((c) => c[1])).toEqual([
+    expect(mockExecFileSync.mock.calls.filter((c) => c[0] !== "gh").map((c) => c[1])).toEqual([
       ["project", "add", "123", "--repo", "owner/repo"],
     ]);
   });
 
   it("counts issuesCreated and epicsCreated correctly in a mixed scenario", async () => {
     let subIssueCounter = 200;
-    mockExecSync.mockImplementation((cmd: unknown) => {
+    mockCommand.mockImplementation((cmd: string) => {
       const command = String(cmd);
       if (command.includes("gh issue list --search")) {
         return "[]";
@@ -886,5 +884,44 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     expect(result.epicsCreated).toBe(1);
     // 3 sub-issues + 1 standalone = 4 issues created
     expect(result.issuesCreated).toBe(4);
+  });
+
+  it("passes gh titles, bodies, labels and search terms as verbatim argv (#3949)", async () => {
+    const nasty = 'Bad "quote" $HOME `id` !x \\path\nline2';
+    mockCommand.mockImplementation((cmd: string) => {
+      if (cmd.startsWith("gh issue list")) return "[]";
+      if (cmd.startsWith("gh issue create")) return "https://github.com/owner/repo/issues/7\n";
+      return "{}";
+    });
+    const engine = new FindingToIssueEngine({
+      dryRun: false,
+      severityThreshold: "high",
+      repository: "owner/repo",
+    });
+    const finding = makeFinding({ id: "nasty", severity: "high", title: nasty });
+    const result = await engine.generate(makeAnalysisResult([finding]));
+    expect(result.generatedIssues[0].issueNumber).toBe(7);
+
+    const ghCalls = mockExecFileSync.mock.calls.filter((c) => c[0] === "gh");
+    const list = ghCalls.find((c) => (c[1] as string[])[1] === "list");
+    const create = ghCalls.find((c) => (c[1] as string[])[1] === "create");
+    expect(list).toBeDefined();
+    expect(create).toBeDefined();
+
+    const listArgs = list![1] as string[];
+    const search = listArgs[listArgs.indexOf("--search") + 1];
+    expect(search).toBe(nasty);
+
+    const args = create![1] as string[];
+    const title = args[args.indexOf("--title") + 1];
+    const body = args[args.indexOf("--body") + 1];
+    expect(title).toBe(result.generatedIssues[0].title);
+    expect(title).toContain(nasty);
+    expect(body).toBe(result.generatedIssues[0].body);
+    expect(body).toContain("\n");
+    const labels = args.flatMap((a, i) => (a === "--label" ? [args[i + 1]] : []));
+    expect(labels).toEqual(result.generatedIssues[0].labels);
+    expect(labels.length).toBeGreaterThan(0);
+    expect(args.slice(-2)).toEqual(["--repo", "owner/repo"]);
   });
 });
