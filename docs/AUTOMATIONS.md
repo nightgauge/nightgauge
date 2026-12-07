@@ -31,7 +31,8 @@ issues change status. This enables:
 │                    AUTOMATION FLOW                               │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
-│  1. Project Status field changes (via sync-project-status.sh)   │
+│  1. Project Status field changes (via nightgauge project         │
+│     sync-status)                                                 │
 │                              │                                   │
 │                              ▼                                   │
 │  2. automation-trigger.sh detects matching triggers             │
@@ -351,14 +352,14 @@ jq 'select(.action == "post_slack")' "$LOG"
 
 ## How Triggers Work
 
-The automation system is invoked by `automation-trigger.sh` when a project board
-status change occurs (called by `sync-project-status.sh`). It is **not** driven
-by GitHub webhook events directly.
+The automation system is invoked by running `scripts/automation-trigger.sh`
+directly with `<issue-number> <new-status> [previous-status]` after a project
+board status change. It is **not** driven by GitHub webhook events directly.
 
 ### Invocation
 
 ```bash
-# Called by sync-project-status.sh when status changes:
+# Run after a status change (e.g. nightgauge project sync-status):
 scripts/automation-trigger.sh <issue-number> <new-status> [previous-status]
 ```
 
@@ -508,7 +509,7 @@ automations:
 
 3. **Enable debug logging:**
    ```bash
-   NIGHTGAUGE_HOOKS_DEBUG=1 sync-project-status.sh 137 "In review"
+   bash -x scripts/automation-trigger.sh 137 "In review"
    ```
 
 ### Slack Webhook Not Working

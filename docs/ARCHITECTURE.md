@@ -1004,8 +1004,8 @@ GitHub Projects v2 built-in workflows handle common transitions automatically:
 - **Item reopened → Ready**: Built-in workflow resets Status
 
 For pipeline-specific transitions (e.g., "In progress", "In review"), the
-`HeadlessOrchestrator` calls `sync-project-status.sh` which writes directly to
-the project field via `gh project item-edit`.
+`HeadlessOrchestrator` calls `nightgauge project sync-status <issue> <status>`,
+which writes directly to the project field.
 
 **Project Status Values:**
 
