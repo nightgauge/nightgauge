@@ -57,10 +57,12 @@ else fail "dangling path fails (rc=$rc: $(cat "$WORK/dangling.err"))"; fi
 
 # 2. An existing script and an allowlisted path pass; URLs are ignored.
 new_repo clean 'nightgauge-internal/scripts/*  # sibling repo'
-mkdir -p "$WORK/clean/scripts" "$WORK/clean/docs/sub" && touch "$WORK/clean/scripts/real.sh" \
+mkdir -p "$WORK/clean/scripts/lib" "$WORK/clean/docs/sub" \
+  && touch "$WORK/clean/scripts/real.sh" "$WORK/clean/scripts/lib/a.sh" \
   || harness "fixture clean"
-echo 'Nested doc cites `scripts/real.sh` from the root.' >"$WORK/clean/docs/sub/X.md" \
-  || harness "write"
+printf '%s\n' 'Nested doc cites `scripts/real.sh` from the root.' \
+  'And `../../scripts/real.sh`, `../scripts/real.sh` and the directory `scripts/lib`.' \
+  >"$WORK/clean/docs/sub/X.md" || harness "write"
 cat >"$WORK/clean/README.md" <<'MD'
 Use `./scripts/real.sh` and `nightgauge-internal/scripts/branch-cleanup.sh`.
 See https://example.com/scripts/nowhere.sh for more.
@@ -70,6 +72,46 @@ commit_repo clean
 run_guard clean; rc=$?
 [ "$rc" = 0 ] && pass "existing and allowlisted paths pass" \
   || fail "existing and allowlisted paths pass (rc=$rc: $(cat "$WORK/clean.err"))"
+
+# 2b. A target that exists only on disk — gitignored, untracked, or a directory
+#     holding only untracked files — fails, as in CI's clean checkout (#3936).
+new_repo ondisk ''
+printf '%s\n' 'Run `scripts/ignored.sh`.' 'Run `scripts/untracked.sh`.' \
+  'Open `scripts/onlyuntracked`.' >"$WORK/ondisk/README.md" || harness "write"
+echo 'scripts/ignored.sh' >"$WORK/ondisk/.gitignore" || harness "write"
+commit_repo ondisk
+mkdir -p "$WORK/ondisk/scripts/onlyuntracked" \
+  && touch "$WORK/ondisk/scripts/ignored.sh" "$WORK/ondisk/scripts/untracked.sh" \
+    "$WORK/ondisk/scripts/onlyuntracked/x.sh" || harness "fixture ondisk"
+run_guard ondisk; rc=$?
+if [ "$rc" = 1 ] && grep -q 'README.md:1: cites missing scripts/ignored.sh' "$WORK/ondisk.err" \
+  && grep -q 'README.md:2: cites missing scripts/untracked.sh' "$WORK/ondisk.err" \
+  && grep -q 'README.md:3: cites missing scripts/onlyuntracked' "$WORK/ondisk.err" \
+  && [ "$(grep -c '^VIOLATION' "$WORK/ondisk.err")" = 3 ]; then
+  pass "gitignored and untracked targets fail"
+else fail "gitignored and untracked targets fail (rc=$rc: $(cat "$WORK/ondisk.err"))"; fi
+
+# 2c. A fresh clone gets the same verdict as the work tree it came from.
+for name in dangling clean ondisk; do
+  run_guard "$name"; want_rc=$?
+  want="$(grep '^VIOLATION' "$WORK/$name.err")"
+  git clone -q "$WORK/$name" "$WORK/$name-clone" || harness "git clone $name"
+  run_guard "$name-clone"; rc=$?
+  got="$(grep '^VIOLATION' "$WORK/$name-clone.err")"
+  if [ "$rc" = "$want_rc" ] && [ "$got" = "$want" ]; then
+    pass "fresh clone of $name agrees"
+  else fail "fresh clone of $name agrees (rc=$rc want=$want_rc: $got vs $want)"; fi
+done
+
+# 2d. A `..` that climbs out of the root resolves nowhere.
+new_repo escape ''
+mkdir -p "$WORK/escape/scripts" && touch "$WORK/escape/scripts/real.sh" || harness "fixture escape"
+echo 'Outside: `../scripts/real.sh`.' >"$WORK/escape/README.md" || harness "write"
+commit_repo escape
+run_guard escape; rc=$?
+if [ "$rc" = 1 ] && grep -q 'README.md:1: cites missing ../scripts/real.sh' "$WORK/escape.err"; then
+  pass "root-escaping .. fails"
+else fail "root-escaping .. fails (rc=$rc: $(cat "$WORK/escape.err"))"; fi
 
 # 3. A dangling path inside CHANGELOG.md is ignored.
 new_repo changelog ''

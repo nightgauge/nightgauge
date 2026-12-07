@@ -7,6 +7,9 @@
 # history). URLs are stripped, then each `scripts/...` or `docker/...` path is
 # resolved against the citing file's directory and each ancestor up to the
 # root, after dropping a leading `./` and a leading `$VAR/` or `${VAR}/`. A path
+# resolves only to what git tracks (a tracked file, or a directory holding one),
+# never to the working tree: an untracked or gitignored file is absent from the
+# clean checkout CI runs on (#3936). `.` and `..` segments are normalised. A path
 # that resolves nowhere must match a glob in the allowlist
 # (configs/doc-script-refs-allowlist.txt); an allowlist glob no citation
 # matches is stale and also fails.
@@ -42,10 +45,41 @@ URL_RE='[a-zA-Z]+://[^[:space:])>]*'
 # shellcheck disable=SC2016 # literal $ and {} in the character class
 TOKEN_RE='[A-Za-z0-9_.~${}/-]*(scripts|docker)/[A-Za-z0-9_./-]*[A-Za-z0-9_]'
 
+# Every tracked file plus each of its ancestor directories (#3936).
+declare -A TRACKED=()
+TRACKED_LIST="$(git -C "$ROOT" -c core.quotePath=off ls-files)" \
+  || cannot_run "git ls-files exited $?"
+TRACKED_LIST="$(printf '%s\n' "$TRACKED_LIST" | awk -F/ '
+  NF { p = $1; if (!(p in seen)) { seen[p]; print p }
+       for (i = 2; i <= NF; i++) { p = p "/" $i; if (!(p in seen)) { seen[p]; print p } } }')" \
+  || cannot_run "listing tracked directories failed"
+while IFS= read -r p; do
+  [ -n "$p" ] && TRACKED["$p"]=1
+done <<<"$TRACKED_LIST"
+unset TRACKED_LIST
+
+# normalize path — drops empty and `.` segments and applies `..`; sets NORM.
+# Returns 1 when a `..` escapes the root.
+normalize() {
+  local seg parts=() out=()
+  IFS=/ read -ra parts <<<"$1"
+  for seg in "${parts[@]}"; do
+    case "$seg" in
+      "" | .) ;;
+      ..) [ "${#out[@]}" -gt 0 ] || return 1; unset 'out[${#out[@]}-1]' ;;
+      *) out+=("$seg") ;;
+    esac
+  done
+  local IFS=/
+  NORM="${out[*]}"
+}
+
 resolves() { # citing-dir candidate
   local dir="$1" cand="$2"
   while :; do
-    [ -e "$ROOT/${dir:+$dir/}$cand" ] && return 0
+    if normalize "${dir:+$dir/}$cand" && [ -n "$NORM" ] && [ -n "${TRACKED[$NORM]:-}" ]; then
+      return 0
+    fi
     [ -z "$dir" ] && return 1
     case "$dir" in */*) dir="${dir%/*}" ;; *) dir="" ;; esac
   done
