@@ -37,6 +37,35 @@ $ADD
 $INSTALL
 \`\`\`
 "
+# The prerequisites table and Linux recipe the static arms read (#3778).
+# shellcheck disable=SC2016 # literal README text
+PREREQS='| Tool | Minimum |
+| ---- | ------- |
+| **Claude Code** | 9.9.0 |
+| **Go**          | 1.27.4 |
+| **Node.js**     | 24 |
+
+# or, with Go 1.27.4+ and $GOPATH/bin on PATH:
+
+On Linux (amd64), keep the archive files together.
+
+```bash
+gh release download --pattern '"'"'*_linux_amd64.tar.gz'"'"'
+tar -xzf nightgauge_*_linux_amd64.tar.gz -C ~/.local/share/nightgauge
+```
+'
+GORELEASER='project_name: nightgauge
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+
+checksum:
+  name_template: "checksums.txt"
+'
+MANIFEST_PATH="internal/adaptercompat/manifests/claude-headless.json"
+MANIFEST_JSON='{"min_version":"9.9.0","max_tested":"9.9.9"}'
 
 # The stub behaves as Claude Code did when observed: `add` clones the URL's ref
 # through git, so a missing ref fails, and `install` needs an earlier `add`.
@@ -99,12 +128,16 @@ fixture() {
   TMP="$(mktemp -d)" || { echo "HARNESS ERROR: mktemp failed."; exit 2; }
   mkdir -p "$TMP/scripts" "$TMP/docs" "$TMP/bin" "$TMP/configs/claude" \
     "$TMP/claude-plugins/nightgauge/skills/a" "$TMP/internal/adaptercompat/manifests"
-  echo '{"max_tested":"9.9.9"}' >"$TMP/internal/adaptercompat/manifests/claude-headless.json"
+  echo "$MANIFEST_JSON" >"$TMP/$MANIFEST_PATH"
+  echo 'go 1.27.4' >"$TMP/go.mod"
+  echo 24 >"$TMP/.nvmrc"
+  printf '%s' "$GORELEASER" >"$TMP/.goreleaser.yml"
   cp "$GATE" "$REPO_ROOT/scripts/install-npm-cli.sh" "$TMP/scripts/"
   echo x >"$TMP/claude-plugins/nightgauge/skills/a/SKILL.md"
   for d in README.md claude-plugins/nightgauge/README.md configs/claude/README.md; do
     printf '%s' "$GOOD" >"$TMP/$d"
   done
+  printf '%s' "$PREREQS" >>"$TMP/README.md"
   echo 'Install from the [README Quick Start](../README.md#quick-start).' \
     >"$TMP/docs/GETTING_STARTED.md"
   echo ok >"$TMP/docs/TROUBLESHOOTING.md"
@@ -258,7 +291,7 @@ expect "PATH claude at another version falls back to the installer" 2 "@anthropi
   STUB_VERSION=1.0.0
 
 fixture
-rm "$TMP/internal/adaptercompat/manifests/claude-headless.json"
+echo '{"min_version":"9.9.0"}' >"$TMP/$MANIFEST_PATH"
 expect "missing manifest pin is a harness error" 2 "HARNESS ERROR.*cannot read max_tested"
 
 fixture
@@ -270,12 +303,120 @@ expect "an installPath that does not exist is a violation" 1 "installPath .*/gon
   STUB_GONE_INSTALL_PATH=1
 
 fixture
-echo '{"max_tested":"npm:evil@1"}' >"$TMP/internal/adaptercompat/manifests/claude-headless.json"
+echo '{"min_version":"9.9.0","max_tested":"npm:evil@1"}' >"$TMP/$MANIFEST_PATH"
 expect "a malformed max_tested is a harness error" 2 "HARNESS ERROR.*not MAJOR.MINOR.PATCH"
 
 fixture
 expect "PATH claude at a longer version is not the pin" 2 "@anthropic-ai/claude-code@9.9.9" \
   STUB_VERSION=9.9.91
+
+# --- Prerequisites arm (#3778) ----------------------------------------------
+for row in 'Claude Code|9.9.0|9.8.0|claude-headless.json min_version' 'Go|1.27.4|1.26.0|go.mod' \
+  'Node.js|24|22|.nvmrc'; do
+  IFS='|' read -r tool good bad src <<<"$row"
+  fixture
+  sed -i.bak "s/^| \*\*$tool\*\* *| $good |/| **$tool** | $bad |/" "$TMP/README.md"
+  expect "README $tool minimum drift" 1 \
+    "VIOLATION: README.md: prerequisites table lists $tool minimum '$bad'; .*$src"
+  fixture
+  sed -i.bak "/^| \*\*$tool\*\*/d" "$TMP/README.md"
+  expect "README with no $tool row" 1 "prerequisites table has no $tool minimum"
+done
+
+fixture
+echo '{"min_version":"9.9.1","max_tested":"9.9.9"}' >"$TMP/$MANIFEST_PATH"
+expect "manifest min_version drift" 1 "lists Claude Code minimum '9.9.0'; .*min_version is '9.9.1'"
+
+fixture
+echo 'go 1.28.0' >"$TMP/go.mod"
+expect "go.mod drift" 1 "lists Go minimum '1.27.4'; go.mod go directive is '1.28.0'"
+
+fixture
+echo 26 >"$TMP/.nvmrc"
+expect ".nvmrc drift" 1 "lists Node.js minimum '24'; .nvmrc is '26'"
+
+fixture
+echo v24 >"$TMP/.nvmrc"
+expect ".nvmrc with a v prefix still matches" 0 "check-plugin-install-docs: OK"
+
+fixture
+sed -i.bak 's/with Go 1.27.4+/with Go 1.26+/' "$TMP/README.md"
+expect "Quick Start Go floor drift" 1 "Quick Start says 'with Go 1.26+'"
+
+fixture
+sed -i.bak '/with Go 1.27.4+/d' "$TMP/README.md"
+expect "Quick Start Go floor removed" 1 "Quick Start states no 'with Go X+' floor"
+
+fixture
+sed -i.bak 's/with Go 1.27.4+/with Go 2+/' "$TMP/README.md"
+expect "single-component Quick Start Go floor" 1 "Quick Start says 'with Go 2+'"
+
+fixture
+echo lts/jod >"$TMP/.nvmrc"
+expect "an .nvmrc alias is a harness error" 2 "HARNESS ERROR.*is not a version"
+
+fixture
+rm "$TMP/go.mod"
+expect "missing go.mod is a harness error" 2 "HARNESS ERROR.*cannot read go.mod"
+
+fixture
+echo 'module x' >"$TMP/go.mod"
+expect "go.mod with no go directive is a harness error" 2 "HARNESS ERROR.*no go directive"
+
+fixture
+rm "$TMP/.nvmrc"
+expect "missing .nvmrc is a harness error" 2 "HARNESS ERROR.*cannot read .nvmrc"
+
+fixture
+echo '{"max_tested":"9.9.9"}' >"$TMP/$MANIFEST_PATH"
+expect "missing min_version is a harness error" 2 "HARNESS ERROR.*cannot read min_version"
+
+# --- Tarball arm (#3778) ----------------------------------------------------
+fixture
+sed -i.bak 's/{{ .Os }}_{{ .Arch }}/{{ .Os }}-{{ .Arch }}/' "$TMP/.goreleaser.yml"
+expect "name_template drift" 1 \
+  "glob '\*_linux_amd64.tar.gz' does not match .goreleaser.yml archive 'nightgauge_1.2.3_linux-amd64"
+
+fixture
+sed -i.bak 's/formats: \[tar.gz\]/formats: [zip]/' "$TMP/.goreleaser.yml"
+expect "archive format drift" 1 "archives formats is 'zip'"
+
+fixture
+perl -pi -e 's/^    files:/    wrap_in_directory: true\n    files:/' "$TMP/.goreleaser.yml"
+expect "wrapped archive" 1 "wrap_in_directory is true"
+
+fixture
+perl -pi -e 's/^    files:/    wrap_in_directory: false\n    files:/' "$TMP/.goreleaser.yml"
+expect "an unwrapped archive passes" 0 "check-plugin-install-docs: OK"
+
+fixture
+perl -pi -e 's/^    name_template:.*\n//' "$TMP/.goreleaser.yml"
+expect "no archive name_template is a harness error" 2 "HARNESS ERROR.*no name_template"
+
+fixture
+sed -i.bak 's/^archives:/releases:/' "$TMP/.goreleaser.yml"
+expect "no archives block is a harness error" 2 "HARNESS ERROR.*no archives block"
+
+fixture
+sed -i.bak 's/^On Linux (amd64)/On Linux x86-64/' "$TMP/README.md"
+expect "renamed Linux recipe" 1 "no Linux (amd64) install recipe"
+
+fixture
+sed -i.bak 's/_linux_amd64.tar.gz/_linux_x86_64.tar.gz/' "$TMP/README.md"
+expect "README glob drift" 1 "Linux recipe names no linux/amd64 archive"
+
+fixture
+sed -i.bak 's/tar -xzf nightgauge_/tar -xzf nightgauge-/' "$TMP/README.md"
+expect "one README glob drifts" 1 "glob 'nightgauge-\*_linux_amd64.tar.gz' does not match"
+
+fixture
+sed -i.bak 's/{{ .Version }}/{{ .Tag }}/' "$TMP/.goreleaser.yml"
+expect "unknown name_template token is a harness error" 2 \
+  "HARNESS ERROR.*unsupported name_template token"
+
+fixture
+sed -i.bak 's/keep the archive files together./the binary finds skills\/ beside it./' "$TMP/README.md"
+expect "recipe claiming skills/ in the archive" 1 "carries skills/.*#3798"
 
 echo "check-plugin-install-docs suite: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

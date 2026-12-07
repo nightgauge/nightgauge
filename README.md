@@ -139,8 +139,8 @@ go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest
 
 On Linux (amd64), install the latest release tarball with an authenticated
 `gh` (`gh auth login`). Keep the archive's files together: the binary finds its
-stage skills (`skills/`) and script payloads beside it, and resolves the symlink
-to get there.
+script payloads (`opencode-plugin/`, `git-hooks/`) beside it, and resolves the
+symlink to get there. Stage skills come from the Claude plugin, not the archive.
 
 ```bash
 cd "$(mktemp -d)"
