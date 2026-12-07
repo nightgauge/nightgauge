@@ -47,6 +47,7 @@ branch-merged-check.sh regression suite
 post-merge-check.sh regression suite
 publish-vsix-set.sh regression suite
 npm-audit-check.js regression suite
+automation-trigger.sh regression suite
 sign-macos-binaries.sh regression suite
 malware-scan.sh regression suite
 vt-scan.sh regression suite
