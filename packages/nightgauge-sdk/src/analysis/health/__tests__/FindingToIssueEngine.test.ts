@@ -151,20 +151,23 @@ describe("FindingToIssueEngine nightgauge verbs (#3939)", () => {
   });
 
   it("returns no issue number when issue create-sub fails", async () => {
-    writeStub("nightgauge", "exit 1");
+    writeStub("nightgauge", "echo 'gh: parent not found' >&2; exit 1");
     const engine = new FindingToIssueEngine({ repository: "o/r" });
     const result = await engine.generate(
       analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
     );
     expect(result.epicGroups[0].subIssues).toHaveLength(3);
     expect(result.epicGroups[0].subIssues.every((si) => si.issueNumber === undefined)).toBe(true);
+    for (const si of result.epicGroups[0].subIssues) {
+      expect(si.error).toMatch(/create-sub \d+ failed: gh: parent not found/);
+    }
     expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
   });
 
   it("keeps the issue number when project add fails", async () => {
     writeStub(
       "nightgauge",
-      `if [ "$1" = project ]; then exit 1; fi
+      `if [ "$1" = project ]; then echo 'board unreachable' >&2; exit 1; fi
 printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
     );
     const engine = new FindingToIssueEngine({ repository: "o/r" });
@@ -172,8 +175,15 @@ printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
       analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
     );
     expect(epic.epicGroups[0].subIssues.map((si) => si.issueNumber)).toEqual([4242, 4242, 4242]);
+    for (const si of epic.epicGroups[0].subIssues) {
+      expect(si.error).toBeUndefined();
+      expect(si.projectAddError).toMatch(/project add 4242 failed: board unreachable$/);
+    }
     const solo = await engine.generate(analysis([finding("f9", "Solo")]));
     expect(solo.generatedIssues[0].issueNumber).toBe(100);
+    expect(solo.generatedIssues[0].projectAddError).toMatch(
+      /project add 100 failed: board unreachable$/
+    );
   });
 
   it("omits --repo when no repository is configured", async () => {
@@ -192,6 +202,61 @@ printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
     );
     expect(result.epicGroups[0].subIssues).toHaveLength(3);
     expect(result.epicGroups[0].subIssues.every((si) => si.issueNumber === undefined)).toBe(true);
+    expect(result.epicGroups[0].subIssues[0].error).toMatch(/no numeric "number"/);
     expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
+  });
+
+  it("reports a relative NIGHTGAUGE_BIN as the create-sub error", async () => {
+    process.env.NIGHTGAUGE_BIN = "relative/nightgauge";
+    const engine = new FindingToIssueEngine({ repository: "o/r" });
+    const result = await engine.generate(
+      analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
+    );
+    for (const si of result.epicGroups[0].subIssues) {
+      expect(si.issueNumber).toBeUndefined();
+      expect(si.error).toMatch(/not an absolute path/);
+    }
+    expect(calls("nightgauge")).toEqual([]);
+  });
+
+  it("reports non-JSON create-sub output as the error", async () => {
+    writeStub("nightgauge", "echo created");
+    const engine = new FindingToIssueEngine({ repository: "o/r" });
+    const result = await engine.generate(
+      analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
+    );
+    expect(result.epicGroups[0].subIssues[0].error).toMatch(/non-JSON output: created/);
+    expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
+  });
+
+  it("falls back to the error message when a failed verb wrote no stderr", async () => {
+    writeStub("nightgauge", "exit 3");
+    const engine = new FindingToIssueEngine({ repository: "o/r" });
+    const result = await engine.generate(
+      analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
+    );
+    expect(result.epicGroups[0].subIssues[0].error).toMatch(
+      /create-sub 100 failed: Command failed/
+    );
+  });
+
+  it("reports a failed gh issue create on the issue and the epic", async () => {
+    writeStub(
+      "gh",
+      `case "$1 $2" in
+  "issue create") echo 'HTTP 403' >&2; exit 1 ;;
+  "issue list") echo '[]' ;;
+esac`
+    );
+    const engine = new FindingToIssueEngine({ repository: "o/r" });
+    const solo = await engine.generate(analysis([finding("f9", "Solo")]));
+    expect(solo.generatedIssues[0].issueNumber).toBeUndefined();
+    expect(solo.generatedIssues[0].error).toBe("gh issue create failed: HTTP 403");
+
+    const epic = await engine.generate(
+      analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
+    );
+    expect(epic.epicGroups[0].epicError).toBe("gh issue create failed: HTTP 403");
+    expect(epic.epicGroups[0].subIssues[0].error).toBe("gh issue create failed: HTTP 403");
   });
 });

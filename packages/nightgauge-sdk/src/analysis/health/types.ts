@@ -323,6 +323,10 @@ export interface GeneratedIssue {
   epicNumber?: number;
   skipped?: boolean;
   skipReason?: string;
+  /** Why the issue could not be created (the verb's stderr or a parse failure). */
+  error?: string;
+  /** Why the created issue could not be added to the project board. */
+  projectAddError?: string;
 }
 
 export interface EpicGroup {
@@ -332,6 +336,8 @@ export interface EpicGroup {
   epicBody: string;
   epicLabels: string[];
   epicNumber?: number;
+  /** Why the epic issue could not be created. */
+  epicError?: string;
   subIssues: GeneratedIssue[];
 }
 
