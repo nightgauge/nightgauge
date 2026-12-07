@@ -1,0 +1,14 @@
+# Allowlist for scripts/check-doc-script-refs.sh (#3780).
+#
+# One bash glob per line, matched against a cited `scripts/` or `docker/` path
+# that does not resolve in this repository. Text after `#` is the reason. Every
+# entry must match at least one citation, or the guard fails it as stale.
+
+nightgauge-internal/scripts/*      # private sibling repository's scripts
+.nightgauge/scripts/*              # example hook scripts the user creates in their repo
+scripts/deploy.sh                  # the consumer repository's deploy script in examples
+scripts/flutter-analyze.sh         # a Flutter repository's script, used "when it ships"
+scripts/dev-up.sh                  # illustrative preflight.environment remedy
+scripts/sweep-avd.sh               # illustrative preflight.environment remedy
+scripts/marketing-screenshots.sh   # lives in the mobile repository
+scripts/x.sh                       # placeholder name in docs/TESTING.md

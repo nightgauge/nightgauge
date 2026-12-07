@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2016 # pass/fail one-liners; literal backticks in fixtures
+#
+# test-check-doc-script-refs.sh — regression suite for
+# scripts/check-doc-script-refs.sh (#3780).
+#
+# Each case builds a hermetic git repository and points the guard at it through
+# CHECK_DOC_SCRIPT_REFS_ROOT and CHECK_DOC_SCRIPT_REFS_ALLOWLIST. The last case
+# runs the guard on the real tree.
+#
+# Exit codes: 0 every case passed; 1 a case failed; 2 a case could not be set up
+# (HARNESS ERROR).
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GUARD="$REPO_ROOT/scripts/check-doc-script-refs.sh"
+WORK="$(mktemp -d)" || { echo "HARNESS ERROR: mktemp failed"; exit 2; }
+trap 'rm -rf "$WORK"' EXIT
+
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+harness() { echo "HARNESS ERROR: $1"; exit 2; }
+
+# new_repo NAME ALLOWLIST-CONTENT — creates $WORK/NAME with a commit of every
+# file written under it by the caller after this returns (see commit_repo).
+new_repo() {
+  local d="$WORK/$1"
+  mkdir -p "$d" && git -C "$d" init -q || harness "git init $1"
+  printf '%s\n' "$2" >"$d/allow.txt" || harness "write allowlist $1"
+}
+commit_repo() {
+  local d="$WORK/$1"
+  git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t \
+    commit -qm fixture || harness "git commit $1"
+}
+run_guard() { # NAME [ALLOWLIST-PATH]
+  CHECK_DOC_SCRIPT_REFS_ROOT="$WORK/$1" \
+    CHECK_DOC_SCRIPT_REFS_ALLOWLIST="${2:-$WORK/$1/allow.txt}" \
+    bash "$GUARD" 2>"$WORK/$1.err" >/dev/null
+}
+
+# 1. Dangling scripts/ and docker/ paths fail, naming the file and line; an
+#    untracked file and a `myscripts/` token are not citations.
+new_repo dangling ''
+printf '%s\n' 'Intro.' 'Run `scripts/missing.sh` first.' 'Then `docker/gone.sh`.' \
+  'Not a citation: `myscripts/missing.sh`.' >"$WORK/dangling/README.md" || harness "write"
+commit_repo dangling
+echo '`scripts/untracked.sh`' >"$WORK/dangling/UNTRACKED.md" || harness "write"
+run_guard dangling; rc=$?
+if [ "$rc" = 1 ] && grep -q 'README.md:2: cites missing scripts/missing.sh' "$WORK/dangling.err" \
+  && grep -q 'README.md:3: cites missing docker/gone.sh' "$WORK/dangling.err" \
+  && ! grep -qE 'myscripts|untracked' "$WORK/dangling.err" \
+  && [ "$(grep -c '^VIOLATION' "$WORK/dangling.err")" = 2 ]; then
+  pass "dangling path fails"
+else fail "dangling path fails (rc=$rc: $(cat "$WORK/dangling.err"))"; fi
+
+# 2. An existing script and an allowlisted path pass; URLs are ignored.
+new_repo clean 'nightgauge-internal/scripts/*  # sibling repo'
+mkdir -p "$WORK/clean/scripts" "$WORK/clean/docs/sub" && touch "$WORK/clean/scripts/real.sh" \
+  || harness "fixture clean"
+echo 'Nested doc cites `scripts/real.sh` from the root.' >"$WORK/clean/docs/sub/X.md" \
+  || harness "write"
+cat >"$WORK/clean/README.md" <<'MD'
+Use `./scripts/real.sh` and `nightgauge-internal/scripts/branch-cleanup.sh`.
+See https://example.com/scripts/nowhere.sh for more.
+MD
+[ -s "$WORK/clean/README.md" ] || harness "write"
+commit_repo clean
+run_guard clean; rc=$?
+[ "$rc" = 0 ] && pass "existing and allowlisted paths pass" \
+  || fail "existing and allowlisted paths pass (rc=$rc: $(cat "$WORK/clean.err"))"
+
+# 3. A dangling path inside CHANGELOG.md is ignored.
+new_repo changelog ''
+mkdir -p "$WORK/changelog/pkg" || harness "fixture changelog"
+echo '- removed `scripts/gone.sh`' >"$WORK/changelog/CHANGELOG.md" || harness "write"
+echo '- removed `scripts/gone.sh`' >"$WORK/changelog/pkg/CHANGELOG.md" || harness "write"
+commit_repo changelog
+run_guard changelog; rc=$?
+[ "$rc" = 0 ] && pass "CHANGELOG.md is skipped" \
+  || fail "CHANGELOG.md is skipped (rc=$rc: $(cat "$WORK/changelog.err"))"
+
+# 4. A package-relative path resolves from the citing file's directory.
+new_repo relative ''
+mkdir -p "$WORK/relative/pkg/scripts" && touch "$WORK/relative/pkg/scripts/x.sh" \
+  || harness "fixture relative"
+echo 'Run `scripts/x.sh`, `$SKILL_DIR/scripts/x.sh` or `${SKILL_DIR}/scripts/x.sh`.' \
+  >"$WORK/relative/pkg/README.md" || harness "write"
+commit_repo relative
+run_guard relative; rc=$?
+[ "$rc" = 0 ] && pass "package-relative path resolves" \
+  || fail "package-relative path resolves (rc=$rc: $(cat "$WORK/relative.err"))"
+
+# 5. A stale allowlist entry fails.
+new_repo stale 'scripts/unused.sh  # nothing cites this'
+echo 'No citations here.' >"$WORK/stale/README.md" || harness "write"
+commit_repo stale
+run_guard stale; rc=$?
+if [ "$rc" = 1 ] && grep -q 'stale entry scripts/unused.sh' "$WORK/stale.err"; then
+  pass "stale allowlist entry fails"
+else fail "stale allowlist entry fails (rc=$rc: $(cat "$WORK/stale.err"))"; fi
+
+# 6. A missing allowlist cannot run.
+run_guard clean "$WORK/no-such-allowlist.txt"; rc=$?
+if [ "$rc" = 2 ] && grep -q 'HARNESS ERROR:.*allowlist.*unreadable' "$WORK/clean.err"; then
+  pass "missing allowlist exits 2"
+else fail "missing allowlist exits 2 (rc=$rc)"; fi
+
+# 7. A root that is not a git work tree cannot run.
+mkdir -p "$WORK/plain" && touch "$WORK/plain/allow.txt" || harness "fixture plain"
+run_guard plain; rc=$?
+if [ "$rc" = 2 ] && grep -q 'HARNESS ERROR:.*not a git work tree' "$WORK/plain.err"; then
+  pass "non-git root exits 2"
+else fail "non-git root exits 2 (rc=$rc)"; fi
+
+# 8. The real tree is clean.
+bash "$GUARD" >/dev/null 2>"$WORK/real.err"; rc=$?
+if [ "$rc" = 0 ]; then
+  pass "real tree cites only existing scripts"
+elif [ "$rc" = 2 ]; then
+  harness "guard could not run on the real tree: $(cat "$WORK/real.err")"
+else fail "real tree cites only existing scripts: $(cat "$WORK/real.err")"; fi
+
+if [ "$fails" -gt 0 ]; then
+  echo "test-check-doc-script-refs: $fails case(s) failed"
+  exit 1
+fi
+echo "test-check-doc-script-refs: all cases passed"

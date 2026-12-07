@@ -98,9 +98,8 @@ if [[ "$BODY_REFS" -gt 0 ]]; then
   echo "⚠  Found $BODY_REFS issues with 'Part of #X' body references."
   echo "   The pipeline requires native GitHub sub-issues for epic grouping."
   echo ""
-  echo "   Run the migration script to create native sub-issue links:"
-  echo "   ./scripts/migrate-body-to-native-sub-issues.sh --repo $REPO"
-  echo "   (Use --dry-run first to preview changes)"
+  echo "   Link each child to its parent as a native sub-issue:"
+  echo "   nightgauge issue link-sub <parent-number> <child-number>"
 fi
 ```
 

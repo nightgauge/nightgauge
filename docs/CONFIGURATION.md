@@ -4185,16 +4185,32 @@ pipeline:
 
 #### pipeline.logs
 
-Pipeline execution log retention settings. Logs are stored as
-`nightgauge-output-*.json` in the clone's logs directory
-(`nightgauge layout path logs`); there is no directory setting.
+Pipeline execution log settings. Logs are stored as `nightgauge-output-*.json`
+in the clone's logs directory (`nightgauge layout path logs`); there is no
+directory setting.
 
-| Option                   | Type    | Default            | Description                                  |
-| ------------------------ | ------- | ------------------ | -------------------------------------------- |
-| `retain`                 | boolean | `true`             | Enable log retention (always keep logs)      |
-| `max_age_days`           | integer | `null` (unlimited) | Default age threshold for manual cleanup     |
-| `max_count`              | integer | `null` (unlimited) | Default count threshold for manual cleanup   |
-| `history_retention_days` | integer | `90`               | Days to retain execution history JSONL files |
+| Option                   | Type    | Default | Description                                              |
+| ------------------------ | ------- | ------- | -------------------------------------------------------- |
+| `max_size_mb`            | integer | `200`   | Machine-tier size cap per log directory                  |
+| `max_age_days`           | integer | `30`    | Machine tier: age cap. Project tier: see below           |
+| `max_count`              | integer | `10`    | Extension only: archived output tabs restored on restart |
+| `retain`                 | boolean | `true`  | Extension only: `false` disables the disk session log    |
+| `history_retention_days` | integer | `90`    | Days to retain execution history JSONL files             |
+
+In the machine config file, `max_size_mb` and `max_age_days` are the Go
+retention caps: `nightgauge serve` and CLI start apply them automatically, as
+described in [Log retention](#log-retention), and `nightgauge logs prune`
+applies them now. In the project config, the VS Code extension reads
+`max_age_days` with `max_count` as the window of archived output-window tabs it
+restores after a restart (default 1 day and 10 files).
+
+```bash
+# Preview what would be removed (safe)
+nightgauge logs prune --dry-run
+
+# Remove the files over the caps
+nightgauge logs prune
+```
 
 `history_retention_days` is enforced by the Go writer on every run-record
 append (it is the only retention enforcement a headless workspace gets). The
@@ -4203,81 +4219,15 @@ the same instant that names its daily `YYYY-MM-DD.jsonl` file — so an append
 can never delete the file or `index.json` entry it just produced (#1455).
 Older daily files and their index entries are dropped in the same pass.
 
-**Default Behavior: Infinite Retention**
-
-By default, all pipeline execution logs are retained indefinitely
-(`retain: true`, `max_age_days: null`, `max_count: null`). This supports:
-
-- Post-mortem analysis of failed pipeline runs
-- Historical trend analysis (token usage, execution time)
-- Debugging complex issues with full execution context
-
-**Manual Cleanup**
-
-Use `scripts/cleanup-logs.sh` to manually clean old logs when desired:
-
-```bash
-# Preview cleanup of logs older than 30 days (dry-run, safe)
-scripts/cleanup-logs.sh --older-than-days 30
-
-# Actually remove logs older than 30 days
-scripts/cleanup-logs.sh --older-than-days 30 --force
-
-# Keep only the newest 100 logs
-scripts/cleanup-logs.sh --keep-count 100 --force
-```
-
-**Configuration Examples**
-
-Infinite retention (default):
-
-```yaml
-pipeline:
-  logs:
-    retain: true
-    max_age_days: null
-    max_count: null
-```
-
-Age-based retention (keep last 30 days):
-
-```yaml
-pipeline:
-  logs:
-    retain: true
-    max_age_days: 30 # Used by cleanup-logs.sh when no CLI flags provided
-    max_count: null
-```
-
-Count-based retention (keep last 100 runs):
-
-```yaml
-pipeline:
-  logs:
-    retain: true
-    max_age_days: null
-    max_count: 100 # Used by cleanup-logs.sh when no CLI flags provided
-```
-
-**Environment overrides:**
-
-```bash
-export NIGHTGAUGE_PIPELINE_LOGS_RETAIN=true
-export NIGHTGAUGE_PIPELINE_LOGS_MAX_AGE_DAYS=30
-export NIGHTGAUGE_PIPELINE_LOGS_MAX_COUNT=100
-```
-
 **Safety Features**
 
-- Logs are never automatically deleted (manual script invocation only)
-- `cleanup-logs.sh` defaults to dry-run mode (preview without deleting)
-- Requires `--force` flag to actually delete files
-- Script refuses to run if `retain: false` (fail securely)
-- Preserves `.gitkeep` file in log directory
+- `nightgauge logs prune --dry-run` previews deletions without removing files
+- The live ledger segment, files written in the last hour and files of a
+  non-terminal run are never deleted
 
 **Used by:**
 
-- `scripts/cleanup-logs.sh` - Manual log cleanup script
+- `nightgauge logs prune` - Log cleanup command
 - All pipeline skills - Write execution logs to configured directory
 
 #### pipeline.targeted_tests

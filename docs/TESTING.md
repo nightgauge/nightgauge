@@ -96,7 +96,7 @@ the change in front of you; do not reconstruct an inventory.
 The extension package (`packages/nightgauge/`) has four test tiers
 across three runners. A file's extension says which runner owns it — there is
 no fourth convention and no file matched by more than one runner or by none
-(enforced by `scripts/check-test-runner-coverage.sh`, below). The data-arrival
+(enforced by `packages/nightgauge/scripts/check-test-runner-coverage.sh`, below). The data-arrival
 tier shares vitest's runner and `*.test.ts` convention; it is a separate tier
 because of what it asserts, not how it runs.
 
@@ -246,7 +246,7 @@ version differs. `npm run -w packages/nightgauge demo:inventory` runs the tier
 and rewrites `demo/ipc-inventory.json`: each method the UI called, the cases
 it was called during, a redacted sample of its params and the result type the
 typed client declares. `npm run -w packages/nightgauge demo` opens a demo
-session of its own (#2110); `scripts/demo-session.ts` documents its options.
+session of its own (#2110); `packages/nightgauge/scripts/demo-session.ts` documents its options.
 
 Implementation notes that are load-bearing rather than incidental:
 
@@ -398,12 +398,12 @@ always does.
 
 ##### A view added without an arrival test fails CI
 
-`scripts/check-arrival-coverage.sh` (pretest, so also `scripts/ci-local.sh`)
+`packages/nightgauge/scripts/check-arrival-coverage.sh` (pretest, so also `scripts/ci-local.sh`)
 enumerates views from the product — dashboard tabs from `VALID_TABS`, webview
 panels from the `createWebviewPanel(` call sites, tree views from
 `contributes.views` — and requires each to appear in `tests/arrival/views.json`
 with either an arrival test or an explicit `pending` reason. Dashboard tabs may
-not be pending. `scripts/test-check-arrival-coverage.sh` plants one fault per
+not be pending. `packages/nightgauge/scripts/test-check-arrival-coverage.sh` plants one fault per
 rule so the guard is never merely assumed to work.
 
 ##### When to add to this tier
@@ -766,14 +766,14 @@ unrepeatable: it fails if any `*.test.ts` file exists under
 `packages/nightgauge/` outside `tests/**`, and runs automatically as
 `pretest` before `npm run test -w packages/nightgauge` (and therefore as part of
 `bash scripts/ci-local.sh`). Its own coverage lives in
-`scripts/test-check-test-collection.sh`, which plants a fixture file outside
+`packages/nightgauge/scripts/test-check-test-collection.sh`, which plants a fixture file outside
 `tests/` and asserts the guard catches it before asserting the clean-tree case
 passes — per the #539/#549 lesson that a gate nothing exercises degrades into
 an unconditional pass. This guard only enforces the location convention; it
 does not verify that a file already inside `tests/` is actually matched by a
 runner's include/exclude globs.
 
-That broader check is `scripts/check-test-runner-coverage.sh` (Issue #744,
+That broader check is `packages/nightgauge/scripts/check-test-runner-coverage.sh` (Issue #744,
 also wired into `pretest`): it fails if a `*.test.ts` file sits under
 `tests/playwright/` (vitest excludes that whole directory, and Playwright's
 `testMatch` never matches `.test.ts`) or a `*.playwright.ts` file sits
@@ -783,7 +783,7 @@ extension never matches it). The two scripts compose rather than overlap:
 outside `tests/` entirely; `check-test-runner-coverage.sh` owns runner
 reachability for files that already obey it, plus the `*.playwright.ts`
 convention `check-test-collection.sh` never covered. Its own coverage lives
-in `scripts/test-check-test-runner-coverage.sh`, following the same
+in `packages/nightgauge/scripts/test-check-test-runner-coverage.sh`, following the same
 plant-detect-clean pattern.
 
 This is the check that would have caught #744's four real orphans: three
@@ -802,7 +802,7 @@ imports. The guard therefore fails on a `*.host.ts` outside
 reports green having run zero of its cases), and on a `*.test.ts` under
 `tests/vscode-host/` (vitest _would_ collect it and then die on
 `require("vscode")`, which only resolves inside an extension host). All three
-shapes are exercised by `scripts/test-check-test-runner-coverage.sh`.
+shapes are exercised by `packages/nightgauge/scripts/test-check-test-runner-coverage.sh`.
 
 ### Parallel tests in internal/orchestrator (#3144)
 

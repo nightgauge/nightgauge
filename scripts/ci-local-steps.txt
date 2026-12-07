@@ -122,6 +122,8 @@ Generated VSCode contributions in sync
 @types/vscode <= engines.vscode
 Link-check gate regression suite
 Markdown link check
+Doc script-ref gate regression suite
+Doc script references resolve
 Decisions index regression suite
 Decisions index matches docs/decisions
 Agent-guidance gate regression suite

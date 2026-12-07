@@ -350,7 +350,7 @@ had no written procedure at all — it was named as the thing standing between
 the repo and a release, and then left to whoever remembered it.
 
 This is the procedure. Run it against the packaged artifact, never a dev
-install (`scripts/dev-install.sh` is explicitly not a release-validation path).
+install (`packages/nightgauge/scripts/dev-install.sh` is explicitly not a release-validation path).
 
 The automated gate (`.github/workflows/clean-install-e2e.yml`) has two forms.
 A scheduled or plain dispatch packages the VSIX from the tree, which proves the

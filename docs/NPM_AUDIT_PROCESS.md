@@ -177,7 +177,7 @@ names only new ones.
 | Package             | Decision | Why the script is not needed                                                                                                                                                                 |
 | ------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `esbuild`           | denied   | The binary comes from the `@esbuild/<platform>` optional dependency, which npm installs regardless of scripts; `install.js` only validates it and optimises the shim.                        |
-| `protobufjs`        | denied   | `scripts/postinstall` only prints a version-scheme warning.                                                                                                                                  |
+| `protobufjs`        | denied   | Its postinstall script only prints a version-scheme warning.                                                                                                                                 |
 | `@vscode/vsce-sign` | denied   | `postinstall.js` copies the platform signing binary into `bin/`. `vsce` calls it only for `--sign-tool`, `--manifestPath` or `--signaturePath`, and no workflow or script here passes those. |
 
 Every runner has already worked with all three skipped (npm 11.19.1, #3112).
