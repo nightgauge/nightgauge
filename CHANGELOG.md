@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Health issue creation passes titles, bodies, labels and duplicate-search terms to `gh` as
+  argv arrays instead of shell strings, so finding text can no longer be parsed by a shell and
+  multi-line issue bodies keep their newlines (#3949).
 - Health-finding issue creation now says why an issue is missing instead of silently
   returning no issue number: each generated issue carries `error` (not created, with the
   failing command's stderr) or `projectAddError` (created but not on the board), and an epic

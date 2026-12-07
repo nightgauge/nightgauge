@@ -11,7 +11,7 @@
  * @see Issue #1102 - Finding-to-Issue Generation Engine
  */
 
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { resolveNightgaugeBinary } from "../../utils/nightgaugeBinary.js";
 import type {
   HealthAnalysisResult,
@@ -305,12 +305,22 @@ export class FindingToIssueEngine {
    */
   private async checkDuplicate(title: string): Promise<boolean> {
     const searchTerm = title.replace(/^\[HEALTH\]\s*/, "");
-    const repoFlag = this.config.repository ? `--repo ${this.config.repository}` : "";
-
     try {
-      const stdout = execSync(
-        `gh issue list --search "${this.escapeShell(searchTerm)}" --state open --json number,title --limit 5 ${repoFlag}`,
-        { encoding: "utf-8", timeout: 15000 }
+      const stdout = this.runGh(
+        [
+          "issue",
+          "list",
+          "--search",
+          searchTerm,
+          "--state",
+          "open",
+          "--json",
+          "number,title",
+          "--limit",
+          "5",
+          ...this.repoArgs(),
+        ],
+        15000
       ).trim();
 
       const issues = JSON.parse(stdout || "[]") as Array<{
@@ -342,13 +352,19 @@ export class FindingToIssueEngine {
     body: string,
     labels: string[]
   ): Promise<{ issueNumber?: number; error?: string }> {
-    const repoFlag = this.config.repository ? `--repo ${this.config.repository}` : "";
-    const labelFlags = labels.map((l) => `--label "${l}"`).join(" ");
-
     try {
-      const stdout = execSync(
-        `gh issue create --title "${this.escapeShell(title)}" --body "${this.escapeShell(body)}" ${labelFlags} ${repoFlag}`,
-        { encoding: "utf-8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] }
+      const stdout = this.runGh(
+        [
+          "issue",
+          "create",
+          "--title",
+          title,
+          "--body",
+          body,
+          ...labels.flatMap((l) => ["--label", l]),
+          ...this.repoArgs(),
+        ],
+        30000
       ).trim();
 
       const issueNumber = parseIssueNumber(stdout);
@@ -473,35 +489,22 @@ export class FindingToIssueEngine {
   /** Get the current repository URL. */
   private getRepoUrl(): string | undefined {
     try {
-      return execSync("gh repo view --json url -q .url", {
-        encoding: "utf-8",
-        timeout: 10000,
-      }).trim();
+      return this.runGh(["repo", "view", "--json", "url", "-q", ".url"], 10000).trim();
     } catch {
       return undefined;
     }
   }
 
   /**
-   * Escape a string for safe use inside a double-quoted shell argument.
-   *
-   * Escapes characters that are interpreted by the shell even inside double
-   * quotes: backslash, double-quote, dollar sign, backtick, and exclamation
-   * mark (history expansion). Strips literal newlines and carriage returns
-   * to prevent argument injection via multi-line input.
-   *
-   * Note: This is a defense-in-depth measure for AI-generated content.
-   * For user-controlled input, prefer execFileSync with array arguments
-   * (see WorktreeManager.ts for the recommended pattern).
+   * Run `gh` with an argv array. No shell parses the arguments, so titles,
+   * bodies, labels and search terms reach `gh` verbatim (#3949).
    */
-  private escapeShell(str: string): string {
-    return str
-      .replace(/\\/g, "\\\\") // backslash must be first
-      .replace(/"/g, '\\"')
-      .replace(/\$/g, "\\$")
-      .replace(/`/g, "\\`")
-      .replace(/!/g, "\\!")
-      .replace(/\r?\n/g, " "); // collapse newlines to spaces
+  private runGh(args: string[], timeout: number): string {
+    return execFileSync("gh", args, {
+      encoding: "utf-8",
+      timeout,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
   }
 }
 

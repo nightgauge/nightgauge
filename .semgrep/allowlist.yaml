@@ -17,14 +17,6 @@ entries:
     match: go build -o
     reason: Build-time script; BINARY_PATH is the package's own output path.
   - rule: ts-exec-interpolated
-    path: packages/nightgauge-sdk/src/analysis/health/FindingToIssueEngine.ts
-    match: gh issue list --search
-    reason: Hand-escaped with escapeShell; to move to execFile.
-  - rule: ts-exec-interpolated
-    path: packages/nightgauge-sdk/src/analysis/health/FindingToIssueEngine.ts
-    match: gh issue create --title
-    reason: Hand-escaped with escapeShell; to move to execFile.
-  - rule: ts-exec-interpolated
     path: packages/nightgauge-sdk/src/analysis/health/RecommendationTracker.ts
     match: gh issue view
     reason: The issue number is numeric, read from the tracker's own record; to move to execFile.
