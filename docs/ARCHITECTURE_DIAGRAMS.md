@@ -266,7 +266,7 @@ flowchart TB
         D1["sync-project-status.sh<br/>• Updates project Status field directly<br/>• Via gh project item-edit (GraphQL)<br/>• No label manipulation"]
         D2["signal-stage-start.sh<br/>• Create running-*.json<br/>• Timestamp injection"]
         D3["cleanup-context-files.sh<br/>• Delete all context files<br/>• Delete plan files"]
-        D4["add-to-project.sh<br/>• Add issue to project<br/>• Set priority/size fields"]
+        D4["nightgauge project add<br/>• Add issue to project<br/>• Set priority/size fields"]
     end
 
     P1 -->|"calls"| D1
@@ -293,7 +293,7 @@ flowchart TB
 | Stage start signal          | Deterministic | `signal-stage-start.sh`    | All skills              |
 | Stage complete signal       | Deterministic | `signal-stage-complete.sh` | All skills              |
 | Project Status field update | Deterministic | `sync-project-status.sh`   | issue-pickup, pr-create |
-| Add issue to project        | Deterministic | `add-to-project.sh`        | issue-create            |
+| Add issue to project        | Deterministic | `nightgauge project add`   | issue-create            |
 | Context file cleanup        | Deterministic | `cleanup-context-files.sh` | pr-merge                |
 | Code generation             | Probabilistic | SKILL.md instructions      | feature-dev             |
 | PR description generation   | Probabilistic | SKILL.md instructions      | pr-create               |
