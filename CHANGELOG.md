@@ -33,6 +33,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The doc script-reference check now resolves `scripts/` and `docker/` citations against
+  the files git tracks, not the working tree, so a citation of an untracked or gitignored
+  file fails locally as it does in CI's clean checkout (#3936).
 - The README Linux install recipe no longer says the release archive carries `skills/`, and
   the install-docs check now fails when the README's Claude Code, Go or Node.js minimum drifts
   from the Claude Code manifest, `go.mod` or `.nvmrc`, or when the recipe's archive glob stops
