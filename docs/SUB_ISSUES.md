@@ -52,7 +52,7 @@ You can also create sub-issues directly in GitHub:
 Then sync to the project board:
 
 ```bash
-claude-plugins/nightgauge/hooks/lib/add-to-project.sh <issue-number>
+nightgauge project add <issue-number>
 ```
 
 ## Viewing Epic Progress
@@ -227,18 +227,19 @@ parent relationship is derived from the epic's sub-issue list — there is no
 
 A native sub-issue is created via one of:
 
-- **`create-sub-issue.sh`** — creates a new issue and links it as a sub-issue in
-  one step (uses the `addSubIssue` GraphQL mutation)
-- **`link-sub-issue.sh`** — links an existing issue as a sub-issue of a parent
-  (uses the same `addSubIssue` mutation)
+- **`nightgauge issue create-sub <parent-number> --title "..."`** — creates a new
+  issue and links it as a sub-issue in one step (uses the `addSubIssue` GraphQL
+  mutation); with `--project N` it also adds the issue to the board
+- **`nightgauge issue link-sub <parent-number> <child-number>`** — links an
+  existing issue as a sub-issue of a parent (uses the same `addSubIssue` mutation)
 - **GitHub UI** — clicking "Add sub-issue" in the parent issue's sidebar
 - **Direct GraphQL** — calling the `addSubIssue` mutation
 
 ### What does NOT count
 
 Adding "Part of #X" text to an issue body does **not** create a native sub-issue
-link. While `create-sub-issue.sh` adds this text for human readability, it is
-the `addSubIssue` mutation that creates the actual relationship.
+link. While `nightgauge issue create-sub` adds this text for human readability,
+it is the `addSubIssue` mutation that creates the actual relationship.
 
 ### Migrating legacy repos
 
@@ -262,7 +263,7 @@ Roadmap view.
 1. **Not added to project board**: Run sync script manually:
 
    ```bash
-   claude-plugins/nightgauge/hooks/lib/add-to-project.sh <issue-number>
+   nightgauge project add <issue-number>
    ```
 
 2. **Parent issue lacks `type:epic` label**: Add the label:
