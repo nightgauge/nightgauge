@@ -338,6 +338,8 @@ export interface EpicGroup {
   epicNumber?: number;
   /** Why the epic issue could not be created. */
   epicError?: string;
+  /** Why the created epic could not be added to the project board. */
+  projectAddError?: string;
   subIssues: GeneratedIssue[];
 }
 

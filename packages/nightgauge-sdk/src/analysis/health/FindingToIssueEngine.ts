@@ -198,6 +198,10 @@ export class FindingToIssueEngine {
     const epicNumber = epic.issueNumber;
     epicGroup.epicNumber = epicNumber;
     if (epic.error) epicGroup.epicError = epic.error;
+    if (epicNumber !== undefined) {
+      const projectAddError = this.addToProject(epicNumber);
+      if (projectAddError) epicGroup.projectAddError = projectAddError;
+    }
 
     // Create sub-issues linked to the epic
     for (const finding of findings) {
