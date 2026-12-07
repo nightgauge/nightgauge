@@ -994,7 +994,15 @@ scripts that map labels to project field values.
 
 The GitHub Project board **Status field is the single source of truth** for
 issue status. The pipeline updates the Status field directly via GraphQL at
-stage boundaries — no `status:*` labels are written or read.
+stage boundaries and never writes `status:*` labels.
+
+One label path remains: when an issue is added to the board, `syncLabelsToFields`
+(`internal/github/project.go`) maps an existing `status:<value>` label onto the
+Status field through `mapStatusLabel` (`backlog`, `blocked` and `needs-info` map
+to Backlog; `ready`, `in-progress`, `in-review` and `done` map to their columns).
+That read happens once. From then on the Status field wins: later label edits are
+not re-synced, stage transitions overwrite the field, and
+`nightgauge project add --status` is applied after the label sync.
 
 GitHub Projects v2 built-in workflows handle common transitions automatically:
 
