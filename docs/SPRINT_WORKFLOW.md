@@ -266,8 +266,7 @@ gh api graphql -f query='...' | jq '.data.node.field.configuration.iterations'
 **Solution:**
 
 1. Add the issue to the project manually, or
-2. Run `/nightgauge-issue-pickup` which adds issues automatically via
-   `add-to-project.sh`
+2. Run `nightgauge project add <N>` to add it to the configured board
 
 ### Sprint auto-assign not working
 
