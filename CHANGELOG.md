@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- Health findings now create sub-issues with `nightgauge issue create-sub` and add issues to
+  the project board with `nightgauge project add`. Both steps previously failed silently
+  against deleted hook scripts, so no sub-issue was created and no issue reached the board.
+  `FindingToIssueConfig.hooksDir` is removed.
+
 ### Changed
 
 - Docs now cite only scripts that exist: `CONTRIBUTING.md`, `docs/TESTING.md`,

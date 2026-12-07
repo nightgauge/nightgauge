@@ -303,7 +303,6 @@ export interface FindingToIssueConfig {
   dryRun: boolean;
   repository?: string;
   parentIssue?: number;
-  hooksDir?: string;
 }
 
 export const DEFAULT_FINDING_TO_ISSUE_CONFIG: FindingToIssueConfig = {
