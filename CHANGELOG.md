@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Health-finding epics are now added to the project board with `nightgauge project add`, like
+  their sub-issues; an epic that was created but not added carries `projectAddError` on its
+  `EpicGroup` (#3950).
 - Health issue creation passes titles, bodies, labels and duplicate-search terms to `gh` as
   argv arrays instead of shell strings, so finding text can no longer be parsed by a shell and
   multi-line issue bodies keep their newlines (#3949).

@@ -782,12 +782,14 @@ Converts `HealthAnalysisResult` findings into well-structured GitHub issues.
 5. Check for duplicates via `gh issue list --search` (fuzzy title match)
 6. Create standalone issues via `gh issue create`; add each to the project
    board via `nightgauge project add <n>`
-7. Create sub-issues and link them to the parent epic via
-   `nightgauge issue create-sub <epic> --json`, then add each to the board
-   via `nightgauge project add <n>`
+7. Create the epic and add it to the board via `nightgauge project add <epic>`,
+   then create sub-issues and link them to it via
+   `nightgauge issue create-sub <epic> --json`, adding each to the board via
+   `nightgauge project add <n>`
 8. A failure never throws: an issue that was not created carries `error`, one
-   created but not added to the board carries `projectAddError`, and an epic
-   that could not be created carries `epicError`. Check these rather than
+   created but not added to the board carries `projectAddError`, an epic that
+   could not be created carries `epicError`, and a created epic not added to the
+   board carries `projectAddError` on its `EpicGroup`. Check these rather than
    relying on a missing `issueNumber`.
 
 ### Epic Grouping

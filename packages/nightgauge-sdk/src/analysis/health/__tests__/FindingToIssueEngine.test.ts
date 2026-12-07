@@ -107,6 +107,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** The board add of the stub epic (#100); every epic test expects exactly one. */
+const EPIC_ADD = ["project", "add", "100", "--repo", "o/r"];
+
 describe("FindingToIssueEngine nightgauge verbs (#3939)", () => {
   it("creates sub-issues with issue create-sub and adds them to the board", async () => {
     const tricky = 'Quote " dollar $HOME tick `id`';
@@ -142,6 +145,18 @@ describe("FindingToIssueEngine nightgauge verbs (#3939)", () => {
     expect(result.issuesCreated).toBe(3);
   });
 
+  it("adds the epic to the board with project add (#3950)", async () => {
+    const engine = new FindingToIssueEngine({ repository: "o/r" });
+    const result = await engine.generate(
+      analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
+    );
+    const ng = calls("nightgauge");
+    expect(ng[0]).toEqual(["project", "add", "100", "--repo", "o/r"]);
+    expect(ng.findIndex((c) => c[1] === "create-sub")).toBeGreaterThan(0);
+    expect(result.epicGroups[0].epicNumber).toBe(100);
+    expect(result.epicGroups[0].projectAddError).toBeUndefined();
+  });
+
   it("adds a standalone issue to the board with project add", async () => {
     const engine = new FindingToIssueEngine({ repository: "o/r" });
     const result = await engine.generate(analysis([finding("f1", "Only one")]));
@@ -161,7 +176,7 @@ describe("FindingToIssueEngine nightgauge verbs (#3939)", () => {
     for (const si of result.epicGroups[0].subIssues) {
       expect(si.error).toMatch(/create-sub \d+ failed: gh: parent not found/);
     }
-    expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
+    expect(calls("nightgauge").filter((c) => c[0] === "project")).toEqual([EPIC_ADD]);
   });
 
   it("keeps the issue number when project add fails", async () => {
@@ -175,6 +190,10 @@ printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
       analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
     );
     expect(epic.epicGroups[0].subIssues.map((si) => si.issueNumber)).toEqual([4242, 4242, 4242]);
+    expect(epic.epicGroups[0].epicNumber).toBe(100);
+    expect(epic.epicGroups[0].projectAddError).toMatch(
+      /project add 100 failed: board unreachable$/
+    );
     for (const si of epic.epicGroups[0].subIssues) {
       expect(si.error).toBeUndefined();
       expect(si.projectAddError).toMatch(/project add 4242 failed: board unreachable$/);
@@ -190,7 +209,7 @@ printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
     const engine = new FindingToIssueEngine();
     await engine.generate(analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")]));
     const ng = calls("nightgauge");
-    expect(ng.length).toBe(6);
+    expect(ng.length).toBe(7);
     for (const c of ng) expect(c).not.toContain("--repo");
   });
 
@@ -203,7 +222,7 @@ printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
     expect(result.epicGroups[0].subIssues).toHaveLength(3);
     expect(result.epicGroups[0].subIssues.every((si) => si.issueNumber === undefined)).toBe(true);
     expect(result.epicGroups[0].subIssues[0].error).toMatch(/no numeric "number"/);
-    expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
+    expect(calls("nightgauge").filter((c) => c[0] === "project")).toEqual([EPIC_ADD]);
   });
 
   it("reports a relative NIGHTGAUGE_BIN as the create-sub error", async () => {
@@ -226,7 +245,7 @@ printf '{"number":4242,"url":"https://github.com/o/r/issues/4242"}\\n'`
       analysis([finding("f1", "A"), finding("f2", "B"), finding("f3", "C")])
     );
     expect(result.epicGroups[0].subIssues[0].error).toMatch(/non-JSON output: created/);
-    expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
+    expect(calls("nightgauge").filter((c) => c[0] === "project")).toEqual([EPIC_ADD]);
   });
 
   it("falls back to the error message when a failed verb wrote no stderr", async () => {
@@ -258,5 +277,7 @@ esac`
     );
     expect(epic.epicGroups[0].epicError).toBe("gh issue create failed: HTTP 403");
     expect(epic.epicGroups[0].subIssues[0].error).toBe("gh issue create failed: HTTP 403");
+    expect(epic.epicGroups[0].projectAddError).toBeUndefined();
+    expect(calls("nightgauge").some((c) => c[0] === "project")).toBe(false);
   });
 });
