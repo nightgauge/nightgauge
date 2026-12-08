@@ -1,0 +1,307 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nightgauge/nightgauge/internal/gittest"
+	"github.com/nightgauge/nightgauge/pkg/types"
+)
+
+func writeScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("#!/usr/bin/env bash\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunAutomationTriggerSkippedWithoutScript(t *testing.T) {
+	var stderr bytes.Buffer
+	if got := runAutomationTrigger(context.Background(), &stderr, "", 7, "in-review", ""); got != automationSkipped {
+		t.Fatalf("result = %q, want %q", got, automationSkipped)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRunAutomationTriggerPassesArgs(t *testing.T) {
+	dir := t.TempDir()
+	argv := filepath.Join(dir, "argv")
+	script := writeScript(t, dir, "trigger.sh", `printf '%s|' "$@" > "`+argv+`"; echo ran`+"\n")
+	var stderr bytes.Buffer
+	if got := runAutomationTrigger(context.Background(), &stderr, script, 42, "in-review", "in-progress"); got != automationOK {
+		t.Fatalf("result = %q, want ok; stderr=%s", got, stderr.String())
+	}
+	data, err := os.ReadFile(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "42|in-review|in-progress|" {
+		t.Fatalf("argv = %q", data)
+	}
+	if !strings.Contains(stderr.String(), "ran") {
+		t.Fatalf("script stdout not routed to stderr: %q", stderr.String())
+	}
+}
+
+func TestRunAutomationTriggerFailureIsWarning(t *testing.T) {
+	script := writeScript(t, t.TempDir(), "trigger.sh", "exit 1\n")
+	var stderr bytes.Buffer
+	if got := runAutomationTrigger(context.Background(), &stderr, script, 9, "done", ""); got != automationFailed {
+		t.Fatalf("result = %q, want failed", got)
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, "#9") || !strings.Contains(msg, "status change kept") {
+		t.Fatalf("warning = %q", msg)
+	}
+}
+
+type nilItemReader struct{}
+
+func (nilItemReader) GetItemWithoutRelations(context.Context, string, string, int) (*types.BoardItem, error) {
+	return nil, nil
+}
+
+func TestPreviousStatusToken(t *testing.T) {
+	ctx := context.Background()
+	var stderr bytes.Buffer
+	if got := previousStatusToken(ctx, &stderr, fakeItemReader{status: "In progress"}, "o", "r", 1); got != "in-progress" {
+		t.Fatalf("got %q, want in-progress", got)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("a successful read warned: %q", stderr.String())
+	}
+	if got := previousStatusToken(ctx, &stderr, fakeItemReader{err: errors.New("boom")}, "o", "r", 31); got != "" {
+		t.Fatalf("got %q, want empty on read error", got)
+	}
+	if msg := stderr.String(); !strings.Contains(msg, "#31") || !strings.Contains(msg, "boom") {
+		t.Fatalf("read error warning = %q, want the issue and the cause", msg)
+	}
+	stderr.Reset()
+	if got := previousStatusToken(ctx, &stderr, nilItemReader{}, "o", "r", 1); got != "" {
+		t.Fatalf("got %q, want empty for an issue not on the board", got)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("an issue not on the board warned: %q", stderr.String())
+	}
+}
+
+// TestAutomationTriggerRealScripts runs the repository's own trigger and
+// dispatch scripts in dry-run mode: a matching status writes an audit entry,
+// a non-matching status succeeds and writes nothing.
+func TestAutomationTriggerRealScripts(t *testing.T) {
+	for _, bin := range []string{"bash", "yq", "jq"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not on PATH", bin)
+		}
+	}
+	src, err := filepath.Abs(filepath.Join("..", "..", "scripts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	scripts := filepath.Join(repo, "scripts")
+	if err := os.MkdirAll(filepath.Join(scripts, "handlers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"automation-trigger.sh", "automation-dispatch.sh"} {
+		copyExecutable(t, filepath.Join(src, name), filepath.Join(scripts, name))
+	}
+	handlers, _ := filepath.Glob(filepath.Join(src, "handlers", "*.sh"))
+	for _, h := range handlers {
+		copyExecutable(t, h, filepath.Join(scripts, "handlers", filepath.Base(h)))
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".nightgauge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `automations:
+  dry_run: true
+  triggers:
+    - name: "label-on-review"
+      trigger: "in-review"
+      actions:
+        - type: "add_label"
+          label: "reviewing"
+`
+	if err := os.WriteFile(filepath.Join(repo, ".nightgauge", "config.yaml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// PATH: a stub nightgauge resolving the log path, plus the real yq/jq/bash
+	// through symlinks, and no gh.
+	bin := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "automation.log")
+	writeScript(t, bin, "nightgauge", "echo '"+logFile+"'\n")
+	for _, tool := range []string{"bash", "yq", "jq", "date", "dirname", "mkdir", "cat", "env", "basename", "sed", "tr", "head", "awk", "printf"} {
+		if p, lookErr := exec.LookPath(tool); lookErr == nil {
+			_ = os.Symlink(p, filepath.Join(bin, tool))
+		}
+	}
+	t.Setenv("PATH", bin)
+
+	script := filepath.Join(scripts, "automation-trigger.sh")
+	var stderr bytes.Buffer
+	if got := runAutomationTrigger(context.Background(), &stderr, script, 12, "in-review", "in-progress"); got != automationOK {
+		t.Fatalf("matching status: result = %q; output:\n%s", got, stderr.String())
+	}
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("no audit log written: %v; output:\n%s", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], `"label-on-review"`) {
+		t.Fatalf("audit log = %q", data)
+	}
+
+	stderr.Reset()
+	if got := runAutomationTrigger(context.Background(), &stderr, script, 12, "done", "in-review"); got != automationOK {
+		t.Fatalf("non-matching status: result = %q; output:\n%s", got, stderr.String())
+	}
+	after, _ := os.ReadFile(logFile)
+	if string(after) != string(data) {
+		t.Fatalf("non-matching status wrote to the audit log: %q", after)
+	}
+}
+
+func copyExecutable(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAutomationTriggerScriptResolution(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	gittest.InitRepo(t, repo, "-q")
+	gittest.Run(t, repo, "remote", "add", "origin", "git@github.com:o/r.git")
+	t.Chdir(repo)
+
+	if got := automationTriggerScript(ctx, io.Discard, "o", "r"); got != "" {
+		t.Fatalf("no script: got %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := writeScript(t, filepath.Join(repo, "scripts"), "automation-trigger.sh", "exit 0\n")
+	got := automationTriggerScript(ctx, io.Discard, "O", "R")
+	if gotReal, _ := filepath.EvalSymlinks(got); gotReal == "" || gotReal != mustEval(t, want) {
+		t.Fatalf("matching target: got %q, want %q", got, want)
+	}
+	// Another target repository is skipped silently: it is not an error.
+	var warn bytes.Buffer
+	if got := automationTriggerScript(ctx, &warn, "o", "other"); got != "" {
+		t.Fatalf("other target repository: got %q, want skip", got)
+	}
+	if warn.Len() != 0 {
+		t.Fatalf("other target repository warned: %q", warn.String())
+	}
+
+	// Fail closed: a local-path or file:// origin (which a naive parser reads
+	// as "o/r"), or none at all, skips the script with a warning that does not
+	// echo the remote URL.
+	for _, url := range []string{"/local/path", "file:///o/r", "https://user:s3cret@example.com/x"} {
+		gittest.Run(t, repo, "remote", "set-url", "origin", url)
+		warn.Reset()
+		if got := automationTriggerScript(ctx, &warn, "o", "r"); got != "" {
+			t.Fatalf("origin %q: got %q, want skip", url, got)
+		}
+		if !strings.Contains(warn.String(), "not an owner/repo forge remote") {
+			t.Fatalf("origin %q: no warning, stderr %q", url, warn.String())
+		}
+		if strings.Contains(warn.String(), "s3cret") {
+			t.Fatalf("origin %q: warning leaks the remote URL: %q", url, warn.String())
+		}
+	}
+	gittest.Run(t, repo, "remote", "remove", "origin")
+	warn.Reset()
+	if got := automationTriggerScript(ctx, &warn, "o", "r"); got != "" {
+		t.Fatalf("no origin: got %q, want skip", got)
+	}
+	if !strings.Contains(warn.String(), "missing or not an owner/repo forge remote") {
+		t.Fatalf("no origin: no warning, stderr %q", warn.String())
+	}
+
+	// A directory at the script path is not a script.
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(want, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "remote", "add", "origin", "git@github.com:o/r.git")
+	if got := automationTriggerScript(ctx, io.Discard, "o", "r"); got != "" {
+		t.Fatalf("directory at script path: got %q, want skip", got)
+	}
+
+	// Outside any git repository there is nothing to run.
+	t.Chdir(t.TempDir())
+	if got := automationTriggerScript(ctx, io.Discard, "o", "r"); got != "" {
+		t.Fatalf("outside a repository: got %q, want skip", got)
+	}
+}
+
+func TestRunAutomationTriggerTimesOut(t *testing.T) {
+	oldTimeout, oldDelay := automationTriggerTimeout, automationTriggerWaitDelay
+	automationTriggerTimeout, automationTriggerWaitDelay = 200*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { automationTriggerTimeout, automationTriggerWaitDelay = oldTimeout, oldDelay })
+
+	script := writeScript(t, t.TempDir(), "automation-trigger.sh", "sleep 30\n")
+	var stderr bytes.Buffer
+	start := time.Now()
+	got := runAutomationTrigger(context.Background(), &stderr, script, 7, "in-review", "")
+	if got != automationFailed {
+		t.Fatalf("got %q, want %q", got, automationFailed)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("trigger was not bounded: ran %s", elapsed)
+	}
+	if !strings.Contains(stderr.String(), "timed out") {
+		t.Fatalf("no timeout warning: %q", stderr.String())
+	}
+}
+
+func mustEval(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestRunAutomationTriggerSkipsUnchangedStatus(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	script := writeScript(t, dir, "automation-trigger.sh", "touch '"+marker+"'\n")
+	if got := runAutomationTrigger(context.Background(), io.Discard, script, 7, "in-review", "In review"); got != automationSkipped {
+		t.Fatalf("unchanged status: got %q, want %q", got, automationSkipped)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unchanged status ran the script (stat err %v)", err)
+	}
+	if got := runAutomationTrigger(context.Background(), io.Discard, script, 7, "in-review", "in-progress"); got != automationOK {
+		t.Fatalf("changed status: got %q, want %q", got, automationOK)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("changed status did not run the script: %v", err)
+	}
+}

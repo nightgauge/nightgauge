@@ -1359,6 +1359,9 @@ nightgauge project move-status <issue-number> <status>
 # Sync issue status field (idempotent). --only-from <status> writes only when
 # the issue holds that status; otherwise, or when the current status is
 # unreadable, it writes nothing and exits non-zero ("yielding <status>").
+# After the write it runs the repository's scripts/automation-trigger.sh (see
+# docs/AUTOMATIONS.md#how-triggers-work); --json reports "automation": ok,
+# failed or skipped. A trigger failure is a warning: the status is kept.
 nightgauge project sync-status <issue-number> <status> [--only-from <status>]
 
 # List project board items

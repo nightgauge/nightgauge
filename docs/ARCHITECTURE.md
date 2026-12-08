@@ -634,10 +634,10 @@ overhead.
 ### Automation Flow
 
 ```
-Project Board Status Change
+nightgauge project sync-status (after the Status write)
          │
          ▼
-automation-trigger.sh
+automation-trigger.sh <issue> <new> <previous>
   ├─ Reads .nightgauge/config.yaml
   ├─ Matches trigger conditions
   ├─ Expands template variables

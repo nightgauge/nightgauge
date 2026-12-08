@@ -8,8 +8,8 @@
 # calls automation-dispatch.sh for each matched action.
 #
 # Exit codes:
-#   0 — Trigger matched, actions dispatched
-#   1 — No matching trigger
+#   0 — Matched triggers dispatched, or no trigger matched
+#   1 — An action failed
 #   2 — Config error (missing file, parse error)
 #   3 — Template expansion error
 #
@@ -208,7 +208,7 @@ done
 
 if [ "$MATCHED" -eq 0 ]; then
   echo "No matching triggers for status '$NEW_STATUS'"
-  exit 1
+  exit 0
 fi
 
 if [ "$FAILED" -gt 0 ]; then

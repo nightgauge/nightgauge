@@ -8,7 +8,8 @@
  * - Exposes automation log to webviews and commands
  *
  * The actual automation execution happens in deterministic shell scripts
- * (automation-trigger.sh, automation-dispatch.sh). This service provides
+ * (automation-trigger.sh, automation-dispatch.sh); `nightgauge project
+ * sync-status` runs automation-trigger.sh after each Status write. This service provides
  * the extension-level "wrapper" for rich notifications and UI integration.
  *
  * @consumers Extension activation (wired in bootstrap/services.ts)
@@ -224,7 +225,8 @@ export class AutomationService implements vscode.Disposable {
 
     const status = stageToStatus[stage];
     if (status) {
-      // Informational — actual detection happens in automation-trigger.sh
+      // Informational — detection happens in scripts/automation-trigger.sh,
+      // which `nightgauge project sync-status` runs after a Status write.
       console.debug(`[AutomationService] Stage ${stage} may trigger automations for ${status}`);
     }
   }
