@@ -74,13 +74,13 @@ export const ADAPTER_COMPAT: Readonly<Record<AdapterCompatKey, AdapterCompatEntr
       maxTested: "1.0.4",
       floorPolicy: "warn",
       installer: "https://x.ai/cli/install.sh",
-      installerSha256: "0ce70941f83562045594be1c467cfe2f1454eb9c0d93c662b1942384ffa6d906",
+      installerSha256: "1ae5b99d9e0dd6e32d8ace4fc44508346974c281ad1a53e946b36bccee268619",
     },
     "opencode": {
       minVersion: "2.2.7",
       maxTested: "2.3.2",
       floorPolicy: "fail_closed",
       installer: "https://opencode.ai/v2/install",
-      installerSha256: "b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b",
+      installerSha256: "64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255",
     },
   });
