@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The pr-create criterion verifier reads a command-and-flag span such as `unzip -d` as present when
+  one line holds the command and, later on it, each flag as a separate word, so
+  `unzip -o /tmp/a.zip -d dir` satisfies it instead of leaving the criterion unmet (#3901).
 - Health analysis no longer runs `gh issue view` through a shell: issue numbers from the
   recommendation history reach `gh` only as a positive integer argument, and a failed lookup
   is captured instead of printing `gh`'s error to the terminal (#3968).
