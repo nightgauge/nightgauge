@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/github/githubtest"
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 // syncStatusAutomationRun drives `project sync-status` end to end (#3959): the
@@ -21,13 +23,6 @@ import (
 // trigger's argv. It returns stdout, stderr, the event log and the verb error.
 func syncStatusAutomationRun(t *testing.T, scriptBody string, args ...string) (string, string, []string, error) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	t.Chdir(t.TempDir())
-
-	forge := githubtest.New(t, map[int]githubtest.Issue{42: {Status: "In progress"}})
-	client := forge.Client()
-	stubFollowupClient(t, client, nil)
-
 	dir := t.TempDir()
 	events := filepath.Join(dir, "events")
 	script := ""
@@ -35,8 +30,27 @@ func syncStatusAutomationRun(t *testing.T, scriptBody string, args ...string) (s
 		script = writeScript(t, dir, "automation-trigger.sh",
 			`echo "trigger $*" >> "`+events+`"`+"\necho script-output\n"+scriptBody)
 	}
-	prevScript, prevWrite := automationTriggerScript, syncStatusWrite
+	prevScript := automationTriggerScript
 	automationTriggerScript = func(context.Context, io.Writer, string, string) string { return script }
+	t.Cleanup(func() { automationTriggerScript = prevScript })
+	return syncStatusVerbRun(t, t.TempDir(), events, args...)
+}
+
+// syncStatusVerbRun runs `project sync-status` from workDir with the board
+// read served by a fake forge (#42 at "In progress") and the Status write
+// stubbed to append "write ..." to events. It leaves automationTriggerScript
+// as the caller set it. It returns stdout, stderr, the event log and the verb
+// error.
+func syncStatusVerbRun(t *testing.T, workDir, events string, args ...string) (string, string, []string, error) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(workDir)
+
+	forge := githubtest.New(t, map[int]githubtest.Issue{42: {Status: "In progress"}})
+	client := forge.Client()
+	stubFollowupClient(t, client, nil)
+
+	prevWrite := syncStatusWrite
 	syncStatusWrite = func(_ context.Context, _ *gh.Client, owner, repo string, project, issue int, status string) error {
 		f, err := os.OpenFile(events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -46,7 +60,7 @@ func syncStatusAutomationRun(t *testing.T, scriptBody string, args ...string) (s
 		_, err = f.WriteString("write " + owner + "/" + repo + " #" + strconv.Itoa(issue) + " " + status + "\n")
 		return err
 	}
-	t.Cleanup(func() { automationTriggerScript, syncStatusWrite = prevScript, prevWrite })
+	t.Cleanup(func() { syncStatusWrite = prevWrite })
 
 	cmd := rootCmd()
 	var stderr bytes.Buffer
@@ -125,5 +139,70 @@ func TestProjectSyncStatusWithoutTriggerScript(t *testing.T) {
 	}
 	if got := automationField(t, stdout); got != automationSkipped {
 		t.Fatalf("automation = %q, want %q", got, automationSkipped)
+	}
+}
+
+// TestProjectSyncStatusInvokesRepoTriggerScript composes the real resolver
+// with the verb (#3959): automationTriggerScript is not stubbed, so the verb
+// must find scripts/automation-trigger.sh of the checkout it runs in and call
+// it with the issue number, the new status and the previous status.
+func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	for _, tc := range []struct {
+		name, origin string
+		wantRun      bool
+	}{
+		{"matching origin runs the script", "git@github.com:acme/widgets.git", true},
+		{"other origin skips the script", "git@github.com:acme/other.git", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			gittest.InitRepo(t, repo, "-q")
+			gittest.Run(t, repo, "remote", "add", "origin", tc.origin)
+			scripts := filepath.Join(repo, "scripts")
+			if err := os.MkdirAll(scripts, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			events := filepath.Join(t.TempDir(), "events")
+			script := writeScript(t, scripts, "automation-trigger.sh",
+				`printf 'trigger\t%s\t%s\n' "$0" "$*" >> "`+events+`"`+"\n")
+
+			stdout, stderr, log, err := syncStatusVerbRun(t, repo, events,
+				"42", "done", "--repo", "acme/widgets", "--project", "7", "--json")
+			if err != nil {
+				t.Fatalf("sync-status: %v\nstderr: %s", err, stderr)
+			}
+			if len(log) == 0 || log[0] != "write acme/widgets #42 done" {
+				t.Fatalf("events = %q, want the write first", log)
+			}
+			if !tc.wantRun {
+				if len(log) != 1 {
+					t.Fatalf("events = %q, want only the write (origin names another repository)", log)
+				}
+				if got := automationField(t, stdout); got != automationSkipped {
+					t.Fatalf("automation = %q, want %q", got, automationSkipped)
+				}
+				return
+			}
+			if len(log) != 2 {
+				t.Fatalf("events = %q, want the write then one trigger call", log)
+			}
+			// Tab-separated so a temp path with spaces still parses.
+			fields := strings.Split(log[1], "\t")
+			if len(fields) != 3 || fields[0] != "trigger" {
+				t.Fatalf("trigger line = %q, want \"trigger <script> 42 done in-progress\"", log[1])
+			}
+			if got := mustEval(t, fields[1]); got != mustEval(t, script) {
+				t.Fatalf("trigger ran %q, want the checkout's %q", got, script)
+			}
+			if args := fields[2]; args != "42 done in-progress" {
+				t.Fatalf("trigger args = %q, want %q", args, "42 done in-progress")
+			}
+			if got := automationField(t, stdout); got != automationOK {
+				t.Fatalf("automation = %q, want %q", got, automationOK)
+			}
+		})
 	}
 }
