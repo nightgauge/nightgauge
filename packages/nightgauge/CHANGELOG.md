@@ -9,6 +9,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- The dashboard recovers when its webview never loads a document: if no document reports in
+  within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
+  tab switches it was holding. (#3975)
+
 ### Changed
 
 - The first stage a model provider rejects for billing now pauses dispatch across the whole

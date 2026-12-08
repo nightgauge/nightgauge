@@ -197,6 +197,12 @@ type HistoricalRunTarget = HistoricalRunIdentity & { issueNumber: number };
 type PlatformTabKey = "cost" | "health" | "runs" | "trends" | "compliance";
 
 /**
+ * How long a new panel may go without any document reporting in after an
+ * html assignment before the dashboard replaces it once (#3975).
+ */
+export const WEBVIEW_LOAD_WATCHDOG_MS = 5_000;
+
+/**
  * Dashboard class manages the WebView panel for pipeline metrics
  *
  * @example
@@ -443,6 +449,18 @@ export class Dashboard implements vscode.Disposable {
    * moves to the end, which bounds the queue by the number of tabs.
    */
   private pendingActivateTabs: string[] = [];
+  /**
+   * Fires when no document of this panel has reported in within
+   * {@link WEBVIEW_LOAD_WATCHDOG_MS} of an html assignment (#3975). Armed only
+   * until the panel's first document loads.
+   */
+  private webviewLoadWatchdog: ReturnType<typeof setTimeout> | undefined;
+  /** Whether any document of the current panel has posted a message (#3975). */
+  private webviewEverLoaded = false;
+  /** html assignments made to the current panel, for the watchdog log (#3975). */
+  private htmlAssignmentsThisPanel = 0;
+  /** Whether the watchdog already replaced the panel since the last show() (#3975). */
+  private webviewRecreated = false;
   /** Number of history items currently displayed — incremented by "Load More" (Issue #983) */
   private historyDisplayCount: number = 20;
   /**
@@ -1540,6 +1558,8 @@ export class Dashboard implements vscode.Disposable {
    */
   private markWebviewLoaded(): void {
     this.webviewLoaded = true;
+    this.webviewEverLoaded = true;
+    this.clearWebviewLoadWatchdog();
     if (!this.panel || this.pendingActivateTabs.length === 0) return;
     const tabs = this.pendingActivateTabs;
     this.pendingActivateTabs = [];
@@ -1560,11 +1580,78 @@ export class Dashboard implements vscode.Disposable {
       return;
     }
 
+    this.webviewRecreated = false;
+    this.createPanel(false);
+  }
+
+  /**
+   * Arm the load watchdog after an html assignment while no document of this
+   * panel has loaded yet (#3975). Re-arming replaces the previous timer.
+   * VS Code builds a webview's document only while its panel is visible, so a
+   * hidden panel is never judged: it arms when the panel is next shown.
+   */
+  private armWebviewLoadWatchdog(): void {
+    if (this.webviewEverLoaded || !this.panel || !this.panel.visible) return;
+    this.clearWebviewLoadWatchdog();
+    this.webviewLoadWatchdog = setTimeout(() => {
+      this.webviewLoadWatchdog = undefined;
+      this.handleWebviewNeverLoaded();
+    }, WEBVIEW_LOAD_WATCHDOG_MS);
+  }
+
+  private clearWebviewLoadWatchdog(): void {
+    if (this.webviewLoadWatchdog) {
+      clearTimeout(this.webviewLoadWatchdog);
+      this.webviewLoadWatchdog = undefined;
+    }
+  }
+
+  /**
+   * No document of this panel reported in (#3975). In CI run 47977654061 a
+   * panel took 53 html assignments and never received a message; re-assigning
+   * html cannot clear that state, only a new panel gets a fresh webview.
+   * Replace the panel once per show(), carrying the host's tab and the held
+   * `activateTab` queue (#3025) so the new document's first message flushes
+   * them in order. A second silent panel is left in place: no loop.
+   */
+  private handleWebviewNeverLoaded(): void {
+    if (!this.panel || this.webviewEverLoaded || this.disposed) return;
+    const htmlAssignments = this.htmlAssignmentsThisPanel;
+    if (this.webviewRecreated) {
+      // Dashboard webview never loaded a document; already recreated once.
+      this.logger.warn("webview:neverLoaded:giveUp", { htmlAssignments, recreated: true });
+      return;
+    }
+    // Dashboard webview never loaded a document after N html assignments;
+    // recreating the panel.
+    this.logger.warn("webview:neverLoaded:recreate", { htmlAssignments, recreated: false });
+    // NIGHTGAUGE-MITIGATION: issue=nightgauge/nightgauge#3975 mechanism=unobserved
+    const activeTab = this.activeTab;
+    const pendingTabs = this.pendingActivateTabs;
+    const stale = this.panel;
+    // Detach first: disposePanelScoped drops this panel's onDidDispose
+    // listener, so the dispose below is not treated as a user close.
+    this.panel = undefined;
+    this.disposePanelScoped();
+    this.webviewRecreated = true;
+    try {
+      stale.dispose();
+      this.activeTab = activeTab;
+      this.pendingActivateTabs = pendingTabs;
+      this.createPanel(true);
+    } catch (err) {
+      // A timer callback has no caller to see a throw; leave no half panel.
+      this.logger.warn("webview:neverLoaded:recreateFailed", { error: String(err) });
+      if (this.panel) this.handlePanelClosed();
+    }
+  }
+
+  private createPanel(preserveFocus: boolean): void {
     // Create the WebView panel
     this.panel = vscode.window.createWebviewPanel(
       "nightgaugeDashboard",
       "Nightgauge Dashboard",
-      vscode.ViewColumn.One,
+      { viewColumn: vscode.ViewColumn.One, preserveFocus },
       {
         enableScripts: true,
         retainContextWhenHidden: true,
@@ -1617,6 +1704,22 @@ export class Dashboard implements vscode.Disposable {
     // Handle panel disposal. Panel-scoped, like the subscription above: both
     // belong to THIS panel and are re-registered by the next show() (#809).
     this.panel.onDidDispose(() => this.handlePanelClosed(), undefined, this.panelDisposables);
+
+    // The load watchdog runs only while the panel is visible (#3975): a hidden
+    // webview has no document to load, so silence there is not a fault.
+    this.panel.onDidChangeViewState(
+      (e) => {
+        if (e.webviewPanel.visible) {
+          if (this.htmlAssignmentsThisPanel > 0 && !this.webviewLoaded) {
+            this.armWebviewLoadWatchdog();
+          }
+        } else {
+          this.clearWebviewLoadWatchdog();
+        }
+      },
+      undefined,
+      this.panelDisposables
+    );
   }
 
   /**
@@ -1785,6 +1888,8 @@ export class Dashboard implements vscode.Disposable {
       // The new document has not loaded yet: hold activateTab posts until it
       // reports in (#3025).
       this.webviewLoaded = false;
+      this.htmlAssignmentsThisPanel++;
+      this.armWebviewLoadWatchdog();
       this.panel.webview.html = getDashboardHtml(
         this.panel.webview,
         currentRun,
@@ -2609,6 +2714,9 @@ export class Dashboard implements vscode.Disposable {
   private disposePanelScoped(): void {
     this.webviewLoaded = false;
     this.pendingActivateTabs = [];
+    this.webviewEverLoaded = false;
+    this.htmlAssignmentsThisPanel = 0;
+    this.clearWebviewLoadWatchdog();
     if (this.updatePanelTimer) {
       clearTimeout(this.updatePanelTimer);
       this.updatePanelTimer = undefined;

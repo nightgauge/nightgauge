@@ -313,7 +313,13 @@ Implementation notes that are load-bearing rather than incidental:
    message from it), under a 90 s ceiling. The failure report names each
    step's post, delivery and reply times, and the last webview message, and
    the panel's view state as the workbench reported it (#3662): a panel never
-   reported visible never had its document built. The
+   reported visible never had its document built. Before the steps, the case
+   waits for a webview message after the last `html` assignment as well as the
+   four posts, following the live panel: the dashboard replaces a panel whose
+   webview loads no document within 5 s, once per `show()` (#3975). A missing
+   report fails with `missing document load report`, the last assignment's
+   ISO time and offset, and the assignment count (`tests/launcher/documentLoad.ts`).
+   The
    case sets its own harness timeout (`test(name, fn, { timeoutMs })`), so the
    harness's 30 s default does not cut the report off. The host window opens
    no startup editors (welcome page, walkthroughs, chat) and does not check

@@ -50,6 +50,7 @@ export interface CapturedPanel {
   };
   reveal: Mock;
   onDidDispose: Mock;
+  onDidChangeViewState: Mock;
   dispose: Mock;
   visible: boolean;
   title: string;
@@ -74,6 +75,7 @@ function makePanel(): CapturedPanel {
     },
     reveal: vi.fn(),
     onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidChangeViewState: vi.fn(() => ({ dispose: vi.fn() })),
     dispose: vi.fn(),
     visible: true,
     title: "Nightgauge Dashboard",

@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The dashboard recovers when its webview never loads a document: if no document reports in
+  within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
+  tab switches it was holding. The demo host smoke now waits for the document load report and
+  names a missing one with the time of the last render. (#3975)
 - `scripts/automation-trigger.sh` expands template placeholders inside the action's string
   values instead of its JSON text, so an issue title, label or assignee containing quotes can no
   longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A
