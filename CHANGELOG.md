@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge doctor` and `nightgauge skill roots` now say why a skills tree beside the binary
+  was refused: the rule, the exact path it judged, and a `chmod go-w` or `chown` fix, instead
+  of a generic "cannot locate SKILL.md". The trust check now also judges every symlink hop,
+  the directory holding the tree, its ancestors (a sticky directory such as `/tmp` is allowed)
+  and every entry inside the tree that is not a symlink (#3790).
 - Health analysis no longer runs `gh issue view` through a shell: issue numbers from the
   recommendation history reach `gh` only as a positive integer argument, and a failed lookup
   is captured instead of printing `gh`'s error to the terminal (#3968).

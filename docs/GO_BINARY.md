@@ -963,8 +963,15 @@ run a tree someone else planted. The first layout that exists decides; a
 refused flat `skills/` does not fall through to the prefixed one. A `skills`
 symlink must also be owned by the current user or root and sit in a directory
 that is theirs and not group- or other-writable, so nobody else can retarget
-it; the resolved target, not the link, is the root used (#3793). Extract an
-archive with a private umask (`022` or stricter).
+it; the resolved target, not the link, is the root used (#3793). Every hop of
+a symlink chain is judged that way, and so is the directory holding a plain
+tree. Each such directory's ancestors must be owned by the current user or root
+and not group- or other-writable unless sticky (`/tmp`), and every entry inside
+the tree must be private and trusted; symlinks inside the tree are not followed
+(#3790). Extract an archive with a private umask (`022` or stricter). A refused
+tree is named, with the path judged and the reason, by `nightgauge skill roots`
+on stderr (`bundle refused: ...`), by the scheduler's log, and by the doctor's
+`skills` check.
 `nightgauge doctor` reports the `skills` check: whether this binary can locate
 every stage's `SKILL.md`, and the roots it searched.
 

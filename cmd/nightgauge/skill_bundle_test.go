@@ -83,7 +83,7 @@ func TestPreflightSkillBundleExitCodes(t *testing.T) {
 func TestRenderWithoutSkillsRootUsesTheBundle(t *testing.T) {
 	tree := skillTreeCopy(t)
 	orig := executableBundleRoot
-	executableBundleRoot = func() string { return tree }
+	executableBundleRoot = func() (string, error) { return tree, nil }
 	t.Cleanup(func() { executableBundleRoot = orig })
 	t.Setenv(skillrender.SkillsRootEnv, "")
 	t.Chdir(t.TempDir())
@@ -107,7 +107,7 @@ func TestRenderWithoutSkillsRootFallsBackToTheCheckout(t *testing.T) {
 	}
 	gittest.InitRepo(t, repo, "-q")
 	orig := executableBundleRoot
-	executableBundleRoot = func() string { return "" }
+	executableBundleRoot = func() (string, error) { return "", nil }
 	t.Cleanup(func() { executableBundleRoot = orig })
 	t.Setenv(skillrender.SkillsRootEnv, "")
 	t.Chdir(filepath.Join(repo, "skills"))
@@ -119,5 +119,48 @@ func TestRenderWithoutSkillsRootFallsBackToTheCheckout(t *testing.T) {
 	if !strings.Contains(out, filepath.Join("skills", "nightgauge-feature-dev", "SKILL.md")) ||
 		!strings.Contains(out, filepath.Base(repo)) {
 		t.Fatalf("render did not resolve from the checkout %q:\n%.600s", repo, out)
+	}
+}
+
+// TestSkillRootsNamesARefusedBundle is #3790: a refused tree beside the binary
+// is omitted from stdout and named on stderr; a trusted one prints nothing there.
+func TestSkillRootsNamesARefusedBundle(t *testing.T) {
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	refusal := &skillrender.BundleRefusal{
+		Candidate: "/opt/ng/skills", Path: "/opt/ng/skills",
+		Kind: skillrender.BundleRefusedWritable, Reason: "is group-writable (mode drwxrwxr-x)",
+	}
+	for _, tc := range []struct {
+		name   string
+		root   string
+		err    error
+		stderr string
+	}{
+		{"refused", "", refusal, "bundle refused: " + refusal.Error()},
+		{"trusted", "/opt/ng/trusted", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := executableBundleRoot
+			executableBundleRoot = func() (string, error) { return tc.root, tc.err }
+			t.Cleanup(func() { executableBundleRoot = orig })
+
+			cmd := skillRootsCmd()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"--workspace", "/w"})
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(stderr.String()); got != tc.stderr {
+				t.Fatalf("stderr = %q, want %q", got, tc.stderr)
+			}
+			if strings.Contains(stdout.String(), "/opt/ng/skills") {
+				t.Fatalf("stdout lists the refused tree:\n%s", stdout.String())
+			}
+			if tc.root != "" && !strings.Contains(stdout.String(), tc.root) {
+				t.Fatalf("stdout lacks the trusted tree %q:\n%s", tc.root, stdout.String())
+			}
+		})
 	}
 }

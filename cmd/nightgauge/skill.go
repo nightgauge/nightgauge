@@ -60,12 +60,21 @@ bundle, then <workspace>/skills, then the Claude Code plugin's marketplace clone
 --workspace-first swaps the bundle and the workspace, for an Extension
 Development or Test host.
 
+The tree beside this binary is listed only when it passes the bundle trust
+rule; a refused tree is omitted from stdout (and --json) and named on stderr
+as "bundle refused: <reason>".
+
 --bundle replaces the tree found beside this binary. The extension passes it
 because its self-healed path is a fact the binary cannot see, and its binary
 may come from PATH. The override is read only from the environment.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			roots := skillrender.ResolveRoots(defaultSkillRootInputs(workspace, bundle, workspaceFirst))
+			inputs, refusal := defaultSkillRootInputs(workspace, bundle, workspaceFirst)
+			if refusal != nil {
+				// #3790: name why the tree beside this binary is not in the list.
+				fmt.Fprintf(cmd.ErrOrStderr(), "bundle refused: %v\n", refusal)
+			}
+			roots := skillrender.ResolveRoots(inputs)
 			if roots == nil {
 				roots = []string{}
 			}
@@ -91,10 +100,12 @@ var executableBundleRoot = skillrender.ExecutableBundleRoot
 
 // defaultSkillRootInputs gathers the facts `skill roots` and a `skill render`
 // with no --skills-root resolve from, so both print and use one list (#3774).
-// An empty bundle means the trusted tree beside this binary.
-func defaultSkillRootInputs(workspace, bundle string, workspaceFirst bool) skillrender.RootInputs {
+// An empty bundle means the trusted tree beside this binary; the error is the
+// *skillrender.BundleRefusal when that tree exists but was refused (#3790).
+func defaultSkillRootInputs(workspace, bundle string, workspaceFirst bool) (skillrender.RootInputs, error) {
+	var refusal error
 	if bundle == "" {
-		bundle = executableBundleRoot()
+		bundle, refusal = executableBundleRoot()
 	}
 	return skillrender.RootInputs{
 		Workspace:      workspace,
@@ -102,7 +113,7 @@ func defaultSkillRootInputs(workspace, bundle string, workspaceFirst bool) skill
 		Override:       os.Getenv(skillrender.SkillsRootEnv),
 		Plugin:         skillrender.PluginSkillsRoot(),
 		WorkspaceFirst: workspaceFirst,
-	}
+	}, refusal
 }
 
 // cwdGitToplevel is the checkout the current directory belongs to, or "" when
@@ -242,7 +253,11 @@ and the frontmatter tool lists renders once rather than twice.`,
 			// #3774: no --skills-root searches the `skill roots` list for the
 			// checkout the current directory belongs to.
 			if len(roots) == 0 {
-				roots = skillrender.ResolveRoots(defaultSkillRootInputs(cwdGitToplevel(cmd.Context()), "", false))
+				inputs, refusal := defaultSkillRootInputs(cwdGitToplevel(cmd.Context()), "", false)
+				if refusal != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "bundle refused: %v\n", refusal)
+				}
+				roots = skillrender.ResolveRoots(inputs)
 			}
 			// The scheduler keys the host overlay off the running adapter's
 			// own name, so an alias must resolve to it first (#1773).

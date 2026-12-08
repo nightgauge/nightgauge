@@ -205,9 +205,10 @@ func dispatchedSnapshotRoots(t *testing.T, root string, issue int) []string {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("run snapshots for #%d = %v, %v; want exactly one", issue, entries, err)
 	}
+	bundle, _ := skillrender.ExecutableBundleRoot()
 	return skillrender.ResolveRoots(skillrender.RootInputs{
 		Workspace: filepath.Join(base, entries[0].Name()),
-		Bundle:    skillrender.ExecutableBundleRoot(),
+		Bundle:    bundle,
 		Override:  os.Getenv(skillrender.SkillsRootEnv),
 		Plugin:    skillrender.PluginSkillsRoot(),
 	})
