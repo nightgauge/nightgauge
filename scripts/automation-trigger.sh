@@ -41,7 +41,9 @@ if [ -n "$PREV_STATUS" ] && [[ ! "$PREV_STATUS" =~ ^[a-zA-Z0-9:_\ -]+$ ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# nightgauge project sync-status runs a copy materialized from the default
+# branch (#3966) and names the checkout; a manual run uses this script's repo.
+REPO_ROOT="${NIGHTGAUGE_AUTOMATION_REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 
 # ---------------------------------------------------------------------------
 # Resolve config path (prefer config.yaml, fall back to legacy nightgauge.yaml)
@@ -91,9 +93,9 @@ export AUTOMATION_DRY_RUN="$DRY_RUN"
 # ---------------------------------------------------------------------------
 # automation.log in the clone's logs directory (ADR-024 § 7); per-clone data
 # has no location override.
-if ! AUTOMATION_LOG_FILE=$(nightgauge layout --workdir "$REPO_ROOT" \
+if ! AUTOMATION_LOG_FILE=$("${NIGHTGAUGE_BIN:-nightgauge}" layout --workdir "$REPO_ROOT" \
   path logs automation.log); then
-  echo "ERROR: cannot resolve the logs directory with 'nightgauge layout path logs'" >&2
+  echo "ERROR: cannot resolve the logs directory with '${NIGHTGAUGE_BIN:-nightgauge} layout path logs'" >&2
   exit 2
 fi
 export AUTOMATION_LOG_FILE

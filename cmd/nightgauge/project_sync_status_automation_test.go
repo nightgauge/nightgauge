@@ -25,13 +25,16 @@ func syncStatusAutomationRun(t *testing.T, scriptBody string, args ...string) (s
 	t.Helper()
 	dir := t.TempDir()
 	events := filepath.Join(dir, "events")
-	script := ""
+	var trigger *automationTrigger
 	if scriptBody != "" {
-		script = writeScript(t, dir, "automation-trigger.sh",
+		trigger = &automationTrigger{}
+		trigger.Script = writeScript(t, dir, "automation-trigger.sh",
 			`echo "trigger $*" >> "`+events+`"`+"\necho script-output\n"+scriptBody)
 	}
 	prevScript := automationTriggerScript
-	automationTriggerScript = func(context.Context, io.Writer, string, string) string { return script }
+	automationTriggerScript = func(context.Context, io.Writer, string, string) *automationTrigger {
+		return trigger
+	}
 	t.Cleanup(func() { automationTriggerScript = prevScript })
 	return syncStatusVerbRun(t, t.TempDir(), events, args...)
 }
@@ -144,8 +147,10 @@ func TestProjectSyncStatusWithoutTriggerScript(t *testing.T) {
 
 // TestProjectSyncStatusInvokesRepoTriggerScript composes the real resolver
 // with the verb (#3959): automationTriggerScript is not stubbed, so the verb
-// must find scripts/automation-trigger.sh of the checkout it runs in and call
-// it with the issue number, the new status and the previous status.
+// must find scripts/automation-trigger.sh on the checkout's origin/main and
+// call it with the issue number, the new status and the previous status. The
+// script runs from a copy of origin/main's tree, never from the checkout
+// (#3966).
 func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
@@ -159,7 +164,7 @@ func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
-			gittest.InitRepo(t, repo, "-q")
+			gittest.InitRepo(t, repo, "-q", "-b", "main")
 			gittest.Run(t, repo, "remote", "add", "origin", tc.origin)
 			scripts := filepath.Join(repo, "scripts")
 			if err := os.MkdirAll(scripts, 0o755); err != nil {
@@ -168,6 +173,10 @@ func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 			events := filepath.Join(t.TempDir(), "events")
 			script := writeScript(t, scripts, "automation-trigger.sh",
 				`printf 'trigger\t%s\t%s\n' "$0" "$*" >> "`+events+`"`+"\n")
+			gittest.Run(t, repo, "add", "-A")
+			gittest.Run(t, repo, "commit", "-q", "-m", "init")
+			gittest.Run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+			gittest.Run(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 			stdout, stderr, log, err := syncStatusVerbRun(t, repo, events,
 				"42", "done", "--repo", "acme/widgets", "--project", "7", "--json")
@@ -194,8 +203,13 @@ func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 			if len(fields) != 3 || fields[0] != "trigger" {
 				t.Fatalf("trigger line = %q, want \"trigger <script> 42 done in-progress\"", log[1])
 			}
-			if got := mustEval(t, fields[1]); got != mustEval(t, script) {
-				t.Fatalf("trigger ran %q, want the checkout's %q", got, script)
+			ran := fields[1]
+			if filepath.Base(ran) != "automation-trigger.sh" {
+				t.Fatalf("trigger ran %q, want origin/main's automation-trigger.sh", ran)
+			}
+			if ran == script || strings.HasPrefix(ran, repo+string(filepath.Separator)) ||
+				strings.HasPrefix(ran, mustEval(t, repo)+string(filepath.Separator)) {
+				t.Fatalf("trigger ran %q from the checkout, want a copy of origin/main's tree", ran)
 			}
 			if args := fields[2]; args != "42 done in-progress" {
 				t.Fatalf("trigger args = %q, want %q", args, "42 done in-progress")

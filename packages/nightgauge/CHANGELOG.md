@@ -14,6 +14,8 @@ and this project adheres to
 - The dashboard recovers when its webview never loads a document: if no document reports in
   within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
   tab switches it was holding. (#3975)
+- Status-change automations now dispatch when a status is set from the extension: the trigger
+  calls the extension's bundled binary instead of looking for `nightgauge` on `PATH` (#3966).
 
 ### Changed
 

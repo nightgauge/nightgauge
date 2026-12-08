@@ -348,11 +348,13 @@ jq 'select(.action == "post_slack")' "$LOG"
 
 ## Environment Variables
 
-| Variable                         | Description                         |
-| -------------------------------- | ----------------------------------- |
-| `NIGHTGAUGE_AUTOMATIONS_ENABLED` | Set to `"false"` to disable         |
-| `NIGHTGAUGE_AUTOMATIONS_DRY_RUN` | Set to `"true"` for dry-run mode    |
-| `SLACK_WEBHOOK_*`                | Webhook URLs for Slack integrations |
+| Variable                          | Description                                                         |
+| --------------------------------- | ------------------------------------------------------------------- |
+| `NIGHTGAUGE_AUTOMATIONS_ENABLED`  | Set to `"false"` to disable                                         |
+| `NIGHTGAUGE_AUTOMATIONS_DRY_RUN`  | Set to `"true"` for dry-run mode                                    |
+| `SLACK_WEBHOOK_*`                 | Webhook URLs for Slack integrations                                 |
+| `NIGHTGAUGE_BIN`                  | Set by `sync-status` to the running binary; the trigger calls it    |
+| `NIGHTGAUGE_AUTOMATION_REPO_ROOT` | Set by `sync-status` to the checkout; defaults to the script's repo |
 
 ---
 
@@ -360,14 +362,15 @@ jq 'select(.action == "post_slack")' "$LOG"
 
 `nightgauge project sync-status` runs
 `scripts/automation-trigger.sh <issue-number> <new-status> <previous-status>`
-of the git repository holding the working directory after it writes the Status
+from `origin/<default-branch>` of the git repository holding the working
+directory (see [Trust model](#trust-model)) after it writes the Status
 field (#3959). It is skipped, with a warning, when that repository's `origin`
 is missing or not an `owner/repo` remote, and silently when it is not the
 `--repo` target. Statuses are the normalized tokens
 (`in-review`, `in-progress`). Automations are **not** driven by GitHub webhook
 events, and `nightgauge project move-status` does not run them.
 
-- A repository without `scripts/automation-trigger.sh` has no automations; the
+- A default branch without `scripts/automation-trigger.sh` has no automations; the
   verb skips the step.
 - A re-sync to the status the issue already holds is not a change: the
   trigger is skipped.
@@ -378,6 +381,21 @@ events, and `nightgauge project move-status` does not run them.
 - A failing trigger prints a warning and keeps the status change; the verb
   still exits 0. The script is stopped after 30 seconds and reported
   `"failed"`, so callers with their own time limit still see the write succeed.
+
+### Trust model
+
+`sync-status` never runs the trigger, dispatch or handler scripts from the
+checked-out branch or working tree (#3966). It reads `scripts/automation-trigger.sh`,
+`scripts/automation-dispatch.sh` and `scripts/handlers/*` from the tree of
+`origin/<default-branch>` (the local remote-tracking ref; no fetch) into a
+temporary directory, runs them from the checkout, and removes them afterwards.
+A change to these scripts takes effect only once merged, and a stale ref runs
+the older scripts. When `origin/<default-branch>` is not available locally the
+trigger is skipped with a warning; it never falls back to the working tree.
+
+The scripts receive the caller's environment, credentials included, plus
+`NIGHTGAUGE_BIN` and `NIGHTGAUGE_AUTOMATION_REPO_ROOT`. `.nightgauge/config.yaml`
+and `run_script` targets are still read from the checkout.
 
 ### Invocation
 
