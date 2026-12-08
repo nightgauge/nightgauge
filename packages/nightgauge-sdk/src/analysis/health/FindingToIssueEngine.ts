@@ -321,10 +321,10 @@ export class FindingToIssueEngine {
           "--json",
           "number,title",
           "--limit",
-          "5",
+          String(DUPLICATE_SEARCH_LIMIT),
           ...this.repoArgs(),
         ],
-        15000
+        GH_ISSUE_LIST_TIMEOUT_MS
       ).trim();
 
       const issues = JSON.parse(stdout || "[]") as Array<{
@@ -368,7 +368,7 @@ export class FindingToIssueEngine {
           ...labels.flatMap((l) => ["--label", l]),
           ...this.repoArgs(),
         ],
-        30000
+        GH_ISSUE_CREATE_TIMEOUT_MS
       ).trim();
 
       const issueNumber = parseIssueNumber(stdout);
@@ -485,7 +485,7 @@ export class FindingToIssueEngine {
   private runNightgauge(args: string[]): string {
     return execFileSync(resolveNightgaugeBinary(process.env), args, {
       encoding: "utf-8",
-      timeout: 30000,
+      timeout: NIGHTGAUGE_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "pipe"],
     });
   }
@@ -493,7 +493,10 @@ export class FindingToIssueEngine {
   /** Get the current repository URL. */
   private getRepoUrl(): string | undefined {
     try {
-      return this.runGh(["repo", "view", "--json", "url", "-q", ".url"], 10000).trim();
+      return this.runGh(
+        ["repo", "view", "--json", "url", "-q", ".url"],
+        GH_REPO_VIEW_TIMEOUT_MS
+      ).trim();
     } catch {
       return undefined;
     }
@@ -516,6 +519,16 @@ export class FindingToIssueEngine {
 const MAX_OUTPUT_EXCERPT_CHARS = 200;
 /** How much of a failed verb's stderr an error quotes. */
 const MAX_STDERR_CHARS = 500;
+/** Timeout for the duplicate-search `gh issue list`. */
+const GH_ISSUE_LIST_TIMEOUT_MS = 15_000;
+/** Timeout for `gh issue create`. */
+const GH_ISSUE_CREATE_TIMEOUT_MS = 30_000;
+/** Timeout for `gh repo view` when no repository is configured. */
+const GH_REPO_VIEW_TIMEOUT_MS = 10_000;
+/** Timeout for a nightgauge verb. */
+const NIGHTGAUGE_TIMEOUT_MS = 30_000;
+/** How many open issues the duplicate search inspects. */
+const DUPLICATE_SEARCH_LIMIT = 5;
 
 function excerpt(text: string): string {
   return text.slice(0, MAX_OUTPUT_EXCERPT_CHARS);

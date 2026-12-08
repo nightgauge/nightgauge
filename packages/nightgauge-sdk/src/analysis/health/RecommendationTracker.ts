@@ -15,7 +15,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 
 import type {
   RecommendationHistoryEntry,
@@ -35,6 +35,9 @@ const RECOMMENDATION_HISTORY_FILE = "recommendation-history.jsonl";
 
 /** Default retention period in days */
 const DEFAULT_RETENTION_DAYS = 90;
+
+/** How long `gh issue view` may run before crossReference gives up on an entry. */
+const GH_ISSUE_VIEW_TIMEOUT_MS = 15_000;
 
 export class RecommendationTracker {
   /**
@@ -190,8 +193,9 @@ export class RecommendationTracker {
   /**
    * Cross-reference all open entries against GitHub to refresh issue states.
    *
-   * Runs `gh issue view` for each entry that has an issue_number and is not
-   * already closed. Updates issue_state and assessed_at in place, then rewrites
+   * Runs `gh issue view` (argv, stderr captured) for each entry whose
+   * issue_number is a positive integer and is not already closed; any other
+   * entry is returned unchanged. Updates issue_state and assessed_at in place, then rewrites
    * the file.
    *
    * @param workspaceRoot - Absolute path to repo root
@@ -201,15 +205,25 @@ export class RecommendationTracker {
     const entries = await this.readAll(workspaceRoot);
 
     const updated = entries.map((entry) => {
-      if (!entry.issue_number || entry.issue_state === "closed") {
+      // issue_number comes from a JSONL file: only a positive integer may reach gh argv.
+      if (
+        !Number.isInteger(entry.issue_number) ||
+        (entry.issue_number as number) <= 0 ||
+        entry.issue_state === "closed"
+      ) {
         return entry;
       }
 
       try {
-        const raw = execSync(`gh issue view ${entry.issue_number} --json state`, {
-          encoding: "utf-8",
-          timeout: 15000,
-        });
+        const raw = execFileSync(
+          "gh",
+          ["issue", "view", String(entry.issue_number), "--json", "state"],
+          {
+            encoding: "utf-8",
+            timeout: GH_ISSUE_VIEW_TIMEOUT_MS,
+            stdio: ["ignore", "pipe", "pipe"],
+          }
+        );
         const parsed = JSON.parse(raw) as { state: string };
         const ghState = parsed.state?.toLowerCase();
 

@@ -786,6 +786,31 @@ describe("FindingToIssueEngine — non-dry-run mode", () => {
     expect(result.issuesCreated).toBe(0);
   });
 
+  it("resolves the issue URL from gh repo view when no repository is configured", async () => {
+    setupDefaultMocks();
+
+    const engine = new FindingToIssueEngine({ dryRun: false, severityThreshold: "high" });
+    const finding = makeFinding({ id: "no-repo", severity: "high" });
+    const result = await engine.generate(makeAnalysisResult([finding]));
+
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      "gh",
+      ["repo", "view", "--json", "url", "-q", ".url"],
+      expect.objectContaining({ timeout: 10_000 })
+    );
+    expect(result.generatedIssues[0].issueUrl).toBe("https://github.com/owner/repo/issues/123");
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      "gh",
+      expect.arrayContaining(["issue", "list", "--limit", "5"]),
+      expect.objectContaining({ timeout: 15_000 })
+    );
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      "gh",
+      expect.arrayContaining(["issue", "create"]),
+      expect.objectContaining({ timeout: 30_000 })
+    );
+  });
+
   it("passes --repo flag to gh commands when repository config is set", async () => {
     setupDefaultMocks();
 
