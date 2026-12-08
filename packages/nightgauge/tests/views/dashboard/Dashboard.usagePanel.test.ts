@@ -50,6 +50,7 @@ vi.mock("vscode", () => ({
         },
         reveal: vi.fn(),
         onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+        onDidChangeViewState: vi.fn(() => ({ dispose: vi.fn() })),
         dispose: vi.fn(),
         visible: true,
       };

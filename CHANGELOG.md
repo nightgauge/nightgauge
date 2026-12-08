@@ -16,6 +16,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The dashboard recovers when its webview never loads a document: if no document reports in
+  within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
+  tab switches it was holding. The demo host smoke now waits for the document load report and
+  names a missing one with the time of the last render. (#3975)
+- The `opencode-integration` CI job runs again: the OpenCode installer pin now matches the
+  reviewed `https://opencode.ai/v2/install` (sha256 `64b7f16c…e255`) after upstream
+  `anomalyco/opencode` `da234d3560`, which makes the installer honour `NPM_CONFIG_REGISTRY` and
+  adds curl connect timeouts. The grok installer pin moves to the reviewed
+  `https://x.ai/cli/install.sh` (sha256 `1ae5b99d…8619`), which still downloads only from
+  `x.ai/cli` and its Google Cloud Storage fallback. The checksum gate still refuses any unpinned
+  installer. (#3976)
 - `scripts/automation-trigger.sh` expands template placeholders inside the action's string
   values instead of its JSON text, so an issue title, label or assignee containing quotes can no
   longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A

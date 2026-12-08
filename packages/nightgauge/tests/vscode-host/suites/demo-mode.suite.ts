@@ -28,6 +28,7 @@ import { suite, test } from "../harness.js";
 import { capturedPanels, capturedStatusBarItems, capturedTreeProviders } from "../observe.js";
 import { delay, materializeDemoWorkspace, waitFor, workspaceRoot } from "../fixture.js";
 import { viewStateLine } from "../../launcher/panelViewState.js";
+import { documentLoadedAfterLastHtml, missingLoadReport } from "../../launcher/documentLoad.js";
 import { stripScriptBlocks, stripStyleBlocks } from "../html.js";
 import { extension } from "./activation.suite.js";
 
@@ -484,7 +485,20 @@ suite("demo mode", () => {
   test(
     "the active dashboard tab follows each UI step",
     async () => {
-      const panel = await waitFor(dashboard, 5_000, "the Dashboard panel");
+      const caseStart = Date.now();
+      const first = await waitFor(dashboard, 5_000, "the Dashboard panel");
+      // The dashboard replaces a panel whose webview never loads (#3975), so
+      // read the live panel, not the one the case started with.
+      let panel = first;
+      const live = () => {
+        panel = dashboard() ?? panel;
+        return panel;
+      };
+      const recreation = () =>
+        panel === first
+          ? ""
+          : `  the dashboard replaced its panel after ${first.htmlSetAt.length} html assignments ` +
+            "that loaded no document\n";
       const activated = () =>
         panel.posted
           .filter(
@@ -497,21 +511,15 @@ suite("demo mode", () => {
       // the last re-render: say so, with the re-render and message timings.
       // Whether a document reported in after the last re-render, the one
       // question both failure reports answer.
-      const loadVerdict = () => {
-        const lastHtml = panel.htmlSetAt.at(-1);
-        const lastMessage = panel.receivedAt.at(-1);
-        if (!panel.htmlCaptured) return "html assignments were not captured";
-        if (lastHtml === undefined) return "no html assignment was recorded";
-        return lastMessage !== undefined && lastMessage >= lastHtml
-          ? "a document loaded after the last html assignment"
-          : "the webview never loaded a document after the last html assignment";
-      };
+      const loadVerdict = () =>
+        missingLoadReport(panel, caseStart) ?? "a document loaded after the last html assignment";
       const documentLoads = () => {
         const since = (at: number | undefined) =>
           at === undefined ? "never" : `${Date.now() - at}ms ago`;
         return (
           `  html set ${panel.htmlSetAt.length} times, last ${since(panel.htmlSetAt.at(-1))}; ` +
           `last webview message ${since(panel.receivedAt.at(-1))}: ${loadVerdict()}\n` +
+          recreation() +
           viewStateLine(panel.viewStates, panel.createdAt)
         );
       };
@@ -522,10 +530,15 @@ suite("demo mode", () => {
       // the hold then flushes the held posts once, in order.
       // Logged on a pass too, so a product change that leaves the dashboard
       // hidden still shows up even though the reveal keeps the case green.
+      // `panel.visible` is the extension host's cached default until the
+      // workbench sends a view-state change, so it is not proof of layout.
+      const layoutReported = () => panel.viewStates.some((v) => v.cause === "viewState");
+      const visibility = () =>
+        `${panel.panel.visible ? "visible" : "hidden"}${
+          layoutReported() ? "" : " (host default; no view-state change received)"
+        }`;
       console.log(
-        `[demo] Dashboard before the test's reveal: ${
-          panel.panel.visible ? "visible" : "hidden"
-        }; startupEditor=${String(
+        `[demo] Dashboard before the test's reveal: ${visibility()}; startupEditor=${String(
           vscode.workspace.getConfiguration("workbench").get("startupEditor")
         )}\n${viewStateLine(panel.viewStates, panel.createdAt)}`
       );
@@ -533,12 +546,25 @@ suite("demo mode", () => {
       const shown = await waitFor(() => panel.panel.visible, 5_000, "the Dashboard visible").catch(
         () => false
       );
-      assert.ok(shown, `the Dashboard panel never became visible after reveal\n${documentLoads()}`);
+      assert.ok(
+        shown,
+        `the Dashboard panel never became visible after reveal: ${visibility()}\n${documentLoads()}`
+      );
+      // Wait for the condition the verdict asserts: a document reported in
+      // after the last html assignment, and the held posts were flushed.
       await waitFor(
-        () => (activated().length >= UI_TABS.length ? true : undefined),
+        () => {
+          const p = live();
+          // Without captured assignments the posts alone decide, as before.
+          const loaded = !p.htmlCaptured || documentLoadedAfterLastHtml(p);
+          return loaded && activated().length >= UI_TABS.length ? true : undefined;
+        },
         20_000,
-        "four activateTab messages"
+        "a document load report and four activateTab messages"
       ).catch(() => undefined);
+      live();
+      const missing = panel.htmlCaptured ? missingLoadReport(panel, caseStart) : undefined;
+      assert.ok(missing === undefined, `${missing}\n${documentLoads()}`);
       assert.deepEqual(
         activated(),
         UI_TABS,
@@ -592,6 +618,7 @@ suite("demo mode", () => {
             lastHtml === undefined ? "never" : offset(lastHtml)
           }`,
           `  ${loadVerdict()}`,
+          ...[recreation().trimEnd()].filter(Boolean),
           viewStateLine(panel.viewStates, panel.createdAt),
           `  gave up at ${offset(gaveUpAt)}`,
         ].join("\n");
