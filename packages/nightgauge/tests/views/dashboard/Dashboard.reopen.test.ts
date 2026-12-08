@@ -100,6 +100,9 @@ vi.mock("vscode", () => ({
           panel.onDidDisposeHandler = listener;
           return register(store, { dispose: vi.fn() });
         }),
+        onDidChangeViewState: vi.fn((_l: unknown, _t: unknown, store: unknown) =>
+          register(store, { dispose: vi.fn() })
+        ),
         dispose: vi.fn(() => {
           panel.disposed = true;
           panel.onDidDisposeHandler?.();

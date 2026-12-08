@@ -313,7 +313,13 @@ Implementation notes that are load-bearing rather than incidental:
    message from it), under a 90 s ceiling. The failure report names each
    step's post, delivery and reply times, and the last webview message, and
    the panel's view state as the workbench reported it (#3662): a panel never
-   reported visible never had its document built. The
+   reported visible never had its document built. Before the steps, the case
+   waits for a webview message after the last `html` assignment as well as the
+   four posts, following the live panel: the dashboard replaces a panel whose
+   webview loads no document within 5 s, once per `show()` (#3975). A missing
+   report fails with `missing document load report`, the last assignment's
+   ISO time and offset, and the assignment count (`tests/launcher/documentLoad.ts`).
+   The
    case sets its own harness timeout (`test(name, fn, { timeoutMs })`), so the
    harness's 30 s default does not cut the report off. The host window opens
    no startup editors (welcome page, walkthroughs, chat) and does not check
@@ -1085,7 +1091,7 @@ via project board fields (not labels).
 
 #### Testing Mapping Logic
 
-The mapping functions mirror shell script behavior for Priority and Size:
+The mapping functions translate Priority and Size labels to project field values:
 
 ```typescript
 import {
@@ -1104,22 +1110,23 @@ expect(extractPriorityLabel(["type:feature", "priority:high"])).toBe("priority:h
 expect(extractSizeLabel(["type:feature", "size:M"])).toBe("size:M");
 ```
 
-#### Shell Script Parity Tests
+#### Canonical Mapping Table Tests
 
-Tests verify TypeScript matches shell script behavior exactly:
+Table-driven tests pin each label to its project field value so a mapping change is a
+deliberate test edit:
 
 ```typescript
-describe("matches add-to-project.sh map_priority_label()", () => {
-  const shellMappings = [
+describe("mapPriorityLabel() canonical table", () => {
+  const priorityMappings = [
     ["priority:critical", "P0"],
     ["priority:high", "P1"],
     ["priority:medium", "P2"],
-    ["priority:low", "P2"],
+    ["priority:low", "P3"],
     ["unknown", ""],
   ];
 
-  shellMappings.forEach(([input, expected]) => {
-    it(`map_priority_label("${input}") returns "${expected}"`, () => {
+  priorityMappings.forEach(([input, expected]) => {
+    it(`mapPriorityLabel("${input}") returns "${expected}"`, () => {
       expect(mapPriorityLabel(input)).toBe(expected);
     });
   });
@@ -1601,7 +1608,7 @@ describe("mapPriorityLabel", () => {
     ["priority:critical", "P0"],
     ["priority:high", "P1"],
     ["priority:medium", "P2"],
-    ["priority:low", "P2"],
+    ["priority:low", "P3"],
     ["unknown", ""],
   ] as const;
 

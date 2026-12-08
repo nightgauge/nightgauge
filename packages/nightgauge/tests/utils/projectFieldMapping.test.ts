@@ -438,12 +438,12 @@ describe("projectFieldMapping", () => {
   });
 
   // ============================================================================
-  // Shell Script Parity Tests
+  // Canonical Mapping Table Tests
   // ============================================================================
 
-  describe("shell script parity", () => {
-    describe("matches add-to-project.sh map_priority_label()", () => {
-      const shellPriorityMappings: Array<[string, string]> = [
+  describe("canonical label mappings", () => {
+    describe("mapPriorityLabel() canonical table", () => {
+      const priorityMappings: Array<[string, string]> = [
         ["priority:critical", "P0"],
         ["priority:high", "P1"],
         ["priority:medium", "P2"],
@@ -452,15 +452,15 @@ describe("projectFieldMapping", () => {
         ["", ""],
       ];
 
-      shellPriorityMappings.forEach(([input, expected]) => {
-        it(`map_priority_label("${input}") returns "${expected}"`, () => {
+      priorityMappings.forEach(([input, expected]) => {
+        it(`mapPriorityLabel("${input}") returns "${expected}"`, () => {
           expect(mapPriorityLabel(input)).toBe(expected);
         });
       });
     });
 
-    describe("matches add-to-project.sh map_size_label()", () => {
-      const shellSizeMappings: Array<[string, string]> = [
+    describe("mapSizeLabel() canonical table", () => {
+      const sizeMappings: Array<[string, string]> = [
         ["size:XS", "XS"],
         ["size:S", "S"],
         ["size:M", "M"],
@@ -470,8 +470,8 @@ describe("projectFieldMapping", () => {
         ["", ""],
       ];
 
-      shellSizeMappings.forEach(([input, expected]) => {
-        it(`map_size_label("${input}") returns "${expected}"`, () => {
+      sizeMappings.forEach(([input, expected]) => {
+        it(`mapSizeLabel("${input}") returns "${expected}"`, () => {
           expect(mapSizeLabel(input)).toBe(expected);
         });
       });
