@@ -2494,6 +2494,9 @@ func acSpanMatcher(tok string) func(line string) bool {
 		if re := acBracePlaceholderPattern(tok); re != nil {
 			return re.MatchString
 		}
+		if cmd, flags := acCommandFlagSpan(tok); cmd != "" {
+			return acCommandFlagMatcher(tok, cmd, flags)
+		}
 		return func(line string) bool { return strings.Contains(line, tok) }
 	}
 	re := regexp.MustCompile(`(?:^|[^A-Za-z0-9_])["']?(?i:` + regexp.QuoteMeta(m[1]) +
@@ -3833,4 +3836,63 @@ func ShortRev(rev string) string {
 		return rev[:12]
 	}
 	return rev
+}
+
+// acCommandFlagRE matches a span made of a command word followed by one or
+// more flag tokens, such as `unzip -d` (#3901):
+// the command word is a single bare word, each flag starts with `-`.
+var acCommandFlagRE = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.]*)((?:\s+-[A-Za-z0-9][A-Za-z0-9_\-]*)+)$`)
+
+// acCommandFlagSpan splits a command-and-flags span into its command word and
+// flag tokens; cmd is empty when tok is not one.
+func acCommandFlagSpan(tok string) (cmd string, flags []string) {
+	m := acCommandFlagRE.FindStringSubmatch(strings.TrimSpace(tok))
+	if m == nil {
+		return "", nil
+	}
+	return m[1], strings.Fields(m[2])
+}
+
+// acCommandFlagMatcher matches a line holding the span's literal text, or the
+// command word and, later on the same line, each flag as a separate word in
+// order, so `unzip -o a.zip -d dir` satisfies `unzip -d` (#3901). A flag
+// glued to others (`-od`) is not the flag.
+func acCommandFlagMatcher(tok, cmd string, flags []string) func(line string) bool {
+	isWord := func(b byte) bool {
+		return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	}
+	// find returns the end of the first occurrence of w in s at or after
+	// from that is not part of a longer word or flag, or -1.
+	find := func(s string, from int, w string, isFlag bool) int {
+		for from <= len(s) {
+			i := strings.Index(s[from:], w)
+			if i < 0 {
+				return -1
+			}
+			start, end := from+i, from+i+len(w)
+			okBefore := start == 0 || (isFlag && (s[start-1] == ' ' || s[start-1] == '\t')) ||
+				(!isFlag && !isWord(s[start-1]) && s[start-1] != '-' && s[start-1] != '.')
+			okAfter := end == len(s) || !(isWord(s[end]) || s[end] == '-')
+			if okBefore && okAfter {
+				return end
+			}
+			from = start + 1
+		}
+		return -1
+	}
+	return func(line string) bool {
+		if strings.Contains(line, tok) {
+			return true
+		}
+		pos := find(line, 0, cmd, false)
+		if pos < 0 {
+			return false
+		}
+		for _, f := range flags {
+			if pos = find(line, pos, f, true); pos < 0 {
+				return false
+			}
+		}
+		return true
+	}
 }
