@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1025,8 +1026,7 @@ func checkPrivateDir(dir string) error {
 	return err
 }
 
-// privateDirInfo is checkPrivateDir's rule, returning the Lstat result so a
-// caller can apply a further check (the bundle's owner) to the same entry.
+// privateDirInfo is checkPrivateDir's rule, returning the Lstat result.
 func privateDirInfo(dir string) (os.FileInfo, error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -1632,30 +1632,88 @@ func ResolveRoots(in RootInputs) []string {
 	return roots
 }
 
-// ExecutableBundleRoot is the skills tree beside the running binary, or "".
-func ExecutableBundleRoot() string {
+// ExecutableBundleRoot is the skills tree beside the running binary. It
+// returns ("", nil) when there is no bundle, ("", *BundleRefusal) when one
+// exists but a trust rule refused it (#3790), and (root, nil) when trusted.
+func ExecutableBundleRoot() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	return bundleSkillsRoot(exe)
 }
 
 // defaultRoots is DefaultRoots with the executable path, the override and the
 // plugin root injected, so every arm is testable without a real bundle,
-// environment or Claude Code install.
+// environment or Claude Code install. A refused bundle is omitted.
 func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
+	bundle, _ := bundleSkillsRoot(exe)
 	return ResolveRoots(RootInputs{
 		Workspace: workspaceRoot,
-		Bundle:    bundleSkillsRoot(exe),
+		Bundle:    bundle,
 		Override:  override,
 		Plugin:    plugin,
 	})
 }
 
-// bundleSkillsRoot returns the skills tree shipped alongside this binary, or
-// "" when there is not one — a plain `go build` output, or a binary installed
-// somewhere without the bundle layout, both of which must keep working.
+// BundleRefusalKind names which trust rule refused a bundled skills tree.
+type BundleRefusalKind string
+
+// The trust rules a bundled skills tree can fail (#3790).
+const (
+	// BundleRefusedWritable: the resolved tree is group- or other-writable.
+	BundleRefusedWritable BundleRefusalKind = "writable"
+	// BundleRefusedOwner: the resolved tree is owned by neither the current user nor root.
+	BundleRefusedOwner BundleRefusalKind = "owner"
+	// BundleRefusedSymlink: a link in the chain has an untrusted owner, the
+	// chain is unreadable or too deep, or it does not end at a directory.
+	BundleRefusedSymlink BundleRefusalKind = "symlink"
+	// BundleRefusedContainer: the directory holding the tree or a link is
+	// shared-writable or untrusted.
+	BundleRefusedContainer BundleRefusalKind = "container"
+	// BundleRefusedAncestor: an ancestor directory is shared-writable without
+	// the sticky bit, or untrusted.
+	BundleRefusedAncestor BundleRefusalKind = "ancestor"
+	// BundleRefusedNested: an entry inside the tree is writable or untrusted.
+	BundleRefusedNested BundleRefusalKind = "nested"
+)
+
+// BundleRefusal reports why a bundled skills tree was not trusted.
+type BundleRefusal struct {
+	Candidate string            // the <exe dir>/skills or <prefix>/skills path considered
+	Path      string            // the exact path the failing rule judged
+	Kind      BundleRefusalKind // which rule failed
+	Reason    string            // human text, e.g. "group-writable (mode drwxrwxr-x)"
+}
+
+// Owner and writable refusals carry these reason texts, so a caller can tell
+// which fix applies whatever rule (Kind) failed.
+const (
+	bundleReasonOwner      = "is owned by neither the current user nor root"
+	bundleReasonUnreadable = "cannot be read: "
+)
+
+// OwnerRefusal reports whether the judged path failed the owner rule.
+func (r *BundleRefusal) OwnerRefusal() bool { return strings.Contains(r.Reason, bundleReasonOwner) }
+
+// WritableRefusal reports whether the judged path failed the shared-write rule.
+func (r *BundleRefusal) WritableRefusal() bool { return strings.Contains(r.Reason, "-writable (mode ") }
+
+func (r *BundleRefusal) Error() string {
+	return fmt.Sprintf("bundled skills tree %s refused: %s %s", r.Candidate, r.Path, r.Reason)
+}
+
+// bundleOwnerTrustedFn is the owner rule the trust walk applies; a variable so
+// a test can mark a chosen path untrusted without running as root.
+var bundleOwnerTrustedFn = bundleOwnerTrusted
+
+// maxBundleLinkHops bounds the symlink chain the trust walk follows.
+const maxBundleLinkHops = 40
+
+// bundleSkillsRoot returns the skills tree shipped alongside this binary.
+// ("", nil) means there is not one — a plain `go build` output, or a binary
+// installed somewhere without the bundle layout, both of which must keep
+// working. ("", *BundleRefusal) means a tree exists but was not trusted.
 //
 // Two layouts ship a tree, checked in this order:
 //
@@ -1674,20 +1732,13 @@ func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 // directory instead of the real bundle's.
 //
 // The bundle outranks the workspace, so it must be trusted before it is used
-// (#3774). A binary unpacked into a shared-writable directory would otherwise
-// run a tree another user planted beside it. The first candidate that exists
-// decides (a regular file named skills is not a tree and is passed over): its
-// resolved directory must not be group- or other-writable (the
-// rule checkPrivateDir applies to the include cache) and must be owned by the
-// current user or root. A symlink candidate also needs a trusted owner and a
-// containing directory that group and other users cannot write, so nobody
-// else can retarget the link after it is judged (#3793). The resolved path
-// that was judged is returned, never the link. A refused candidate yields ""
-// — it never falls through to the other layout, so a planted tree cannot
-// redirect resolution.
-func bundleSkillsRoot(exe string) string {
+// (#3774). The first candidate that exists decides (a regular file named
+// skills is not a tree and is passed over); trustedBundleDir states the rule.
+// A refused candidate never falls through to the other layout, so a planted
+// tree cannot redirect resolution.
+func bundleSkillsRoot(exe string) (string, error) {
 	if exe == "" {
-		return ""
+		return "", nil
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
@@ -1700,43 +1751,155 @@ func bundleSkillsRoot(exe string) string {
 		if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
 			continue
 		}
-		if resolved, ok := trustedBundleDir(candidate); ok {
-			return resolved
+		resolved, err := trustedBundleDir(candidate)
+		if err != nil {
+			return "", err
 		}
-		return ""
+		return resolved, nil
 	}
-	return ""
+	return "", nil
 }
 
-// trustedBundleDir returns the directory path resolves to and whether it is
-// trusted. When path is itself a symlink, the link and the directory holding
-// it must both be owned by the current user or root, and that directory must
-// not be group- or other-writable (#3793). The resolved directory must be
-// private to the current user or root: a directory, not group- or
-// other-writable, and owned by one of them. It is what is judged and returned.
-func trustedBundleDir(path string) (string, bool) {
-	linkInfo, err := os.Lstat(path)
-	if err != nil {
-		return "", false
+// trustedBundleDir walks path's symlink chain hop by hop and returns the
+// directory it resolves to, or a *BundleRefusal naming the rule that failed.
+// For every hop, and for the final tree, the directory holding the entry must
+// be owned by the current user or root and not group- or other-writable
+// (#3793, #3796), and each of that directory's ancestors must be owned by one
+// of them and not shared-writable unless sticky (#3791). Each link must have a
+// trusted owner. The resolved tree must be private to the current user or root
+// (#3774), and so must every non-symlink entry inside it (#3791). The resolved
+// path that was judged is returned, never a link.
+func trustedBundleDir(path string) (string, error) {
+	refuse := func(judged string, kind BundleRefusalKind, reason string) (string, error) {
+		return "", &BundleRefusal{Candidate: path, Path: judged, Kind: kind, Reason: reason}
 	}
-	if linkInfo.Mode()&os.ModeSymlink != 0 {
-		if !bundleOwnerTrusted(linkInfo) {
-			return "", false
+	cur := path
+	for hop := 0; ; hop++ {
+		if hop > maxBundleLinkHops {
+			return refuse(cur, BundleRefusedSymlink, "has too many symlink hops")
 		}
-		parent, err := privateDirInfo(filepath.Dir(path))
-		if err != nil || !bundleOwnerTrusted(parent) {
-			return "", false
+		realDir, err := filepath.EvalSymlinks(filepath.Dir(cur))
+		if err != nil {
+			return refuse(filepath.Dir(cur), BundleRefusedContainer, "cannot be resolved: "+err.Error())
+		}
+		if judged, kind, reason := trustedContainer(realDir); kind != "" {
+			return refuse(judged, kind, reason)
+		}
+		cur = filepath.Join(realDir, filepath.Base(cur))
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return refuse(cur, BundleRefusedSymlink, bundleReasonUnreadable+err.Error())
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			break
+		}
+		if !bundleOwnerTrustedFn(info) {
+			return refuse(cur, BundleRefusedSymlink, bundleReasonOwner)
+		}
+		target, err := os.Readlink(cur)
+		if err != nil {
+			return refuse(cur, BundleRefusedSymlink, bundleReasonUnreadable+err.Error())
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(realDir, target)
+		}
+		cur = filepath.Clean(target)
+	}
+	info, err := os.Lstat(cur)
+	if err != nil {
+		return refuse(cur, BundleRefusedSymlink, bundleReasonUnreadable+err.Error())
+	}
+	if !info.IsDir() {
+		return refuse(cur, BundleRefusedSymlink, "does not resolve to a directory")
+	}
+	if reason := writableReason(info); reason != "" {
+		return refuse(cur, BundleRefusedWritable, reason)
+	}
+	if !bundleOwnerTrustedFn(info) {
+		return refuse(cur, BundleRefusedOwner, bundleReasonOwner)
+	}
+	// Symlinks inside the tree are not followed or judged (out of scope, #3790).
+	var nested *BundleRefusal
+	stop := func(p, reason string) error {
+		nested = &BundleRefusal{Candidate: path, Path: p, Kind: BundleRefusedNested, Reason: reason}
+		return fs.SkipAll
+	}
+	walkErr := filepath.WalkDir(cur, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return stop(p, bundleReasonUnreadable+err.Error())
+		}
+		if p == cur || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		entry, err := d.Info()
+		if err != nil {
+			return stop(p, bundleReasonUnreadable+err.Error())
+		}
+		if reason := writableReason(entry); reason != "" {
+			return stop(p, reason)
+		}
+		if !bundleOwnerTrustedFn(entry) {
+			return stop(p, bundleReasonOwner)
+		}
+		return nil
+	})
+	if nested != nil {
+		return "", nested
+	}
+	if walkErr != nil {
+		return refuse(cur, BundleRefusedNested, "cannot be walked: "+walkErr.Error())
+	}
+	return cur, nil
+}
+
+// trustedContainer judges dir, the real directory holding a judged entry, and
+// its ancestors. dir itself gets no sticky exemption; an ancestor does,
+// because a sticky directory stops other users renaming entries they do not
+// own. It returns the failing path, the kind and the reason, or kind "".
+func trustedContainer(dir string) (string, BundleRefusalKind, string) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return dir, BundleRefusedContainer, bundleReasonUnreadable + err.Error()
+	}
+	if reason := writableReason(info); reason != "" {
+		return dir, BundleRefusedContainer, reason
+	}
+	if !bundleOwnerTrustedFn(info) {
+		return dir, BundleRefusedContainer, bundleReasonOwner
+	}
+	for anc := filepath.Dir(dir); ; anc = filepath.Dir(anc) {
+		info, err := os.Lstat(anc)
+		if err != nil {
+			return anc, BundleRefusedAncestor, bundleReasonUnreadable + err.Error()
+		}
+		if info.Mode()&os.ModeSticky == 0 {
+			if reason := writableReason(info); reason != "" {
+				return anc, BundleRefusedAncestor, reason
+			}
+		}
+		if !bundleOwnerTrustedFn(info) {
+			return anc, BundleRefusedAncestor, bundleReasonOwner
+		}
+		if parent := filepath.Dir(anc); parent == anc {
+			break
 		}
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", false
+	return "", "", ""
+}
+
+// writableReason describes info's group/other write bits, or "" when neither
+// is set.
+func writableReason(info fs.FileInfo) string {
+	perm := info.Mode().Perm()
+	switch {
+	case perm&0o022 == 0o022:
+		return fmt.Sprintf("is group- and other-writable (mode %s)", info.Mode())
+	case perm&0o020 != 0:
+		return fmt.Sprintf("is group-writable (mode %s)", info.Mode())
+	case perm&0o002 != 0:
+		return fmt.Sprintf("is other-writable (mode %s)", info.Mode())
 	}
-	info, err := privateDirInfo(resolved)
-	if err != nil || !bundleOwnerTrusted(info) {
-		return "", false
-	}
-	return resolved, true
+	return ""
 }
 
 // BundledClaudePluginDir returns the Claude plugin shipped alongside exe, or ""

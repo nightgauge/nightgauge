@@ -2,6 +2,8 @@ package skillrender
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -440,7 +442,7 @@ func TestBundleSkillsRootPrefersTheSiblingTree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, want := bundleSkillsRoot(exe), realPath(t, sibling); got != want {
+	if got, want := bundleRootOnly(exe), realPath(t, sibling); got != want {
 		t.Fatalf("bundleSkillsRoot = %q, want the sibling tree %q", got, want)
 	}
 }
@@ -455,7 +457,7 @@ func TestBundleSkillsRootFollowsASymlinkToTheArchive(t *testing.T) {
 	}
 
 	want := realPath(t, filepath.Join(filepath.Dir(exe), "skills"))
-	if got := bundleSkillsRoot(link); got != want {
+	if got := bundleRootOnly(link); got != want {
 		t.Fatalf("bundleSkillsRoot(link) = %q, want the archive tree %q", got, want)
 	}
 }
@@ -469,7 +471,7 @@ func TestBundleSkillsRootSkipsASiblingFile(t *testing.T) {
 	}
 
 	want := realPath(t, filepath.Join(filepath.Dir(filepath.Dir(exe)), "skills"))
-	if got := bundleSkillsRoot(exe); got != want {
+	if got := bundleRootOnly(exe); got != want {
 		t.Fatalf("bundleSkillsRoot = %q, want the prefixed tree %q", got, want)
 	}
 }
@@ -489,7 +491,7 @@ func TestBundleSkillsRootRefusesAWritableTree(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if got := bundleSkillsRoot(exe); got != "" {
+			if got := bundleRootOnly(exe); got != "" {
 				t.Fatalf("bundleSkillsRoot = %q, want \"\" for a %v tree", got, mode)
 			}
 			if roots := defaultRoots("/repo", exe, "", ""); len(roots) != 1 || roots[0] != "/repo/skills" {
@@ -509,7 +511,7 @@ func TestBundleSkillsRootAcceptsAPrivateTree(t *testing.T) {
 			if err := os.Chmod(tree, mode); err != nil {
 				t.Fatal(err)
 			}
-			if got, want := bundleSkillsRoot(exe), realPath(t, tree); got != want {
+			if got, want := bundleRootOnly(exe), realPath(t, tree); got != want {
 				t.Fatalf("bundleSkillsRoot = %q, want %q", got, want)
 			}
 		})
@@ -541,7 +543,7 @@ func TestBundleSkillsRootJudgesASymlinkedTreeByItsTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got := bundleSkillsRoot(exe)
+			got := bundleRootOnly(exe)
 			if tc.want && got != realPath(t, target) {
 				t.Fatalf("bundleSkillsRoot = %q, want the judged target %q", got, realPath(t, target))
 			}
@@ -575,7 +577,7 @@ func TestBundleSkillsRootRefusesASymlinkInAWritableDir(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
-			if got := bundleSkillsRoot(exe); got != "" {
+			if got := bundleRootOnly(exe); got != "" {
 				t.Fatalf("bundleSkillsRoot = %q, want \"\" for a link in a %v dir", got, mode)
 			}
 			if roots := defaultRoots("/repo", exe, "", ""); len(roots) != 1 || roots[0] != "/repo/skills" {
@@ -604,7 +606,179 @@ func TestBundleSkillsRootAcceptsASymlinkInAPrivateDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, want := bundleSkillsRoot(exe), realPath(t, target); got != want {
+	if got, want := bundleRootOnly(exe), realPath(t, target); got != want {
 		t.Fatalf("bundleSkillsRoot = %q, want %q", got, want)
 	}
+}
+
+// bundleRootOnly is bundleSkillsRoot's root, for tests that assert only it.
+func bundleRootOnly(exe string) string {
+	root, _ := bundleSkillsRoot(exe)
+	return root
+}
+
+// wantRefusal asserts bundleSkillsRoot(exe) refused with kind and judged path.
+func wantRefusal(t *testing.T, exe string, kind BundleRefusalKind, path string) *BundleRefusal {
+	t.Helper()
+	root, err := bundleSkillsRoot(exe)
+	if root != "" {
+		t.Fatalf("bundleSkillsRoot = %q, want a refusal", root)
+	}
+	var refusal *BundleRefusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("bundleSkillsRoot error = %v, want *BundleRefusal", err)
+	}
+	if refusal.Kind != kind {
+		t.Fatalf("refusal kind = %q (%v), want %q", refusal.Kind, refusal, kind)
+	}
+	if path != "" && refusal.Path != path {
+		t.Fatalf("refusal path = %q, want %q", refusal.Path, path)
+	}
+	if refusal.Reason == "" || !strings.Contains(refusal.Error(), refusal.Path) {
+		t.Fatalf("refusal %v lacks a reason or path", refusal)
+	}
+	return refusal
+}
+
+// privateDir is a 0o755 temp directory.
+func privateDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// writeExe writes a fake binary into dir and returns its path.
+func writeExe(t *testing.T, dir string) string {
+	t.Helper()
+	exe := filepath.Join(dir, "nightgauge")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+// chmodRestore sets mode on path and restores 0o755 at cleanup.
+func chmodRestore(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+}
+
+// TestBundleSkillsRootNamesTheRefusal is #3790: each trust rule returns a
+// *BundleRefusal naming the rule and the path it judged.
+func TestBundleSkillsRootNamesTheRefusal(t *testing.T) {
+	t.Run("no bundle", func(t *testing.T) {
+		root, err := bundleSkillsRoot(writeExe(t, privateDir(t)))
+		if root != "" || err != nil {
+			t.Fatalf("bundleSkillsRoot = %q, %v; want \"\", nil", root, err)
+		}
+	})
+	t.Run("writable tree", func(t *testing.T) {
+		exe := fakeFlatBundle(t)
+		tree := filepath.Join(filepath.Dir(exe), "skills")
+		chmodRestore(t, tree, 0o775)
+		r := wantRefusal(t, exe, BundleRefusedWritable, realPath(t, tree))
+		if !strings.Contains(r.Reason, "group-writable") {
+			t.Fatalf("reason = %q, want group-writable", r.Reason)
+		}
+	})
+	t.Run("untrusted owner", func(t *testing.T) {
+		exe := fakeFlatBundle(t)
+		tree := realPath(t, filepath.Join(filepath.Dir(exe), "skills"))
+		orig := bundleOwnerTrustedFn
+		bundleOwnerTrustedFn = func(info fs.FileInfo) bool { return info.Name() != filepath.Base(tree) || !info.IsDir() }
+		t.Cleanup(func() { bundleOwnerTrustedFn = orig })
+		wantRefusal(t, exe, BundleRefusedOwner, tree)
+	})
+	t.Run("plain tree in a writable dir", func(t *testing.T) {
+		dir := privateDir(t)
+		exe := writeExe(t, dir)
+		if err := os.Mkdir(filepath.Join(dir, "skills"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		chmodRestore(t, dir, 0o777)
+		wantRefusal(t, exe, BundleRefusedContainer, realPath(t, dir))
+	})
+	t.Run("link with an untrusted owner", func(t *testing.T) {
+		dir := privateDir(t)
+		exe := writeExe(t, dir)
+		target := filepath.Join(privateDir(t), "real-skills")
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, "skills")); err != nil {
+			t.Fatal(err)
+		}
+		orig := bundleOwnerTrustedFn
+		bundleOwnerTrustedFn = func(info fs.FileInfo) bool { return info.Mode()&fs.ModeSymlink == 0 }
+		t.Cleanup(func() { bundleOwnerTrustedFn = orig })
+		wantRefusal(t, exe, BundleRefusedSymlink, filepath.Join(realPath(t, dir), "skills"))
+	})
+	t.Run("intermediate hop in a writable dir", func(t *testing.T) {
+		dir := privateDir(t)
+		exe := writeExe(t, dir)
+		a, b := privateDir(t), privateDir(t)
+		target := filepath.Join(b, "real")
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hop := filepath.Join(a, "hop")
+		if err := os.Symlink(target, hop); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(hop, filepath.Join(dir, "skills")); err != nil {
+			t.Fatal(err)
+		}
+		chmodRestore(t, a, 0o777)
+		wantRefusal(t, exe, BundleRefusedContainer, realPath(t, a))
+	})
+	t.Run("writable ancestor", func(t *testing.T) {
+		anc := privateDir(t)
+		dir := filepath.Join(anc, "prefix")
+		if err := os.MkdirAll(filepath.Join(dir, "skills"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		exe := writeExe(t, dir)
+		chmodRestore(t, anc, 0o777)
+		wantRefusal(t, exe, BundleRefusedAncestor, realPath(t, anc))
+	})
+	t.Run("sticky ancestor accepted", func(t *testing.T) {
+		anc := privateDir(t)
+		dir := filepath.Join(anc, "prefix")
+		tree := filepath.Join(dir, "skills")
+		if err := os.MkdirAll(tree, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		exe := writeExe(t, dir)
+		chmodRestore(t, anc, 0o777|os.ModeSticky)
+		root, err := bundleSkillsRoot(exe)
+		if err != nil || root != realPath(t, tree) {
+			t.Fatalf("bundleSkillsRoot = %q, %v; want %q under a sticky ancestor", root, err, realPath(t, tree))
+		}
+	})
+	t.Run("nested writable dir", func(t *testing.T) {
+		exe := fakeFlatBundle(t)
+		inc := filepath.Join(filepath.Dir(exe), "skills", "nightgauge-x", "_includes")
+		if err := os.MkdirAll(inc, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		chmodRestore(t, inc, 0o777)
+		wantRefusal(t, exe, BundleRefusedNested, realPath(t, inc))
+	})
+	t.Run("nested writable file", func(t *testing.T) {
+		exe := fakeFlatBundle(t)
+		file := filepath.Join(filepath.Dir(exe), "skills", "SKILL.md")
+		if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(file, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		wantRefusal(t, exe, BundleRefusedNested, realPath(t, file))
+	})
 }

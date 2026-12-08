@@ -397,6 +397,14 @@ searches `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` (under
 layout: put `skills/` beside the binary, or put `<prefix>/bin` next to
 `<prefix>/skills/`.
 
+When a bundled tree exists but failed the trust rule (#3790), the cause names
+the tree, the judged path and the reason; the evidence adds `bundle_refused`,
+`bundle_refused_path` and `bundle_refused_kind` (`writable`, `owner`, `symlink`,
+`container`, `ancestor` or `nested`); and the first remedy step is
+`chmod go-w <path>` or `chown $(id -un) <path>`, or setting
+`NIGHTGAUGE_SKILLS_ROOT`. When another root supplies every stage, the check
+passes and its detail still ends with `bundled tree ... refused`.
+
 #### NGD003
 
 **`gh` CLI not found.** `gh` · `blocker`.
