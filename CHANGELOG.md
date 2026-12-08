@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The dashboard recovers when its webview never loads a document: if no document reports in
+  within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
+  tab switches it was holding. The demo host smoke now waits for the document load report and
+  names a missing one with the time of the last render. (#3975)
 - The `opencode-integration` CI job runs again: the OpenCode installer pin now matches the
   reviewed `https://opencode.ai/v2/install` (sha256 `64b7f16c…e255`) after upstream
   `anomalyco/opencode` `da234d3560`, which makes the installer honour `NPM_CONFIG_REGISTRY` and

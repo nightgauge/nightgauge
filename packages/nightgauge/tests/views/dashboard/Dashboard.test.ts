@@ -194,6 +194,7 @@ vi.mock("vscode", () => ({
       },
       reveal: vi.fn(),
       onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidChangeViewState: vi.fn(() => ({ dispose: vi.fn() })),
       dispose: vi.fn(),
       visible: true,
     })),
@@ -225,7 +226,7 @@ vi.mock("vscode", () => ({
 }));
 
 // Import Dashboard after mocks are set up
-import { Dashboard } from "../../../src/views/dashboard/Dashboard";
+import { Dashboard, WEBVIEW_LOAD_WATCHDOG_MS } from "../../../src/views/dashboard/Dashboard";
 import { DashboardState } from "../../../src/views/dashboard/DashboardState";
 
 describe("Dashboard - Event Subscription Registration", () => {
@@ -1360,6 +1361,135 @@ describe("Dashboard - Tab Selection (Issue #1539)", () => {
       reopened.messageHandler({ type: "selectTab", tab: "overview" });
       expect(reopened.activatePosts()).toEqual([]);
       expect(activatePosts()).toEqual([]);
+    });
+  });
+
+  // #3975: a panel whose webview never loads a document is replaced once.
+  describe("webview load watchdog (#3975)", () => {
+    async function panels() {
+      const vscodeModule = vi.mocked(await import("vscode"));
+      return vi.mocked(vscodeModule.window.createWebviewPanel).mock.results.map((r) => r.value);
+    }
+    const posts = (panel: any) =>
+      panel.webview.postMessage.mock.calls
+        .map(([m]: [{ type: string; tab?: string }]) => m)
+        .filter((m: { type: string }) => m.type === "activateTab")
+        .map((m: { tab?: string }) => m.tab);
+    const rerender = () => (dashboard as any).renderPanel();
+    let vscodeModule: typeof vscode;
+    const vscodeMod = () => vscodeModule;
+
+    beforeEach(async () => {
+      vscodeModule = (await import("vscode")) as typeof vscode;
+      vi.useFakeTimers();
+      dashboard.show();
+      (dashboard as any).sanitizationLogService = undefined;
+      // Settle show()'s debounced and data-driven renders, short of the
+      // deadline, so each test's own html assignment is the last one.
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("(a) a document reporting in disarms the watchdog", async () => {
+      rerender();
+      const [panel] = await panels();
+      panel.webview.onDidReceiveMessage.mock.calls[0][0]({ type: "selectTab", tab: "overview" });
+      expect((dashboard as any).webviewLoadWatchdog).toBeUndefined();
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS * 3);
+      expect(await panels()).toHaveLength(1);
+      expect(panel.dispose).not.toHaveBeenCalled();
+    });
+
+    it("(b) a silent panel is recreated once and the new document flushes held tabs in order", async () => {
+      rerender();
+      dashboard.selectTab("pipeline");
+      dashboard.selectTab("analytics");
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
+
+      const [stale, fresh] = await panels();
+      expect(stale.dispose).toHaveBeenCalledTimes(1);
+      expect(fresh).toBeDefined();
+      expect(vi.mocked(vscodeMod().window.createWebviewPanel).mock.calls[1][2]).toEqual({
+        viewColumn: vscodeMod().ViewColumn.One,
+        preserveFocus: true,
+      });
+      expect(dashboard.getActiveTab()).toBe("analytics");
+      rerender();
+      fresh.webview.onDidReceiveMessage.mock.calls[0][0]({ type: "selectTab", tab: "overview" });
+      expect(posts(fresh)).toEqual(["pipeline", "analytics"]);
+      fresh.webview.onDidReceiveMessage.mock.calls[0][0]({ type: "scrollPosition", scrollY: 0 });
+      expect(posts(fresh)).toEqual(["pipeline", "analytics"]);
+      expect(posts(stale)).toEqual([]);
+    });
+
+    it("(c) a second silent panel is left in place and the giveup is logged", async () => {
+      const warn = vi.spyOn((dashboard as any).logger, "warn");
+      rerender();
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
+      rerender();
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS * 4);
+
+      const all = await panels();
+      expect(all).toHaveLength(2);
+      expect(all[1].dispose).not.toHaveBeenCalled();
+      expect(
+        warn.mock.calls.map(([event]) => event).filter((e) => String(e).startsWith("webview:"))
+      ).toEqual(["webview:neverLoaded:recreate", "webview:neverLoaded:giveUp"]);
+    });
+
+    it("(d) re-renders faster than the deadline do not postpone it, and it fires once", async () => {
+      // The deadline runs from the first unanswered assignment: a panel the
+      // dashboard keeps re-rendering (its 2 s poll) must still be recovered.
+      for (let t = 0; t < WEBVIEW_LOAD_WATCHDOG_MS; t += 1000) {
+        rerender();
+        vi.advanceTimersByTime(1000);
+      }
+      expect(await panels()).toHaveLength(2);
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
+      expect(await panels()).toHaveLength(2);
+    });
+
+    it("a later show() may recreate a silent panel again", async () => {
+      rerender();
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
+      expect(await panels()).toHaveLength(2);
+      (dashboard as any).handlePanelClosed();
+      dashboard.show();
+      expect(vi.mocked(vscodeMod().window.createWebviewPanel).mock.calls[2][2]).toEqual({
+        viewColumn: vscodeMod().ViewColumn.One,
+        preserveFocus: false,
+      });
+      await vi.advanceTimersByTimeAsync(1000); // settle show()'s renders
+      rerender();
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
+      expect(await panels()).toHaveLength(4);
+    });
+
+    it("(f) a hidden panel is not judged until it is shown again", async () => {
+      const [panel] = await panels();
+      const viewState = panel.onDidChangeViewState.mock.calls[0][0];
+      rerender();
+      panel.visible = false;
+      viewState({ webviewPanel: panel });
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS * 3);
+      expect(await panels()).toHaveLength(1);
+      rerender(); // an html assignment while hidden does not arm either
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS * 3);
+      expect(await panels()).toHaveLength(1);
+      panel.visible = true;
+      viewState({ webviewPanel: panel });
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
+      expect(await panels()).toHaveLength(2);
+    });
+
+    it("(e) closing the panel clears the timer", async () => {
+      rerender();
+      (dashboard as any).handlePanelClosed();
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS * 2);
+      expect(await panels()).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });
