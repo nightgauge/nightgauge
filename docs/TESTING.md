@@ -1091,7 +1091,7 @@ via project board fields (not labels).
 
 #### Testing Mapping Logic
 
-The mapping functions mirror shell script behavior for Priority and Size:
+The mapping functions translate Priority and Size labels to project field values:
 
 ```typescript
 import {
@@ -1110,22 +1110,23 @@ expect(extractPriorityLabel(["type:feature", "priority:high"])).toBe("priority:h
 expect(extractSizeLabel(["type:feature", "size:M"])).toBe("size:M");
 ```
 
-#### Shell Script Parity Tests
+#### Canonical Mapping Table Tests
 
-Tests verify TypeScript matches shell script behavior exactly:
+Table-driven tests pin each label to its project field value so a mapping change is a
+deliberate test edit:
 
 ```typescript
-describe("matches add-to-project.sh map_priority_label()", () => {
-  const shellMappings = [
+describe("mapPriorityLabel() canonical table", () => {
+  const priorityMappings = [
     ["priority:critical", "P0"],
     ["priority:high", "P1"],
     ["priority:medium", "P2"],
-    ["priority:low", "P2"],
+    ["priority:low", "P3"],
     ["unknown", ""],
   ];
 
-  shellMappings.forEach(([input, expected]) => {
-    it(`map_priority_label("${input}") returns "${expected}"`, () => {
+  priorityMappings.forEach(([input, expected]) => {
+    it(`mapPriorityLabel("${input}") returns "${expected}"`, () => {
       expect(mapPriorityLabel(input)).toBe(expected);
     });
   });
@@ -1607,7 +1608,7 @@ describe("mapPriorityLabel", () => {
     ["priority:critical", "P0"],
     ["priority:high", "P1"],
     ["priority:medium", "P2"],
-    ["priority:low", "P2"],
+    ["priority:low", "P3"],
     ["unknown", ""],
   ] as const;
 
