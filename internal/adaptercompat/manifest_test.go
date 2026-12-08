@@ -464,7 +464,7 @@ func TestCacheFor_ShippedManifestsAndUnknownAdapter(t *testing.T) {
 // capture scripts check, because they read it from the manifest.
 func TestShippedInstallersCarryTheirPin(t *testing.T) {
 	want := map[string]string{
-		"grok":     "0ce70941f83562045594be1c467cfe2f1454eb9c0d93c662b1942384ffa6d906",
+		"grok":     "1ae5b99d9e0dd6e32d8ace4fc44508346974c281ad1a53e946b36bccee268619",
 		"opencode": "64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255",
 	}
 	ms, err := Load()

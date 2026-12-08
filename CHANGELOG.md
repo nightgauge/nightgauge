@@ -19,7 +19,9 @@ changelog, and the release workflow refuses a tag that does not.
 - The `opencode-integration` CI job runs again: the OpenCode installer pin now matches the
   reviewed `https://opencode.ai/v2/install` (sha256 `64b7f16c…e255`) after upstream
   `anomalyco/opencode` `da234d3560`, which makes the installer honour `NPM_CONFIG_REGISTRY` and
-  adds curl connect timeouts. The checksum gate still refuses any unpinned installer. (#3976)
+  adds curl connect timeouts. The checksum gate still refuses any unpinned installer. The grok
+  installer pin moves to the reviewed `https://x.ai/cli/install.sh` (sha256 `1ae5b99d…8619`) in
+  the same change, since `adapter-canary` installs every manifest CLI. (#3976)
 - `scripts/automation-trigger.sh` expands template placeholders inside the action's string
   values instead of its JSON text, so an issue title, label or assignee containing quotes can no
   longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A
