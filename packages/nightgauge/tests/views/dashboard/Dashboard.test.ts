@@ -1439,13 +1439,15 @@ describe("Dashboard - Tab Selection (Issue #1539)", () => {
       ).toEqual(["webview:neverLoaded:recreate", "webview:neverLoaded:giveUp"]);
     });
 
-    it("(d) re-assigning html before the deadline re-arms without double-firing", async () => {
-      rerender();
-      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS - 1000);
-      rerender();
-      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS - 1000);
-      expect(await panels()).toHaveLength(1);
-      vi.advanceTimersByTime(1000);
+    it("(d) re-renders faster than the deadline do not postpone it, and it fires once", async () => {
+      // The deadline runs from the first unanswered assignment: a panel the
+      // dashboard keeps re-rendering (its 2 s poll) must still be recovered.
+      for (let t = 0; t < WEBVIEW_LOAD_WATCHDOG_MS; t += 1000) {
+        rerender();
+        vi.advanceTimersByTime(1000);
+      }
+      expect(await panels()).toHaveLength(2);
+      vi.advanceTimersByTime(WEBVIEW_LOAD_WATCHDOG_MS);
       expect(await panels()).toHaveLength(2);
     });
 

@@ -16,6 +16,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode integration check pins the current `https://opencode.ai/v2/install` script
+  digest; the upstream installer changed and every merge group was failing the old pin.
 - The dashboard recovers when its webview never loads a document: if no document reports in
   within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
   tab switches it was holding. The demo host smoke now waits for the document load report and

@@ -1592,7 +1592,10 @@ export class Dashboard implements vscode.Disposable {
    */
   private armWebviewLoadWatchdog(): void {
     if (this.webviewEverLoaded || !this.panel || !this.panel.visible) return;
-    this.clearWebviewLoadWatchdog();
+    // Timed from the first unanswered assignment: a re-render must not push
+    // the deadline back, or a panel re-rendered faster than the timeout
+    // never recovers (#3975).
+    if (this.webviewLoadWatchdog) return;
     this.webviewLoadWatchdog = setTimeout(() => {
       this.webviewLoadWatchdog = undefined;
       this.handleWebviewNeverLoaded();
