@@ -578,6 +578,7 @@ REQUIRED_FILES=(
   scripts/test-post-merge-check.sh
   scripts/test-publish-vsix-set.sh
   scripts/test-npm-audit-check.sh
+  scripts/test-automation-trigger.sh
   scripts/test-sign-macos-binaries.sh
   scripts/test-verify-archive-binaries.sh
   scripts/verify-archive-binaries.sh
@@ -2235,6 +2236,12 @@ run_group "publish-vsix-set.sh regression suite" \
 #       upstream fix can ever be allow-listed.
 run_group "npm-audit-check.js regression suite" \
   bash scripts/test-npm-audit-check.sh
+
+# 1b2a2. automation-trigger.sh template expansion suite. Issue titles and labels
+#        are untrusted; they must land in the action JSON as string content and
+#        never rewrite its keys (#3967).
+run_group "automation-trigger.sh regression suite" \
+  bash scripts/test-automation-trigger.sh
 
 # 1b2b. sign-macos-binaries.sh regression suite. The state it must handle
 #       correctly is the one that exists today: no Apple credentials, so it has

@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `scripts/automation-trigger.sh` expands template placeholders inside the action's string
+  values instead of its JSON text, so an issue title, label or assignee containing quotes can no
+  longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A
+  failed expansion now exits 3. (#3967)
 - Status-change automations fire again: `nightgauge project sync-status` runs
   `scripts/automation-trigger.sh` after writing the Status, reports a trigger failure as a
   warning without undoing the write, and adds `automation` to `--json`. The trigger script

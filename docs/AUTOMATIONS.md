@@ -274,6 +274,12 @@ Executes a custom script in the repository.
 
 Use `{{variable}}` syntax in messages and script arguments.
 
+Placeholders are expanded inside the string values of each action, after the
+action is parsed, in a single pass. A value such as an issue title is inserted
+as string content: quotes, braces or backslashes in it cannot add or change an
+action's keys, and a `{{placeholder}}` inside a value is inserted literally,
+not expanded again. Unknown placeholders are left as written.
+
 | Variable              | Description            | Example Value                            |
 | --------------------- | ---------------------- | ---------------------------------------- |
 | `{{issue.number}}`    | GitHub issue number    | `137`                                    |
