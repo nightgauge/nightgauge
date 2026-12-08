@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { RecommendationTracker } from "../../../analysis/health/RecommendationTracker.js";
 import type {
   RecommendationHistoryEntry,
@@ -287,13 +287,50 @@ describe("RecommendationTracker", () => {
     it("updates open entries with current GitHub issue state", async () => {
       const entry = makeEntry({ issue_state: "open", issue_number: 42 });
       vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify(entry) + "\n");
-      vi.mocked(execSync).mockReturnValue(JSON.stringify({ state: "CLOSED" }));
+      vi.mocked(execFileSync).mockReturnValue(JSON.stringify({ state: "CLOSED" }));
 
       const result = await RecommendationTracker.crossReference(WORKSPACE);
 
       expect(result).toHaveLength(1);
       expect(result[0].issue_state).toBe("closed");
       expect(result[0].assessed_at).toBeDefined();
+    });
+
+    it("runs gh issue view with an argv array, not a shell string", async () => {
+      const entry = makeEntry({ issue_state: "open", issue_number: 42 });
+      vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify(entry) + "\n");
+      vi.mocked(execFileSync).mockReturnValue(JSON.stringify({ state: "OPEN" }));
+
+      await RecommendationTracker.crossReference(WORKSPACE);
+
+      expect(execFileSync).toHaveBeenCalledWith(
+        "gh",
+        ["issue", "view", "42", "--json", "state"],
+        expect.objectContaining({ timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
+      );
+    });
+
+    it.each([0, -1, 42.5])("never passes issue_number %s to gh", async (bad) => {
+      const entry = makeEntry({ issue_state: "open", issue_number: bad });
+      vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify(entry) + "\n");
+
+      const result = await RecommendationTracker.crossReference(WORKSPACE);
+
+      expect(execFileSync).not.toHaveBeenCalled();
+      expect(result[0].issue_state).toBe("open");
+    });
+
+    it("never passes a non-integer issue_number to gh", async () => {
+      const entry = makeEntry({
+        issue_state: "open",
+        issue_number: "--repo=other/repo" as unknown as number,
+      });
+      vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify(entry) + "\n");
+
+      const result = await RecommendationTracker.crossReference(WORKSPACE);
+
+      expect(execFileSync).not.toHaveBeenCalled();
+      expect(result[0].issue_state).toBe("open");
     });
 
     it("leaves already-closed entries unchanged", async () => {
@@ -306,7 +343,7 @@ describe("RecommendationTracker", () => {
 
       const result = await RecommendationTracker.crossReference(WORKSPACE);
 
-      expect(execSync).not.toHaveBeenCalled();
+      expect(execFileSync).not.toHaveBeenCalled();
       expect(result[0].issue_state).toBe("closed");
     });
 
@@ -319,14 +356,14 @@ describe("RecommendationTracker", () => {
 
       const result = await RecommendationTracker.crossReference(WORKSPACE);
 
-      expect(execSync).not.toHaveBeenCalled();
+      expect(execFileSync).not.toHaveBeenCalled();
       expect(result[0].issue_state).toBe("not_created");
     });
 
     it("handles gh command failure gracefully", async () => {
       const entry = makeEntry({ issue_state: "open", issue_number: 42 });
       vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify(entry) + "\n");
-      vi.mocked(execSync).mockImplementation(() => {
+      vi.mocked(execFileSync).mockImplementation(() => {
         throw new Error("gh: not logged in");
       });
 
@@ -370,7 +407,7 @@ describe("RecommendationTracker", () => {
 
       vi.mocked(fs.readFile).mockResolvedValue(content);
       // gh returns current state for open entry
-      vi.mocked(execSync).mockReturnValue(JSON.stringify({ state: "OPEN" }));
+      vi.mocked(execFileSync).mockReturnValue(JSON.stringify({ state: "OPEN" }));
 
       const currentAnalysis = makeAnalysisResult({
         "token-economics": { score: 80 }, // improved from 60
@@ -396,7 +433,7 @@ describe("RecommendationTracker", () => {
       });
 
       vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify(entry) + "\n");
-      vi.mocked(execSync).mockReturnValue("{}");
+      vi.mocked(execFileSync).mockReturnValue("{}");
 
       const analysis = makeAnalysisResult({
         "token-economics": { score: 50 },

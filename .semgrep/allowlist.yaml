@@ -17,10 +17,6 @@ entries:
     match: go build -o
     reason: Build-time script; BINARY_PATH is the package's own output path.
   - rule: ts-exec-interpolated
-    path: packages/nightgauge-sdk/src/analysis/health/RecommendationTracker.ts
-    match: gh issue view
-    reason: The issue number is numeric, read from the tracker's own record; to move to execFile.
-  - rule: ts-exec-interpolated
     path: packages/nightgauge-sdk/src/analysis/product-audit/dimensions/dimension-8-cicd.ts
     match: gh api repos/
     reason: Owner, repository and branch come from the audited checkout's remote; to move to execFile.

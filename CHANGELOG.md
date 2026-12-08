@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Health analysis no longer runs `gh issue view` through a shell: issue numbers from the
+  recommendation history reach `gh` only as a positive integer argument, and a failed lookup
+  is captured instead of printing `gh`'s error to the terminal (#3968).
 - The dashboard loads while a pipeline run is active. Phase and slot events used to re-render
   the whole page each time, faster than a busy window could load it, so the page never
   finished loading (#3975 saw 53 reloads). Run events now update the page in place, the

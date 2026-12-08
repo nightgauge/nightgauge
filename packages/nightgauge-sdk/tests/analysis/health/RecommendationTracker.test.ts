@@ -19,11 +19,11 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 vi.mock("node:child_process", () => ({
-  execSync: vi.fn().mockReturnValue('{"state": "OPEN"}'),
+  execFileSync: vi.fn().mockReturnValue('{"state": "OPEN"}'),
 }));
 
 import * as fs from "node:fs/promises";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { RecommendationTracker } from "../../../src/analysis/health/RecommendationTracker.js";
 import { makeRecommendationEntry } from "./fixtures.js";
 import type {
@@ -135,13 +135,13 @@ describe("RecommendationTracker.append()", () => {
     vi.mocked(fs.appendFile).mockReset();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset();
-    vi.mocked(execSync).mockReset();
+    vi.mocked(execFileSync).mockReset();
 
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     vi.mocked(fs.appendFile).mockResolvedValue(undefined);
     vi.mocked(fs.readFile).mockResolvedValue("");
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
   });
 
   it("calls mkdir with recursive: true before appending", async () => {
@@ -201,13 +201,13 @@ describe("RecommendationTracker.readAll()", () => {
     vi.mocked(fs.appendFile).mockReset();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset();
-    vi.mocked(execSync).mockReset();
+    vi.mocked(execFileSync).mockReset();
 
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     vi.mocked(fs.appendFile).mockResolvedValue(undefined);
     vi.mocked(fs.readFile).mockResolvedValue("");
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
   });
 
   it("returns an empty array when the file is empty", async () => {
@@ -294,13 +294,13 @@ describe("RecommendationTracker.enforceRetention()", () => {
     vi.mocked(fs.appendFile).mockReset();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset();
-    vi.mocked(execSync).mockReset();
+    vi.mocked(execFileSync).mockReset();
 
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     vi.mocked(fs.appendFile).mockResolvedValue(undefined);
     vi.mocked(fs.readFile).mockResolvedValue("");
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
   });
 
   it("does nothing when the file does not exist", async () => {
@@ -426,13 +426,13 @@ describe("RecommendationTracker.recordFromIssueResult()", () => {
     vi.mocked(fs.appendFile).mockReset();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset();
-    vi.mocked(execSync).mockReset();
+    vi.mocked(execFileSync).mockReset();
 
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     vi.mocked(fs.appendFile).mockResolvedValue(undefined);
     vi.mocked(fs.readFile).mockResolvedValue("");
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
   });
 
   it("appends only non-skipped issues", async () => {
@@ -657,13 +657,13 @@ describe("RecommendationTracker.crossReference()", () => {
     vi.mocked(fs.appendFile).mockReset();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset();
-    vi.mocked(execSync).mockReset();
+    vi.mocked(execFileSync).mockReset();
 
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     vi.mocked(fs.appendFile).mockResolvedValue(undefined);
     vi.mocked(fs.readFile).mockResolvedValue("");
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
   });
 
   it("returns an empty array when there are no entries", async () => {
@@ -678,14 +678,14 @@ describe("RecommendationTracker.crossReference()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     await RecommendationTracker.crossReference(WORKSPACE);
 
-    expect(execSync).toHaveBeenCalledOnce();
-    const [cmdArg] = vi.mocked(execSync).mock.calls[0];
-    expect(String(cmdArg)).toContain("gh issue view 200");
-    expect(String(cmdArg)).toContain("--json state");
+    expect(execFileSync).toHaveBeenCalledOnce();
+    const [file, args] = vi.mocked(execFileSync).mock.calls[0];
+    expect(file).toBe("gh");
+    expect(args).toEqual(["issue", "view", "200", "--json", "state"]);
   });
 
   it('updates issue_state to "closed" when gh returns CLOSED state', async () => {
@@ -694,7 +694,7 @@ describe("RecommendationTracker.crossReference()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     const result = await RecommendationTracker.crossReference(WORKSPACE);
 
@@ -708,7 +708,7 @@ describe("RecommendationTracker.crossReference()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     const result = await RecommendationTracker.crossReference(WORKSPACE);
 
@@ -722,7 +722,7 @@ describe("RecommendationTracker.crossReference()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     const result = await RecommendationTracker.crossReference(WORKSPACE);
 
@@ -739,7 +739,7 @@ describe("RecommendationTracker.crossReference()", () => {
 
     await RecommendationTracker.crossReference(WORKSPACE);
 
-    expect(execSync).not.toHaveBeenCalled();
+    expect(execFileSync).not.toHaveBeenCalled();
   });
 
   it("skips entries without an issue_number", async () => {
@@ -751,7 +751,7 @@ describe("RecommendationTracker.crossReference()", () => {
 
     await RecommendationTracker.crossReference(WORKSPACE);
 
-    expect(execSync).not.toHaveBeenCalled();
+    expect(execFileSync).not.toHaveBeenCalled();
   });
 
   it("leaves entry unchanged when gh command fails (graceful error handling)", async () => {
@@ -761,7 +761,7 @@ describe("RecommendationTracker.crossReference()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("gh: command not found");
     });
 
@@ -778,7 +778,7 @@ describe("RecommendationTracker.crossReference()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     await RecommendationTracker.crossReference(WORKSPACE);
 
@@ -808,12 +808,12 @@ describe("RecommendationTracker.crossReference()", () => {
     vi.mocked(fs.readFile).mockResolvedValue(
       makeJsonlContent([openEntry, closedEntry, noNumberEntry])
     );
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     const result = await RecommendationTracker.crossReference(WORKSPACE);
 
     // gh should only be called once (for the open entry)
-    expect(execSync).toHaveBeenCalledOnce();
+    expect(execFileSync).toHaveBeenCalledOnce();
     expect(result).toHaveLength(3);
   });
 });
@@ -1005,13 +1005,13 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
     vi.mocked(fs.appendFile).mockReset();
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset();
-    vi.mocked(execSync).mockReset();
+    vi.mocked(execFileSync).mockReset();
 
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     vi.mocked(fs.appendFile).mockResolvedValue(undefined);
     vi.mocked(fs.readFile).mockResolvedValue("");
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
   });
 
   it("returns a valid RecommendationReport structure", async () => {
@@ -1055,7 +1055,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
 
     vi.mocked(fs.readFile).mockResolvedValue(makeJsonlContent([e1, e2, e3]));
     // All entries already closed → crossReference won't change state, gh won't be called
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     // Provide metric_after >= metric_before for f1 and f2 via analysis result:
     // token-economics score = 75 > 60 → improved for f1
@@ -1099,7 +1099,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
     });
 
     vi.mocked(fs.readFile).mockResolvedValue(makeJsonlContent([e1, e2, e3]));
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     const result = await RecommendationTracker.assessEffectiveness(
       WORKSPACE,
@@ -1123,7 +1123,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
 
     const entries = [mkEntry("f1", 101), mkEntry("f2", 102), mkEntry("f3", 103)];
     vi.mocked(fs.readFile).mockResolvedValue(makeJsonlContent(entries));
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     const result = await RecommendationTracker.assessEffectiveness(
       WORKSPACE,
@@ -1140,7 +1140,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
       issue_state: "open",
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     const result = await RecommendationTracker.assessEffectiveness(
       WORKSPACE,
@@ -1171,7 +1171,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
 
     vi.mocked(fs.readFile).mockResolvedValue(makeJsonlContent([open, closed, notCreated]));
     // open entry → gh returns OPEN; closed entry → skipped (already closed)
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     const result = await RecommendationTracker.assessEffectiveness(
       WORKSPACE,
@@ -1192,7 +1192,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
       metric_before: 50,
     });
     vi.mocked(fs.readFile).mockResolvedValue(entryToJsonl(entry));
-    vi.mocked(execSync).mockReturnValue('{"state": "CLOSED"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "CLOSED"}');
 
     // token-economics score in analysisResult = 75
     // improvement = ((75 - 50) / 50) * 100 = 50%
@@ -1219,7 +1219,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
     });
 
     vi.mocked(fs.readFile).mockResolvedValue(makeJsonlContent([e1, e2]));
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     const result = await RecommendationTracker.assessEffectiveness(
       WORKSPACE,
@@ -1245,7 +1245,7 @@ describe("RecommendationTracker.assessEffectiveness()", () => {
     });
 
     vi.mocked(fs.readFile).mockResolvedValue(makeJsonlContent([e1, e2, e3]));
-    vi.mocked(execSync).mockReturnValue('{"state": "OPEN"}');
+    vi.mocked(execFileSync).mockReturnValue('{"state": "OPEN"}');
 
     const result = await RecommendationTracker.assessEffectiveness(
       WORKSPACE,
