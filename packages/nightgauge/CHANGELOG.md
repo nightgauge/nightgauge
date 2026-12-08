@@ -9,6 +9,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- Status-change automations now dispatch when a status is set from the extension: the trigger
+  calls the extension's bundled binary instead of looking for `nightgauge` on `PATH` (#3966).
+
 ### Changed
 
 - The first stage a model provider rejects for billing now pauses dispatch across the whole

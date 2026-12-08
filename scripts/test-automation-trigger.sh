@@ -73,7 +73,7 @@ run() { # $1 = issue title, $2 = label (default a), $3 = assignee (default octo)
     assignees: [{login: $u}]}' >"$WORK/issue.json"
   rm -f "$WORK/dispatched.json"
   ISSUE_FIXTURE="$WORK/issue.json" DISPATCHED_FILE="$WORK/dispatched.json" \
-    PATH="$WORK/bin:$PATH" bash "$WORK/repo/scripts/automation-trigger.sh" 7 in-review in-progress \
+    NIGHTGAUGE_BIN="$WORK/bin/nightgauge" PATH="$WORK/bin:$PATH" bash "$WORK/repo/scripts/automation-trigger.sh" 7 in-review in-progress \
     >"$WORK/out" 2>&1
 }
 
@@ -144,7 +144,7 @@ chmod +x "$WORK/failjq/jq"
 rm -f "$WORK/dispatched.json"
 rc=0
 ISSUE_FIXTURE="$WORK/issue.json" DISPATCHED_FILE="$WORK/dispatched.json" \
-  PATH="$WORK/failjq:$WORK/bin:$PATH" bash "$WORK/repo/scripts/automation-trigger.sh" 7 in-review \
+  NIGHTGAUGE_BIN="$WORK/bin/nightgauge" PATH="$WORK/failjq:$WORK/bin:$PATH" bash "$WORK/repo/scripts/automation-trigger.sh" 7 in-review \
   >"$WORK/out" 2>&1 || rc=$?
 rc2=0; [ "$rc" -eq 3 ] && grep -q 'template expansion failed' "$WORK/out" &&
   [ ! -e "$WORK/dispatched.json" ] || rc2=1

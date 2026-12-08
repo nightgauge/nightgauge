@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge project sync-status` runs the automation trigger, dispatch and handler scripts
+  from `origin/<default-branch>`'s tree instead of the checked-out branch, so a branch can no
+  longer change those scripts (`.nightgauge/config.yaml` and `run_script` targets are still
+  read from the checkout); without that ref the trigger is skipped with a
+  warning. The trigger now calls the running binary through `NIGHTGAUGE_BIN`, so automations
+  dispatch when the extension's bundled binary is not on `PATH` (#3966).
 - `scripts/automation-trigger.sh` expands template placeholders inside the action's string
   values instead of its JSON text, so an issue title, label or assignee containing quotes can no
   longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A

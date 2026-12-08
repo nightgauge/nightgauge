@@ -4103,9 +4103,10 @@ in-review is refused unless an open PR whose head branch names the issue exists.
 --only-from writes only when the issue currently holds that status; otherwise it
 writes nothing and exits non-zero with a "yielding <status>" error.
 
-After the write, the verb runs scripts/automation-trigger.sh of the git
-repository holding the working directory, when it exists and that repository is
-the target, with <issue> <new-status> <previous-status>. Its output goes to
+After the write, the verb runs scripts/automation-trigger.sh from the tree of
+origin/<default-branch> of the git repository holding the working directory
+(never the checkout's copy), when it exists there and that repository is the
+target, with <issue> <new-status> <previous-status>. Its output goes to
 stderr. A trigger failure is a warning: the status change is kept and the verb
 exits 0. --json reports "automation": ok, failed or skipped.`,
 		Args: exactStatusArgs("sync-status"),
@@ -4161,18 +4162,19 @@ exits 0. --json reports "automation": ok, failed or skipped.`,
 				return err
 			}
 			// Status-change automations (#3959): read the previous status only
-			// when the repository has the trigger script, then run it after the
+			// when the default branch has the trigger script, then run it after the
 			// write. Its failure is a warning; the written status stands.
 			// --only-from has already proved the previous status.
-			triggerScript := automationTriggerScript(cmd.Context(), cmd.ErrOrStderr(), ownerPart, repoPart)
+			trigger := automationTriggerScript(cmd.Context(), cmd.ErrOrStderr(), ownerPart, repoPart)
+			defer trigger.Close()
 			prevStatus := onlyFrom
-			if triggerScript != "" && prevStatus == "" {
+			if trigger != nil && prevStatus == "" {
 				prevStatus = previousStatusToken(cmd.Context(), cmd.ErrOrStderr(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, number)
 			}
 			if err := syncStatusWrite(cmd.Context(), client, ownerPart, repoPart, projectNumber, number, status); err != nil {
 				return fmt.Errorf("sync-status #%d in %s/%s: %w", number, ownerPart, repoPart, enrichError(err))
 			}
-			automation := runAutomationTrigger(cmd.Context(), cmd.ErrOrStderr(), triggerScript, number, status, prevStatus)
+			automation := runAutomationTrigger(cmd.Context(), cmd.ErrOrStderr(), trigger, number, status, prevStatus)
 
 			if outputJSON {
 				return printJSON(map[string]interface{}{

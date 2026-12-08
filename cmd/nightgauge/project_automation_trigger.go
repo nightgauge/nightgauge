@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/execution"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 )
 
@@ -31,39 +32,58 @@ var (
 	automationTriggerWaitDelay = 2 * time.Second
 )
 
-// automationTriggerRelPath is the trigger script's path inside a repository.
-const automationTriggerRelPath = "scripts/automation-trigger.sh"
+// Paths, inside the default branch's tree, of the scripts the trigger runs.
+const (
+	automationTriggerRelPath  = "scripts/automation-trigger.sh"
+	automationDispatchRelPath = "scripts/automation-dispatch.sh"
+	automationHandlersRelDir  = "scripts/handlers"
+)
+
+// automationTriggerBinary returns the running binary, passed to the trigger as
+// NIGHTGAUGE_BIN (#3966): the extension runs a bundled binary that is not on
+// PATH. A package var so tests can point it at a stub.
+var automationTriggerBinary = os.Executable
+
+// automationTrigger is a trigger script materialized from the default
+// branch's tree. RepoRoot is the checkout it acts on. Close removes the
+// materialized scripts; it is safe on a nil receiver.
+type automationTrigger struct {
+	Script   string
+	RepoRoot string
+	dir      string
+}
+
+// Close removes the materialized scripts.
+func (t *automationTrigger) Close() {
+	if t == nil || t.dir == "" {
+		return
+	}
+	_ = os.RemoveAll(t.dir)
+}
 
 // automationTriggerScript resolves the status-change automation script (#3959)
-// of the git repository holding the working directory. It returns "" when the
-// working directory is not in a git repository, the repository has no
-// scripts/automation-trigger.sh (no automations), or the repository's origin
-// names a different owner/repo than the issue's, or origin is missing or not
-// a forge remote (fail closed): the script reads the issue from its own
-// repository, so running it for another one would act on the wrong issue. A
-// stat error other than not-exist is a warning on stderr. A package var so
+// of the git repository holding the working directory. It returns nil (skip)
+// when the working directory is not in a git repository, the repository's
+// origin names a different owner/repo than the issue's, or origin is missing
+// or not a forge remote (fail closed): the script reads the issue from its own
+// repository, so running it for another one would act on the wrong issue.
+//
+// Trust (#3966): the trigger, dispatch and handler scripts are read from
+// origin/<default>'s tree, never from the checked-out branch or working tree,
+// so a branch cannot change what runs with the operator's credentials. A
+// missing origin/<default> ref skips with a warning; a default branch without
+// the trigger script has no automations and skips silently. A package var so
 // tests can substitute it.
 var automationTriggerScript = func(
 	ctx context.Context, stderr io.Writer, owner, repo string,
-) string {
+) *automationTrigger {
 	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		return ""
+		return nil
 	}
 	top := strings.TrimSpace(string(out))
 	if top == "" {
-		return ""
-	}
-	script := filepath.Join(top, filepath.FromSlash(automationTriggerRelPath))
-	info, statErr := os.Stat(script)
-	if statErr != nil {
-		if !errors.Is(statErr, os.ErrNotExist) {
-			fmt.Fprintf(stderr, "warning: automation trigger not run: %v\n", statErr)
-		}
-		return ""
-	}
-	if info.IsDir() {
-		return ""
+		return nil
 	}
 	// gh.OriginSlug refuses local-path and file:// remotes, so a clone of a
 	// clone cannot pass for the target. Its remote URL is not printed: an HTTPS
@@ -72,12 +92,76 @@ var automationTriggerScript = func(
 	if !ok {
 		fmt.Fprintln(stderr,
 			"warning: automation trigger not run: origin is missing or not an owner/repo forge remote")
-		return ""
+		return nil
 	}
 	if !strings.EqualFold(originOwner, owner) || !strings.EqualFold(originName, repo) {
-		return ""
+		return nil
 	}
-	return script
+	git := func(args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, "git", append([]string{"-C", top}, args...)...).Output()
+	}
+	def := execution.DetectDefaultBranch(top)
+	ref := "refs/remotes/origin/" + def
+	if _, err := git("rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		fmt.Fprintf(stderr,
+			"warning: automation trigger not run: origin/%s is not available locally; "+
+				"the trigger runs only from the default branch's tree\n", def)
+		return nil
+	}
+	if _, err := git("cat-file", "-e", ref+":"+automationTriggerRelPath); err != nil {
+		return nil // no automations on the default branch
+	}
+	paths := []string{automationTriggerRelPath, automationDispatchRelPath}
+	handlers, err := git("ls-tree", "-r", "--name-only", ref, "--", automationHandlersRelDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: automation trigger not run: list handlers on origin/%s: %v\n", def, err)
+		return nil
+	}
+	for _, h := range strings.Split(strings.TrimSpace(string(handlers)), "\n") {
+		if h != "" {
+			paths = append(paths, h)
+		}
+	}
+	dir, err := os.MkdirTemp("", "nightgauge-automation-")
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: automation trigger not run: %v\n", err)
+		return nil
+	}
+	trigger := &automationTrigger{
+		Script:   filepath.Join(dir, filepath.FromSlash(automationTriggerRelPath)),
+		RepoRoot: top,
+		dir:      dir,
+	}
+	for _, p := range paths {
+		if err := materializeBlob(git, ref, p, dir); err != nil {
+			if p == automationDispatchRelPath && errors.Is(err, errBlobMissing) {
+				continue // the trigger reports a missing dispatcher itself
+			}
+			fmt.Fprintf(stderr,
+				"warning: automation trigger not run: read %s from origin/%s: %v\n", p, def, err)
+			trigger.Close()
+			return nil
+		}
+	}
+	return trigger
+}
+
+var errBlobMissing = errors.New("not in the tree")
+
+// materializeBlob writes ref:rel under dir as an executable file.
+func materializeBlob(git func(...string) ([]byte, error), ref, rel, dir string) error {
+	if _, err := git("cat-file", "-e", ref+":"+rel); err != nil {
+		return errBlobMissing
+	}
+	data, err := git("show", ref+":"+rel)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o700)
 }
 
 // previousStatusToken reads the issue's current board status, folded to the
@@ -111,9 +195,9 @@ func statusTokenFold(s string) string {
 // the new one. All script output goes to stderr so `--json` stdout
 // stays parseable. A failure is a warning only: the status write is kept.
 func runAutomationTrigger(
-	ctx context.Context, stderr io.Writer, script string, issue int, newStatus, prevStatus string,
+	ctx context.Context, stderr io.Writer, trigger *automationTrigger, issue int, newStatus, prevStatus string,
 ) string {
-	if script == "" {
+	if trigger == nil || trigger.Script == "" {
 		return automationSkipped
 	}
 	// A re-sync to the status the issue already held is not a status change:
@@ -123,7 +207,23 @@ func runAutomationTrigger(
 	}
 	runCtx, cancel := context.WithTimeout(ctx, automationTriggerTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "bash", script, strconv.Itoa(issue), newStatus, prevStatus)
+	cmd := exec.CommandContext(runCtx, "bash", trigger.Script, strconv.Itoa(issue), newStatus, prevStatus)
+	// The script no longer sits in the repository, so it is told the checkout
+	// and runs from it; it calls the running binary, which may not be on PATH.
+	// exec keeps the last duplicate, so these override inherited values.
+	env := os.Environ()
+	if trigger.RepoRoot != "" {
+		cmd.Dir = trigger.RepoRoot
+		env = append(env, "NIGHTGAUGE_AUTOMATION_REPO_ROOT="+trigger.RepoRoot)
+	}
+	if bin, err := automationTriggerBinary(); err != nil {
+		fmt.Fprintf(stderr, "warning: automation trigger: cannot resolve the nightgauge binary: %v\n", err)
+	} else if abs, absErr := filepath.Abs(bin); absErr != nil {
+		fmt.Fprintf(stderr, "warning: automation trigger: cannot resolve the nightgauge binary: %v\n", absErr)
+	} else {
+		env = append(env, "NIGHTGAUGE_BIN="+abs)
+	}
+	cmd.Env = env
 	cmd.Stdout = stderr
 	cmd.Stderr = stderr
 	// A handler child that keeps the output pipes open must not hold the verb

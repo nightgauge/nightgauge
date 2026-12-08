@@ -30,13 +30,16 @@ func syncStatusAutomationRun(t *testing.T, scriptBody string, args ...string) (s
 
 	dir := t.TempDir()
 	events := filepath.Join(dir, "events")
-	script := ""
+	var trigger *automationTrigger
 	if scriptBody != "" {
-		script = writeScript(t, dir, "automation-trigger.sh",
+		trigger = &automationTrigger{}
+		trigger.Script = writeScript(t, dir, "automation-trigger.sh",
 			`echo "trigger $*" >> "`+events+`"`+"\necho script-output\n"+scriptBody)
 	}
 	prevScript, prevWrite := automationTriggerScript, syncStatusWrite
-	automationTriggerScript = func(context.Context, io.Writer, string, string) string { return script }
+	automationTriggerScript = func(context.Context, io.Writer, string, string) *automationTrigger {
+		return trigger
+	}
 	syncStatusWrite = func(_ context.Context, _ *gh.Client, owner, repo string, project, issue int, status string) error {
 		f, err := os.OpenFile(events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
