@@ -24,7 +24,8 @@ changelog, and the release workflow refuses a tag that does not.
   `scripts/automation-trigger.sh` after writing the Status, reports a trigger failure as a
   warning without undoing the write, and adds `automation` to `--json`. The trigger script
   now exits 0 when no trigger matches, and the audit log is written one JSON object per
-  line (#3959).
+  line. The trigger runs only when the checkout's `origin` is the target repository's forge
+  remote; a local-path or `file://` origin skips it (#3959).
 - Health-finding epics are now added to the project board with `nightgauge project add`, like
   their sub-issues; an epic that was created but not added carries `projectAddError` on its
   `EpicGroup` (#3950).

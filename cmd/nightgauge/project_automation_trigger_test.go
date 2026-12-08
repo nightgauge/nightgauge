@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/gittest"
+	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
 func writeScript(t *testing.T, dir, name, body string) string {
@@ -66,13 +67,33 @@ func TestRunAutomationTriggerFailureIsWarning(t *testing.T) {
 	}
 }
 
+type nilItemReader struct{}
+
+func (nilItemReader) GetItemWithoutRelations(context.Context, string, string, int) (*types.BoardItem, error) {
+	return nil, nil
+}
+
 func TestPreviousStatusToken(t *testing.T) {
 	ctx := context.Background()
-	if got := previousStatusToken(ctx, io.Discard, fakeItemReader{status: "In progress"}, "o", "r", 1); got != "in-progress" {
+	var stderr bytes.Buffer
+	if got := previousStatusToken(ctx, &stderr, fakeItemReader{status: "In progress"}, "o", "r", 1); got != "in-progress" {
 		t.Fatalf("got %q, want in-progress", got)
 	}
-	if got := previousStatusToken(ctx, io.Discard, fakeItemReader{err: errors.New("boom")}, "o", "r", 1); got != "" {
+	if stderr.Len() != 0 {
+		t.Fatalf("a successful read warned: %q", stderr.String())
+	}
+	if got := previousStatusToken(ctx, &stderr, fakeItemReader{err: errors.New("boom")}, "o", "r", 31); got != "" {
 		t.Fatalf("got %q, want empty on read error", got)
+	}
+	if msg := stderr.String(); !strings.Contains(msg, "#31") || !strings.Contains(msg, "boom") {
+		t.Fatalf("read error warning = %q, want the issue and the cause", msg)
+	}
+	stderr.Reset()
+	if got := previousStatusToken(ctx, &stderr, nilItemReader{}, "o", "r", 1); got != "" {
+		t.Fatalf("got %q, want empty for an issue not on the board", got)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("an issue not on the board warned: %q", stderr.String())
 	}
 }
 
@@ -164,21 +185,6 @@ func copyExecutable(t *testing.T, from, to string) {
 	}
 }
 
-func TestOriginSlug(t *testing.T) {
-	for in, want := range map[string]string{
-		"git@github.com:nightgauge/nightgauge.git\n": "nightgauge/nightgauge",
-		"https://github.com/o/r":                     "o/r",
-		"ssh://git@github.com/o/r.git":               "o/r",
-		"/local/path":                                "",
-		"https://github.com/o/r/":                    "o/r",
-		"https://github.com/o/r/extra":               "",
-	} {
-		if got := originSlug(in); got != want {
-			t.Errorf("originSlug(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestAutomationTriggerScriptResolution(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
@@ -200,26 +206,56 @@ func TestAutomationTriggerScriptResolution(t *testing.T) {
 	if gotReal, _ := filepath.EvalSymlinks(got); gotReal == "" || gotReal != mustEval(t, want) {
 		t.Fatalf("matching target: got %q, want %q", got, want)
 	}
-	if got := automationTriggerScript(ctx, io.Discard, "o", "other"); got != "" {
+	// Another target repository is skipped silently: it is not an error.
+	var warn bytes.Buffer
+	if got := automationTriggerScript(ctx, &warn, "o", "other"); got != "" {
 		t.Fatalf("other target repository: got %q, want skip", got)
 	}
-
-	// Fail closed: an unparseable origin, or none at all, skips the script.
-	gittest.Run(t, repo, "remote", "set-url", "origin", "/local/path")
-	var warn bytes.Buffer
-	if got := automationTriggerScript(ctx, &warn, "o", "r"); got != "" {
-		t.Fatalf("unparseable origin: got %q, want skip", got)
+	if warn.Len() != 0 {
+		t.Fatalf("other target repository warned: %q", warn.String())
 	}
-	if !strings.Contains(warn.String(), "not an owner/repo remote") {
-		t.Fatalf("unparseable origin: no warning, stderr %q", warn.String())
+
+	// Fail closed: a local-path or file:// origin (which a naive parser reads
+	// as "o/r"), or none at all, skips the script with a warning that does not
+	// echo the remote URL.
+	for _, url := range []string{"/local/path", "file:///o/r", "https://user:s3cret@example.com/x"} {
+		gittest.Run(t, repo, "remote", "set-url", "origin", url)
+		warn.Reset()
+		if got := automationTriggerScript(ctx, &warn, "o", "r"); got != "" {
+			t.Fatalf("origin %q: got %q, want skip", url, got)
+		}
+		if !strings.Contains(warn.String(), "not an owner/repo forge remote") {
+			t.Fatalf("origin %q: no warning, stderr %q", url, warn.String())
+		}
+		if strings.Contains(warn.String(), "s3cret") {
+			t.Fatalf("origin %q: warning leaks the remote URL: %q", url, warn.String())
+		}
 	}
 	gittest.Run(t, repo, "remote", "remove", "origin")
 	warn.Reset()
 	if got := automationTriggerScript(ctx, &warn, "o", "r"); got != "" {
 		t.Fatalf("no origin: got %q, want skip", got)
 	}
-	if !strings.Contains(warn.String(), "cannot read the origin remote") {
+	if !strings.Contains(warn.String(), "missing or not an owner/repo forge remote") {
 		t.Fatalf("no origin: no warning, stderr %q", warn.String())
+	}
+
+	// A directory at the script path is not a script.
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(want, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "remote", "add", "origin", "git@github.com:o/r.git")
+	if got := automationTriggerScript(ctx, io.Discard, "o", "r"); got != "" {
+		t.Fatalf("directory at script path: got %q, want skip", got)
+	}
+
+	// Outside any git repository there is nothing to run.
+	t.Chdir(t.TempDir())
+	if got := automationTriggerScript(ctx, io.Discard, "o", "r"); got != "" {
+		t.Fatalf("outside a repository: got %q, want skip", got)
 	}
 }
 

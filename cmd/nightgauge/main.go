@@ -3851,7 +3851,7 @@ var boardStatusTokens = []string{
 // Normalization is deliberately narrow: case-fold, trim, and treat a space
 // like the hyphen. It does not guess at typos.
 func normalizeBoardStatusArg(value string) (string, error) {
-	folded := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(value)), " ", "-")
+	folded := statusTokenFold(value)
 	for _, token := range boardStatusTokens {
 		if folded == token {
 			return token, nil
@@ -4169,8 +4169,7 @@ exits 0. --json reports "automation": ok, failed or skipped.`,
 			if triggerScript != "" && prevStatus == "" {
 				prevStatus = previousStatusToken(cmd.Context(), cmd.ErrOrStderr(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, number)
 			}
-			svc := gh.NewProjectService(client, ownerPart, projectNumber)
-			if err := svc.SyncStatus(cmd.Context(), ownerPart, repoPart, number, status); err != nil {
+			if err := syncStatusWrite(cmd.Context(), client, ownerPart, repoPart, projectNumber, number, status); err != nil {
 				return fmt.Errorf("sync-status #%d in %s/%s: %w", number, ownerPart, repoPart, enrichError(err))
 			}
 			automation := runAutomationTrigger(cmd.Context(), cmd.ErrOrStderr(), triggerScript, number, status, prevStatus)
@@ -4197,6 +4196,15 @@ exits 0. --json reports "automation": ok, failed or skipped.`,
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output as JSON")
 	cmd.SetFlagErrorFunc(statusFlagErrorFunc("sync-status"))
 	return cmd
+}
+
+// syncStatusWrite writes the issue's Status on the board. A package var so the
+// sync-status verb test can observe the write's order against the automation
+// trigger without serving the project mutation.
+var syncStatusWrite = func(
+	ctx context.Context, client *gh.Client, owner, repo string, project, issue int, status string,
+) error {
+	return gh.NewProjectService(client, owner, project).SyncStatus(ctx, owner, repo, issue, status)
 }
 
 // projectReconcileCmd is the board-wide backstop sweep that repairs post-merge
