@@ -32,7 +32,8 @@ issues change status. This enables:
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
 │  1. nightgauge project sync-status writes the Status field,     │
-│     then runs scripts/automation-trigger.sh                     │
+│     then runs scripts/automation-trigger.sh as read from        │
+│     origin/<default-branch>'s tree (see Trust model below)      │
 │                              │                                   │
 │                              ▼                                   │
 │  2. automation-trigger.sh detects matching triggers             │
@@ -392,6 +393,8 @@ temporary directory, runs them from the checkout, and removes them afterwards.
 A change to these scripts takes effect only once merged, and a stale ref runs
 the older scripts. When `origin/<default-branch>` is not available locally the
 trigger is skipped with a warning; it never falls back to the working tree.
+Every listed script must be a regular file: a symlink or submodule entry under
+these paths skips the trigger with a warning instead of being followed.
 
 The scripts receive the caller's environment, credentials included, plus
 `NIGHTGAUGE_BIN` and `NIGHTGAUGE_AUTOMATION_REPO_ROOT`. `.nightgauge/config.yaml`
@@ -551,10 +554,19 @@ automations:
    python3 -c "import yaml; yaml.safe_load(open('.nightgauge/config.yaml'))"
    ```
 
-3. **Enable debug logging:**
+3. **Enable debug logging.** `sync-status` runs the default branch's scripts, not the
+   working tree's (see [Trust model](#trust-model)), so trace that copy:
+
    ```bash
-   bash -x scripts/automation-trigger.sh 137 in-review
+   d=$(mktemp -d)
+   def=$(git symbolic-ref --short refs/remotes/origin/HEAD) # e.g. origin/main
+   git archive "$def" scripts | tar -x -C "$d"
+   NIGHTGAUGE_AUTOMATION_REPO_ROOT="$PWD" NIGHTGAUGE_BIN="$(command -v nightgauge)" \
+     bash -x "$d/scripts/automation-trigger.sh" 137 in-review
    ```
+
+   A `warning: automation trigger not run:` line on `sync-status` stderr names why the
+   trigger was skipped, including git's own error.
 
 ### Slack Webhook Not Working
 

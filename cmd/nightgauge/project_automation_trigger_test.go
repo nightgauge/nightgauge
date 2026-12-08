@@ -358,6 +358,154 @@ func TestAutomationTriggerIgnoresFeatureBranchScript(t *testing.T) {
 	}
 }
 
+// TestAutomationTriggerMaterializer covers the listing and read (#3966):
+// NUL-separated paths, presence from the listing, git's stderr in warnings,
+// and non-regular entries refused.
+func TestAutomationTriggerMaterializer(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	trigger := "#!/usr/bin/env bash\necho trigger\n"
+	resolve := func(t *testing.T, repo string) (*automationTrigger, string) {
+		t.Helper()
+		t.Chdir(repo)
+		var warn bytes.Buffer
+		got := automationTriggerScript(ctx, &warn, "o", "r")
+		t.Cleanup(got.Close)
+		return got, warn.String()
+	}
+
+	t.Run("odd paths and bodies round-trip", func(t *testing.T) {
+		odd := "scripts/handlers/odd name\nline.sh"
+		files := map[string]string{
+			automationTriggerRelPath: trigger,
+			odd:                      "no trailing newline",
+			"scripts/handlers/b.sh":  "\x00\x01binary\n\n",
+		}
+		got, warn := resolve(t, initDefaultBranchRepo(t, files))
+		if got == nil {
+			t.Fatalf("got skip; stderr %q", warn)
+		}
+		root := filepath.Dir(filepath.Dir(got.Script))
+		for rel, want := range files {
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+			if err != nil || string(data) != want {
+				t.Errorf("%q = %q (err %v), want %q", rel, data, err, want)
+			}
+		}
+	})
+
+	t.Run("missing dispatcher still yields the trigger", func(t *testing.T) {
+		got, warn := resolve(t, initDefaultBranchRepo(t, map[string]string{automationTriggerRelPath: trigger}))
+		if got == nil || warn != "" {
+			t.Fatalf("got %+v, stderr %q; want the trigger, no warning", got, warn)
+		}
+	})
+
+	t.Run("git failure warns with git's reason", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{
+			automationTriggerRelPath:        trigger,
+			"scripts/handlers/add-label.sh": "#!/usr/bin/env bash\n",
+		})
+		removeObject(t, repo, "refs/remotes/origin/main:scripts")
+		got, warn := resolve(t, repo)
+		if got != nil {
+			t.Fatalf("unreadable tree: got %+v, want skip", got)
+		}
+		// The code's own prefix, then the exit status, then git's stderr.
+		_, reason, ok := strings.Cut(warn, "list scripts on origin/main: git ls-tree: exit status ")
+		if _, gitText, _ := strings.Cut(reason, ": "); !ok || strings.TrimSpace(gitText) == "" {
+			t.Fatalf("warning lacks git's reason: %q", warn)
+		}
+	})
+
+	t.Run("blob missing from the object store fails closed", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{
+			automationTriggerRelPath:        trigger,
+			"scripts/handlers/add-label.sh": "#!/usr/bin/env bash\necho unique\n",
+		})
+		removeObject(t, repo, "refs/remotes/origin/main:scripts/handlers/add-label.sh")
+		got, warn := resolve(t, repo)
+		if got != nil {
+			t.Fatalf("got %+v, want skip", got)
+		}
+		if !strings.Contains(warn, "scripts/handlers/add-label.sh") || !strings.Contains(warn, "missing") {
+			t.Fatalf("warning %q", warn)
+		}
+	})
+
+	t.Run("symlinked handler is refused", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{automationTriggerRelPath: trigger})
+		mustMkdir(t, filepath.Join(repo, "scripts", "handlers"))
+		if err := os.Symlink("../automation-trigger.sh",
+			filepath.Join(repo, "scripts", "handlers", "evil.sh")); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Run(t, repo, "add", "-A")
+		gittest.Run(t, repo, "commit", "-q", "-m", "symlink")
+		gittest.Run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+		got, warn := resolve(t, repo)
+		if got != nil {
+			t.Fatalf("got %+v, want skip", got)
+		}
+		if !strings.Contains(warn, "evil.sh") || !strings.Contains(warn, "not a regular file") {
+			t.Fatalf("warning %q", warn)
+		}
+	})
+
+	t.Run("submodule entry is refused", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{automationTriggerRelPath: trigger})
+		head := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "HEAD"))
+		gittest.Run(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+head+",scripts/handlers/sub")
+		gittest.Run(t, repo, "commit", "-q", "-m", "gitlink")
+		gittest.Run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+		got, warn := resolve(t, repo)
+		if got != nil {
+			t.Fatalf("got %+v, want skip", got)
+		}
+		if !strings.Contains(warn, "scripts/handlers/sub") || !strings.Contains(warn, "not a regular file") {
+			t.Fatalf("warning %q", warn)
+		}
+	})
+}
+
+// TestListAutomationScriptsRefusesBadRecords feeds crafted ls-tree output
+// that a real tree cannot produce through these pathspecs.
+func TestListAutomationScriptsRefusesBadRecords(t *testing.T) {
+	const oid = "0123456789abcdef0123456789abcdef01234567"
+	for name, tc := range map[string]struct{ out, want string }{
+		"escapes the directory": {"100755 blob " + oid + "\tscripts/handlers/../../x.sh\x00", "outside"},
+		"outside the pathspecs": {"100755 blob " + oid + "\tscripts/other.sh\x00", "outside"},
+		"no path separator":     {"100755 blob " + oid + "\x00", "unexpected ls-tree record"},
+		"short metadata":        {"100755 " + oid + "\tscripts/automation-trigger.sh\x00", "unexpected ls-tree record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub := func(io.Reader, ...string) ([]byte, error) { return []byte(tc.out), nil }
+			_, err := listAutomationScripts(stub, "ref")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	stub := func(io.Reader, ...string) ([]byte, error) {
+		return []byte("100755 blob " + oid + "\tscripts/handlers/a.sh\x00"), nil
+	}
+	got, err := listAutomationScripts(stub, "ref")
+	if err != nil || len(got) != 1 || got[0].path != "scripts/handlers/a.sh" {
+		t.Fatalf("valid record: got %+v, err %v", got, err)
+	}
+}
+
+// removeObject deletes the loose object rev names from repo's object store.
+func removeObject(t *testing.T, repo, rev string) {
+	t.Helper()
+	oid := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", rev))
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", oid[:2], oid[2:])); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestRunAutomationTriggerPassesNightgaugeBin checks the env contract: the
 // running binary (absolute, overriding an inherited value) and the checkout.
 func TestRunAutomationTriggerPassesNightgaugeBin(t *testing.T) {

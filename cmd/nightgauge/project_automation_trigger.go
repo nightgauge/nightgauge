@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -97,30 +101,45 @@ var automationTriggerScript = func(
 	if !strings.EqualFold(originOwner, owner) || !strings.EqualFold(originName, repo) {
 		return nil
 	}
-	git := func(args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "git", append([]string{"-C", top}, args...)...).Output()
+	var git gitRunner = func(stdin io.Reader, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", top}, args...)...)
+		cmd.Stdin = stdin
+		var errOut bytes.Buffer
+		cmd.Stderr = &errOut
+		out, err := cmd.Output()
+		if err != nil {
+			// git's own reason, not just its exit status (#3966).
+			if msg := strings.TrimSpace(errOut.String()); msg != "" {
+				return out, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
+			}
+			return out, fmt.Errorf("git %s: %w", args[0], err)
+		}
+		return out, nil
 	}
 	def := execution.DetectDefaultBranch(top)
 	ref := "refs/remotes/origin/" + def
-	if _, err := git("rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
-		fmt.Fprintf(stderr,
-			"warning: automation trigger not run: origin/%s is not available locally; "+
-				"the trigger runs only from the default branch's tree\n", def)
-		return nil
-	}
-	if _, err := git("cat-file", "-e", ref+":"+automationTriggerRelPath); err != nil {
-		return nil // no automations on the default branch
-	}
-	paths := []string{automationTriggerRelPath, automationDispatchRelPath}
-	handlers, err := git("ls-tree", "-r", "--name-only", ref, "--", automationHandlersRelDir)
-	if err != nil {
-		fmt.Fprintf(stderr, "warning: automation trigger not run: list handlers on origin/%s: %v\n", def, err)
-		return nil
-	}
-	for _, h := range strings.Split(strings.TrimSpace(string(handlers)), "\n") {
-		if h != "" {
-			paths = append(paths, h)
+	if _, err := git(nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		// `rev-parse --verify --quiet` exits 1 for a ref that does not exist;
+		// any other failure is git itself failing and is reported as such.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			fmt.Fprintf(stderr,
+				"warning: automation trigger not run: origin/%s is not available locally; "+
+					"the trigger runs only from the default branch's tree\n", def)
+		} else {
+			fmt.Fprintf(stderr,
+				"warning: automation trigger not run: resolve origin/%s: %v\n", def, err)
 		}
+		return nil
+	}
+	entries, err := listAutomationScripts(git, ref)
+	if err != nil {
+		fmt.Fprintf(stderr,
+			"warning: automation trigger not run: list scripts on origin/%s: %v\n", def, err)
+		return nil
+	}
+	if !slices.ContainsFunc(entries, func(e treeEntry) bool { return e.path == automationTriggerRelPath }) {
+		return nil // no automations on the default branch
 	}
 	dir, err := os.MkdirTemp("", "nightgauge-automation-")
 	if err != nil {
@@ -132,36 +151,117 @@ var automationTriggerScript = func(
 		RepoRoot: top,
 		dir:      dir,
 	}
-	for _, p := range paths {
-		if err := materializeBlob(git, ref, p, dir); err != nil {
-			if p == automationDispatchRelPath && errors.Is(err, errBlobMissing) {
-				continue // the trigger reports a missing dispatcher itself
-			}
-			fmt.Fprintf(stderr,
-				"warning: automation trigger not run: read %s from origin/%s: %v\n", p, def, err)
-			trigger.Close()
-			return nil
-		}
+	// A missing dispatcher is not listed and so not written: the trigger
+	// reports it itself.
+	if err := materializeBlobs(git, entries, dir); err != nil {
+		fmt.Fprintf(stderr,
+			"warning: automation trigger not run: read scripts from origin/%s: %v\n", def, err)
+		trigger.Close()
+		return nil
 	}
 	return trigger
 }
 
-var errBlobMissing = errors.New("not in the tree")
+// gitRunner runs git in the checkout with the given stdin (nil for none); a
+// failure carries git's stderr.
+type gitRunner func(stdin io.Reader, args ...string) ([]byte, error)
 
-// materializeBlob writes ref:rel under dir as an executable file.
-func materializeBlob(git func(...string) ([]byte, error), ref, rel, dir string) error {
-	if _, err := git("cat-file", "-e", ref+":"+rel); err != nil {
-		return errBlobMissing
+// Git tree-entry values a materialized script must carry: a regular blob.
+const (
+	gitObjectBlob     = "blob"
+	gitModeRegular    = "100644"
+	gitModeExecutable = "100755"
+)
+
+// treeEntry is one record of `git ls-tree -z`.
+type treeEntry struct {
+	mode, kind, oid, path string
+}
+
+// listAutomationScripts lists the trigger, dispatch and handler scripts in
+// ref's tree with one NUL-separated `ls-tree`, so a path with a newline or
+// space survives intact. Presence is read from the listing, never inferred
+// from a git error. A non-regular entry (a symlink or submodule) or a path
+// outside the requested pathspecs is refused: the whole trigger is not run.
+func listAutomationScripts(git gitRunner, ref string) ([]treeEntry, error) {
+	out, err := git(nil, "ls-tree", "-r", "-z", ref, "--",
+		automationTriggerRelPath, automationDispatchRelPath, automationHandlersRelDir)
+	if err != nil {
+		return nil, err
 	}
-	data, err := git("show", ref+":"+rel)
+	var entries []treeEntry
+	for _, rec := range strings.Split(string(out), "\x00") {
+		if rec == "" {
+			continue
+		}
+		meta, name, ok := strings.Cut(rec, "\t")
+		fields := strings.Fields(meta)
+		if !ok || len(fields) != 3 {
+			return nil, fmt.Errorf("unexpected ls-tree record %q", rec)
+		}
+		e := treeEntry{mode: fields[0], kind: fields[1], oid: fields[2], path: name}
+		if e.kind != gitObjectBlob || (e.mode != gitModeRegular && e.mode != gitModeExecutable) {
+			return nil, fmt.Errorf("%q is not a regular file (mode %s, %s)", e.path, e.mode, e.kind)
+		}
+		if !isAutomationScriptPath(e.path) {
+			return nil, fmt.Errorf("%q is outside the automation scripts", e.path)
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// isAutomationScriptPath reports whether rel is one of the listed pathspecs
+// and stays inside the materialization directory once joined to it.
+func isAutomationScriptPath(rel string) bool {
+	// A path with "." or ".." elements could match the prefix yet name another
+	// file once cleaned, so only an already clean, local path is accepted.
+	if path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return false
+	}
+	return rel == automationTriggerRelPath || rel == automationDispatchRelPath ||
+		strings.HasPrefix(rel, automationHandlersRelDir+"/")
+}
+
+// materializeBlobs reads every entry's blob with one `git cat-file --batch`
+// and writes it under dir as an executable file. A missing object or a short
+// read is an error: a partial script never runs.
+func materializeBlobs(git gitRunner, entries []treeEntry, dir string) error {
+	var oids strings.Builder
+	for _, e := range entries {
+		oids.WriteString(e.oid + "\n")
+	}
+	out, err := git(strings.NewReader(oids.String()), "cat-file", "--batch")
 	if err != nil {
 		return err
 	}
-	dst := filepath.Join(dir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
+	r := bufio.NewReader(bytes.NewReader(out))
+	for _, e := range entries {
+		header, err := r.ReadString('\n')
+		if err != nil {
+			return fmt.Errorf("%s: truncated cat-file output", e.path)
+		}
+		fields := strings.Fields(header)
+		if len(fields) != 3 || fields[0] != e.oid || fields[1] != gitObjectBlob {
+			return fmt.Errorf("%s: cat-file replied %q", e.path, strings.TrimSpace(header))
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 {
+			return fmt.Errorf("%s: cat-file replied %q", e.path, strings.TrimSpace(header))
+		}
+		data := make([]byte, size+1) // content plus the trailing newline
+		if _, err := io.ReadFull(r, data); err != nil || data[size] != '\n' {
+			return fmt.Errorf("%s: truncated cat-file output", e.path)
+		}
+		dst := filepath.Join(dir, filepath.FromSlash(e.path))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, data[:size], 0o700); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(dst, data, 0o700)
+	return nil
 }
 
 // previousStatusToken reads the issue's current board status, folded to the

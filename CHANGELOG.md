@@ -33,6 +33,9 @@ changelog, and the release workflow refuses a tag that does not.
   read from the checkout); without that ref the trigger is skipped with a
   warning. The trigger now calls the running binary through `NIGHTGAUGE_BIN`, so automations
   dispatch when the extension's bundled binary is not on `PATH` (#3966).
+- An automation trigger skipped by `nightgauge project sync-status` now warns with git's own
+  reason instead of silently reading a git failure as "no automations". Handler paths with spaces
+  or newlines work, and a symlinked or submodule script skips the trigger with a warning. (#3966)
 - `scripts/automation-trigger.sh` expands template placeholders inside the action's string
   values instead of its JSON text, so an issue title, label or assignee containing quotes can no
   longer rewrite the action (its `type` or other keys) handed to `automation-dispatch.sh`. A
