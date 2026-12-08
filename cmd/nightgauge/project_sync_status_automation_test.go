@@ -146,11 +146,13 @@ func TestProjectSyncStatusWithoutTriggerScript(t *testing.T) {
 }
 
 // TestProjectSyncStatusInvokesRepoTriggerScript composes the real resolver
-// with the verb (#3959): automationTriggerScript is not stubbed, so the verb
-// must find scripts/automation-trigger.sh on the checkout's origin/main and
-// call it with the issue number, the new status and the previous status. The
-// script runs from a copy of origin/main's tree, never from the checkout
-// (#3966).
+// with the verb (#3959): automationTriggerScript is not stubbed. With a
+// matching origin the verb must find scripts/automation-trigger.sh on the
+// checkout's origin/main and call a copy of it, run from origin/main's tree
+// and never from the checkout (#3966), with the issue number, the new status
+// and the previous status. With a foreign origin the origin gate skips the
+// script silently: only the write happens, automation is skipped, and no
+// "automation trigger not run" warning is printed (#3993).
 func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
@@ -192,6 +194,9 @@ func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 				}
 				if got := automationField(t, stdout); got != automationSkipped {
 					t.Fatalf("automation = %q, want %q", got, automationSkipped)
+				}
+				if strings.Contains(stderr, "automation trigger not run") {
+					t.Fatalf("foreign origin printed a not-run warning: %q", stderr)
 				}
 				return
 			}
