@@ -15,14 +15,23 @@ import {
   getPipelineProgressSectionHtml,
   getSummaryCardsSectionHtml,
   getPipelineSlotsSectionHtml,
-  getAnalyticsSectionHtml,
+  getAnalyticsSectionContentHtml,
   getToolCallsHtml,
   VALID_TABS,
   type FirewallDashboardData,
   type AdapterStatusData,
   type UsageLimitsData,
   type PlatformQuotaData,
+  type PTCMetricsDisplayData,
 } from "./DashboardHtml";
+import { getProjectBoardWidgetHtml } from "./tabs/EpicsTabHtml";
+import { getHealthWidgetHtml } from "./HealthWidgetHtml";
+import {
+  getCostEstimateWidgetHtml,
+  getModelRoutingWidgetHtml,
+  getPlatformQuotaSectionHtml,
+} from "./tabs/CostTabHtml";
+import { getDiscoveryTabHtml } from "./tabs/DiscoveryTabHtml";
 import { PipelineSlotsTracker } from "./PipelineSlotsTracker";
 import { hasGeminiApiKey } from "../../services/geminiApiKey";
 import type {
@@ -197,10 +206,20 @@ type HistoricalRunTarget = HistoricalRunIdentity & { issueNumber: number };
 type PlatformTabKey = "cost" | "health" | "runs" | "trends" | "compliance";
 
 /**
- * How long a new panel may go without any document reporting in after an
- * html assignment before the dashboard replaces it once (#3975).
+ * How long a render deferred by the load gate waits for the document of the
+ * last html assignment to report in before it is performed anyway (#3984).
+ *
+ * The gate defers every render while a document is loading, so without a
+ * bound a document that never posts would hold the dashboard's data back
+ * forever. The bound forces at most one render per panel until a document
+ * loads; it never reintroduces a reassignment loop.
  */
-export const WEBVIEW_LOAD_WATCHDOG_MS = 5_000;
+export const WEBVIEW_LOAD_GATE_TIMEOUT_MS = 5_000;
+
+/** Trigger that replays a full render the load gate held back (#3984). */
+const LOAD_REPLAY_FULL_TRIGGER = "load:deferredRender";
+/** Trigger that replays an incremental update the load gate held back (#3984). */
+const LOAD_REPLAY_INCREMENTAL_TRIGGER = "load:deferredIncremental";
 
 /**
  * Dashboard class manages the WebView panel for pipeline metrics
@@ -409,6 +428,18 @@ export class Dashboard implements vscode.Disposable {
    * Triggers that use incremental DOM updates via postMessage instead of full HTML re-render.
    * These are pipeline execution events where preserving scroll position is critical (Issue #923).
    * All other triggers use full re-render (safe default for unknown triggers).
+   *
+   * Every run event is here (#3984). A run fires phase and slot events faster
+   * than a busy host loads a document, and each full render reassigns
+   * `webview.html`, replacing the document still loading: in #3975 a panel
+   * took 53 assignments and never loaded one. The data these events change is
+   * drawn by the incremental sections, including the project board.
+   *
+   * So is every background-data refresh `createPanel()` starts (#3984). Each
+   * one that resolved after the first render was a full render too, and so a
+   * second assignment for one panel open. Their widgets are incremental
+   * sections; one that resolves inside the `show:initial` debounce is drawn
+   * by that full render, which `pendingFullRender` keeps.
    */
   private static readonly INCREMENTAL_TRIGGERS = new Set([
     "onStateChanged",
@@ -416,6 +447,16 @@ export class Dashboard implements vscode.Disposable {
     "onStageComplete",
     "onStageComplete+projectBoard",
     "onStageError",
+    "onPhaseStart",
+    "onPhaseComplete",
+    "slot:onStateChanged",
+    "slot:onStageStart",
+    "slot:onStageComplete",
+    "slot:onStageComplete+projectBoard",
+    "slot:onStageError",
+    "slot:onPhaseStart",
+    "slot:onPhaseComplete",
+    LOAD_REPLAY_INCREMENTAL_TRIGGER,
     "onTokenUsageUpdated",
     "slot:onTokenUsageUpdated",
     "recordToolCall",
@@ -427,6 +468,13 @@ export class Dashboard implements vscode.Disposable {
     "onBacktrackTriggered",
     "onBacktrackBlocked",
     "onModelEscalated",
+    "show:projectBoard",
+    "show:healthWidget",
+    "show:modelRouting",
+    "show:costSummary",
+    "show:costEstimate",
+    "show:discoveryActivity",
+    "show:platformQuota",
   ]);
 
   /** Saved scroll Y for full re-render scroll restoration (Issue #923) */
@@ -449,18 +497,38 @@ export class Dashboard implements vscode.Disposable {
    * moves to the end, which bounds the queue by the number of tabs.
    */
   private pendingActivateTabs: string[] = [];
-  /**
-   * Fires when no document of this panel has reported in within
-   * {@link WEBVIEW_LOAD_WATCHDOG_MS} of an html assignment (#3975). Armed only
-   * until the panel's first document loads.
-   */
-  private webviewLoadWatchdog: ReturnType<typeof setTimeout> | undefined;
-  /** Whether any document of the current panel has posted a message (#3975). */
-  private webviewEverLoaded = false;
-  /** html assignments made to the current panel, for the watchdog log (#3975). */
+  /** html assignments made to the current panel; the load gate reads it (#3984). */
   private htmlAssignmentsThisPanel = 0;
-  /** Whether the watchdog already replaced the panel since the last show() (#3975). */
-  private webviewRecreated = false;
+  /**
+   * A full render is owed by the pending debounce timer (#3984). An
+   * incremental trigger inside the debounce window must not downgrade it.
+   */
+  private pendingFullRender = false;
+  /**
+   * Whether the last assigned document was built with a current run. The full
+   * render draws the run-only containers (progress, cost estimate) only when a
+   * run exists, and the webview drops posts to a missing element, so a run that
+   * appears or disappears after the render needs a full render (#3984).
+   */
+  private renderedWithRun: boolean | undefined;
+  /** A full render was held back while a document loaded; replayed on load (#3984). */
+  private renderDeferredUntilLoad = false;
+  /** An incremental update was held back while a document loaded (#3984). */
+  private incrementalDeferredUntilLoad = false;
+  /**
+   * Bounds the load gate: fires {@link WEBVIEW_LOAD_GATE_TIMEOUT_MS} after an
+   * unanswered html assignment while the panel is visible (#3984).
+   */
+  private loadGateTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The gate timeout already forced a render since this panel last loaded (#3984). */
+  private loadGateForcedRender = false;
+  /**
+   * Markup the current document shows for each change-tracked section, so an
+   * incremental update posts a section only when it changed (#3984). Most
+   * incremental triggers (token usage, tool calls) leave these widgets as they
+   * were. Seeded by each full render with what its document draws.
+   */
+  private sectionHtmlShown = new Map<string, string>();
   /** Number of history items currently displayed — incremented by "Load More" (Issue #983) */
   private historyDisplayCount: number = 20;
   /**
@@ -1555,16 +1623,30 @@ export class Dashboard implements vscode.Disposable {
    * arrives after it also counts, and then the flushed post can still be lost.
    * That case heals itself: the new document renders the host's tab and its
    * load-time `selectTab` reports that tab back.
+   *
+   * It also opens the load gate (#3984): the gate's timer is cleared, and a
+   * render the gate held back is replayed once. A held full render wins over
+   * a held incremental update, which it covers.
    */
   private markWebviewLoaded(): void {
     this.webviewLoaded = true;
-    this.webviewEverLoaded = true;
-    this.clearWebviewLoadWatchdog();
-    if (!this.panel || this.pendingActivateTabs.length === 0) return;
-    const tabs = this.pendingActivateTabs;
-    this.pendingActivateTabs = [];
-    this.activeTab = tabs[tabs.length - 1];
-    for (const tab of tabs) void this.panel.webview.postMessage({ type: "activateTab", tab });
+    this.loadGateForcedRender = false;
+    this.clearLoadGateTimer();
+    if (!this.panel) return;
+    if (this.pendingActivateTabs.length > 0) {
+      const tabs = this.pendingActivateTabs;
+      this.pendingActivateTabs = [];
+      this.activeTab = tabs[tabs.length - 1];
+      for (const tab of tabs) void this.panel.webview.postMessage({ type: "activateTab", tab });
+    }
+    // Replay what the load gate held back, once (#3984). A full render covers
+    // any incremental update deferred with it.
+    const full = this.renderDeferredUntilLoad;
+    const incremental = this.incrementalDeferredUntilLoad;
+    this.renderDeferredUntilLoad = false;
+    this.incrementalDeferredUntilLoad = false;
+    if (full) this.updatePanel(LOAD_REPLAY_FULL_TRIGGER);
+    else if (incremental) this.updatePanel(LOAD_REPLAY_INCREMENTAL_TRIGGER);
   }
 
   show(): void {
@@ -1580,81 +1662,91 @@ export class Dashboard implements vscode.Disposable {
       return;
     }
 
-    this.webviewRecreated = false;
-    this.createPanel(false);
+    this.createPanel();
+  }
+
+  /** The last html assignment has not been answered by its document (#3984). */
+  private awaitingDocumentLoad(): boolean {
+    return this.htmlAssignmentsThisPanel > 0 && !this.webviewLoaded;
   }
 
   /**
-   * Arm the load watchdog after an html assignment while no document of this
-   * panel has loaded yet (#3975). Re-arming replaces the previous timer.
-   * VS Code builds a webview's document only while its panel is visible, so a
-   * hidden panel is never judged: it arms when the panel is next shown.
+   * Hold a render back until the loading document reports in (#3984).
+   * Reassigning html now would replace that document before it loads, and a
+   * post to it now would be lost, so either kind waits and is replayed once by
+   * {@link markWebviewLoaded}.
    */
-  private armWebviewLoadWatchdog(): void {
-    if (this.webviewEverLoaded || !this.panel || !this.panel.visible) return;
-    // Timed from the first unanswered assignment: a re-render must not push
-    // the deadline back, or a panel re-rendered faster than the timeout
-    // never recovers (#3975).
-    if (this.webviewLoadWatchdog) return;
-    this.webviewLoadWatchdog = setTimeout(() => {
-      this.webviewLoadWatchdog = undefined;
-      this.handleWebviewNeverLoaded();
-    }, WEBVIEW_LOAD_WATCHDOG_MS);
+  private deferUntilLoad(kind: "full" | "incremental"): void {
+    if (kind === "full") this.renderDeferredUntilLoad = true;
+    else this.incrementalDeferredUntilLoad = true;
+    this.logger.debug(
+      kind === "full" ? "renderPanel:deferredUntilLoad" : "postIncrementalUpdate:deferredUntilLoad",
+      { trigger: this.lastUpdateTrigger, htmlAssignments: this.htmlAssignmentsThisPanel }
+    );
   }
 
-  private clearWebviewLoadWatchdog(): void {
-    if (this.webviewLoadWatchdog) {
-      clearTimeout(this.webviewLoadWatchdog);
-      this.webviewLoadWatchdog = undefined;
+  /**
+   * Start the gate's bound after an unanswered html assignment (#3984).
+   * VS Code builds a webview's document only while its panel is visible, so
+   * a hidden panel is not timed; it is armed again when the panel is shown.
+   */
+  private armLoadGateTimer(): void {
+    this.clearLoadGateTimer();
+    if (!this.panel || !this.panel.visible || !this.awaitingDocumentLoad()) return;
+    this.loadGateTimer = setTimeout(() => {
+      this.loadGateTimer = undefined;
+      this.handleLoadGateTimeout();
+    }, WEBVIEW_LOAD_GATE_TIMEOUT_MS);
+  }
+
+  private clearLoadGateTimer(): void {
+    if (this.loadGateTimer) {
+      clearTimeout(this.loadGateTimer);
+      this.loadGateTimer = undefined;
     }
   }
 
   /**
-   * No document of this panel reported in (#3975). In CI run 47977654061 a
-   * panel took 53 html assignments and never received a message; re-assigning
-   * html cannot clear that state, only a new panel gets a fresh webview.
-   * Replace the panel once per show(), carrying the host's tab and the held
-   * `activateTab` queue (#3025) so the new document's first message flushes
-   * them in order. A second silent panel is left in place: no loop.
+   * No document reported in within {@link WEBVIEW_LOAD_GATE_TIMEOUT_MS} of the
+   * last assignment while a render waited (#3984). Perform the deferred render
+   * once. A full render is forced through the gate at most once per panel
+   * until a document loads, so a webview that never loads gets two
+   * assignments, not a loop. An incremental update is only posted: it
+   * replaces no document.
    */
-  private handleWebviewNeverLoaded(): void {
-    if (!this.panel || this.webviewEverLoaded || this.disposed) return;
-    const htmlAssignments = this.htmlAssignmentsThisPanel;
-    if (this.webviewRecreated) {
-      // Dashboard webview never loaded a document; already recreated once.
-      this.logger.warn("webview:neverLoaded:giveUp", { htmlAssignments, recreated: true });
-      return;
-    }
-    // Dashboard webview never loaded a document after N html assignments;
-    // recreating the panel.
-    this.logger.warn("webview:neverLoaded:recreate", { htmlAssignments, recreated: false });
-    // NIGHTGAUGE-MITIGATION: issue=nightgauge/nightgauge#3975 mechanism=unobserved
-    const activeTab = this.activeTab;
-    const pendingTabs = this.pendingActivateTabs;
-    const stale = this.panel;
-    // Detach first: disposePanelScoped drops this panel's onDidDispose
-    // listener, so the dispose below is not treated as a user close.
-    this.panel = undefined;
-    this.disposePanelScoped();
-    this.webviewRecreated = true;
+  private handleLoadGateTimeout(): void {
+    if (!this.panel || this.disposed || !this.awaitingDocumentLoad()) return;
+    const full = this.renderDeferredUntilLoad;
+    const incremental = this.incrementalDeferredUntilLoad;
+    if (!full && !incremental) return;
+    const forced = full && !this.loadGateForcedRender;
+    this.logger.warn("webview:loadGate:timeout", {
+      htmlAssignments: this.htmlAssignmentsThisPanel,
+      deferred: full ? "full" : "incremental",
+      forcedRender: forced,
+    });
+    if (full && !forced) return;
+    this.renderDeferredUntilLoad = false;
+    this.incrementalDeferredUntilLoad = false;
     try {
-      stale.dispose();
-      this.activeTab = activeTab;
-      this.pendingActivateTabs = pendingTabs;
-      this.createPanel(true);
+      if (forced) {
+        this.loadGateForcedRender = true;
+        this.renderPanel(true);
+      } else {
+        this.postIncrementalUpdate(true);
+      }
     } catch (err) {
-      // A timer callback has no caller to see a throw; leave no half panel.
-      this.logger.warn("webview:neverLoaded:recreateFailed", { error: String(err) });
-      if (this.panel) this.handlePanelClosed();
+      // A timer callback has no caller to see a throw.
+      this.logger.warn("webview:loadGate:renderFailed", { error: String(err) });
     }
   }
 
-  private createPanel(preserveFocus: boolean): void {
+  private createPanel(): void {
     // Create the WebView panel
     this.panel = vscode.window.createWebviewPanel(
       "nightgaugeDashboard",
       "Nightgauge Dashboard",
-      { viewColumn: vscode.ViewColumn.One, preserveFocus },
+      vscode.ViewColumn.One,
       {
         enableScripts: true,
         retainContextWhenHidden: true,
@@ -1708,17 +1800,12 @@ export class Dashboard implements vscode.Disposable {
     // belong to THIS panel and are re-registered by the next show() (#809).
     this.panel.onDidDispose(() => this.handlePanelClosed(), undefined, this.panelDisposables);
 
-    // The load watchdog runs only while the panel is visible (#3975): a hidden
-    // webview has no document to load, so silence there is not a fault.
+    // The load gate is timed only while the panel is visible (#3984): a
+    // hidden webview has no document to load, so silence there is not a fault.
     this.panel.onDidChangeViewState(
       (e) => {
-        if (e.webviewPanel.visible) {
-          if (this.htmlAssignmentsThisPanel > 0 && !this.webviewLoaded) {
-            this.armWebviewLoadWatchdog();
-          }
-        } else {
-          this.clearWebviewLoadWatchdog();
-        }
+        if (e.webviewPanel.visible) this.armLoadGateTimer();
+        else this.clearLoadGateTimer();
       },
       undefined,
       this.panelDisposables
@@ -1739,6 +1826,9 @@ export class Dashboard implements vscode.Disposable {
     this.lastUpdateTrigger = trigger;
 
     const useIncremental = Dashboard.INCREMENTAL_TRIGGERS.has(trigger);
+    // A full render owed by an earlier trigger in this window is never
+    // downgraded by a later incremental one (#3984).
+    if (!useIncremental) this.pendingFullRender = true;
 
     // Debounce: coalesce multiple rapid calls into one render
     if (this.updatePanelTimer) {
@@ -1747,9 +1837,19 @@ export class Dashboard implements vscode.Disposable {
     } else {
       this.logger.debug("updatePanel:scheduled", { trigger, useIncremental });
     }
-    this.updatePanelTimer = setTimeout(
-      () => (useIncremental ? this.postIncrementalUpdate() : this.renderPanel()),
-      Dashboard.DEBOUNCE_MS
+    this.updatePanelTimer = setTimeout(() => {
+      this.updatePanelTimer = undefined;
+      const full = this.pendingFullRender || this.runPresenceChanged();
+      this.pendingFullRender = false;
+      if (full) this.renderPanel();
+      else this.postIncrementalUpdate();
+    }, Dashboard.DEBOUNCE_MS);
+  }
+
+  /** True when a run has started or ended since the last assigned document. */
+  private runPresenceChanged(): boolean {
+    return (
+      this.renderedWithRun !== undefined && this.renderedWithRun !== !!this.state.getCurrentRun()
     );
   }
 
@@ -1765,6 +1865,8 @@ export class Dashboard implements vscode.Disposable {
       clearTimeout(this.updatePanelTimer);
       this.updatePanelTimer = undefined;
     }
+    // This full render covers whatever the canceled timer owed.
+    this.pendingFullRender = false;
     this.lastUpdateTrigger = trigger;
     this.logger.debug("updatePanel:immediate", { trigger });
     try {
@@ -1782,9 +1884,18 @@ export class Dashboard implements vscode.Disposable {
    *
    * Includes a render-in-progress guard to prevent overlapping renders
    * and structured diagnostic logging for every render cycle (Issue #780).
+   *
+   * While the document of the last assignment has not reported in, the render
+   * is deferred instead (#3984). Only the gate's own timeout passes
+   * `bypassLoadGate`.
    */
-  private renderPanel(): void {
+  private renderPanel(bypassLoadGate = false): void {
     if (!this.panel) return;
+
+    if (!bypassLoadGate && this.awaitingDocumentLoad()) {
+      this.deferUntilLoad("full");
+      return;
+    }
 
     // Render guard: skip if a render is already in progress (Issue #780)
     if (this.renderInProgress) {
@@ -1845,36 +1956,13 @@ export class Dashboard implements vscode.Disposable {
 
       const htmlGenStart = performance.now();
 
-      // Merge in-memory + persisted applied recommendation categories (Issue #787)
-      const appliedCategories = [
-        ...new Set([
-          ...(this.recommendationApplier?.getAppliedCategories() ?? []),
-          ...this.state.getAppliedRecommendations(),
-        ]),
-      ];
+      const appliedCategories = this.getAppliedCategories();
 
       // Capture scroll position to restore after full re-render (Issue #923)
       const scrollYToRestore = this.savedScrollY;
       this.savedScrollY = undefined;
 
-      // Get PTC metrics from most recent history record if available (Issue #1071)
-      let ptcMetricsData: import("./DashboardHtml").PTCMetricsDisplayData | null = null;
-      if (fullHistory.length > 0) {
-        const latestRun = fullHistory[0];
-        const pm = (latestRun as { tokens?: { ptc_metrics?: Record<string, number> } }).tokens
-          ?.ptc_metrics;
-        if (pm) {
-          ptcMetricsData = {
-            totalToolCalls: pm.total_tool_calls ?? 0,
-            programmaticCalls: pm.programmatic_calls ?? 0,
-            directCalls: pm.direct_calls ?? 0,
-            programmaticRatio: pm.programmatic_ratio ?? 0,
-            estimatedTokensSaved: pm.estimated_tokens_saved ?? 0,
-            codeExecutionCount: pm.code_execution_count ?? 0,
-            containerReuseCount: pm.container_reuse_count ?? 0,
-          };
-        }
-      }
+      const ptcMetricsData = this.getPtcMetricsData(fullHistory);
 
       // Compute adapter status data (Issue #1056)
       const adapterStatusData = this.getAdapterStatusData();
@@ -1888,12 +1976,7 @@ export class Dashboard implements vscode.Disposable {
       // Issue #3269 — budget vs actual stats
       const budgetVsActualStats = this.computeBudgetVsActualStats();
 
-      // The new document has not loaded yet: hold activateTab posts until it
-      // reports in (#3025).
-      this.webviewLoaded = false;
-      this.htmlAssignmentsThisPanel++;
-      this.armWebviewLoadWatchdog();
-      this.panel.webview.html = getDashboardHtml(
+      const html = getDashboardHtml(
         this.panel.webview,
         currentRun,
         history,
@@ -1939,6 +2022,19 @@ export class Dashboard implements vscode.Disposable {
         this.state.getHistoryLoadFailure()
       );
 
+      // What the new document draws for each change-tracked section (#3984).
+      const shownSections = this.buildChangeTrackedSections(currentRun, appliedCategories);
+
+      // The new document has not loaded yet: hold activateTab posts (#3025)
+      // and later renders (#3984) until it reports in. Set only once the html
+      // and its sections are built, so a throwing build leaves the gate as it was.
+      this.webviewLoaded = false;
+      this.htmlAssignmentsThisPanel++;
+      this.panel.webview.html = html;
+      this.renderedWithRun = !!currentRun;
+      this.sectionHtmlShown = shownSections;
+      this.armLoadGateTimer();
+
       // Restore scroll position if we had one saved (Issue #923)
       if (scrollYToRestore !== undefined && scrollYToRestore > 0) {
         this.panel.webview.postMessage({
@@ -1974,10 +2070,16 @@ export class Dashboard implements vscode.Disposable {
    * this method sends section-level HTML updates to the webview. The webview's
    * message handler patches only the targeted DOM sections via innerHTML.
    *
-   * Uses the same renderInProgress guard and debounce as renderPanel().
+   * Uses the same renderInProgress guard and debounce as renderPanel(), and
+   * the same load gate (#3984): a post to a loading document is lost.
    */
-  private postIncrementalUpdate(): void {
+  private postIncrementalUpdate(bypassLoadGate = false): void {
     if (!this.panel) return;
+
+    if (!bypassLoadGate && this.awaitingDocumentLoad()) {
+      this.deferUntilLoad("incremental");
+      return;
+    }
 
     if (this.renderInProgress) {
       this.logger.debug("postIncrementalUpdate:skipped (render in progress)", {
@@ -2024,6 +2126,17 @@ export class Dashboard implements vscode.Disposable {
         html: getPipelineSlotsSectionHtml(this.buildPipelineSlotsView()),
       });
 
+      // The project board and the background-data widgets are redrawn here
+      // too: stage completions and the refreshes show() starts change their
+      // data, and none of them causes a full render (#3984). Each is posted
+      // only when it changed, so its controls are not recreated on every event.
+      for (const [section, html] of this.buildChangeTrackedSections(
+        currentRun,
+        this.getAppliedCategories()
+      )) {
+        this.postSectionIfChanged(section, html);
+      }
+
       this.panel.webview.postMessage({
         type: "incrementalUpdate",
         section: "summary-cards",
@@ -2033,7 +2146,8 @@ export class Dashboard implements vscode.Disposable {
       this.panel.webview.postMessage({
         type: "incrementalUpdate",
         section: "analytics",
-        html: getAnalyticsSectionHtml(
+        // The section's content, with what the full render passes (#3984).
+        html: getAnalyticsSectionContentHtml(
           this.costSummary,
           this.costHistory ?? [],
           displayRun,
@@ -2041,7 +2155,12 @@ export class Dashboard implements vscode.Disposable {
           aggregates.stageAverages,
           history,
           aggregates.costPerIssue ?? [],
-          null
+          this.getPtcMetricsData(history),
+          this.computePerModeRollup(),
+          this.currentModeFilter,
+          this.buildStallThresholdRows(),
+          this.buildCostCapWarningRows(),
+          this.computeBudgetVsActualStats()
         ),
       });
 
@@ -2057,6 +2176,67 @@ export class Dashboard implements vscode.Disposable {
     } finally {
       this.renderInProgress = false;
     }
+  }
+
+  /**
+   * The change-tracked incremental sections and the markup each would draw now
+   * (#3984), built with the arguments {@link renderPanel} passes. The cost
+   * estimate is drawn only with a current run; without one the document shows
+   * nothing for it, so an absent run is recorded as empty markup.
+   */
+  private buildChangeTrackedSections(
+    currentRun: ReturnType<DashboardState["getCurrentRun"]>,
+    appliedCategories: string[]
+  ): Map<string, string> {
+    return new Map<string, string>([
+      ["project-board", getProjectBoardWidgetHtml(this.state.getProjectBoardData())],
+      [
+        "health-widget",
+        this.healthWidgetData
+          ? getHealthWidgetHtml(this.healthWidgetData, false, appliedCategories)
+          : "",
+      ],
+      ["model-routing", getModelRoutingWidgetHtml(this.modelRoutingMetrics ?? null)],
+      ["platform-quota", getPlatformQuotaSectionHtml(this.getPlatformQuotaData() ?? null)],
+      ["discovery", getDiscoveryTabHtml(this.discoveryActivityData ?? null)],
+      ["cost-estimate", currentRun ? getCostEstimateWidgetHtml(this.costEstimate ?? null) : ""],
+    ]);
+  }
+
+  /** Post a section only when its markup differs from what the document shows (#3984). */
+  private postSectionIfChanged(section: string, html: string): void {
+    if (!this.panel || this.sectionHtmlShown.get(section) === html) return;
+    this.sectionHtmlShown.set(section, html);
+    this.panel.webview.postMessage({ type: "incrementalUpdate", section, html });
+  }
+
+  /** In-memory and persisted applied recommendation categories, merged (Issue #787). */
+  private getAppliedCategories(): string[] {
+    return [
+      ...new Set([
+        ...(this.recommendationApplier?.getAppliedCategories() ?? []),
+        ...this.state.getAppliedRecommendations(),
+      ]),
+    ];
+  }
+
+  /** PTC metrics from the most recent history record, if it has any (Issue #1071). */
+  private getPtcMetricsData(
+    fullHistory: ReturnType<DashboardState["getHistory"]>
+  ): PTCMetricsDisplayData | null {
+    if (fullHistory.length === 0) return null;
+    const pm = (fullHistory[0] as { tokens?: { ptc_metrics?: Record<string, number> } }).tokens
+      ?.ptc_metrics;
+    if (!pm) return null;
+    return {
+      totalToolCalls: pm.total_tool_calls ?? 0,
+      programmaticCalls: pm.programmatic_calls ?? 0,
+      directCalls: pm.direct_calls ?? 0,
+      programmaticRatio: pm.programmatic_ratio ?? 0,
+      estimatedTokensSaved: pm.estimated_tokens_saved ?? 0,
+      codeExecutionCount: pm.code_execution_count ?? 0,
+      containerReuseCount: pm.container_reuse_count ?? 0,
+    };
   }
 
   /**
@@ -2717,9 +2897,14 @@ export class Dashboard implements vscode.Disposable {
   private disposePanelScoped(): void {
     this.webviewLoaded = false;
     this.pendingActivateTabs = [];
-    this.webviewEverLoaded = false;
     this.htmlAssignmentsThisPanel = 0;
-    this.clearWebviewLoadWatchdog();
+    this.renderedWithRun = undefined;
+    this.pendingFullRender = false;
+    this.renderDeferredUntilLoad = false;
+    this.incrementalDeferredUntilLoad = false;
+    this.loadGateForcedRender = false;
+    this.sectionHtmlShown.clear();
+    this.clearLoadGateTimer();
     if (this.updatePanelTimer) {
       clearTimeout(this.updatePanelTimer);
       this.updatePanelTimer = undefined;

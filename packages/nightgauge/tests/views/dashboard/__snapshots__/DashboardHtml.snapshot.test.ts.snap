@@ -5395,8 +5395,10 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
       
       </div>
 
-      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655) -->
+      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655); redrawn incrementally (#3984) -->
+      <div id="section-health-widget">
       
+      </div>
 
       <!-- PRIORITY 0.5: Pipeline Health Check Report (Issue #1104) -->
       
@@ -5441,14 +5443,20 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
   
       </div>
 
-      <!-- PRIORITY 2.6: Project Board Summary (Issue #134) -->
+      <!-- PRIORITY 2.6: Project Board Summary (Issue #134); redrawn incrementally (#3984) -->
+      <div id="section-project-board">
       
+      </div>
 
       <!-- PRIORITY 2.7: Model Routing Summary (Issue #734) -->
+      <div id="section-model-routing">
       
+      </div>
 
       <!-- PRIORITY 2.8: Platform Quota (Issue #1479) -->
+      <div id="section-platform-quota">
       
+      </div>
 
       <!-- PRIORITY 2.9: Adapter Usage & Quota (Issue #661) — every window in
            the AdapterUsageService snapshot the status-bar meter reads, plus
@@ -5500,7 +5508,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
     </div>
   
           </div>
-          
+          <div id="section-cost-estimate"></div>
         </div>
       </details>
 
@@ -5539,6 +5547,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
       </summary>
       <div class="section-content">
         <div id="section-analytics">
+          
           
           
     <details class="collapsible-section" open>
@@ -5710,6 +5719,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
 
     <div class="tab-panel" id="tab-panel-discovery" role="tabpanel" aria-labelledby="tab-discovery">
       <!-- Discovery Activity (Issue #2434) — autonomous self-improvement loop -->
+      <div id="section-discovery">
       
     <div class="discovery-empty-state">
       <div class="discovery-empty-icon">🔍</div>
@@ -5717,6 +5727,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
       <p>Open a workspace with an .nightgauge/config.yaml to enable autonomous discovery.</p>
     </div>
   
+      </div>
     </div>
 
     <div class="tab-panel" id="tab-panel-cost" role="tabpanel" aria-labelledby="tab-cost">
@@ -5899,9 +5910,11 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
         });
       });
 
-      // Project board refresh button (Issue #134)
-      document.getElementById('refreshProjectBoard')?.addEventListener('click', function() {
-        const btn = this;
+      // Project board refresh button (Issue #134). Delegated: an incremental
+      // update replaces the board's markup, button included (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#refreshProjectBoard');
+        if (!btn || btn.disabled) return;
         btn.classList.add('spinning');
         btn.disabled = true;
         vscode.postMessage({ type: 'refreshProjectBoard' });
@@ -5913,7 +5926,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
       });
 
       // Allowlist of valid section IDs for incremental updates (Issue #923)
-      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots']);
+      // The background-data widgets are drawn in place too (#3984).
+      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots', 'project-board', 'health-widget', 'model-routing', 'platform-quota', 'cost-estimate', 'discovery']);
       const VALID_TAB_IDS = ["overview","pipeline","analytics","history","epics","audit","discovery","cost","health","runs","trends","compliance","dependencies"];
 
       // Slot card click → open per-slot output channel. Delegated so it
@@ -5927,6 +5941,13 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
         }
       });
 
+      // Discovery refresh, delegated so it survives the discovery section's
+      // incremental redraw (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#discoveryRefreshBtn');
+        if (btn) vscode.postMessage({ type: 'discoveryRefresh' });
+      });
+
       // Debounce accumulator: coalesces rapid incremental updates per section (Issue #1244)
       var _pendingIncrementalUpdates = {};
       var _incrementalUpdateTimer = null;
@@ -5935,6 +5956,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
           var el = document.getElementById('section-' + section);
           if (el) {
             el.innerHTML = _pendingIncrementalUpdates[section];
+            // innerHTML drops the listeners bound to the old nodes (#3984).
+            if (section === 'health-widget' && typeof bindHealthWidget === 'function') bindHealthWidget();
           }
         });
         _pendingIncrementalUpdates = {};
@@ -6175,6 +6198,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
 
     // Health widget toggle handler (Issue #655)
     
+    function bindHealthWidget() {
     // Health widget collapse/expand
     const healthWidgetHeader = document.getElementById('healthWidgetHeader');
     if (healthWidgetHeader) {
@@ -6227,6 +6251,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > active pipeline state — cu
         }
       });
     }
+    }
+    bindHealthWidget();
   
 
     // Firewall event handlers
@@ -12131,8 +12157,10 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
       
       </div>
 
-      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655) -->
+      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655); redrawn incrementally (#3984) -->
+      <div id="section-health-widget">
       
+      </div>
 
       <!-- PRIORITY 0.5: Pipeline Health Check Report (Issue #1104) -->
       
@@ -12177,14 +12205,20 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
   
       </div>
 
-      <!-- PRIORITY 2.6: Project Board Summary (Issue #134) -->
+      <!-- PRIORITY 2.6: Project Board Summary (Issue #134); redrawn incrementally (#3984) -->
+      <div id="section-project-board">
       
+      </div>
 
       <!-- PRIORITY 2.7: Model Routing Summary (Issue #734) -->
+      <div id="section-model-routing">
       
+      </div>
 
       <!-- PRIORITY 2.8: Platform Quota (Issue #1479) -->
+      <div id="section-platform-quota">
       
+      </div>
 
       <!-- PRIORITY 2.9: Adapter Usage & Quota (Issue #661) — every window in
            the AdapterUsageService snapshot the status-bar meter reads, plus
@@ -12306,6 +12340,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
       </summary>
       <div class="section-content">
         <div id="section-analytics">
+          
           
           
     <details class="collapsible-section" open>
@@ -12494,6 +12529,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
 
     <div class="tab-panel" id="tab-panel-discovery" role="tabpanel" aria-labelledby="tab-discovery">
       <!-- Discovery Activity (Issue #2434) — autonomous self-improvement loop -->
+      <div id="section-discovery">
       
     <div class="discovery-empty-state">
       <div class="discovery-empty-icon">🔍</div>
@@ -12501,6 +12537,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
       <p>Open a workspace with an .nightgauge/config.yaml to enable autonomous discovery.</p>
     </div>
   
+      </div>
     </div>
 
     <div class="tab-panel" id="tab-panel-cost" role="tabpanel" aria-labelledby="tab-cost">
@@ -12683,9 +12720,11 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
         });
       });
 
-      // Project board refresh button (Issue #134)
-      document.getElementById('refreshProjectBoard')?.addEventListener('click', function() {
-        const btn = this;
+      // Project board refresh button (Issue #134). Delegated: an incremental
+      // update replaces the board's markup, button included (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#refreshProjectBoard');
+        if (!btn || btn.disabled) return;
         btn.classList.add('spinning');
         btn.disabled = true;
         vscode.postMessage({ type: 'refreshProjectBoard' });
@@ -12697,7 +12736,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
       });
 
       // Allowlist of valid section IDs for incremental updates (Issue #923)
-      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots']);
+      // The background-data widgets are drawn in place too (#3984).
+      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots', 'project-board', 'health-widget', 'model-routing', 'platform-quota', 'cost-estimate', 'discovery']);
       const VALID_TAB_IDS = ["overview","pipeline","analytics","history","epics","audit","discovery","cost","health","runs","trends","compliance","dependencies"];
 
       // Slot card click → open per-slot output channel. Delegated so it
@@ -12711,6 +12751,13 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
         }
       });
 
+      // Discovery refresh, delegated so it survives the discovery section's
+      // incremental redraw (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#discoveryRefreshBtn');
+        if (btn) vscode.postMessage({ type: 'discoveryRefresh' });
+      });
+
       // Debounce accumulator: coalesces rapid incremental updates per section (Issue #1244)
       var _pendingIncrementalUpdates = {};
       var _incrementalUpdateTimer = null;
@@ -12719,6 +12766,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
           var el = document.getElementById('section-' + section);
           if (el) {
             el.innerHTML = _pendingIncrementalUpdates[section];
+            // innerHTML drops the listeners bound to the old nodes (#3984).
+            if (section === 'health-widget' && typeof bindHealthWidget === 'function') bindHealthWidget();
           }
         });
         _pendingIncrementalUpdates = {};
@@ -12959,6 +13008,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
 
     // Health widget toggle handler (Issue #655)
     
+    function bindHealthWidget() {
     // Health widget collapse/expand
     const healthWidgetHeader = document.getElementById('healthWidgetHeader');
     if (healthWidgetHeader) {
@@ -13011,6 +13061,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > completed run with tool call
         }
       });
     }
+    }
+    bindHealthWidget();
   
 
     // Firewall event handlers
@@ -18915,8 +18967,10 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
       
       </div>
 
-      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655) -->
+      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655); redrawn incrementally (#3984) -->
+      <div id="section-health-widget">
       
+      </div>
 
       <!-- PRIORITY 0.5: Pipeline Health Check Report (Issue #1104) -->
       
@@ -18961,14 +19015,20 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
   
       </div>
 
-      <!-- PRIORITY 2.6: Project Board Summary (Issue #134) -->
+      <!-- PRIORITY 2.6: Project Board Summary (Issue #134); redrawn incrementally (#3984) -->
+      <div id="section-project-board">
       
+      </div>
 
       <!-- PRIORITY 2.7: Model Routing Summary (Issue #734) -->
+      <div id="section-model-routing">
       
+      </div>
 
       <!-- PRIORITY 2.8: Platform Quota (Issue #1479) -->
+      <div id="section-platform-quota">
       
+      </div>
 
       <!-- PRIORITY 2.9: Adapter Usage & Quota (Issue #661) — every window in
            the AdapterUsageService snapshot the status-bar meter reads, plus
@@ -19021,6 +19081,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
       </summary>
       <div class="section-content">
         <div id="section-analytics">
+          
           
           
     <details class="collapsible-section" open>
@@ -19123,6 +19184,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
 
     <div class="tab-panel" id="tab-panel-discovery" role="tabpanel" aria-labelledby="tab-discovery">
       <!-- Discovery Activity (Issue #2434) — autonomous self-improvement loop -->
+      <div id="section-discovery">
       
     <div class="discovery-empty-state">
       <div class="discovery-empty-icon">🔍</div>
@@ -19130,6 +19192,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
       <p>Open a workspace with an .nightgauge/config.yaml to enable autonomous discovery.</p>
     </div>
   
+      </div>
     </div>
 
     <div class="tab-panel" id="tab-panel-cost" role="tabpanel" aria-labelledby="tab-cost">
@@ -19312,9 +19375,11 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
         });
       });
 
-      // Project board refresh button (Issue #134)
-      document.getElementById('refreshProjectBoard')?.addEventListener('click', function() {
-        const btn = this;
+      // Project board refresh button (Issue #134). Delegated: an incremental
+      // update replaces the board's markup, button included (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#refreshProjectBoard');
+        if (!btn || btn.disabled) return;
         btn.classList.add('spinning');
         btn.disabled = true;
         vscode.postMessage({ type: 'refreshProjectBoard' });
@@ -19326,7 +19391,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
       });
 
       // Allowlist of valid section IDs for incremental updates (Issue #923)
-      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots']);
+      // The background-data widgets are drawn in place too (#3984).
+      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots', 'project-board', 'health-widget', 'model-routing', 'platform-quota', 'cost-estimate', 'discovery']);
       const VALID_TAB_IDS = ["overview","pipeline","analytics","history","epics","audit","discovery","cost","health","runs","trends","compliance","dependencies"];
 
       // Slot card click → open per-slot output channel. Delegated so it
@@ -19340,6 +19406,13 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
         }
       });
 
+      // Discovery refresh, delegated so it survives the discovery section's
+      // incremental redraw (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#discoveryRefreshBtn');
+        if (btn) vscode.postMessage({ type: 'discoveryRefresh' });
+      });
+
       // Debounce accumulator: coalesces rapid incremental updates per section (Issue #1244)
       var _pendingIncrementalUpdates = {};
       var _incrementalUpdateTimer = null;
@@ -19348,6 +19421,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
           var el = document.getElementById('section-' + section);
           if (el) {
             el.innerHTML = _pendingIncrementalUpdates[section];
+            // innerHTML drops the listeners bound to the old nodes (#3984).
+            if (section === 'health-widget' && typeof bindHealthWidget === 'function') bindHealthWidget();
           }
         });
         _pendingIncrementalUpdates = {};
@@ -19588,6 +19663,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
 
     // Health widget toggle handler (Issue #655)
     
+    function bindHealthWidget() {
     // Health widget collapse/expand
     const healthWidgetHeader = document.getElementById('healthWidgetHeader');
     if (healthWidgetHeader) {
@@ -19640,6 +19716,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > empty state — no current r
         }
       });
     }
+    }
+    bindHealthWidget();
   
 
     // Firewall event handlers
@@ -25544,8 +25622,10 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
       
       </div>
 
-      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655) -->
+      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655); redrawn incrementally (#3984) -->
+      <div id="section-health-widget">
       
+      </div>
 
       <!-- PRIORITY 0.5: Pipeline Health Check Report (Issue #1104) -->
       
@@ -25590,14 +25670,20 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
   
       </div>
 
-      <!-- PRIORITY 2.6: Project Board Summary (Issue #134) -->
+      <!-- PRIORITY 2.6: Project Board Summary (Issue #134); redrawn incrementally (#3984) -->
+      <div id="section-project-board">
       
+      </div>
 
       <!-- PRIORITY 2.7: Model Routing Summary (Issue #734) -->
+      <div id="section-model-routing">
       
+      </div>
 
       <!-- PRIORITY 2.8: Platform Quota (Issue #1479) -->
+      <div id="section-platform-quota">
       
+      </div>
 
       <!-- PRIORITY 2.9: Adapter Usage & Quota (Issue #661) — every window in
            the AdapterUsageService snapshot the status-bar meter reads, plus
@@ -25685,6 +25771,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
       </summary>
       <div class="section-content">
         <div id="section-analytics">
+          
           
           
     <details class="collapsible-section" open>
@@ -25982,6 +26069,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
 
     <div class="tab-panel" id="tab-panel-discovery" role="tabpanel" aria-labelledby="tab-discovery">
       <!-- Discovery Activity (Issue #2434) — autonomous self-improvement loop -->
+      <div id="section-discovery">
       
     <div class="discovery-empty-state">
       <div class="discovery-empty-icon">🔍</div>
@@ -25989,6 +26077,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
       <p>Open a workspace with an .nightgauge/config.yaml to enable autonomous discovery.</p>
     </div>
   
+      </div>
     </div>
 
     <div class="tab-panel" id="tab-panel-cost" role="tabpanel" aria-labelledby="tab-cost">
@@ -26171,9 +26260,11 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
         });
       });
 
-      // Project board refresh button (Issue #134)
-      document.getElementById('refreshProjectBoard')?.addEventListener('click', function() {
-        const btn = this;
+      // Project board refresh button (Issue #134). Delegated: an incremental
+      // update replaces the board's markup, button included (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#refreshProjectBoard');
+        if (!btn || btn.disabled) return;
         btn.classList.add('spinning');
         btn.disabled = true;
         vscode.postMessage({ type: 'refreshProjectBoard' });
@@ -26185,7 +26276,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
       });
 
       // Allowlist of valid section IDs for incremental updates (Issue #923)
-      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots']);
+      // The background-data widgets are drawn in place too (#3984).
+      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots', 'project-board', 'health-widget', 'model-routing', 'platform-quota', 'cost-estimate', 'discovery']);
       const VALID_TAB_IDS = ["overview","pipeline","analytics","history","epics","audit","discovery","cost","health","runs","trends","compliance","dependencies"];
 
       // Slot card click → open per-slot output channel. Delegated so it
@@ -26199,6 +26291,13 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
         }
       });
 
+      // Discovery refresh, delegated so it survives the discovery section's
+      // incremental redraw (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#discoveryRefreshBtn');
+        if (btn) vscode.postMessage({ type: 'discoveryRefresh' });
+      });
+
       // Debounce accumulator: coalesces rapid incremental updates per section (Issue #1244)
       var _pendingIncrementalUpdates = {};
       var _incrementalUpdateTimer = null;
@@ -26207,6 +26306,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
           var el = document.getElementById('section-' + section);
           if (el) {
             el.innerHTML = _pendingIncrementalUpdates[section];
+            // innerHTML drops the listeners bound to the old nodes (#3984).
+            if (section === 'health-widget' && typeof bindHealthWidget === 'function') bindHealthWidget();
           }
         });
         _pendingIncrementalUpdates = {};
@@ -26447,6 +26548,7 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
 
     // Health widget toggle handler (Issue #655)
     
+    function bindHealthWidget() {
     // Health widget collapse/expand
     const healthWidgetHeader = document.getElementById('healthWidgetHeader');
     if (healthWidgetHeader) {
@@ -26499,6 +26601,8 @@ exports[`getDashboardHtml snapshots (Issue #1242) > pagination controls rendered
         }
       });
     }
+    }
+    bindHealthWidget();
   
 
     // Firewall event handlers

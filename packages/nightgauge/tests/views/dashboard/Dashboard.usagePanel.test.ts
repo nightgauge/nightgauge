@@ -18,6 +18,17 @@ import type { UsageSnapshot } from "../../../src/services/usage/types";
 
 let lastCreatedPanel: any;
 
+// The fake webview's document loads at once and reports in after each html
+// assignment, as a real one does: the dashboard holds every render while the
+// last document is unanswered (#3984). `scrollPosition` changes no state.
+const { reportIn } = vi.hoisted(() => ({
+  reportIn(webview: { onDidReceiveMessage: { mock: { calls: unknown[][] } } }): void {
+    const handler = webview.onDidReceiveMessage.mock.calls.at(-1)?.[0] as
+      ((message: unknown) => unknown) | undefined;
+    void handler?.({ type: "scrollPosition", scrollY: 0 });
+  },
+}));
+
 vi.mock("vscode", () => ({
   EventEmitter: class EventEmitter {
     private listeners: ((data: any) => void)[] = [];
@@ -43,7 +54,14 @@ vi.mock("vscode", () => ({
     createWebviewPanel: vi.fn(() => {
       lastCreatedPanel = {
         webview: {
-          html: "",
+          _html: "",
+          get html(): string {
+            return this._html;
+          },
+          set html(value: string) {
+            this._html = value;
+            reportIn(this);
+          },
           cspSource: "vscode-webview:",
           onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })),
           postMessage: vi.fn(),

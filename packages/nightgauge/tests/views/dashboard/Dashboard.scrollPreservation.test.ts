@@ -104,6 +104,17 @@ const mockPipelineStateService = {
   resetInstance: vi.fn(),
 };
 
+// The fake webview's document loads at once and reports in after each html
+// assignment, as a real one does: the dashboard holds every render while the
+// last document is unanswered (#3984). `scrollPosition` changes no state.
+const { reportIn } = vi.hoisted(() => ({
+  reportIn(webview: { onDidReceiveMessage: { mock: { calls: unknown[][] } } }): void {
+    const handler = webview.onDidReceiveMessage.mock.calls.at(-1)?.[0] as
+      ((message: unknown) => unknown) | undefined;
+    void handler?.({ type: "scrollPosition", scrollY: 0 });
+  },
+}));
+
 // Mock PipelineStateService module
 vi.mock("../../../src/services/PipelineStateService", () => ({
   PipelineStateService: {
@@ -217,7 +228,14 @@ vi.mock("vscode", () => ({
     createWebviewPanel: vi.fn(() => {
       lastCreatedPanel = {
         webview: {
-          html: "",
+          _html: "",
+          get html(): string {
+            return this._html;
+          },
+          set html(value: string) {
+            this._html = value;
+            reportIn(this);
+          },
           onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })),
           postMessage: mockPostMessage,
         },
@@ -306,6 +324,18 @@ describe("Dashboard - Scroll Position Preservation (Issue #923)", () => {
       expect(incrementalTriggers.has("startRun")).toBe(true);
       expect(incrementalTriggers.has("failRun")).toBe(true);
       expect(incrementalTriggers.has("cancelRun")).toBe(true);
+      // show()'s background-data refreshes draw their widgets in place (#3984)
+      for (const trigger of [
+        "show:projectBoard",
+        "show:healthWidget",
+        "show:modelRouting",
+        "show:costSummary",
+        "show:costEstimate",
+        "show:discoveryActivity",
+        "show:platformQuota",
+      ]) {
+        expect(incrementalTriggers.has(trigger), trigger).toBe(true);
+      }
     });
 
     it("should NOT classify user-action triggers as incremental", () => {
@@ -316,9 +346,6 @@ describe("Dashboard - Scroll Position Preservation (Issue #923)", () => {
       expect(incrementalTriggers.has("show:reveal")).toBe(false);
       expect(incrementalTriggers.has("msg:refresh")).toBe(false);
       expect(incrementalTriggers.has("msg:setScope")).toBe(false);
-      expect(incrementalTriggers.has("show:projectBoard")).toBe(false);
-      expect(incrementalTriggers.has("show:healthWidget")).toBe(false);
-      expect(incrementalTriggers.has("show:modelRouting")).toBe(false);
       expect(incrementalTriggers.has("backfill")).toBe(false);
       expect(incrementalTriggers.has("rescrub")).toBe(false);
       expect(incrementalTriggers.has("msg:firewallFilter")).toBe(false);
@@ -335,6 +362,9 @@ describe("Dashboard - Scroll Position Preservation (Issue #923)", () => {
   describe("Incremental updates via postMessage", () => {
     it("should call postMessage for pipeline events instead of setting HTML", () => {
       // Show panel
+      // A run already exists, so the event below does not change run presence,
+      // which would force a full render (#3984).
+      (dashboard as any).state.startRun(42, "Test Issue", "feat/42");
       dashboard.show();
       vi.advanceTimersByTime(200);
 
@@ -440,6 +470,9 @@ describe("Dashboard - Scroll Position Preservation (Issue #923)", () => {
 
   describe("Debounce preserved for incremental updates", () => {
     it("should coalesce rapid pipeline events into one incremental update", () => {
+      // A run already exists, so the event below does not change run presence,
+      // which would force a full render (#3984).
+      (dashboard as any).state.startRun(42, "Test Issue", "feat/42");
       dashboard.show();
       vi.advanceTimersByTime(200);
       mockPostMessage.mockClear();
@@ -463,16 +496,19 @@ describe("Dashboard - Scroll Position Preservation (Issue #923)", () => {
       const incrementalCalls = mockPostMessage.mock.calls.filter(
         (c) => c[0]?.type === "incrementalUpdate"
       );
-      // Each batch sends at most 4 sections (current-activity, summary-cards,
-      // analytics, and optionally pipeline-progress). 5 events coalesced = 1
-      // batch, so at most ~4 incremental messages.
-      expect(incrementalCalls.length).toBeLessThanOrEqual(4);
+      // One batch posts each section once; 5 uncoalesced events would post
+      // every section 5 times.
+      const sections = incrementalCalls.map((c) => c[0].section);
+      expect(new Set(sections).size).toBe(sections.length);
       expect(incrementalCalls.length).toBeGreaterThanOrEqual(2);
     });
   });
 
   describe("Render-in-progress guard preserved", () => {
     it("should not throw when incremental and full events interleave", () => {
+      // A run already exists, so the event below does not change run presence,
+      // which would force a full render (#3984).
+      (dashboard as any).state.startRun(42, "Test Issue", "feat/42");
       dashboard.show();
       vi.advanceTimersByTime(200);
 

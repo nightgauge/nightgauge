@@ -39,17 +39,8 @@ export function getDiscoveryTabHtml(data: DiscoveryActivityData | null): string 
   return `
     <div class="discovery-tab">
       <div class="discovery-tab-header">
+        <!-- Bound by a delegated click in the dashboard script (#3984). -->
         <button class="action-btn" id="discoveryRefreshBtn" title="Force refresh">&#8635;</button>
-        <script>
-          (function() {
-            var btn = document.getElementById('discoveryRefreshBtn');
-            if (btn) {
-              btn.addEventListener('click', function() {
-                vscode.postMessage({ type: 'discoveryRefresh' });
-              });
-            }
-          })();
-        </script>
       </div>
       ${getSummaryCardsHtml(summary)}
       ${

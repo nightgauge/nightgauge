@@ -1034,12 +1034,19 @@ export function getHealthWidgetStyles(): string {
 }
 
 /**
- * Get JavaScript code for health widget interactivity
+ * Get JavaScript code for health widget interactivity.
+ *
+ * Defines a global `bindHealthWidget()` and calls it once. The dashboard's
+ * incremental-update handler (`DashboardHtml.ts`) calls it by name after it
+ * redraws the `health-widget` section (#3984), so keep the name in step.
  */
 export function getHealthWidgetScript(): string {
   // All event handlers use addEventListener instead of inline on* attributes
   // because the webview CSP uses script nonces which block inline handlers.
+  // Wrapped in bindHealthWidget() so the incremental redraw of the
+  // health-widget section can bind the replaced nodes again (#3984).
   return `
+    function bindHealthWidget() {
     // Health widget collapse/expand
     const healthWidgetHeader = document.getElementById('healthWidgetHeader');
     if (healthWidgetHeader) {
@@ -1092,5 +1099,7 @@ export function getHealthWidgetScript(): string {
         }
       });
     }
+    }
+    bindHealthWidget();
   `;
 }

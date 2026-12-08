@@ -494,8 +494,6 @@ export function getAnalyticsSectionHtml(
   // Issue #3269 — budget vs actual stats
   budgetVsActualStats: BudgetVsActualStageStat[] = []
 ): string {
-  const outliers = displayRun ? computeOutliers(displayRun, stageAverages) : [];
-
   return `
     <details class="collapsible-section" open>
       <summary class="section-toggle">
@@ -505,12 +503,37 @@ export function getAnalyticsSectionHtml(
       </summary>
       <div class="section-content">
         <div id="section-analytics">
-          ${getAnalyticsCostSubsectionHtml(costSummary, costHistory, costPerIssue, perModeRollup, modeFilter, costCapWarningRows, budgetVsActualStats)}
-          ${getAnalyticsPerformanceSubsectionHtml(displayRun, timeSavingsConfig, stageAverages, outliers, history, stallThresholdRows)}
-          ${ptcMetrics && ptcMetrics.programmaticCalls > 0 ? getPTCMetricsSectionHtml(ptcMetrics) : ""}
+          ${getAnalyticsSectionContentHtml(costSummary, costHistory, displayRun, timeSavingsConfig, stageAverages, history, costPerIssue, ptcMetrics, perModeRollup, modeFilter, stallThresholdRows, costCapWarningRows, budgetVsActualStats)}
         </div>
       </div>
     </details>`;
+}
+
+/**
+ * The content of `#section-analytics`: what an incremental `analytics` update
+ * posts (#3984). Posting {@link getAnalyticsSectionHtml} there instead nests a
+ * second collapsible header inside the section.
+ */
+export function getAnalyticsSectionContentHtml(
+  costSummary: CostSummary | null,
+  costHistory: CostHistoryEntry[],
+  displayRun: PipelineRunSummary | null,
+  timeSavingsConfig: TimeSavingsConfig,
+  stageAverages: StageAverageMetrics[],
+  history: PipelineRunSummary[],
+  costPerIssue: IssueCostAggregation[],
+  ptcMetrics: PTCMetricsDisplayData | null,
+  perModeRollup: PerModeCostRollup | null = null,
+  modeFilter: ModeFilterValue = "all",
+  stallThresholdRows: StallThresholdRow[] = [],
+  costCapWarningRows: CostCapWarningRow[] = [],
+  budgetVsActualStats: BudgetVsActualStageStat[] = []
+): string {
+  const outliers = displayRun ? computeOutliers(displayRun, stageAverages) : [];
+  return `
+          ${getAnalyticsCostSubsectionHtml(costSummary, costHistory, costPerIssue, perModeRollup, modeFilter, costCapWarningRows, budgetVsActualStats)}
+          ${getAnalyticsPerformanceSubsectionHtml(displayRun, timeSavingsConfig, stageAverages, outliers, history, stallThresholdRows)}
+          ${ptcMetrics && ptcMetrics.programmaticCalls > 0 ? getPTCMetricsSectionHtml(ptcMetrics) : ""}`;
 }
 
 function getAnalyticsCostSubsectionHtml(
@@ -747,9 +770,11 @@ function getScript(): string {
         });
       });
 
-      // Project board refresh button (Issue #134)
-      document.getElementById('refreshProjectBoard')?.addEventListener('click', function() {
-        const btn = this;
+      // Project board refresh button (Issue #134). Delegated: an incremental
+      // update replaces the board's markup, button included (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#refreshProjectBoard');
+        if (!btn || btn.disabled) return;
         btn.classList.add('spinning');
         btn.disabled = true;
         vscode.postMessage({ type: 'refreshProjectBoard' });
@@ -761,7 +786,8 @@ function getScript(): string {
       });
 
       // Allowlist of valid section IDs for incremental updates (Issue #923)
-      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots']);
+      // The background-data widgets are drawn in place too (#3984).
+      const VALID_SECTIONS = new Set(['pipeline-progress', 'summary-cards', 'analytics', 'tool-calls', 'pipeline-slots', 'project-board', 'health-widget', 'model-routing', 'platform-quota', 'cost-estimate', 'discovery']);
       const VALID_TAB_IDS = ${JSON.stringify(VALID_TABS)};
 
       // Slot card click → open per-slot output channel. Delegated so it
@@ -775,6 +801,13 @@ function getScript(): string {
         }
       });
 
+      // Discovery refresh, delegated so it survives the discovery section's
+      // incremental redraw (#3984).
+      document.addEventListener('click', function(event) {
+        const btn = event.target.closest && event.target.closest('#discoveryRefreshBtn');
+        if (btn) vscode.postMessage({ type: 'discoveryRefresh' });
+      });
+
       // Debounce accumulator: coalesces rapid incremental updates per section (Issue #1244)
       var _pendingIncrementalUpdates = {};
       var _incrementalUpdateTimer = null;
@@ -783,6 +816,8 @@ function getScript(): string {
           var el = document.getElementById('section-' + section);
           if (el) {
             el.innerHTML = _pendingIncrementalUpdates[section];
+            // innerHTML drops the listeners bound to the old nodes (#3984).
+            if (section === 'health-widget' && typeof bindHealthWidget === 'function') bindHealthWidget();
           }
         });
         _pendingIncrementalUpdates = {};
@@ -1095,8 +1130,10 @@ export function getDashboardHtml(
       ${getPipelineSlotsHtml(pipelineSlotsView ?? null)}
       </div>
 
-      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655) -->
+      <!-- PRIORITY 0: Pipeline Health Widget (Issue #655); redrawn incrementally (#3984) -->
+      <div id="section-health-widget">
       ${healthWidgetHtml}
+      </div>
 
       <!-- PRIORITY 0.5: Pipeline Health Check Report (Issue #1104) -->
       ${getHealthCheckReportHtml(healthCheckReport)}
@@ -1106,14 +1143,20 @@ export function getDashboardHtml(
       ${getSummaryCardsHtml(aggregates, scope)}
       </div>
 
-      <!-- PRIORITY 2.6: Project Board Summary (Issue #134) -->
+      <!-- PRIORITY 2.6: Project Board Summary (Issue #134); redrawn incrementally (#3984) -->
+      <div id="section-project-board">
       ${getProjectBoardWidgetHtml(projectBoardData ?? null)}
+      </div>
 
       <!-- PRIORITY 2.7: Model Routing Summary (Issue #734) -->
+      <div id="section-model-routing">
       ${getModelRoutingWidgetHtml(modelRoutingMetrics ?? null)}
+      </div>
 
       <!-- PRIORITY 2.8: Platform Quota (Issue #1479) -->
+      <div id="section-platform-quota">
       ${getPlatformQuotaSectionHtml(platformQuotaData ?? null)}
+      </div>
 
       <!-- PRIORITY 2.9: Adapter Usage & Quota (Issue #661) — every window in
            the AdapterUsageService snapshot the status-bar meter reads, plus
@@ -1152,7 +1195,7 @@ export function getDashboardHtml(
             currentRun ? (modelEscalations ?? []) : []
           )}
           </div>
-          ${currentRun ? getCostEstimateWidgetHtml(costEstimate ?? null) : ""}
+          ${currentRun ? `<div id="section-cost-estimate">${getCostEstimateWidgetHtml(costEstimate ?? null)}</div>` : ""}
         </div>
       </details>`
           : '<div class="empty-state"><p>No pipeline runs yet. Run a pipeline to see progress here.</p></div>'
@@ -1209,7 +1252,9 @@ export function getDashboardHtml(
 
     <div class="tab-panel${activeTab === "discovery" ? " active" : ""}" id="tab-panel-discovery" role="tabpanel" aria-labelledby="tab-discovery">
       <!-- Discovery Activity (Issue #2434) — autonomous self-improvement loop -->
+      <div id="section-discovery">
       ${getDiscoveryTabHtml(discoveryActivityData ?? null)}
+      </div>
     </div>
 
     <div class="tab-panel${activeTab === "cost" ? " active" : ""}" id="tab-panel-cost" role="tabpanel" aria-labelledby="tab-cost">
