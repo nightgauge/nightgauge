@@ -62,9 +62,20 @@ export const capturedPanels: CapturedPanel[] = [];
 
 function makePanel(): CapturedPanel {
   let messageHandler: ((message: unknown) => unknown) | undefined;
+  let html = "";
   return {
     webview: {
-      html: "",
+      get html() {
+        return html;
+      },
+      // Each assignment is a document that loads at once and reports in, as
+      // a real webview's does. The dashboard holds every render while the
+      // last document is unanswered (#3984), and this tier is about data
+      // arrival, not load timing. `scrollPosition` changes no dashboard state.
+      set html(value: string) {
+        html = value;
+        void messageHandler?.({ type: "scrollPosition", scrollY: 0 });
+      },
       cspSource: "vscode-resource:",
       onDidReceiveMessage: vi.fn((handler: (message: unknown) => unknown) => {
         messageHandler = handler;

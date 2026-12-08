@@ -11,9 +11,12 @@ and this project adheres to
 
 ### Fixed
 
-- The dashboard recovers when its webview never loads a document: if no document reports in
-  within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
-  tab switches it was holding. (#3975)
+- The dashboard loads while a pipeline run is active. Phase and slot events no longer reload
+  the whole page on every event, which kept it from ever finishing loading. They update the
+  page in place, the project board included, and so does the data the dashboard loads in the
+  background when it opens, so opening it renders the page once. The Analytics section no
+  longer shows a second Analytics header after an update, and the discovery refresh button
+  works. (#3984)
 - Status-change automations now dispatch when a status is set from the extension: the trigger
   calls the extension's bundled binary instead of looking for `nightgauge` on `PATH` (#3966).
 

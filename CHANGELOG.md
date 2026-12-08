@@ -16,10 +16,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
-- The dashboard recovers when its webview never loads a document: if no document reports in
-  within 5 seconds of a render, it replaces the panel once, keeping the selected tab and any
-  tab switches it was holding. The demo host smoke now waits for the document load report and
-  names a missing one with the time of the last render. (#3975)
+- The dashboard loads while a pipeline run is active. Phase and slot events used to re-render
+  the whole page each time, faster than a busy window could load it, so the page never
+  finished loading (#3975 saw 53 reloads). Run events now update the page in place, the
+  project board included, and so does the data the dashboard loads in the background when it
+  opens (health, model routing, cost, platform quota, discovery): opening it renders the page
+  once. The Analytics section no longer shows a second Analytics header after an update, and
+  the discovery refresh button works. No render replaces a page that has not reported in yet, except
+  one forced render if the page stays silent for 5 seconds. The #3975 panel replacement is
+  removed. The VS Code host smoke checks on every run that the dashboard
+  loads after a single render, and the demo host smoke names a missing load report with the
+  time of the last render. (#3984)
 - The `opencode-integration` CI job runs again: the OpenCode installer pin now matches the
   reviewed `https://opencode.ai/v2/install` (sha256 `64b7f16c…e255`) after upstream
   `anomalyco/opencode` `da234d3560`, which makes the installer honour `NPM_CONFIG_REGISTRY` and

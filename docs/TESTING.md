@@ -271,9 +271,16 @@ Implementation notes that are load-bearing rather than incidental:
    `render-ms <panel> <ms>` line — pass or fail — and disposes the panel from
    a `finally`, so a render that never settles cannot skip disposal and
    cascade into "no panel from this suite is left open" as a second,
-   unrelated-looking failure. The per-panel timing is what will let a future
-   change justify Dashboard's render budget from measured CI distributions
-   instead of the single anecdotal data point that motivated this.
+   unrelated-looking failure. A case with `loadCheck` (the Dashboard) also
+   waits, within the same budget, for its first document to report in, and
+   asserts that it took exactly one `html` assignment
+   (`assignmentsBeforeFirstLoad` in `tests/launcher/documentLoad.ts`). A
+   higher count means renders replaced a document while it loaded, which kept
+   #3975's panel from ever loading (#3984). When `html` assignments cannot be
+   captured, the case prints that the load check did not run. The per-panel
+   timing is what will let a future change justify Dashboard's render budget
+   from measured CI distributions instead of the single anecdotal data point
+   that motivated this.
 
 5. **A failed window can be diagnosed from the gate's own artefacts (#2747).**
    The launcher prints the load average and core count before each window
@@ -315,9 +322,9 @@ Implementation notes that are load-bearing rather than incidental:
    the panel's view state as the workbench reported it (#3662): a panel never
    reported visible never had its document built. Before the steps, the case
    waits for a webview message after the last `html` assignment as well as the
-   four posts, following the live panel: the dashboard replaces a panel whose
-   webview loads no document within 5 s, once per `show()` (#3975). A missing
-   report fails with `missing document load report`, the last assignment's
+   four posts. The dashboard defers every render while a document has not
+   reported in, and forces one render if none reports in within 5 s (#3984).
+   A missing report fails with `missing document load report`, the last assignment's
    ISO time and offset, and the assignment count (`tests/launcher/documentLoad.ts`).
    The
    case sets its own harness timeout (`test(name, fn, { timeoutMs })`), so the

@@ -35,6 +35,7 @@ import {
   waitForRenderThenDispose,
 } from "../fixture.js";
 import { extension } from "./activation.suite.js";
+import { assignmentsBeforeFirstLoad } from "../../launcher/documentLoad.js";
 
 import { PipelineSummary } from "../../../src/views/summary/PipelineSummary.js";
 import { ApprovalDialog } from "../../../src/views/approval/ApprovalDialog.js";
@@ -68,6 +69,11 @@ interface PanelCase {
   open: () => Promise<void>;
   /** True when `open()` goes through a registered command. */
   viaCommand?: string;
+  /**
+   * Also require the panel's first document to report in after exactly one
+   * html assignment before it is disposed (#3984).
+   */
+  loadCheck?: boolean;
 }
 
 function extensionUri(): vscode.Uri {
@@ -105,6 +111,7 @@ const PANEL_CASES: PanelCase[] = [
     viewType: "nightgaugeDashboard",
     viaCommand: "nightgauge.showDashboard",
     open: () => run("nightgauge.showDashboard"),
+    loadCheck: true,
   },
   {
     name: "SettingsPanel",
@@ -261,16 +268,36 @@ suite("webviews", () => {
       // pass or timeout — so a render that never settles cannot skip
       // disposal and cascade into "no panel from this suite is left open"
       // as a second, unrelated-looking failure (#1327).
+      // A load-checked case also waits, within the same budget, for the first
+      // document to report in, so the count below is read before disposal.
+      let assignmentsBeforeLoad: number | undefined;
       const html = await waitForRenderThenDispose(
         panelCase.name,
         () => {
           const body = match.panel.webview.html;
-          return body && body.trim().length > 0 ? body : undefined;
+          if (!body || body.trim().length === 0) return undefined;
+          if (!panelCase.loadCheck || !match.htmlCaptured) return body;
+          assignmentsBeforeLoad = assignmentsBeforeFirstLoad(match);
+          return assignmentsBeforeLoad === undefined ? undefined : body;
         },
         RENDER_BUDGET_MS,
         () => match.panel.dispose()
       );
       assert.ok(html.length > 0);
+      if (panelCase.loadCheck && !match.htmlCaptured) {
+        console.log(`[webviews] ${panelCase.name}: load check did not run (html not captured)`);
+      } else if (panelCase.loadCheck) {
+        // The dashboard defers every render while a document loads (#3984):
+        // more than one assignment here is the churn that kept #3975's panel
+        // from ever loading.
+        assert.equal(
+          assignmentsBeforeLoad,
+          1,
+          `${panelCase.name}'s first document loaded after ${String(assignmentsBeforeLoad)} ` +
+            "html assignments " +
+            `(${match.htmlSetAt.length} in total, ${match.receivedAt.length} webview messages)`
+        );
+      }
 
       await waitFor(
         () => match.disposed || undefined,

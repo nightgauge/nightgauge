@@ -41,3 +41,18 @@ export function missingLoadReport(p: DocumentLoadTimings, caseStart: number): st
     `${p.htmlSetAt.length} html assignments)`
   );
 }
+
+/**
+ * How many html assignments the panel made before its first document
+ * reported in, or undefined while none has (#3984). The dashboard defers
+ * every render while a document loads, so a healthy panel answers 1: a
+ * higher count is the reassignment churn that kept #3975's panel from ever
+ * loading.
+ */
+export function assignmentsBeforeFirstLoad(p: DocumentLoadTimings): number | undefined {
+  const firstHtml = p.htmlSetAt[0];
+  if (firstHtml === undefined) return undefined;
+  const loadedAt = p.receivedAt.find((at) => at >= firstHtml);
+  if (loadedAt === undefined) return undefined;
+  return p.htmlSetAt.filter((at) => at <= loadedAt).length;
+}

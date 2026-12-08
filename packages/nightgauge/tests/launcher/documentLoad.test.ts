@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { documentLoadedAfterLastHtml, missingLoadReport } from "./documentLoad";
+import {
+  assignmentsBeforeFirstLoad,
+  documentLoadedAfterLastHtml,
+  missingLoadReport,
+} from "./documentLoad";
 
 describe("documentLoad (#3975)", () => {
   const start = Date.UTC(2026, 11, 7, 3, 20, 0);
@@ -36,5 +40,52 @@ describe("documentLoad (#3975)", () => {
     expect(missingLoadReport({ htmlSetAt: [], receivedAt: [], htmlCaptured: true }, start)).toBe(
       "missing document load report: no html assignment was recorded"
     );
+  });
+});
+
+describe("assignmentsBeforeFirstLoad (#3984)", () => {
+  const start = Date.UTC(2026, 11, 8, 10, 0, 0);
+
+  it("is undefined until a document reports in after the first assignment", () => {
+    expect(
+      assignmentsBeforeFirstLoad({ htmlSetAt: [], receivedAt: [start], htmlCaptured: true })
+    ).toBeUndefined();
+    expect(
+      assignmentsBeforeFirstLoad({
+        htmlSetAt: [start + 10],
+        receivedAt: [start],
+        htmlCaptured: true,
+      })
+    ).toBeUndefined();
+  });
+
+  it("counts one when the first document loaded before any reassignment", () => {
+    const p = {
+      htmlSetAt: [start + 10, start + 500],
+      receivedAt: [start + 200],
+      htmlCaptured: true,
+    };
+    expect(assignmentsBeforeFirstLoad(p)).toBe(1);
+  });
+
+  it("counts an assignment in the load report's millisecond as made before the load", () => {
+    // The host stamps both at millisecond resolution. The dashboard replays a
+    // held render a debounce after the load, never in the same millisecond, so
+    // a tie means a render did not wait for the load.
+    const p = {
+      htmlSetAt: [start + 10, start + 200],
+      receivedAt: [start + 200],
+      htmlCaptured: true,
+    };
+    expect(assignmentsBeforeFirstLoad(p)).toBe(2);
+  });
+
+  it("counts every assignment that replaced a document before one loaded", () => {
+    const p = {
+      htmlSetAt: [start + 10, start + 160, start + 310],
+      receivedAt: [start + 400],
+      htmlCaptured: true,
+    };
+    expect(assignmentsBeforeFirstLoad(p)).toBe(3);
   });
 });
