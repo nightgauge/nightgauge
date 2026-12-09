@@ -7912,6 +7912,27 @@ var prMergeReviewRecheck = func(workdir, ownerRepo string, issue, pr int) func(c
 	return runner.QueueReviewRecheck(pmstages.NewRepoReviewReader(workdir, ownerRepo), workdir, issue, pr, time.Time{})
 }
 
+// prMergeClosedIssueRecheck builds the merge-queue poll hook that holds a
+// queued PR whose issue was closed during the wait while its body still
+// closes it (#3840). It is the orchestrator's own check
+// (DeterministicRunner.QueueClosedIssueRecheck), with reads bound to
+// ownerRepo, and fails open on any read error. A seam for tests.
+var prMergeClosedIssueRecheck = func(workdir, ownerRepo string, issue, pr int) func(context.Context, gh.MergeQueueStatus) error {
+	return pmstages.NewDeterministicRunner().QueueClosedIssueRecheck(pmstages.NewRepoClosedIssueReader(workdir, ownerRepo), workdir, issue, pr)
+}
+
+// prMergeHoldReason reports whether err is a queue-wait hold raised by one of
+// the poll hooks `nightgauge pr merge` installs, with its reason.
+func prMergeHoldReason(err error) (string, bool) {
+	if reason, held := pmstages.QueueClosedIssueHoldOutcome(err); held {
+		return reason, true
+	}
+	if out, held := pmstages.QueueReviewHoldOutcome(err); held {
+		return out.Reason, true
+	}
+	return "", false
+}
+
 func buildBlockedMergeError(issueNumber int, blocker hooks.OpenDependency) string {
 	url := fmt.Sprintf("https://github.com/%s/issues/%d", blocker.Repo, blocker.Number)
 	return fmt.Sprintf(
@@ -8018,27 +8039,34 @@ func prMergeCmd() *cobra.Command {
 				// stage's wall-clock budget leaves it out.
 				defer recordPRMergeQueueWait(&svc.QueueWait, issueNumber)()
 			}
-			// The review ledger is per issue: with no --issue and no issue in
-			// the head branch there is no ledger to evaluate against, so the
-			// re-check is not installed (#3482).
-			if reviewIssue := prMergeReviewIssue(issueNumber, pr.HeadRef); reviewIssue > 0 {
+			// The queued-poll hooks are per issue: with no --issue and no issue
+			// in the head branch there is no ledger and no issue to re-check,
+			// so neither the closed-issue check (#3840) nor the review
+			// re-check (#3482) is installed.
+			if queueIssue := prMergeReviewIssue(issueNumber, pr.HeadRef); queueIssue > 0 {
 				if workdir, wdErr := os.Getwd(); wdErr != nil {
-					fmt.Fprintf(os.Stderr, "WARNING: queue-wait review re-check not installed: %v\n", wdErr)
+					fmt.Fprintf(os.Stderr, "WARNING: queue-wait poll hooks (closed-issue, review) not installed: %v\n", wdErr)
 				} else {
-					if hook := prMergeReviewRecheck(workdir, ownerPart+"/"+repoPart, reviewIssue, number); hook != nil {
+					// The closed-issue check runs ahead of the review re-check,
+					// as in the orchestrator's queue wait (#3840).
+					ownerRepo := ownerPart + "/" + repoPart
+					if hook := pmstages.ComposeQueuePollHooks(
+						prMergeClosedIssueRecheck(workdir, ownerRepo, queueIssue, number),
+						prMergeReviewRecheck(workdir, ownerRepo, queueIssue, number),
+					); hook != nil {
 						svc.QueueWait.OnPoll = hook
 					}
 				}
 			}
 			sha, err := svc.MergePRWithStrategy(cmd.Context(), pr.NodeID, strategy)
-			if out, held := pmstages.QueueReviewHoldOutcome(err); held {
+			if reason, held := prMergeHoldReason(err); held {
 				// Not merged: the PR left the queue and its branch stays.
 				if outputJSON {
-					if perr := printJSON(&prMergeResult{Merged: false, Strategy: strings.ToLower(strategy), Held: true, HoldReason: out.Reason}); perr != nil {
+					if perr := printJSON(&prMergeResult{Merged: false, Strategy: strings.ToLower(strategy), Held: true, HoldReason: reason}); perr != nil {
 						return errors.Join(perr, fmt.Errorf("PR #%d not merged: %w", number, err))
 					}
 				} else {
-					fmt.Printf("PR #%d held in the merge queue and dequeued: %s\n", number, out.Reason)
+					fmt.Printf("PR #%d held in the merge queue and dequeued: %s\n", number, reason)
 				}
 				return fmt.Errorf("PR #%d not merged: %w", number, err)
 			}

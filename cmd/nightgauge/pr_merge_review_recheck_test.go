@@ -127,6 +127,10 @@ func runPRMergeCapture(t *testing.T, handler http.HandlerFunc, extra ...string) 
 // counts the hook's calls.
 func stubReviewRecheck(t *testing.T, reader pmstages.ReviewReader, calls *int, gotIssue *int) {
 	t.Helper()
+	// Keep the closed-issue seam (#3840) off the real gh in review tests.
+	prevClosed := prMergeClosedIssueRecheck
+	prMergeClosedIssueRecheck = func(string, string, int, int) func(context.Context, gh.MergeQueueStatus) error { return nil }
+	t.Cleanup(func() { prMergeClosedIssueRecheck = prevClosed })
 	prev := prMergeReviewRecheck
 	prMergeReviewRecheck = func(workdir, ownerRepo string, issue, pr int) func(context.Context, gh.MergeQueueStatus) error {
 		if ownerRepo != "acme/widget" || pr != 24 {

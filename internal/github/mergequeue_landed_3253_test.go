@@ -18,7 +18,11 @@ type landedFake struct {
 	compareStatus string // IDENTICAL, BEHIND, AHEAD, DIVERGED
 	compareErr    error
 	compares      int
-	failedChecks  []string
+	// compareOID is the merge-group commit the compare expects (default
+	// testMergeGroupOID); comparedOIDs records every commit compared (#3840).
+	compareOID   string
+	comparedOIDs []string
+	failedChecks []string
 	// emptyCheckReads is how many merge-group check reads come back empty
 	// before failedChecks are reported (checks that register late).
 	emptyCheckReads int
@@ -32,7 +36,13 @@ func (f *landedFake) queue() *MergeQueue {
 		switch {
 		case strings.Contains(query, "compare(headRef"):
 			f.compares++
-			if vars["oid"] != testMergeGroupOID {
+			want := f.compareOID
+			if want == "" {
+				want = testMergeGroupOID
+			}
+			oid, _ := vars["oid"].(string)
+			f.comparedOIDs = append(f.comparedOIDs, oid)
+			if oid != want {
 				return nil, errors.New("compare asked for the wrong commit")
 			}
 			if f.compareErr != nil {
@@ -279,5 +289,62 @@ func TestMergeGroupOnBase_Statuses(t *testing.T) {
 	})
 	if on, err := q.MergeGroupOnBase(context.Background(), "PR_1", testMergeGroupOID); on || err == nil {
 		t.Errorf("null baseRef: on=%v err=%v, want false with an error", on, err)
+	}
+}
+
+// requeueStatuses is a PR queued with merge-group commit A, removed, then
+// re-queued with a new merge-group commit B and removed again (#3840).
+func requeueStatuses(a, b string) []map[string]any {
+	return []map[string]any{
+		prNode("OPEN", true, true, entry("AWAITING_CHECKS", a), ""),
+		goneNode(),
+		prNode("OPEN", true, true, entry("AWAITING_CHECKS", b), ""),
+		goneNode(), goneNode(), goneNode(),
+	}
+}
+
+// TestWait_Requeue_NewMergeGroupOID_ComparesNewHead is #3840 Part B: after a
+// re-queue the landed check compares the new merge-group commit, never the
+// stale one.
+func TestWait_Requeue_NewMergeGroupOID_ComparesNewHead(t *testing.T) {
+	const a, b = "aaaa00000001", "bbbb00000002"
+	f := &landedFake{compareStatus: "IDENTICAL", compareOID: b, statuses: requeueStatuses(a, b)}
+	st, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	if err != nil {
+		t.Fatalf("Wait: %v (compared %v), want the landed merge of %s", err, f.comparedOIDs, b)
+	}
+	if !st.LandedOnBase || st.MergeCommitOID != b {
+		t.Errorf("status = %+v, want LandedOnBase with MergeCommitOID %s", st, b)
+	}
+	assertNoStaleCompare(t, f.comparedOIDs, a)
+}
+
+// TestWait_Requeue_NewMergeGroupOID_DequeueNamesNewHead: a re-queued PR whose
+// new commit is not on the base is dequeued naming the new commit.
+func TestWait_Requeue_NewMergeGroupOID_DequeueNamesNewHead(t *testing.T) {
+	const a, b = "aaaa00000001", "bbbb00000002"
+	f := &landedFake{compareStatus: "DIVERGED", compareOID: b, statuses: requeueStatuses(a, b)}
+	_, err := f.queue().Wait(context.Background(), "PR_1", MergeQueueStatus{}, landedOpts())
+	var qe *MergeQueueError
+	if !errors.As(err, &qe) || qe.Kind != MergeQueueDequeued || qe.EntryHeadOID != b {
+		t.Fatalf("err = %#v, want MergeQueueDequeued with EntryHeadOID %s", err, b)
+	}
+	assertNoStaleCompare(t, f.comparedOIDs, a)
+}
+
+// assertNoStaleCompare fails when the stale commit was compared after the
+// re-queue: only compares before the first compare of a newer commit may name it.
+func assertNoStaleCompare(t *testing.T, compared []string, stale string) {
+	t.Helper()
+	seenNew := false
+	for _, oid := range compared {
+		if oid != stale {
+			seenNew = true
+		} else if seenNew {
+			t.Fatalf("compared %v: stale commit %s compared after the re-queue", compared, stale)
+		}
+	}
+	if !seenNew {
+		t.Fatalf("compared %v: the new merge-group commit was never compared", compared)
 	}
 }
