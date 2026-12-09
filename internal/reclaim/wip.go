@@ -91,18 +91,12 @@ type WipRef struct {
 
 // Age is how long the preserved work has been sitting unclaimed.
 func (w WipRef) Age(now time.Time) time.Duration {
-	if w.CommittedAt.IsZero() {
-		return 0
-	}
-	if d := now.Sub(w.CommittedAt); d > 0 {
-		return d
-	}
-	return 0
+	return commitAge(w.CommittedAt, now)
 }
 
 // AgeDays is Age in whole days, the unit every other leak report uses.
 func (w WipRef) AgeDays(now time.Time) int {
-	return int(w.Age(now).Hours() / 24)
+	return wholeDays(w.Age(now))
 }
 
 // ListWipRefs enumerates every preserved-WIP anchor in a repository, newest
