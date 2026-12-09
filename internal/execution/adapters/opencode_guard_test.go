@@ -1594,7 +1594,8 @@ func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
 		t.Fatal(err)
 	}
 	interpreters := []string{"python", "python3.12", "ruby", "ruby3.3", "node", "node22", "nodejs",
-		"nodejs20", "php", "php8.2", "bun", "deno", "lua", "luajit", "osascript"}
+		"nodejs20", "php", "php8.2", "bun", "deno", "lua", "luajit", "osascript",
+		"tclsh", "tclsh8.6", "wish", "wish8.6", "expect"}
 	for _, dir := range []string{binDir, resolvedBin} {
 		gh := dir + "/gh"
 		var cmds []string
@@ -1606,7 +1607,7 @@ func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
 			cmds = append(cmds, awk+" -v f="+gh+` 'BEGIN{print "x" >f}'`)
 		}
 		// Accepted over-denies: a word holding an interpreter name before binDir.
-		cmds = append(cmds, "ls node_modules "+gh)
+		cmds = append(cmds, "ls node_modules "+gh, "ls expectations "+gh)
 		for _, cmd := range cmds {
 			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
 				t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
@@ -1627,7 +1628,8 @@ func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{"node22 -e 'x' /tmp/out", "ruby -e 'x' /tmp/out", "awk '{print}' /tmp/in",
-		binDir + "/gh pr view 1", resolvedBin + "/gh pr view 1"} {
+		"tclsh x.tcl /tmp/out", "wish x.tcl /tmp/out",
+		"expect x.exp /tmp/out", binDir + "/gh pr view 1", resolvedBin + "/gh pr view 1"} {
 		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
 			t.Errorf("%q resolves to %q, want it allowed", cmd, got)
 		}
