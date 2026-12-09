@@ -711,7 +711,12 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		if verb == "sed" {
-			targets, files := sedArgs(args)
+			targets, files, scripts := sedArgs(args)
+			for _, sc := range scripts {
+				if e.sedInlineExec(sc) {
+					return true
+				}
+			}
 			for _, t := range targets {
 				if e.checkTarget("sed w", t) {
 					return true
@@ -898,13 +903,13 @@ const sedValueLetters = "efl"
 const sedSubstFlagLetters = "gpiImMe"
 
 // sedArgs returns the files sed's script writes with its w/W command or the
-// s command's w flag (#3877), and the script files sed reads with -f/--file
-// (#3893). The script is every -e/--expression value, else the first operand
-// when no -f is given. Target extraction is broad: a target only matters when
-// it resolves inside binDir. Script files are read and checked wherever they
-// are (sedScriptFile).
-func sedArgs(args []shVal) (targets, files []shVal) {
-	var scripts []shVal
+// s command's w flag (#3877), the script files sed reads with -f/--file
+// (#3893), and the inline scripts themselves, whose e command and s///e flag
+// run a shell (sedInlineExec, #3885). The inline script is every
+// -e/--expression value, else the first operand when no -f is given. Target
+// extraction is broad: a target only matters when it resolves inside binDir.
+// Script files are read and checked wherever they are (sedScriptFile).
+func sedArgs(args []shVal) (targets, files, scripts []shVal) {
 	haveFile, opts := false, true
 	var operand *shVal
 	for j := 0; j < len(args); j++ {
@@ -974,7 +979,48 @@ func sedArgs(args []shVal) (targets, files []shVal) {
 			targets = append(targets, shVal{val: f, ok: true, tainted: s.tainted})
 		}
 	}
-	return targets, files
+	return targets, files, scripts
+}
+
+// sedExecVerb labels denials from an inline sed script that runs a shell.
+const sedExecVerb = "sed e"
+
+// sedInlineExec fails closed on an inline sed script whose e command or s///e
+// flag runs a shell (#3885). The shell command comes from the script or, for a
+// bare e and the s///e flag, from the pattern space, which sed reads from its
+// input; so, as interpreter does for a program read from stdin, an executing
+// script is denied whenever the command names binDir or NIGHTGAUGE_BIN, and
+// when it runs from a cwd inside binDir (perlProgram's rule). A script the
+// guard cannot resolve is denied in a command naming either. A script that
+// does not execute is left to the w/W target checks, so reading or matching
+// the bin dir stays allowed. sed -f script files keep sedScriptFile's rule.
+func (e *binDirEval) sedInlineExec(sc shVal) bool {
+	if sc.ok && !sedExecs(sc.val) {
+		return false
+	}
+	what := "a script"
+	if !sc.ok {
+		what = "an unresolved script"
+	}
+	if e.mentions || e.namesBin || sc.tainted {
+		return e.deny(sedExecVerb, what+" in a command naming binDir or "+binDirEnvVar)
+	}
+	if sc.ok && (e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint) {
+		return e.deny(sedExecVerb, "a script run from the cwd "+e.cwd)
+	}
+	return false
+}
+
+// sedExecs reports whether script may run a shell: an e that is not part of a
+// word, which covers the e command and the s command's e flag. Detection is
+// broad, as sedWriteFiles' is: it only matters with a binDir condition.
+func sedExecs(script string) bool {
+	for i := 0; i < len(script); i++ {
+		if script[i] == 'e' && (i == 0 || !isSedWordByte(script[i-1])) {
+			return true
+		}
+	}
+	return false
 }
 
 // sedVerb labels denials from a sed script file.

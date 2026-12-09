@@ -26,6 +26,11 @@ changelog, and the release workflow refuses a tag that does not.
   permission map. A Tcl one-liner whose command names the bin dir or derives from
   `NIGHTGAUGE_BIN`, or reads its program from stdin there, is denied, as python and node
   already were (#3885).
+- The OpenCode bin-dir guard now denies sed's `e` command and the `s///e` flag in inline
+  scripts (`-e`, `--expression`, or the script operand) when the command names the bin dir
+  or `NIGHTGAUGE_BIN`, or runs from a directory inside the bin dir. Before, only `sed -f`
+  script files were checked, so `sed '1e cp x <bin dir>/gh' f` and
+  `echo "cp x <bin dir>/gh" | sed e` ran (#3885).
 - The Action Center's `journal.jsonl` no longer grows forever. The 30-day terminal-card prune
   now also drops journal lines for requests whose card is gone and that are older than the
   30-day retention window; lines for open or retained requests are kept. The prune itself now
