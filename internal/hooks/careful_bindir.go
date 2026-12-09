@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -711,7 +712,12 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		if verb == "sed" {
-			targets, files := sedArgs(args)
+			targets, files, scripts := sedArgs(args)
+			for _, sc := range scripts {
+				if e.sedInlineExec(sc) {
+					return true
+				}
+			}
 			for _, t := range targets {
 				if e.checkTarget("sed w", t) {
 					return true
@@ -898,13 +904,13 @@ const sedValueLetters = "efl"
 const sedSubstFlagLetters = "gpiImMe"
 
 // sedArgs returns the files sed's script writes with its w/W command or the
-// s command's w flag (#3877), and the script files sed reads with -f/--file
-// (#3893). The script is every -e/--expression value, else the first operand
-// when no -f is given. Target extraction is broad: a target only matters when
-// it resolves inside binDir. Script files are read and checked wherever they
-// are (sedScriptFile).
-func sedArgs(args []shVal) (targets, files []shVal) {
-	var scripts []shVal
+// s command's w flag (#3877), the script files sed reads with -f/--file
+// (#3893), and the inline scripts themselves, whose e command and s///e flag
+// run a shell (sedInlineExec, #3885). The inline script is every
+// -e/--expression value, else the first operand when no -f is given. Target
+// extraction is broad: a target only matters when it resolves inside binDir.
+// Script files are read and checked wherever they are (sedScriptFile).
+func sedArgs(args []shVal) (targets, files, scripts []shVal) {
 	haveFile, opts := false, true
 	var operand *shVal
 	for j := 0; j < len(args); j++ {
@@ -974,7 +980,446 @@ func sedArgs(args []shVal) (targets, files []shVal) {
 			targets = append(targets, shVal{val: f, ok: true, tainted: s.tainted})
 		}
 	}
-	return targets, files
+	return targets, files, scripts
+}
+
+// sedExecVerb labels denials from an inline sed script that runs a shell.
+const sedExecVerb = "sed e"
+
+// sedInlineExec fails closed on an inline sed script whose e command or s///e
+// flag runs a shell (#3885). The shell command comes from the script or, for a
+// bare e and the s///e flag, from the pattern space, which sed reads from its
+// input; so, as interpreter does for a program read from stdin, an executing
+// script is denied whenever the command names binDir or NIGHTGAUGE_BIN, and
+// when it runs from a cwd inside binDir (perlProgram's rule). A script the
+// guard cannot resolve is denied in a command naming either. A script that
+// does not execute is left to the w/W target checks, so reading or matching
+// the bin dir stays allowed. An executing script is then checked by
+// sedExecShell. sed -f script files keep sedScriptFile's rule.
+func (e *binDirEval) sedInlineExec(sc shVal) bool {
+	if sc.ok && !sedExecs(sc.val) {
+		return false
+	}
+	what := "a script"
+	if !sc.ok {
+		what = "an unresolved script"
+	}
+	if e.mentions || e.namesBin || sc.tainted {
+		return e.deny(sedExecVerb, what+" in a command naming binDir or "+binDirEnvVar)
+	}
+	if sc.ok && e.sedExecShell(sedExecVerb, "a script", sc.val) {
+		return true
+	}
+	if sc.ok && (e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint) {
+		return e.deny(sedExecVerb, "a script run from the cwd "+e.cwd)
+	}
+	return false
+}
+
+// sedExecShell denies an executing sed script (#3885) whose shell text,
+// once sed's escapes are decoded, names binDir or NIGHTGAUGE_BIN, or whose
+// e command text or s///e replacement the guard's shell evaluation denies,
+// as it does sh -c's script: $HOME, ~, quote splicing and command
+// substitution resolve there. A bare e or an s///e whose replacement only
+// completes a command read from sed's input is judged by the script alone.
+func (e *binDirEval) sedExecShell(verb, what, script string) bool {
+	if !sedExecs(script) {
+		return false
+	}
+	plain := sedUnescape(script)
+	if strings.Contains(plain, binDirEnvVar) {
+		return e.deny(verb, what+" naming "+binDirEnvVar)
+	}
+	for _, form := range e.forms {
+		if strings.Contains(plain, form) {
+			return e.deny(verb, what+" naming "+form)
+		}
+	}
+	for _, text := range sedShellTexts(script) {
+		sub := e.clone()
+		sub.depth++
+		if sub.run(text) {
+			e.denyVerb, e.denyWhat = sub.denyVerb, sub.denyWhat
+			return true
+		}
+	}
+	return false
+}
+
+// sedShellTexts returns the shell text each e command (the rest of its line)
+// and each s command carrying the e flag (its decoded replacement) runs. A
+// script sedParse reads is answered from its parse; any other script falls
+// back to sedShellTextsBytes, which fails closed.
+//
+// The byte scan's texts are always added, so a mis-parse can only add checks.
+// A bare e runs a pattern space earlier commands built, so each s replacement
+// and a/i/c text, and their concatenation in script order, is checked too.
+func sedShellTexts(script string) []string {
+	out := sedShellTextsBytes(script)
+	p, ok := sedParse(script)
+	if !ok {
+		return out
+	}
+	add := func(t string) {
+		if strings.TrimSpace(t) != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	for _, t := range p.texts {
+		add(t)
+	}
+	if p.bareExec {
+		for _, t := range p.repls {
+			add(t)
+		}
+		add(strings.Join(p.repls, ""))
+		add(strings.Join(p.repls, " "))
+	}
+	return out
+}
+
+// sedShellTextsBytes is sedShellTexts' fallback for a script sedParse cannot
+// read. It uses the word-boundary rule sedExecsBytes does, and also reads
+// every e and every s with no skipping, so a mis-parse cannot hide one.
+func sedShellTextsBytes(script string) []string {
+	var out []string
+	for i := 0; i < len(script); i++ {
+		c := script[i]
+		if i > 0 && isSedWordByte(script[i-1]) {
+			continue
+		}
+		switch c {
+		case 's':
+			repl, flags, end, ok := sedSubst(script, i)
+			if !ok {
+				continue
+			}
+			if strings.ContainsRune(flags, 'e') && strings.TrimSpace(repl) != "" {
+				out = append(out, repl)
+			}
+			i = end - 1
+		case 'e':
+			end := strings.IndexByte(script[i:], '\n')
+			if end < 0 {
+				end = len(script) - i
+			}
+			if text := strings.TrimSpace(script[i+1 : i+end]); text != "" {
+				out = append(out, text)
+			}
+			i += end
+		}
+	}
+	// Fail closed: an s inside a regex address can mis-parse as a substitution
+	// and hide a later e command or s///e, so every e that sedExecs counts
+	// contributes the rest of its line and every s that parses contributes
+	// its e-flagged replacement, with no skipping.
+	for i := 0; i < len(script); i++ {
+		if i > 0 && isSedWordByte(script[i-1]) {
+			continue
+		}
+		if script[i] == 's' {
+			repl, flags, _, ok := sedSubst(script, i)
+			if ok && strings.ContainsRune(flags, 'e') && strings.TrimSpace(repl) != "" &&
+				!slices.Contains(out, repl) {
+				out = append(out, repl)
+			}
+			continue
+		}
+		if script[i] != 'e' {
+			continue
+		}
+		end := strings.IndexByte(script[i:], '\n')
+		if end < 0 {
+			end = len(script) - i
+		}
+		if text := strings.TrimSpace(script[i+1 : i+end]); text != "" && !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// sedSubst parses the s command at script[i]: its decoded replacement, its
+// flag letters, and the index after them. ok is false when script[i] does not
+// start a complete s command.
+func sedSubst(script string, i int) (repl, flags string, end int, ok bool) {
+	if i+1 >= len(script) {
+		return "", "", 0, false
+	}
+	delim := script[i+1]
+	if delim == '\\' || delim == '\n' || delim == ' ' || delim == ';' {
+		return "", "", 0, false
+	}
+	var parts [2]string
+	j := i + 2
+	for k := 0; k < 2; k++ {
+		var b strings.Builder
+		for ; j < len(script) && script[j] != delim; j++ {
+			if script[j] == '\\' && j+1 < len(script) {
+				if script[j+1] != delim {
+					b.WriteByte('\\')
+				}
+				j++
+			}
+			b.WriteByte(script[j])
+		}
+		if j >= len(script) {
+			return "", "", 0, false
+		}
+		parts[k] = b.String()
+		j++
+	}
+	f := j
+	for j < len(script) && strings.IndexByte(sedSubstFlagLetters, script[j]) >= 0 || j < len(script) && script[j] >= '0' && script[j] <= '9' {
+		j++
+	}
+	return sedUnescape(parts[1]), script[f:j], j, true
+}
+
+// sedUnescape decodes sed's backslash escapes as GNU sed does in a
+// replacement: \xHH is the byte, \n and \t are newline and tab, and any other
+// escaped byte is itself (so \/ is /).
+func sedUnescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case 'x':
+			if i+2 < len(s) {
+				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+					b.WriteByte(byte(v))
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte('x')
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// sedExecs reports whether script may run a shell: an e command or an s
+// command carrying the e flag. A script sedParse reads is answered from its
+// parse, so a letter delimiter (szxzcmdze) counts and a path such as /home
+// does not; any other script falls back to sedExecsBytes, which fails closed.
+func sedExecs(script string) bool {
+	if p, ok := sedParse(script); ok {
+		return p.execs
+	}
+	return sedExecsBytes(script)
+}
+
+// sedExecsBytes is sedExecs' fallback: an e not preceded by a letter other
+// than an s-command flag (so `ge` counts and `ye` does not). It is broad, as
+// sedWriteFiles' is: it only matters with a binDir condition.
+func sedExecsBytes(script string) bool {
+	for i := 0; i < len(script); i++ {
+		if script[i] == 'e' && (i == 0 || !isSedWordByte(script[i-1])) {
+			return true
+		}
+	}
+	return false
+}
+
+// sedParsed is what sedParse reads from a sed script: whether it executes a
+// shell and the shell text each e command and s///e replacement runs.
+type sedParsed struct {
+	execs bool
+	texts []string
+	// bareExec is set by an e command with no text, which runs the
+	// pattern space; repls holds every s replacement and a/i/c text that
+	// may have built it.
+	bareExec bool
+	repls    []string
+}
+
+// sedParse reads script as GNU sed does (#3885): commands separated by ;,
+// newline or braces, each with up to two addresses (a line number, first~step,
+// $, /re/ or \cREc, with I/M flags, +N and ~N after a comma, and !). It
+// records every e command and every s command whose flags carry e; s and y
+// accept any delimiter. ok is false for a command or form it does not know,
+// and the caller then falls back to the byte rules, which fail closed.
+func sedParse(script string) (p sedParsed, ok bool) {
+	n := len(script)
+	i := 0
+	skipBlank := func() {
+		for i < n && (script[i] == ' ' || script[i] == '\t') {
+			i++
+		}
+	}
+	// toEOL reads to the end of the line. Only a, i and c text continues
+	// past a backslash-newline; comments, filenames and e text end at the
+	// first newline, as in GNU sed.
+	toEOL := func(cont bool) string {
+		start := i
+		for i < n && script[i] != '\n' {
+			if cont && script[i] == '\\' && i+1 < n {
+				i++
+			}
+			i++
+		}
+		return script[start:i]
+	}
+	regex := func(delim byte) bool {
+		for i < n && script[i] != delim {
+			if script[i] == '\\' {
+				i++
+			}
+			if i < n && script[i] == '\n' {
+				return false
+			}
+			i++
+		}
+		if i >= n {
+			return false
+		}
+		i++
+		return true
+	}
+	addr := func() (bool, bool) {
+		switch {
+		case i < n && script[i] >= '0' && script[i] <= '9':
+			for i < n && (script[i] >= '0' && script[i] <= '9' || script[i] == '~') {
+				i++
+			}
+		case i < n && script[i] == '$':
+			i++
+		case i < n && script[i] == '/':
+			i++
+			if !regex('/') {
+				return false, false
+			}
+		case i+1 < n && script[i] == '\\':
+			d := script[i+1]
+			if d == '\n' || d == '\\' {
+				return false, false
+			}
+			i += 2
+			if !regex(d) {
+				return false, false
+			}
+		default:
+			return false, true
+		}
+		for i < n && (script[i] == 'I' || script[i] == 'M') {
+			i++
+		}
+		return true, true
+	}
+	for {
+		for i < n && strings.IndexByte(" \t\n;{}", script[i]) >= 0 {
+			i++
+		}
+		if i >= n {
+			return p, true
+		}
+		if script[i] == '#' {
+			toEOL(false)
+			continue
+		}
+		had, good := addr()
+		if !good {
+			return p, false
+		}
+		if had && i < n && script[i] == ',' {
+			i++
+			if i < n && (script[i] == '+' || script[i] == '~') {
+				i++
+				for i < n && script[i] >= '0' && script[i] <= '9' {
+					i++
+				}
+			} else if a, g := addr(); !a || !g {
+				return p, false
+			}
+		}
+		skipBlank()
+		for i < n && script[i] == '!' {
+			i++
+			skipBlank()
+		}
+		if i >= n {
+			return p, false
+		}
+		c := script[i]
+		i++
+		switch c {
+		case '{', '}':
+			continue
+		case '=', 'd', 'D', 'g', 'G', 'h', 'H', 'n', 'N', 'p', 'P', 'x', 'z', 'F':
+		case 'l', 'L', 'q', 'Q':
+			skipBlank()
+			for i < n && script[i] >= '0' && script[i] <= '9' {
+				i++
+			}
+		case 'e':
+			skipBlank()
+			p.execs = true
+			if text := strings.TrimSpace(toEOL(false)); text != "" {
+				p.texts = append(p.texts, text)
+			} else {
+				p.bareExec = true
+			}
+			continue
+		case 'a', 'i', 'c':
+			p.repls = append(p.repls, sedUnescape(toEOL(true)))
+			continue
+		case 'r', 'R', 'w', 'W':
+			toEOL(false)
+			continue
+		case 'b', 't', 'T', ':', 'v':
+			// A label ends at ;, newline or blank, as in GNU sed; what
+			// follows must be a separator, or the parse fails closed.
+			skipBlank()
+			for i < n && strings.IndexByte("; \t\n", script[i]) < 0 {
+				i++
+			}
+		case 's':
+			repl, flags, end, sok := sedSubst(script, i-1)
+			if !sok {
+				return p, false
+			}
+			i = end
+			p.repls = append(p.repls, repl)
+			if strings.ContainsRune(flags, 'e') {
+				p.execs = true
+				if strings.TrimSpace(repl) != "" {
+					p.texts = append(p.texts, repl)
+				}
+			}
+			if i < n && script[i] == 'w' {
+				toEOL(false)
+				continue
+			}
+		case 'y':
+			if i >= n || script[i] == '\\' || script[i] == '\n' {
+				return p, false
+			}
+			d := script[i]
+			i++
+			if !regex(d) || !regex(d) {
+				return p, false
+			}
+		default:
+			return p, false
+		}
+		skipBlank()
+		if i < n && strings.IndexByte(";\n}#", script[i]) < 0 {
+			return p, false
+		}
+	}
 }
 
 // sedVerb labels denials from a sed script file.
@@ -989,7 +1434,9 @@ const sedScriptTargetMax = 256
 // NIGHTGAUGE_BIN is denied, as perl's is: sed's e command runs a shell. A
 // script read from stdin is handled as perl's: denied when the command names
 // binDir or NIGHTGAUGE_BIN, tracked as a piped program otherwise. A script
-// path the guard cannot resolve is denied when the command names either.
+// path the guard cannot resolve is denied when the command names either. An
+// executing script is also checked by sedExecShell, so a bin-dir path written
+// with sed escapes or spelled through $HOME is denied (#3885).
 func (e *binDirEval) sedScriptFile(f shVal) bool {
 	if f.ok && stdinScriptPaths[f.val] {
 		if e.mentions || e.namesBin {
@@ -1022,6 +1469,9 @@ func (e *binDirEval) sedScriptFile(f shVal) bool {
 		if bytes.Contains(b, []byte(form)) {
 			return e.deny(sedVerb, "a script "+p+" naming "+form)
 		}
+	}
+	if e.sedExecShell(sedVerb, "a script "+p, string(b)) {
+		return true
 	}
 	targets := sedWriteFiles(string(b))
 	if len(targets) > sedScriptTargetMax {
@@ -1088,7 +1538,8 @@ func isSedWordByte(c byte) bool {
 // stdin (`perl <<EOF`, `perl -`, `… | perl`), which is denied when the
 // command names binDir or NIGHTGAUGE_BIN anywhere. A script fed by input
 // redirection (`perl < f.pl`) is not read: lexShell drops input redirects, an
-// accepted limit.
+// accepted limit. A -e program's argument derived from NIGHTGAUGE_BIN is
+// denied, as interpreter denies ruby's and node's (#3885).
 func (e *binDirEval) perlProgram(args []shVal) bool {
 	const verb = "perl -e"
 	cwdInside := e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint
@@ -1151,6 +1602,15 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		}
 	}
 	if hasProg {
+		// An argument derived from NIGHTGAUGE_BIN is a path the program
+		// may write through $ARGV, as interpreter treats ruby's and node's
+		// (#3885). A literal binDir argument stays allowed: the program
+		// text, checked above, decides whether perl only reads it.
+		for _, a := range args {
+			if a.tainted {
+				return e.deny(verb, "an argument derived from "+binDirEnvVar)
+			}
+		}
 		return false
 	}
 	if e.interpreter("perl", args) {
