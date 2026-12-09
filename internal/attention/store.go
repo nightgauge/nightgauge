@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,7 +25,8 @@ import (
 	"github.com/nightgauge/nightgauge/internal/workspacemanifest"
 )
 
-// journalFile is the append-only lifecycle audit within the store directory.
+// journalFile is the lifecycle audit within the store directory: append-only
+// between compactions, which PruneTerminal performs (#3842).
 const journalFile = "journal.jsonl"
 
 // tsLayout is RFC3339 with nanosecond precision in UTC, matching the ADR-015
@@ -1331,7 +1333,8 @@ func (s *Store) SweepExpired(ctx context.Context, exec VerbExecutor) (int, error
 
 // terminalCardRetention is how long a terminal card stays in the store after
 // it was resolved, expired or auto-resolved, before PruneTerminal removes it
-// (#3494). The platform and the journal keep the record past that.
+// (#3494). The platform keeps the record past that; PruneTerminal drops the
+// card's journal lines at the same cutoff (#3842).
 const terminalCardRetention = 30 * 24 * time.Hour
 
 // PruneLedgerName is the file, in the store directory, where PruneTerminal
@@ -1376,8 +1379,13 @@ func terminalAt(req *DecisionRequest) (time.Time, bool) {
 // which suppresses a standing re-raise of the fingerprint a human resolved
 // (latestResolvedByKey), and the newest expired one, whose id a re-raise of the
 // key reuses (findExpiredByKey). A card it cannot date is kept.
-// No journal entry is written: the journal is the audit trail. Each removal is
+// No journal entry is written: within the retention window the journal is the
+// audit trail. Each removal is
 // first recorded in the store's PruneLedgerName ledger, for the state backstop.
+//
+// It then compacts the journal under the same lock (#3842): lines for a request
+// whose card is gone and that are older than the same cutoff are dropped. A
+// compaction failure is logged and never fails the prune.
 func (s *Store) PruneTerminal(ctx context.Context) (int, error) {
 	if s.err != nil {
 		return 0, s.err
@@ -1440,16 +1448,114 @@ func (s *Store) PruneTerminal(ctx context.Context) (int, error) {
 		}
 		removed++
 	}
+	// Every card file still on disk keeps all of its journal lines, including
+	// one scanLocked skipped because it could not be decoded: the live set is
+	// read from the directory, not from the decoded cards.
+	if err := s.compactJournalLocked(cutoff); err != nil {
+		fmt.Fprintf(os.Stderr, "attention: journal compaction failed (fail-open): %v\n", err)
+	}
 	return removed, nil
+}
+
+// replaceJournal atomically replaces the journal at path with data. A seam so
+// a test can force the rewrite to fail.
+var replaceJournal = func(path string, data []byte) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".journal-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err = tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err = tmp.Write(data); err != nil {
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// cardIDsLocked returns the id of every <id>.json file in the store directory,
+// whether or not it decodes, so an unreadable card is still treated as present.
+func (s *Store) cardIDsLocked() (map[string]bool, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("attention: read dir: %w", err)
+	}
+	ids := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
+			ids[strings.TrimSuffix(e.Name(), ".json")] = true
+		}
+	}
+	return ids, nil
+}
+
+// compactJournalLocked drops journal lines for requests with no card file left
+// in the store directory whose timestamp is before cutoff (#3842). A line
+// it cannot classify — unparsable JSON, no id, unparsable time — is kept, as is
+// every line for a live request. Kept lines keep their original bytes. The
+// journal is rewritten in place (temp file + rename), never removed, and not
+// rewritten at all when nothing is dropped. Caller holds the section lock.
+func (s *Store) compactJournalLocked(cutoff time.Time) error {
+	path := filepath.Join(s.dir, journalFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("attention: read journal: %w", err)
+	}
+	live, err := s.cardIDsLocked()
+	if err != nil {
+		return err
+	}
+	kept := make([]byte, 0, len(data))
+	dropped := 0
+	for _, line := range bytes.SplitAfter(data, []byte("\n")) {
+		var e struct {
+			ID string `json:"id"`
+			At string `json:"at"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(line), &e) == nil && e.ID != "" && !live[e.ID] {
+			if at, perr := time.Parse(tsLayout, e.At); perr == nil && at.Before(cutoff) {
+				dropped++
+				continue
+			}
+		}
+		kept = append(kept, line...)
+	}
+	if dropped == 0 {
+		return nil
+	}
+	if err := replaceJournal(path, kept); err != nil {
+		return fmt.Errorf("attention: rewrite journal: %w", err)
+	}
+	return nil
 }
 
 // emitVerbFailure durably records that a default_action verb failed after
 // SweepExpired already committed the expiry transition it belongs to. Not
-// emitLocked: this runs after release() with no per-dir mutex held (verbs
-// execute outside the lock by design, see SweepExpired above), and
-// history.AppendJSONL's own O_APPEND write is independently atomic against
-// concurrent appenders — the same fail-open reasoning emitLocked documents.
+// emitLocked: this runs after release() (verbs execute outside the lock by
+// design, see SweepExpired above). It re-takes the section lock around the
+// append so PruneTerminal's journal rewrite cannot replace the file under it
+// (#3842); if the lock is unavailable it appends anyway (fail-open).
 func (s *Store) emitVerbFailure(id, appliedOption string, verr error) {
+	if release, err := s.acquireSection(); err == nil {
+		defer release()
+	} else {
+		fmt.Fprintf(os.Stderr, "attention: journal lock unavailable, appending unlocked (fail-open): %v\n", err)
+	}
 	entry := JournalEntry{
 		SchemaVersion: SchemaVersion,
 		Action:        ActionExpireVerbFailed,
@@ -1596,6 +1702,8 @@ func normalizeForWire(req *DecisionRequest) {
 // and writing one marshalled record, which POSIX makes atomic against
 // concurrent appenders. Belt and braces, deliberately: the flock is fail-open,
 // and losing it must not corrupt the audit record.
+// The lock does matter for one thing: PruneTerminal rewrites the journal by
+// rename under it (#3842), so an append made without it could be lost.
 func (s *Store) emitLocked(entry JournalEntry, req *DecisionRequest) {
 	entry.SchemaVersion = SchemaVersion
 	if entry.At == "" {

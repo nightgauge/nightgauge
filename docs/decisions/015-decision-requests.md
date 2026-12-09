@@ -243,6 +243,16 @@ on top of it. Layout:
   lifecycle transition is one line, byte-equivalent with every other JSONL
   store, giving a durable audit even if a materialized file is later pruned.
 
+> **Amended by #3842.** The journal is append-only between compactions, not forever.
+> `PruneTerminal`, which removes terminal cards 30 days after they ended, also compacts
+> the journal under the same section lock: it drops lines for a request whose card is
+> gone and whose timestamp is past that 30-day cutoff, and rewrites the file in place by
+> temp file + rename (the path never disappears). It keeps every line for a card still in
+> the store (open, or a retained terminal card) and every line it cannot classify. Every
+> appender holds the section lock, so the rename cannot drop a concurrent append. The
+> scheduler runs the prune at most once an hour. Past 30 days the platform keeps the
+> record; the local journal does not.
+
 **Single authoritative writer (the #316 lesson).** Exactly one process — the Go
 binary hosting the scheduler / IPC server — writes `.nightgauge/attention/`.
 Surfaces **never** write these files directly. A surface's only mutation is
@@ -546,7 +556,8 @@ others:
   `run_id`) carries the resolution so a completed run answers "who unblocked
   this, when, why" without reading the attention store.
 - **The attention journal** (`journal.jsonl`, Decision C) is the store's own
-  durable audit, independent of run retention.
+  durable audit, independent of run retention, for 30 days after a card ends
+  (compacted with the card, #3842).
 
 Fleet-scoped requests (no `run_id`, e.g. work exhaustion) skip the run-trace
 leg and are audited via the journal alone. Payload hygiene follows ADR-013: no

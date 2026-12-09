@@ -297,13 +297,19 @@ func noopOption(id, label string) attention.Option {
 	return attention.Option{ID: id, Label: label, Verb: attention.VerbNoop, Style: attention.StyleDefault}
 }
 
+// attentionPruneInterval bounds how often sweepAttentionExpired runs
+// PruneTerminal (#3842).
+const attentionPruneInterval = time.Hour
+
 // sweepAttentionExpired transitions every open request past its expires_at to
 // expired, applying default_action (ADR 015 §C). Piggybacks the scheduler's
 // periodic scan alongside stuck-epic detection and the survival sweep. Every E1
 // producer's default_action is a no-op / expire_noop, so a NoopExecutor is the
 // correct sweep executor — the sweep marks expiry without mutating the fleet.
 // It then prunes terminal cards past their 30-day retention (PruneTerminal,
-// #3494). Both fail open with a log.
+// #3494), at most once per attentionPruneInterval (#3842): the scan runs every
+// ~30 s and a prune decodes every card and rewrites the journal. Both fail open
+// with a log.
 func (as *AutonomousScheduler) sweepAttentionExpired(ctx context.Context) {
 	if as == nil || as.attention == nil {
 		return
@@ -313,6 +319,16 @@ func (as *AutonomousScheduler) sweepAttentionExpired(ctx context.Context) {
 	} else if n > 0 {
 		log.Printf("attention: expired %d stale DecisionRequest(s)", n)
 	}
+	now := time.Now
+	if as.attentionNow != nil {
+		now = as.attentionNow
+	}
+	t := now()
+	if !as.lastAttentionPrune.IsZero() && t.Sub(as.lastAttentionPrune) < attentionPruneInterval {
+		return
+	}
+	// Stamped on failure too, so a failing prune is not retried every scan.
+	as.lastAttentionPrune = t
 	if n, err := as.attention.PruneTerminal(ctx); err != nil {
 		log.Printf("attention: terminal prune failed (fail-open): %v", err)
 	} else if n > 0 {

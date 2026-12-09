@@ -739,7 +739,9 @@ override, as `config.MachineConfigDir` already does for config.
 > store's `migrate-backoff` file, so no open waits on a source that keeps failing. The store
 > prunes terminal cards 30 days after they ended, keeping the newest resolved and newest expired
 > card per idempotency key, and records each card it prunes in the store's append-only
-> `.pruned-cards` ledger, which the state backstop reads (#3903). `attention/` is no longer a per-checkout entry. The
+> `.pruned-cards` ledger, which the state backstop reads (#3903). The same prune drops the
+> pruned cards' `journal.jsonl` lines once they pass the same cutoff, rewriting the journal in
+> place, and the scheduler runs it at most once an hour (#3842). `attention/` is no longer a per-checkout entry. The
 > pre-ADR-024 `.nightgauge/attention/` is not migrated: it is repository content.
 
 ## Consequences

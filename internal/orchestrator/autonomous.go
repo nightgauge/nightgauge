@@ -1001,6 +1001,11 @@ type AutonomousScheduler struct {
 	// store; nil-safe via raiseAttention. Constructed at NewAutonomousScheduler
 	// rooted at workspaceRoot.
 	attention *attention.Store
+	// lastAttentionPrune is when sweepAttentionExpired last ran PruneTerminal;
+	// attentionNow is its clock (nil = time.Now, tests override). Both are
+	// touched only from the scheduler's cycle goroutine (#3842).
+	lastAttentionPrune time.Time
+	attentionNow       func() time.Time
 
 	// survivalWindowDays is the post-merge survival observation window (#4151),
 	// resolved from pipeline.survival.window_days at construction. 0 → the sweep

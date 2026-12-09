@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The Action Center's `journal.jsonl` no longer grows forever. The 30-day terminal-card prune
+  now also drops journal lines for requests whose card is gone and that are older than the
+  30-day retention window; lines for open or retained requests are kept. The prune itself now
+  runs at most once an hour instead of on every ~30-second scheduler scan.
 - `nightgauge pr merge` now holds a queued PR whose issue is closed during the merge-queue
   wait while the PR body still closes it, as the pipeline's pr-merge stage does. The merge
   exits non-zero with `held: true` and `hold_reason: "issue-closed"`, the PR is dequeued and
