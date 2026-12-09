@@ -23,6 +23,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The bin-dir guard now denies an unresolved `sed` script or `perl -e` program run from a
+  cwd inside the bin dir, and reads the input of an executing `sed` script (`e`, `s///e`):
+  an input file naming the bin dir or `NIGHTGAUGE_BIN`, one with a line the guard denies, one
+  over 4096 lines, or one that cannot be read or resolved is denied, and stdin follows the
+  rule for a program read from stdin (#4021).
 - The bin-dir guard no longer misses sed commands after a letter delimiter: an
   `s///w` flag or a `w` after a `\cREc` address (`sed 'sxaxbxw DIR/gh'`) is
   checked against the bin dir, and the fallback sed rules catch an `e` command

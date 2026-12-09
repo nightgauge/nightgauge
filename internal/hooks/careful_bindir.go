@@ -176,13 +176,15 @@ type shStmt struct {
 }
 
 type binDirEval struct {
-	vars     map[string]shVal
-	cwd      string
-	cwdOK    bool
-	cwdTaint bool
-	forms    []string
-	mentions bool
-	depth    int
+	// sedInputDepth marks an evaluator running a line of a sed input (#4021).
+	sedInputDepth bool
+	vars          map[string]shVal
+	cwd           string
+	cwdOK         bool
+	cwdTaint      bool
+	forms         []string
+	mentions      bool
+	depth         int
 	// xargsFed makes the next statement gain the stdin item xargs appends
 	// (set on an `xargs env -S` sub-run, consumed by its first statement).
 	xargsFed bool
@@ -712,11 +714,16 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		if verb == "sed" {
-			targets, files, scripts := sedArgs(args)
+			targets, files, scripts, inputs := sedArgs(args)
+			execs := false
 			for _, sc := range scripts {
 				if e.sedInlineExec(sc) {
 					return true
 				}
+				execs = execs || !sc.ok || sedExecs(sc.val)
+			}
+			if execs && e.sedInputs(inputs) {
+				return true
 			}
 			for _, t := range targets {
 				if e.checkTarget("sed w", t) {
@@ -910,9 +917,12 @@ const sedSubstFlagLetters = "gpiImMe"
 // -e/--expression value, else the first operand when no -f is given. Target
 // extraction is broad: a target only matters when it resolves inside binDir.
 // Script files are read and checked wherever they are (sedScriptFile).
-func sedArgs(args []shVal) (targets, files, scripts []shVal) {
+// inputs are the operands sed reads its pattern space from (#4021): every
+// operand, less the first when it is taken as the script; `-` and those
+// after `--` included.
+func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal) {
 	haveFile, opts := false, true
-	var operand *shVal
+	var operands []shVal
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if opts && a.ok && a.val == "--" {
@@ -920,10 +930,7 @@ func sedArgs(args []shVal) (targets, files, scripts []shVal) {
 			continue
 		}
 		if !opts || !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" {
-			if operand == nil {
-				x := a
-				operand = &x
-			}
+			operands = append(operands, a)
 			continue
 		}
 		v := a.val
@@ -968,8 +975,10 @@ func sedArgs(args []shVal) (targets, files, scripts []shVal) {
 			files = append(files, t)
 		}
 	}
-	if len(scripts) == 0 && !haveFile && operand != nil {
-		scripts = append(scripts, *operand)
+	inputs = operands
+	if len(scripts) == 0 && !haveFile && len(operands) > 0 {
+		scripts = append(scripts, operands[0])
+		inputs = operands[1:]
 	}
 	for _, s := range scripts {
 		if !s.ok {
@@ -980,7 +989,7 @@ func sedArgs(args []shVal) (targets, files, scripts []shVal) {
 			targets = append(targets, shVal{val: f, ok: true, tainted: s.tainted})
 		}
 	}
-	return targets, files, scripts
+	return targets, files, scripts, inputs
 }
 
 // sedExecVerb labels denials from an inline sed script that runs a shell.
@@ -992,7 +1001,8 @@ const sedExecVerb = "sed e"
 // input; so, as interpreter does for a program read from stdin, an executing
 // script is denied whenever the command names binDir or NIGHTGAUGE_BIN, and
 // when it runs from a cwd inside binDir (perlProgram's rule). A script the
-// guard cannot resolve is denied in a command naming either. A script that
+// guard cannot resolve is denied in a command naming either, and from a cwd
+// inside binDir, since it may execute there (#4021). A script that
 // does not execute is left to the w/W target checks, so reading or matching
 // the bin dir stays allowed. An executing script is then checked by
 // sedExecShell. sed -f script files keep sedScriptFile's rule.
@@ -1010,8 +1020,87 @@ func (e *binDirEval) sedInlineExec(sc shVal) bool {
 	if sc.ok && e.sedExecShell(sedExecVerb, "a script", sc.val) {
 		return true
 	}
-	if sc.ok && (e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint) {
-		return e.deny(sedExecVerb, "a script run from the cwd "+e.cwd)
+	if e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint {
+		return e.deny(sedExecVerb, what+" run from the cwd "+e.cwd)
+	}
+	return false
+}
+
+// sedInputLineMax bounds the lines the guard evaluates from one input of an
+// executing sed script; an input with more is denied rather than walked.
+const sedInputLineMax = 4096
+
+// sedInputs inspects the input of an executing or unresolved inline sed
+// script (#4021): a bare e and the s///e flag run the pattern space, which
+// sed reads from its input operands or stdin. stdin is handled as perl's
+// program from stdin. Each input file is read, never run: one that cannot be
+// read is denied, as is one naming binDir or NIGHTGAUGE_BIN, or one a line of
+// which the guard's shell evaluation denies. An input another command of the
+// script names may be written first, so it is tracked as perl's script is.
+// Input lines are evaluated only at the top level: a line evaluated from an
+// input that itself reads an input file is denied, so a self-referencing
+// input cannot multiply the work per nesting level.
+func (e *binDirEval) sedInputs(inputs []shVal) bool {
+	stdin := len(inputs) == 0
+	for _, in := range inputs {
+		if in.ok && stdinScriptPaths[in.val] {
+			stdin = true
+		}
+	}
+	if stdin {
+		if e.mentions || e.namesBin {
+			return e.deny(sedExecVerb, stdinProgramReason)
+		}
+		if e.inRedirect {
+			return e.deny(sedExecVerb, inputRedirectReason)
+		}
+		e.arch.progs = append(e.arch.progs, sedExecVerb+" -")
+	}
+	for _, in := range inputs {
+		if in.ok && stdinScriptPaths[in.val] {
+			continue
+		}
+		if e.depth > 0 && e.sedInputDepth {
+			return e.deny(sedExecVerb, "an input read from another sed input")
+		}
+		if in.ok && strings.Count(e.command, filepath.Base(in.val)) > 1 {
+			e.arch.progs = append(e.arch.progs, sedExecVerb+" "+in.val)
+		}
+		e.scriptWritten(sedExecVerb, in)
+		b, read, deny := e.readScriptFile(sedExecVerb, in)
+		if deny {
+			return true
+		}
+		p := e.archivePath(in)
+		if p == "" {
+			return e.deny(sedExecVerb, "an unresolved input")
+		}
+		if !read {
+			return e.deny(sedExecVerb, "an input "+p+" that cannot be read")
+		}
+		if bytes.Contains(b, []byte(binDirEnvVar)) {
+			return e.deny(sedExecVerb, "an input "+p+" naming "+binDirEnvVar)
+		}
+		for _, form := range e.forms {
+			if bytes.Contains(b, []byte(form)) {
+				return e.deny(sedExecVerb, "an input "+p+" naming "+form)
+			}
+		}
+		if bytes.Count(b, []byte("\n")) >= sedInputLineMax {
+			return e.deny(sedExecVerb, "an input "+p+" with too many lines to inspect")
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			sub := e.clone()
+			sub.depth++
+			sub.sedInputDepth = true
+			if sub.run(line) {
+				e.denyVerb, e.denyWhat = sub.denyVerb, sub.denyWhat
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1634,6 +1723,11 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		if !prog.ok {
 			if prog.tainted || e.mentions {
 				return e.deny(verb, "an unresolved program derived from "+binDirEnvVar)
+			}
+			// An unresolved program may write anywhere from a cwd inside
+			// binDir, as sed's unresolved script (#4021).
+			if cwdInside {
+				return e.deny(verb, "an unresolved program run from the cwd "+e.cwd)
 			}
 			continue
 		}
