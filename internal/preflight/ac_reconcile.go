@@ -728,11 +728,27 @@ var (
 )
 
 // ACAsksRemoval reports whether a criterion asks for a named code span to be
-// removed. Such a criterion is met by the span's absence, so a presence check
+// removed, by a removal verb ("`X` is removed") or a negated subject ("no `X`
+// call remains", #4004). An imperative "Verify that" does not veto it. Such a criterion is met by the span's absence, so a presence check
 // would answer it inverted. pr-create's diff judge shares this predicate.
 func ACAsksRemoval(text string) bool {
-	return acRemovalRE.MatchString(text) &&
-		!acRemovalCoverRE.MatchString(acCodeSpanRE.ReplaceAllString(text, ""))
+	return (acRemovalRE.MatchString(text) || len(acNegatedRemovals(text)) > 0) && !acCoverVetoes(text)
+}
+
+// acImperativeRE matches an imperative "verify (that)" at a clause start: it
+// addresses the reader, so it does not mark the criterion as describing a test
+// (#4004: "Verify that no `X` call remains" is a removal).
+var acImperativeRE = regexp.MustCompile(`(?i)(?:^|[.;:]\s*)` + acImperativeVerbs + `\s+(?:that\s+)?`)
+
+// acImperativeVerbs is the reader-addressed lead shared by acImperativeRE and
+// acNegatedRemovalRE ("Ensure no `X` remains").
+const acImperativeVerbs = `(?:ensure|verify|confirm|check)`
+
+// acCoverVetoes reports whether the prose says a test covers the removal
+// ("`TestX` verifies `Y` is removed"), which is not itself a removal.
+func acCoverVetoes(text string) bool {
+	prose := acImperativeRE.ReplaceAllString(acCodeSpanRE.ReplaceAllString(text, ""), " ")
+	return acRemovalCoverRE.MatchString(prose)
 }
 
 // ACRemovalSpan returns the code span a removal criterion asks to remove: the
@@ -743,6 +759,13 @@ func ACRemovalSpan(text string) string {
 		return ""
 	}
 	loc := acRemovalRE.FindStringIndex(text)
+	if loc == nil {
+		negated := acNegatedRemovals(text)
+		if len(negated) == 0 {
+			return ""
+		}
+		loc = negated[0]
+	}
 	m := text[loc[0]:loc[1]]
 	if strings.HasSuffix(m, "`") {
 		rest := text[loc[1]:]
@@ -775,25 +798,86 @@ var acPreservationRE = regexp.MustCompile(`(?i)\b(?:keeps?|kept|remains?|stays?|
 // negative-content rules decide.
 var acAbsenceRE = regexp.MustCompile(`(?i)\bno longer\b|\babsent\b|\bnot present\b|\bdoes(?: not|n't) (?:contain|include|mention|reference|exist)\b|\bcontains no\b|\breturns? no\b`)
 
+// acNegatedRemovalRE matches a clause asking that no instance of a named span
+// remain (#4004): "no `execSync` remains", "No `execSync` or `exec` call
+// remains in `a.ts`", "no `execSync` call with an interpolated `gh` string
+// remains". The gap is words and code spans only, so a comma, colon or dash
+// ends the clause ("No change to `Y`: `X` remains" stays a preservation).
+// An imperative ("Ensure no", "Verify that no") or "so that" may lead it.
+// Group 1 is the gap, which acNegatedRemovals rejects when it starts a new
+// clause ("no flag is added and `X` stays").
+var acNegatedRemovalRE = regexp.MustCompile("(?i)(?:(?:^|[.;:,]\\s*)(?:" + acImperativeVerbs + "\\s+(?:that\\s+)?)?|\\b(?:and|but|so)\\s+(?:that\\s+)?)(?:no|nothing|none of)\\s+(?:\\w[\\w-]*\\s+){0,3}?`[^`]+`((?:\\s*(?:,|\\bor\\b|\\band\\b)\\s*`[^`]+`)*(?:\\s+(?:\\w[\\w-]*|`[^`]+`)){0,10}?)\\s+(?:remains?|stays?)\\b")
+
+// acGapClauseRE finds what starts a new clause in a negated removal's gap:
+// a clause conjunction, or a finite verb ("no flag is added and `X` stays").
+var acGapClauseRE = regexp.MustCompile(`(?i)\b(?:but|so|while|is|are|was|were|be|been|has|have|had|gets?)\b`)
+
+// acGapNounConjRE finds "and"/"or", which may join plain nouns in the subject
+// ("no `X` call or wrapper remains") but not a new code-span subject.
+var acGapNounConjRE = regexp.MustCompile(`(?i)\b(?:and|or)\b`)
+
+// acGapLeadRE matches the code spans a negated subject lists ("`a` or `b`").
+var acGapLeadRE = regexp.MustCompile("^(?:\\s*(?:,|\\bor\\b|\\band\\b)\\s*`[^`]+`)*")
+
+// acNegatedRemovals returns the [start, end) offsets of each negated-removal
+// clause in text; end is the end of its "remains"/"stays" verb.
+func acNegatedRemovals(text string) [][]int {
+	var out [][]int
+	for _, m := range acNegatedRemovalRE.FindAllStringSubmatchIndex(text, -1) {
+		gap := text[m[2]:m[3]]
+		// Conjunctions joining the leading code spans are part of the subject.
+		lead := acGapLeadRE.FindString(gap)
+		raw := gap[len(lead):]
+		rest := acCodeSpanRE.ReplaceAllStringFunc(raw, func(span string) string { return strings.Repeat(" ", len(span)) })
+		if acGapClauseRE.MatchString(rest) {
+			continue
+		}
+		if c := acGapNounConjRE.FindStringIndex(rest); c != nil && strings.Contains(raw[c[1]:], "`") {
+			continue
+		}
+		out = append(out, m[:2])
+	}
+	return out
+}
+
 // ACAsksPreservation reports whether a criterion asks for a named code span to
 // stay as it is (#3423). Such a criterion is met by the span being present and
-// untouched, so a check for added content would answer it inverted. A removal
-// or absence criterion is never a preservation. pr-create's diff judge shares
-// this predicate.
+// untouched, so a check for added content would answer it inverted. A
+// removal-verb or absence criterion is never a preservation; a negated "no `X`
+// remains" clause is excluded per clause (ACPreservationVerbs), so another
+// clause keeps its preservation reading. pr-create's diff judge shares this
+// predicate.
 func ACAsksPreservation(text string) bool {
-	if !strings.Contains(text, "`") || ACAsksRemoval(text) {
+	if !strings.Contains(text, "`") || acAsksVerbRemoval(text) {
 		return false
 	}
 	prose := acCodeSpanRE.ReplaceAllString(text, " ")
-	return acPreservationRE.MatchString(prose) && !acAbsenceRE.MatchString(prose)
+	return len(ACPreservationVerbs(text)) > 0 && !acAbsenceRE.MatchString(prose)
+}
+
+// acAsksVerbRemoval is ACAsksRemoval without the negated-subject form, which
+// ACPreservationVerbs handles clause by clause.
+func acAsksVerbRemoval(text string) bool {
+	return acRemovalRE.MatchString(text) && !acCoverVetoes(text)
 }
 
 // ACPreservationVerbs returns the [start, end) byte offsets in text of each
 // preservation verb outside a code span, so a caller can tell which span each
-// one governs.
+// one governs. A verb in a negated clause ("no `X` remains") asks for
+// absence and is left out, so the other clauses keep their preservation.
 func ACPreservationVerbs(text string) [][]int {
 	masked := acCodeSpanRE.ReplaceAllStringFunc(text, func(m string) string { return strings.Repeat(" ", len(m)) })
-	return acPreservationRE.FindAllStringIndex(masked, -1)
+	negated := map[int]bool{}
+	for _, m := range acNegatedRemovals(text) {
+		negated[m[1]] = true
+	}
+	var out [][]int
+	for _, v := range acPreservationRE.FindAllStringIndex(masked, -1) {
+		if !negated[v[1]] {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // grepForSymbolRule looks for a symbol the criterion says was added. A miss on a

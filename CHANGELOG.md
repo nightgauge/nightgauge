@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A criterion asking that "no `X` ... remains" (with or without a file path) is now judged
+  as a removal, not a preservation, including the "Ensure no", "Verify that no" and "so that
+  no" forms and a noun list such as "no `X` call or wrapper remains", so a changed line
+  containing `X` cannot mark it unmet and overrule feature-validate's `met` in the PR body and the partial-delivery remainder.
+  Other clauses in the same criterion keep their preservation check (#4004).
 - The OpenCode bin-dir guard now fails closed on the Tcl interpreters `tclsh` and `wish`
   (versioned names such as `tclsh8.6` included) and `expect`, at runtime and in the OpenCode
   permission map. A Tcl one-liner whose command names the bin dir or derives from
