@@ -1,0 +1,36 @@
+# Flags when the host smoke tier's pinned VS Code version (VSCODE_VERSION in
+# packages/nightgauge/tests/launcher/acquireVSCode.ts, #3705) falls behind the
+# latest stable release (#3912). The pin stays exact and the PR gate makes no
+# network lookup, so this runs only on a schedule and on manual dispatch. A red
+# run is the signal: bump the pin per docs/TESTING.md. Read-only by design; it
+# files no issue.
+name: VS Code pin drift
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Tuesdays 07:41 UTC; a time no other scheduled workflow here uses.
+    - cron: "41 7 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vscode-pin-drift
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: Pinned VS Code vs latest stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run -w packages/nightgauge check:vscode-drift
