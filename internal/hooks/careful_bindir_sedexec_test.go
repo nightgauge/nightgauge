@@ -143,6 +143,10 @@ func TestCarefulGateBinDirSedExecShell(t *testing.T) {
 		{"cwd payload inside bin dir", dir, `sed '1e touch gh' /tmp/f`, "run from the cwd", true},
 		{"e command after address with s", cwd, `sed '/ s/p;1e cp /tmp/x $HOME/bin/gh' /tmp/f`, "cp", true},
 		{"s///e after address with s", cwd, `sed '/x s/p;s/^/cp x $HOME\/bin\/gh/e' /tmp/f`, "cp", true},
+		{"bare e after s", cwd, `sed 's/^/cp x $HOME\/bin\/gh/;e' /tmp/f`, "cp", true},
+		{"bare e after split s", cwd, `sed 's/^/cp x $HO/;s/$/ME\/bin\/gh/;e' /tmp/f`, "cp", true},
+		{"e after branch label", cwd, `sed 'b end e cp x $HOME/bin/gh' /tmp/f`, "cp", true},
+		{"e after comment backslash", cwd, "sed '# c \\\n1e cp /tmp/x $HOME/bin/gh' /tmp/f", "cp", true},
 		{"e command elsewhere", cwd, `sed '1e cp /tmp/x $HOME/other/gh' /tmp/f`, "", false},
 		{"s///e elsewhere", cwd, `sed 's/^/cp x \/tmp\/y/e' /tmp/f`, "", false},
 	}

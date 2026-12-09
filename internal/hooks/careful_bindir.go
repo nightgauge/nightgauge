@@ -1050,11 +1050,32 @@ func (e *binDirEval) sedExecShell(verb, what, script string) bool {
 // and each s command carrying the e flag (its decoded replacement) runs. A
 // script sedParse reads is answered from its parse; any other script falls
 // back to sedShellTextsBytes, which fails closed.
+//
+// The byte scan's texts are always added, so a mis-parse can only add checks.
+// A bare e runs a pattern space earlier commands built, so each s replacement
+// and a/i/c text, and their concatenation in script order, is checked too.
 func sedShellTexts(script string) []string {
-	if p, ok := sedParse(script); ok {
-		return p.texts
+	out := sedShellTextsBytes(script)
+	p, ok := sedParse(script)
+	if !ok {
+		return out
 	}
-	return sedShellTextsBytes(script)
+	add := func(t string) {
+		if strings.TrimSpace(t) != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	for _, t := range p.texts {
+		add(t)
+	}
+	if p.bareExec {
+		for _, t := range p.repls {
+			add(t)
+		}
+		add(strings.Join(p.repls, ""))
+		add(strings.Join(p.repls, " "))
+	}
+	return out
 }
 
 // sedShellTextsBytes is sedShellTexts' fallback for a script sedParse cannot
@@ -1218,6 +1239,11 @@ func sedExecsBytes(script string) bool {
 type sedParsed struct {
 	execs bool
 	texts []string
+	// bareExec is set by an e command with no text, which runs the
+	// pattern space; repls holds every s replacement and a/i/c text that
+	// may have built it.
+	bareExec bool
+	repls    []string
 }
 
 // sedParse reads script as GNU sed does (#3885): commands separated by ;,
@@ -1234,10 +1260,13 @@ func sedParse(script string) (p sedParsed, ok bool) {
 			i++
 		}
 	}
-	toEOL := func() string {
+	// toEOL reads to the end of the line. Only a, i and c text continues
+	// past a backslash-newline; comments, filenames and e text end at the
+	// first newline, as in GNU sed.
+	toEOL := func(cont bool) string {
 		start := i
 		for i < n && script[i] != '\n' {
-			if script[i] == '\\' && i+1 < n {
+			if cont && script[i] == '\\' && i+1 < n {
 				i++
 			}
 			i++
@@ -1298,7 +1327,7 @@ func sedParse(script string) (p sedParsed, ok bool) {
 			return p, true
 		}
 		if script[i] == '#' {
-			toEOL()
+			toEOL(false)
 			continue
 		}
 		had, good := addr()
@@ -1338,24 +1367,32 @@ func sedParse(script string) (p sedParsed, ok bool) {
 		case 'e':
 			skipBlank()
 			p.execs = true
-			if text := strings.TrimSpace(toEOL()); text != "" {
+			if text := strings.TrimSpace(toEOL(false)); text != "" {
 				p.texts = append(p.texts, text)
+			} else {
+				p.bareExec = true
 			}
 			continue
-		case 'a', 'i', 'c', 'r', 'R', 'w', 'W':
-			toEOL()
+		case 'a', 'i', 'c':
+			p.repls = append(p.repls, sedUnescape(toEOL(true)))
+			continue
+		case 'r', 'R', 'w', 'W':
+			toEOL(false)
 			continue
 		case 'b', 't', 'T', ':', 'v':
-			for i < n && script[i] != ';' && script[i] != '\n' {
+			// A label ends at ;, newline or blank, as in GNU sed; what
+			// follows must be a separator, or the parse fails closed.
+			skipBlank()
+			for i < n && strings.IndexByte("; \t\n", script[i]) < 0 {
 				i++
 			}
-			continue
 		case 's':
 			repl, flags, end, sok := sedSubst(script, i-1)
 			if !sok {
 				return p, false
 			}
 			i = end
+			p.repls = append(p.repls, repl)
 			if strings.ContainsRune(flags, 'e') {
 				p.execs = true
 				if strings.TrimSpace(repl) != "" {
@@ -1363,7 +1400,7 @@ func sedParse(script string) (p sedParsed, ok bool) {
 				}
 			}
 			if i < n && script[i] == 'w' {
-				toEOL()
+				toEOL(false)
 				continue
 			}
 		case 'y':
