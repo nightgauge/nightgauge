@@ -9,6 +9,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-09
+
+### Changed
+
+- The first stage a model provider rejects for billing now pauses dispatch across the whole
+  fleet, naming the provider and the issue, instead of starting and parking every other issue
+  on the same account in turn. Runs already in flight finish. Resume dispatch from the Action
+  Center card or with `nightgauge autonomous resume` (#3769).
+
 ### Fixed
 
 - The dashboard loads while a pipeline run is active. Phase and slot events no longer reload
@@ -19,13 +28,6 @@ and this project adheres to
   works. (#3984)
 - Status-change automations now dispatch when a status is set from the extension: the trigger
   calls the extension's bundled binary instead of looking for `nightgauge` on `PATH` (#3966).
-
-### Changed
-
-- The first stage a model provider rejects for billing now pauses dispatch across the whole
-  fleet, naming the provider and the issue, instead of starting and parking every other issue
-  on the same account in turn. Runs already in flight finish. Resume dispatch from the Action
-  Center card or with `nightgauge autonomous resume` (#3769).
 
 ## [0.8.11] - 2026-12-06
 
@@ -1843,7 +1845,8 @@ shipped as [0.2.1].
 - Settings for authentication provider, model selection, and paths
 - Settings for notification sounds, volume, and Do Not Disturb respect
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.12...HEAD
+[0.8.12]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...v0.8.12
 [0.8.11]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9

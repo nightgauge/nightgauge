@@ -14,12 +14,31 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-09
+
 ### Added
 
 - A weekly `VS Code pin drift` workflow (also manually dispatchable, never on pull requests)
   fails when the host smoke tier's pinned VS Code version is behind the latest stable
   release, naming both versions, and fails visibly when the lookup cannot run. Run it locally
   with `npm run -w packages/nightgauge check:vscode-drift` (#3912).
+
+### Changed
+
+- Docs now cite only scripts that exist: `CONTRIBUTING.md`, `docs/TESTING.md`,
+  `docs/RELEASE_CHECKLIST.md`, `docs/CONFIGURATION.md` (log cleanup is
+  `nightgauge logs prune`), `docs/SUB_ISSUES.md` and the repo-init skill
+  (`nightgauge issue link-sub`) were corrected. `scripts/check-doc-script-refs.sh` now
+  fails the local gate and CI when a Markdown file cites a missing `scripts/` or `docker/`
+  path.
+- Install and first-run steps now live only in the README Quick Start, which gained the
+  `AGENTS.md` template, the Cursor rules and a `/nightgauge:smart-setup` first check;
+  `docs/GETTING_STARTED.md` links to them instead of repeating them, and a docs check keeps
+  install commands out of it.
+- The Claude plugin's version is now 1.29.7, because the repo-init skill's
+  summary-and-migration include changed after 0.8.11 (#3780). Without the bump,
+  `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every
+  0.8.12 release candidate, and installed plugins would not receive the change.
 
 ### Fixed
 
@@ -120,25 +139,6 @@ changelog, and the release workflow refuses a tag that does not.
   the project board with `nightgauge project add`. Both steps previously failed silently
   against deleted hook scripts, so no sub-issue was created and no issue reached the board.
   `FindingToIssueConfig.hooksDir` is removed.
-
-### Changed
-
-- Docs now cite only scripts that exist: `CONTRIBUTING.md`, `docs/TESTING.md`,
-  `docs/RELEASE_CHECKLIST.md`, `docs/CONFIGURATION.md` (log cleanup is
-  `nightgauge logs prune`), `docs/SUB_ISSUES.md` and the repo-init skill
-  (`nightgauge issue link-sub`) were corrected. `scripts/check-doc-script-refs.sh` now
-  fails the local gate and CI when a Markdown file cites a missing `scripts/` or `docker/`
-  path.
-- Install and first-run steps now live only in the README Quick Start, which gained the
-  `AGENTS.md` template, the Cursor rules and a `/nightgauge:smart-setup` first check;
-  `docs/GETTING_STARTED.md` links to them instead of repeating them, and a docs check keeps
-  install commands out of it.
-- The Claude plugin's version is now 1.29.7, because the repo-init skill's
-  summary-and-migration include changed after 0.8.11 (#3780). Without the bump,
-  `check-plugin-version.sh` fails `main-build.yml`, pull-request CI and every
-  0.8.12 release candidate, and installed plugins would not receive the change.
-
-### Fixed
 
 - The doc script-reference check now resolves `scripts/` and `docker/` citations against
   the files git tracks, not the working tree, so a citation of an untracked or gitignored
@@ -10288,7 +10288,8 @@ with GitHub Project board integration, dashboard, context file viewer, and
 the first set of commands and settings. Recorded so the extension's changelog
 and this one name the same versions.
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.12...HEAD
+[0.8.12]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...v0.8.12
 [0.8.11]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/nightgauge/nightgauge/compare/v0.8.8...v0.8.9
