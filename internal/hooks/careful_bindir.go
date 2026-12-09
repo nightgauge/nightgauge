@@ -1246,10 +1246,9 @@ func sedExecsBytes(script string) bool {
 // letter may follow a letter there (#4020): where each parsable s command's
 // flags start and end, so a letter delimiter (sxaxbxe) does not hide them, and
 // after each \cREc address's closing delimiter (\xaxe). It scans every s and \
-// with no word-byte skip, so it fails closed; a position it reports overrides
-// isSedWordByte in the byte rules. An address is consumed once it closes, and
-// an unclosed one (which sed rejects) ends the scan of its line, so the work
-// stays linear in the script's length.
+// with no word-byte skip and skips no byte, so a backslash it misreads as an
+// address cannot hide an s after it: it fails closed. A position it reports
+// overrides isSedWordByte in the byte rules.
 func sedCmdBoundaries(script string) []bool {
 	bounds := make([]bool, len(script)+1)
 	for i := 0; i < len(script); i++ {
@@ -1272,10 +1271,6 @@ func sedCmdBoundaries(script string) []bool {
 			}
 			if j < len(script) && script[j] == delim {
 				bounds[j+1] = true
-			}
-			i = j - 1
-			if i < 0 || j >= len(script) {
-				i = len(script)
 			}
 		}
 	}

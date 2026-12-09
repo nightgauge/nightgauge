@@ -101,3 +101,12 @@ func TestCarefulGateBinDirSedLetterDelimiter(t *testing.T) {
 		})
 	}
 }
+
+// TestSedCmdBoundariesNoSkip pins that a backslash read as an address start
+// does not hide an s after it: the w after its letter delimiter still counts.
+func TestSedCmdBoundariesNoSkip(t *testing.T) {
+	script := `s/a/\x/;sxyxzxw /b/gh`
+	if got := sedWriteFiles(script); !slices.Contains(got, "/b/gh") {
+		t.Errorf("sedWriteFiles(%q) = %q, want it to contain /b/gh", script, got)
+	}
+}
