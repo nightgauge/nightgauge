@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- The bin-dir guard now checks what an executing inline `sed` script actually runs: it models
+  the pattern space through earlier `s`, `y`, `z` and `a`/`i`/`c` commands for a bare `e` and
+  an `s///e`, joins `-e` scripts and `-f` files in argument order as sed does, decodes `e` command text and reads its `e\`
+  continuation, and decodes `\o`, `\d`, `\c` and `\U`/`\L`/`\u`/`\l`/`\E` escapes. A script
+  that names the bin dir through `$HOME` or `~` before a command the model cannot evaluate is
+  denied (#4034).
+
 ## [0.8.12] - 2026-12-09
 
 ### Added
