@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The acceptance-criteria diff verifier now caps `git diff --text` output at 1 MiB and
+  reports an oversize diff as unreadable instead of buffering it whole, so a committed
+  large binary can no longer exhaust memory (#3813).
 - `nightgauge doctor` and `nightgauge skill roots` now say why a skills tree beside the binary
   was refused: the rule, the exact path it judged, and a `chmod go-w` or `chown` fix, instead
   of a generic "cannot locate SKILL.md". The trust check now also judges every symlink hop,

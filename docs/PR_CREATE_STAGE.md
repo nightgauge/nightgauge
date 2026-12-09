@@ -231,7 +231,8 @@ criterion:
   `--dst-prefix=b/`, so `diff.noprefix` and `diff.mnemonicPrefix` in a git
   config do not change what is read, and their parser decodes a path git
   C-quotes (a quote, backslash or control byte in the name) byte for byte and
-  keeps every section under its own path (#3505).
+  keeps every section under its own path (#3505). Diff text over the 1 MiB read limit is
+  rejected, not truncated, so it gives no diff answer (#3813).
 - `feature-validate`: the verdict in `validate-{N}.json`
   `acceptance_criteria_verdicts`, matched by criterion text, or by `index`
   only when the verdict has no text. Evidence that says the criterion is not
@@ -457,7 +458,8 @@ Everything else is unmet, including
 a presence criterion, a criterion with no code span, a span on neither side, a
 merge commit missing locally, and a read error in the deciding check. A merged
 diff with zero files is undecidable, so every criterion judged on it is unmet
-(#3505). When every criterion is met,
+(#3505), and so is a merged diff whose text exceeds the 1 MiB read limit (#3813).
+When every criterion is met,
 the issue is closed as completed with an evidence comment, its matching boxes
 are ticked and its board row moves to Done; the run ends `issue_closed`, not
 as a failure. When any is unmet, the run is booked `not_pipeline_actionable` with
