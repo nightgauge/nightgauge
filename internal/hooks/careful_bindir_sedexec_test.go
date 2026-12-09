@@ -15,6 +15,11 @@ func TestCarefulGateBinDirSedExec(t *testing.T) {
 	bin, cwd := binDirFixture(t)
 	clearArchiveEnv(t)
 	dir := filepath.Dir(bin)
+	// An executing script's input is read (#4021): allowed cases need one.
+	in := filepath.Join(t.TempDir(), "sedin4021.txt")
+	if err := os.WriteFile(in, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name string
@@ -40,13 +45,13 @@ func TestCarefulGateBinDirSedExec(t *testing.T) {
 		{"s///e escaped bin dir", `sed 's/^/touch ` + strings.ReplaceAll(dir, "/", `\/`) + `\/gh/e' /tmp/f`, true},
 		{"no exec escaped bin dir", `sed 's/` + strings.ReplaceAll(dir, "/", `\/`) + `\/gh/X/' /tmp/f`, false},
 		{"cwd inside bin dir", `cd ` + dir + ` && sed '1e touch gh' /tmp/f`, true},
-		{"unresolved elsewhere", `sed -e "$(cat /tmp/s.sed)" /tmp/f`, false},
+		{"unresolved elsewhere", `sed -e "$(cat /tmp/s.sed)" ` + in, false},
 		{"plain substitution", `sed -e 's/a/b/g' /tmp/f`, false},
 		{"reads bin dir without exec", `sed -e 's/a/b/' ` + dir + `/gh`, false},
 		{"replaces bin dir path", `sed 's|` + dir + `|X|' /tmp/f`, false},
 		{"matches bin dir path", `sed -n '\|` + dir + `/gh|p' /tmp/f`, false},
 		{"e inside a word", `sed 's/hello ` + dir + `/x/' /tmp/f`, false},
-		{"exec naming neither", `sed '1e echo hi' /tmp/f`, false},
+		{"exec naming neither", `sed '1e echo hi' ` + in, false},
 		{"no exec from cwd inside bin dir", `cd ` + dir + ` && sed 's/a/b/' /tmp/f`, false},
 	}
 	for _, c := range cases {
@@ -128,6 +133,10 @@ func TestCarefulGateBinDirSedExecShell(t *testing.T) {
 	if err := os.WriteFile(script, []byte("s/^/cp x $HOME\\/bin\\/gh/e\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	in := filepath.Join(t.TempDir(), "sedin4021.txt")
+	if err := os.WriteFile(in, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name, cwd, cmd, reason string
@@ -147,8 +156,8 @@ func TestCarefulGateBinDirSedExecShell(t *testing.T) {
 		{"bare e after split s", cwd, `sed 's/^/cp x $HO/;s/$/ME\/bin\/gh/;e' /tmp/f`, "cp", true},
 		{"e after branch label", cwd, `sed 'b end e cp x $HOME/bin/gh' /tmp/f`, "cp", true},
 		{"e after comment backslash", cwd, "sed '# c \\\n1e cp /tmp/x $HOME/bin/gh' /tmp/f", "cp", true},
-		{"e command elsewhere", cwd, `sed '1e cp /tmp/x $HOME/other/gh' /tmp/f`, "", false},
-		{"s///e elsewhere", cwd, `sed 's/^/cp x \/tmp\/y/e' /tmp/f`, "", false},
+		{"e command elsewhere", cwd, `sed '1e cp /tmp/x $HOME/other/gh' ` + in, "", false},
+		{"s///e elsewhere", cwd, `sed 's/^/cp x \/tmp\/y/e' ` + in, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
