@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- A weekly `VS Code pin drift` workflow (also manually dispatchable, never on pull requests)
+  fails when the host smoke tier's pinned VS Code version is behind the latest stable
+  release, naming both versions, and fails visibly when the lookup cannot run. Run it locally
+  with `npm run -w packages/nightgauge check:vscode-drift` (#3912).
+
 ### Fixed
 
 - A criterion asking that "no `X` ... remains" (with or without a file path) is now judged
