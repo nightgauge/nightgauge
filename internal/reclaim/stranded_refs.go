@@ -34,18 +34,12 @@ type StrandedRef struct {
 // Age is how long ago the pinned commit was committed, relative to now. A zero
 // CommittedAt, or one in the future, yields 0.
 func (r StrandedRef) Age(now time.Time) time.Duration {
-	if r.CommittedAt.IsZero() {
-		return 0
-	}
-	if d := now.Sub(r.CommittedAt); d > 0 {
-		return d
-	}
-	return 0
+	return commitAge(r.CommittedAt, now)
 }
 
 // AgeDays is Age in whole days.
 func (r StrandedRef) AgeDays(now time.Time) int {
-	return int(r.Age(now).Hours() / 24)
+	return wholeDays(r.Age(now))
 }
 
 // StrandedRefName names the ref that pins issue's stranded tip.

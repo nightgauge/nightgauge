@@ -222,7 +222,7 @@ func reclaimedFrom(e StashEntry, action StashAction, age int) ReclaimedStash {
 }
 
 func ageDays(e StashEntry, now time.Time) int {
-	return int(e.Age(now).Hours() / 24)
+	return wholeDays(e.Age(now))
 }
 
 // currentRef re-resolves a stash's selector by its message. Refs renumber on
