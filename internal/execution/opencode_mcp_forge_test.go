@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
@@ -36,11 +37,19 @@ var integrationNightgaugeBinaryCleanup func()
 // that reads servers swaps in a forge of its own (adapters.
 // SwapOpenCodeMcpForgeForTest). Discovery of a local model's limits finds
 // nothing for the same reason: no test may ask whatever model server this
-// machine runs.
+// machine runs. And it decodes the pinned OpenCode models catalog once for
+// the whole binary: every OpenCode stage writes it, and each write otherwise
+// bzip2-decodes 9 MB, about a second under -race (#4023, as #3926 did for
+// adapters).
 func TestMain(m *testing.M) {
 	// A child this binary spawns as a fake CLI runs that and exits (#2323).
 	runSigtermTrapHelperIfAsked()
 	runSigtermStopRecorderIfAsked()
+	restoreCatalog, err := adapters.MemoizeOpenCodeModelsCatalogForTest()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "execution TestMain:", err)
+		os.Exit(1)
+	}
 	// Stages commit through the adapter's own `git commit`, a plain child that
 	// inherits os.Environ(): without this, a developer's global
 	// commit.gpgsign=true fails those commits (#2283).
@@ -69,6 +78,7 @@ func TestMain(m *testing.M) {
 	restore()
 	restoreHost()
 	cleanupHome()
+	restoreCatalog()
 	os.Exit(code)
 }
 

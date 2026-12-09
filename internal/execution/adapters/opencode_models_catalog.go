@@ -65,10 +65,32 @@ const openCodeUnlistedModelStatus = "deprecated"
 
 // openCodeModelsCatalogReader yields the pinned catalog's JSON. In the binary
 // it is streamOpenCodeModelsCatalog, so every write decodes from the embed and
-// nothing holds the decoded 9 MB afterwards. It is a variable only so the
-// adapters test binary can decode once instead of once per write: bzip2 under
-// the race detector costs about a second a write (#3926).
+// nothing holds the decoded 9 MB afterwards. It is a variable only so a test
+// binary can decode once instead of once per write: bzip2 under the race
+// detector costs about a second a write (#3926, #4023).
 var openCodeModelsCatalogReader = streamOpenCodeModelsCatalog
+
+// MemoizeOpenCodeModelsCatalogForTest is for test binaries only: production
+// never calls it, and keeps streaming the catalog on every write. It decodes
+// the pinned catalog once and serves that copy while the embed is the
+// original; a test that swaps in a corrupt stream gets the real streaming
+// reader, so its mid-copy failure still happens. The adapters TestMain (#3926)
+// and the execution TestMain, which dispatches OpenCode stages through this
+// package (#4023), call it. restore puts the streaming reader back.
+func MemoizeOpenCodeModelsCatalogForTest() (restore func(), err error) {
+	embed := bytes.Clone(openCodeModelsCatalogBzip2)
+	decoded, err := io.ReadAll(streamOpenCodeModelsCatalog())
+	if err != nil {
+		return nil, fmt.Errorf("decode the pinned models catalog: %w", err)
+	}
+	openCodeModelsCatalogReader = func() io.Reader {
+		if bytes.Equal(openCodeModelsCatalogBzip2, embed) {
+			return bytes.NewReader(decoded)
+		}
+		return streamOpenCodeModelsCatalog()
+	}
+	return func() { openCodeModelsCatalogReader = streamOpenCodeModelsCatalog }, nil
+}
 
 // streamOpenCodeModelsCatalog streams the pinned catalog's JSON out of the
 // embedded bzip2. bzip2 has no header to check up front, so a corrupt stream
