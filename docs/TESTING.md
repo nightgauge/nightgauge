@@ -115,6 +115,17 @@ release, lets a kept scratch dir be replayed against the same build, and skips
 the latest-stable lookup so a cached build needs no network. To bump it, edit
 the constant, run `npm run test:host`, and add a CHANGELOG entry.
 
+Nothing on the PR gate looks up the latest release, so drift is flagged by a
+separate check (#3912): `.github/workflows/vscode-pin-drift.yml` runs weekly and
+on manual dispatch, never on pull requests, and runs
+`npm run -w packages/nightgauge check:vscode-drift`
+(`tests/launcher/vscodeDrift.ts`). It compares the pin with the first entry of
+`https://update.code.visualstudio.com/api/releases/stable`. It passes printing
+the pin when the pin is current (or ahead), fails naming both versions when the pin is
+behind, and fails with `drift check could not run` when the lookup or its
+response cannot be trusted. A red run means bump the pin as above. Run the same
+command locally to check by hand.
+
 The clean-install gate also has an offline replay (#3501):
 `go test ./tests/clean-install/`, the `clean-install AC judge replay` step of
 `scripts/ci-local.sh`, judges `issue.md` against the recorded G1 diff in

@@ -14,8 +14,19 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- A weekly `VS Code pin drift` workflow (also manually dispatchable, never on pull requests)
+  fails when the host smoke tier's pinned VS Code version is behind the latest stable
+  release, naming both versions, and fails visibly when the lookup cannot run. Run it locally
+  with `npm run -w packages/nightgauge check:vscode-drift` (#3912).
+
 ### Fixed
 
+- The `internal/execution` race test run no longer bzip2-decodes the 9 MB OpenCode models
+  catalog on every OpenCode stage it dispatches, and its `MergedPRLookup` wiring guard walks
+  the tree once, parsing only files that name a watched type: about 297s down to 180s
+  locally, without raising `-timeout` (#4023).
 - A criterion asking that "no `X` ... remains" (with or without a file path) is now judged
   as a removal, not a preservation, including the "Ensure no", "Verify that no" and "so that
   no" forms and a noun list such as "no `X` call or wrapper remains", so a changed line
