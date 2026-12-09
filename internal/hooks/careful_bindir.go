@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -200,6 +199,9 @@ type binDirEval struct {
 	arch *archiveTrack
 	// namesBin is set when the command text names a binDir form.
 	namesBin bool
+	// homeFor and home cache homeForms for one $HOME value (#4034).
+	homeFor string
+	home    []string
 	// inRedirect is set when the command text has an input redirect (`< f`),
 	// which lexShell drops, so a program read from it is never seen (#3883).
 	inRedirect bool
@@ -714,24 +716,59 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		if verb == "sed" {
-			targets, files, scripts, inputs := sedArgs(args)
-			execs := false
-			for _, sc := range scripts {
-				if e.sedInlineExec(sc) {
+			targets, files, scripts, inputs, order := sedArgs(args)
+			for _, f := range files {
+				if e.sedScriptFile(f) {
 					return true
 				}
-				execs = execs || !sc.ok || sedExecs(sc.val)
+			}
+			// sed joins its -e scripts and -f files, in argument order and
+			// with newlines, into one script, so they are checked joined
+			// (#4034); an unresolved script alone. With no -e script the
+			// files were judged above, each as sed reads it.
+			execs := false
+			joined := shVal{ok: true}
+			var parts []string
+			for _, sc := range scripts {
+				if !sc.ok {
+					if e.sedInlineExec(sc) {
+						return true
+					}
+					execs = true
+				}
+			}
+			for _, pt := range order {
+				if !pt.v.ok {
+					continue
+				}
+				if !pt.file {
+					parts = append(parts, pt.v.val)
+					joined.tainted = joined.tainted || pt.v.tainted
+					continue
+				}
+				if len(scripts) == 0 || stdinScriptPaths[pt.v.val] {
+					continue
+				}
+				b, read, deny := e.readScriptFile(sedVerb, pt.v)
+				if deny {
+					return true
+				}
+				if read {
+					parts = append(parts, string(b))
+				}
+			}
+			if len(parts) > 0 && len(scripts) > 0 {
+				joined.val = strings.Join(parts, "\n")
+				if e.sedInlineExec(joined) {
+					return true
+				}
+				execs = execs || sedExecs(joined.val)
 			}
 			if execs && e.sedInputs(inputs) {
 				return true
 			}
 			for _, t := range targets {
 				if e.checkTarget("sed w", t) {
-					return true
-				}
-			}
-			for _, f := range files {
-				if e.sedScriptFile(f) {
 					return true
 				}
 			}
@@ -920,7 +957,14 @@ const sedSubstFlagLetters = "gpiImMe"
 // inputs are the operands sed reads its pattern space from (#4021): every
 // operand, less the first when it is taken as the script; `-` and those
 // after `--` included.
-func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal) {
+// sedPart is one -e script or -f file in argument order: sed joins them all,
+// with newlines, into one script (#4034).
+type sedPart struct {
+	v    shVal
+	file bool
+}
+
+func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal, order []sedPart) {
 	haveFile, opts := false, true
 	var operands []shVal
 	for j := 0; j < len(args); j++ {
@@ -942,6 +986,9 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal) {
 					j++
 					scripts = append(scripts, args[j])
 				}
+				if len(scripts) > 0 {
+					order = append(order, sedPart{v: scripts[len(scripts)-1]})
+				}
 			} else if val, has, ok := longPrefix(v, "--file", 3); ok {
 				haveFile = true
 				if has {
@@ -949,6 +996,9 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal) {
 				} else if j+1 < len(args) {
 					j++
 					files = append(files, args[j])
+				}
+				if len(files) > 0 {
+					order = append(order, sedPart{v: files[len(files)-1], file: true})
 				}
 			}
 			continue
@@ -970,14 +1020,17 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal) {
 		switch letter {
 		case 'e':
 			scripts = append(scripts, t)
+			order = append(order, sedPart{v: t})
 		case 'f':
 			haveFile = true
 			files = append(files, t)
+			order = append(order, sedPart{v: t, file: true})
 		}
 	}
 	inputs = operands
 	if len(scripts) == 0 && !haveFile && len(operands) > 0 {
 		scripts = append(scripts, operands[0])
+		order = append(order, sedPart{v: operands[0]})
 		inputs = operands[1:]
 	}
 	for _, s := range scripts {
@@ -989,7 +1042,7 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal) {
 			targets = append(targets, shVal{val: f, ok: true, tainted: s.tainted})
 		}
 	}
-	return targets, files, scripts, inputs
+	return targets, files, scripts, inputs, order
 }
 
 // sedExecVerb labels denials from an inline sed script that runs a shell.
@@ -1111,6 +1164,10 @@ func (e *binDirEval) sedInputs(inputs []shVal) bool {
 // as it does sh -c's script: $HOME, ~, quote splicing and command
 // substitution resolve there. A bare e or an s///e whose replacement only
 // completes a command read from sed's input is judged by the script alone.
+// The texts include what sedModel finds a bare e or s///e runs from the
+// modelled pattern space; when a command it cannot evaluate precedes one, a
+// script naming binDir as $HOME/rel, ${HOME}/rel or ~/rel, raw or decoded,
+// is denied (#4034).
 func (e *binDirEval) sedExecShell(verb, what, script string) bool {
 	if !sedExecs(script) {
 		return false
@@ -1124,7 +1181,8 @@ func (e *binDirEval) sedExecShell(verb, what, script string) bool {
 			return e.deny(verb, what+" naming "+form)
 		}
 	}
-	for _, text := range sedShellTexts(script) {
+	texts, evaluated := sedShellTexts(script)
+	for _, text := range texts {
 		sub := e.clone()
 		sub.depth++
 		if sub.run(text) {
@@ -1132,22 +1190,36 @@ func (e *binDirEval) sedExecShell(verb, what, script string) bool {
 			return true
 		}
 	}
+	if !evaluated {
+		// Fail closed (#4034): a command the model does not evaluate may
+		// build the executed text, so a script naming binDir relative to
+		// $HOME or ~, raw or decoded, is denied. A raw absolute form needs
+		// no check here: the inline command or the -f file is checked first.
+		for _, form := range e.homeForms() {
+			if strings.Contains(script, form) || strings.Contains(plain, form) {
+				return e.deny(verb, what+" naming "+form+sedUnevaluatedReason)
+			}
+		}
+	}
 	return false
 }
 
-// sedShellTexts returns the shell text each e command (the rest of its line)
-// and each s command carrying the e flag (its decoded replacement) runs. A
-// script sedParse reads is answered from its parse; any other script falls
-// back to sedShellTextsBytes, which fails closed.
+// sedShellTexts returns the shell text each e command (the rest of its line,
+// raw and decoded) and each s command carrying the e flag (its decoded
+// replacement) runs, and what sedModel finds a bare e or s///e runs from the
+// modelled pattern space (#4034). evaluated reports whether the model
+// evaluated every command before each of them; a script sedParse cannot read
+// is not evaluated, and falls back to sedShellTextsBytes, which fails closed.
 //
 // The byte scan's texts are always added, so a mis-parse can only add checks.
-// A bare e runs a pattern space earlier commands built, so each s replacement
-// and a/i/c text, and their concatenation in script order, is checked too.
-func sedShellTexts(script string) []string {
-	out := sedShellTextsBytes(script)
+// A bare e runs a pattern space earlier commands built, and an unevaluated
+// command may build it, so in either case each s replacement and a/i/c text,
+// and their concatenation in script order, is checked too.
+func sedShellTexts(script string) (out []string, evaluated bool) {
+	out = sedShellTextsBytes(script)
 	p, ok := sedParse(script)
 	if !ok {
-		return out
+		return out, false
 	}
 	add := func(t string) {
 		if strings.TrimSpace(t) != "" && !slices.Contains(out, t) {
@@ -1157,14 +1229,18 @@ func sedShellTexts(script string) []string {
 	for _, t := range p.texts {
 		add(t)
 	}
-	if p.bareExec {
+	texts, evaluated := sedModel(p.cmds)
+	for _, t := range texts {
+		add(t)
+	}
+	if p.bareExec || !evaluated {
 		for _, t := range p.repls {
 			add(t)
 		}
 		add(strings.Join(p.repls, ""))
 		add(strings.Join(p.repls, " "))
 	}
-	return out
+	return out, evaluated
 }
 
 // sedShellTextsBytes is sedShellTexts' fallback for a script sedParse cannot
@@ -1189,14 +1265,9 @@ func sedShellTextsBytes(script string) []string {
 			}
 			i = end - 1
 		case 'e':
-			end := strings.IndexByte(script[i:], '\n')
-			if end < 0 {
-				end = len(script) - i
-			}
-			if text := strings.TrimSpace(script[i+1 : i+end]); text != "" {
-				out = append(out, text)
-			}
-			i += end
+			text, end := sedEText(script, i)
+			out = sedAddText(out, text)
+			i = end
 		}
 	}
 	// Fail closed: an s inside a regex address can mis-parse as a substitution
@@ -1217,12 +1288,38 @@ func sedShellTextsBytes(script string) []string {
 		if script[i] != 'e' || i > 0 && isSedWordByte(script[i-1]) && !bounds[i] {
 			continue
 		}
-		end := strings.IndexByte(script[i:], '\n')
-		if end < 0 {
-			end = len(script) - i
-		}
-		if text := strings.TrimSpace(script[i+1 : i+end]); text != "" && !slices.Contains(out, text) {
-			out = append(out, text)
+		text, _ := sedEText(script, i)
+		out = sedAddText(out, text)
+	}
+	return out
+}
+
+// sedEText returns the text of the e command at script[i], the rest of its
+// line, read from the next line after an e\ continuation (#4034), and the
+// index of the newline that ends it.
+func sedEText(script string, i int) (text string, end int) {
+	j := i + 1
+	for j < len(script) && (script[j] == ' ' || script[j] == '\t') {
+		j++
+	}
+	if j+1 < len(script) && script[j] == '\\' && script[j+1] == '\n' {
+		j += 2
+	}
+	end = strings.IndexByte(script[j:], '\n')
+	if end < 0 {
+		end = len(script)
+	} else {
+		end += j
+	}
+	return strings.TrimSpace(script[j:end]), end
+}
+
+// sedAddText appends text and its sedUnescape decoding to out, each once
+// and only when not blank (#4034).
+func sedAddText(out []string, text string) []string {
+	for _, t := range []string{text, sedUnescape(text)} {
+		if strings.TrimSpace(t) != "" && !slices.Contains(out, t) {
+			out = append(out, t)
 		}
 	}
 	return out
@@ -1232,12 +1329,23 @@ func sedShellTextsBytes(script string) []string {
 // flag letters, and the index after them. ok is false when script[i] does not
 // start a complete s command.
 func sedSubst(script string, i int) (repl, flags string, end int, ok bool) {
-	if i+1 >= len(script) {
+	_, raw, flags, end, ok := sedSubstParts(script, i)
+	if !ok {
 		return "", "", 0, false
+	}
+	return sedUnescape(raw), flags, end, true
+}
+
+// sedSubstParts parses the s command at script[i] as sedSubst does, but
+// returns its regex and replacement undecoded: only a backslash before the
+// delimiter is removed (#4034).
+func sedSubstParts(script string, i int) (pat, repl, flags string, end int, ok bool) {
+	if i+1 >= len(script) {
+		return "", "", "", 0, false
 	}
 	delim := script[i+1]
 	if delim == '\\' || delim == '\n' || delim == ' ' || delim == ';' {
-		return "", "", 0, false
+		return "", "", "", 0, false
 	}
 	var parts [2]string
 	j := i + 2
@@ -1253,7 +1361,7 @@ func sedSubst(script string, i int) (repl, flags string, end int, ok bool) {
 			b.WriteByte(script[j])
 		}
 		if j >= len(script) {
-			return "", "", 0, false
+			return "", "", "", 0, false
 		}
 		parts[k] = b.String()
 		j++
@@ -1262,42 +1370,20 @@ func sedSubst(script string, i int) (repl, flags string, end int, ok bool) {
 	for j < len(script) && strings.IndexByte(sedSubstFlagLetters, script[j]) >= 0 || j < len(script) && script[j] >= '0' && script[j] <= '9' {
 		j++
 	}
-	return sedUnescape(parts[1]), script[f:j], j, true
+	return parts[0], parts[1], script[f:j], j, true
 }
 
 // sedUnescape decodes sed's backslash escapes as GNU sed does in a
-// replacement: \xHH is the byte, \n and \t are newline and tab, and any other
-// escaped byte is itself (so \/ is /).
+// replacement: \xHH, \oNNN and \dNNN are the byte, \cX is control-X, \n and
+// \t are newline and tab, \U and \L convert case until \E, \u and \l
+// convert the next character (#4034), and any other escaped byte is itself
+// (so \/ is /). & and \1-\9 are left as & and the digit; sedExpand
+// substitutes them.
 func sedUnescape(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
 	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' || i+1 >= len(s) {
-			b.WriteByte(s[i])
-			continue
-		}
-		i++
-		switch s[i] {
-		case 'n':
-			b.WriteByte('\n')
-		case 't':
-			b.WriteByte('\t')
-		case 'x':
-			if i+2 < len(s) {
-				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
-					b.WriteByte(byte(v))
-					i += 2
-					continue
-				}
-			}
-			b.WriteByte('x')
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	return b.String()
+	return sedExpand(s, nil)
 }
 
 // sedExecs reports whether script may run a shell: an e command or an s
@@ -1376,6 +1462,8 @@ type sedParsed struct {
 	// may have built it.
 	bareExec bool
 	repls    []string
+	// cmds is every command in script order, for sedModel (#4034).
+	cmds []sedCmd
 }
 
 // sedParse reads script as GNU sed does (#3885): commands separated by ;,
@@ -1405,6 +1493,8 @@ func sedParse(script string) (p sedParsed, ok bool) {
 		}
 		return script[start:i]
 	}
+	// blocks holds, for each open {, whether its commands run conditionally.
+	var blocks []bool
 	regex := func(delim byte) bool {
 		for i < n && script[i] != delim {
 			if script[i] == '\\' {
@@ -1451,8 +1541,17 @@ func sedParse(script string) (p sedParsed, ok bool) {
 		}
 		return true, true
 	}
+	inBlock := func() bool { return len(blocks) > 0 && blocks[len(blocks)-1] }
 	for {
 		for i < n && strings.IndexByte(" \t\n;{}", script[i]) >= 0 {
+			switch script[i] {
+			case '{':
+				blocks = append(blocks, inBlock())
+			case '}':
+				if len(blocks) > 0 {
+					blocks = blocks[:len(blocks)-1]
+				}
+			}
 			i++
 		}
 		if i >= n {
@@ -1478,7 +1577,9 @@ func sedParse(script string) (p sedParsed, ok bool) {
 			}
 		}
 		skipBlank()
+		neg := false
 		for i < n && script[i] == '!' {
+			neg = true
 			i++
 			skipBlank()
 		}
@@ -1487,8 +1588,15 @@ func sedParse(script string) (p sedParsed, ok bool) {
 		}
 		c := script[i]
 		i++
+		cmd := sedCmd{name: c, cond: had || neg || inBlock()}
 		switch c {
-		case '{', '}':
+		case '{':
+			blocks = append(blocks, cmd.cond)
+			continue
+		case '}':
+			if len(blocks) > 0 {
+				blocks = blocks[:len(blocks)-1]
+			}
 			continue
 		case '=', 'd', 'D', 'g', 'G', 'h', 'H', 'n', 'N', 'p', 'P', 'x', 'z', 'F':
 		case 'l', 'L', 'q', 'Q':
@@ -1498,15 +1606,29 @@ func sedParse(script string) (p sedParsed, ok bool) {
 			}
 		case 'e':
 			skipBlank()
+			// e\ continues on the next line, as a, i and c do (#4034).
+			if i+1 < n && script[i] == '\\' && script[i+1] == '\n' {
+				i += 2
+			}
 			p.execs = true
-			if text := strings.TrimSpace(toEOL(false)); text != "" {
-				p.texts = append(p.texts, text)
+			cmd.text = strings.TrimSpace(toEOL(false))
+			p.cmds = append(p.cmds, cmd)
+			if cmd.text != "" {
+				p.texts = append(p.texts, cmd.text)
+				if plain := sedUnescape(cmd.text); plain != cmd.text {
+					p.texts = append(p.texts, plain)
+				}
 			} else {
 				p.bareExec = true
 			}
 			continue
 		case 'a', 'i', 'c':
-			p.repls = append(p.repls, sedUnescape(toEOL(true)))
+			// GNU sed drops the blanks before one-line text, and the
+			// backslash-newline before a\ text.
+			skipBlank()
+			cmd.text = sedUnescape(strings.TrimPrefix(toEOL(true), "\\\n"))
+			p.cmds = append(p.cmds, cmd)
+			p.repls = append(p.repls, cmd.text)
 			continue
 		case 'r', 'R', 'w', 'W':
 			toEOL(false)
@@ -1519,10 +1641,12 @@ func sedParse(script string) (p sedParsed, ok bool) {
 				i++
 			}
 		case 's':
-			repl, flags, end, sok := sedSubst(script, i-1)
+			pat, raw, flags, end, sok := sedSubstParts(script, i-1)
 			if !sok {
 				return p, false
 			}
+			cmd.pat, cmd.repl, cmd.flags = pat, raw, flags
+			repl := sedUnescape(raw)
 			i = end
 			p.repls = append(p.repls, repl)
 			if strings.ContainsRune(flags, 'e') {
@@ -1532,6 +1656,7 @@ func sedParse(script string) (p sedParsed, ok bool) {
 				}
 			}
 			if i < n && script[i] == 'w' {
+				p.cmds = append(p.cmds, cmd)
 				toEOL(false)
 				continue
 			}
@@ -1541,18 +1666,29 @@ func sedParse(script string) (p sedParsed, ok bool) {
 			}
 			d := script[i]
 			i++
-			if !regex(d) || !regex(d) {
+			src := i
+			if !regex(d) {
 				return p, false
 			}
+			dst := i
+			if !regex(d) {
+				return p, false
+			}
+			cmd.pat = sedYSide(script[src:dst-1], d)
+			cmd.repl = sedYSide(script[dst:i-1], d)
 		default:
 			return p, false
 		}
+		p.cmds = append(p.cmds, cmd)
 		skipBlank()
 		if i < n && strings.IndexByte(";\n}#", script[i]) < 0 {
 			return p, false
 		}
 	}
 }
+
+// sedUnevaluatedReason ends a denial by sedExecShell's fail-closed rule.
+const sedUnevaluatedReason = " before a command the guard cannot evaluate"
 
 // sedVerb labels denials from a sed script file.
 const sedVerb = "sed -f"
@@ -3010,6 +3146,38 @@ func (e *binDirEval) inside(p string) bool {
 		}
 	}
 	return false
+}
+
+// homeForms are binDir's forms that lie under $HOME, spelled as a script
+// would name them: $HOME/rel, ${HOME}/rel and ~/rel (#4034).
+func (e *binDirEval) homeForms() []string {
+	home, ok := e.envVar("HOME")
+	if !ok || !home.ok {
+		return nil
+	}
+	if e.homeFor == home.val && e.home != nil {
+		return e.home
+	}
+	out := []string{}
+	for _, h := range []string{home.val, resolveExisting(home.val)} {
+		h = strings.TrimRight(h, "/")
+		if h == "" {
+			continue
+		}
+		for _, f := range e.forms {
+			rel, under := strings.CutPrefix(f, h+"/")
+			if !under || rel == "" {
+				continue
+			}
+			for _, form := range []string{"$HOME/" + rel, "${HOME}/" + rel, "~/" + rel} {
+				if !slices.Contains(out, form) {
+					out = append(out, form)
+				}
+			}
+		}
+	}
+	e.homeFor, e.home = home.val, out
+	return out
 }
 
 // resolveExisting resolves the symlinks of p's longest existing ancestor and
