@@ -122,19 +122,24 @@ var BinDirEnvWriters = []string{"GO*"}
 
 // interpreterVerbRE matches the fail-closed interpreters: versioned python,
 // ruby, node, nodejs and php (python3.12, node22, nodejs20), bun, deno, lua
-// and luajit, awk and its gawk/mawk/nawk builds, and osascript (#3879,
-// #3887). It is anchored, so node_modules does not match.
+// and luajit, awk and its gawk/mawk/nawk builds, osascript (#3879, #3887),
+// and the Tcl interpreters tclsh and wish (versioned: tclsh8.6) and expect,
+// whose `open FILE w` writes any file (#3885). It is anchored, so
+// node_modules and expectations do not match.
 var interpreterVerbRE = regexp.MustCompile(
-	`^(python[0-9.]*|ruby[0-9.]*|node(js)?[0-9.]*|php[0-9.]*|bun|deno|lua(jit|[0-9.]*)|[gmn]?awk|osascript)$`)
+	`^(python[0-9.]*|ruby[0-9.]*|node(js)?[0-9.]*|php[0-9.]*|bun|deno|lua(jit|[0-9.]*)|[gmn]?awk|osascript|tclsh[0-9.]*|wish[0-9.]*|expect)$`)
 
 // BinDirInterpreterGlobs drive the OpenCode interpreter denies: each is an
 // unanchored substring denied when a space and then a binDir form follow it,
 // so one glob covers the versioned and variant names
 // interpreterVerbRE matches (`node` takes nodejs and node22, `lua` takes
-// luajit, `awk` takes gawk, mawk and nawk). Python is absent: its writer row
-// already denies it. TestBinDirInterpreterGlobsCoverVerbs ties the two (#3890).
+// luajit, `awk` takes gawk, mawk and nawk, `tclsh` takes tclsh8.6). Python
+// is absent: its writer row already denies it. Being unanchored, `expect` and
+// `wish` also deny a word containing them, such as TestExpect or wishlist,
+// before a binDir form, accepted as fail-safe like node_modules (#3885).
+// TestBinDirInterpreterGlobsCoverVerbs ties the two (#3890).
 var BinDirInterpreterGlobs = []string{
-	"ruby", "node", "php", "bun", "deno", "lua", "awk", "osascript",
+	"ruby", "node", "php", "bun", "deno", "lua", "awk", "osascript", "tclsh", "wish", "expect",
 }
 
 // binDirEnvVar is the variable that names the stage's nightgauge binary.

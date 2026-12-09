@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode bin-dir guard now fails closed on the Tcl interpreters `tclsh` and `wish`
+  (versioned names such as `tclsh8.6` included) and `expect`, at runtime and in the OpenCode
+  permission map. A Tcl one-liner whose command names the bin dir or derives from
+  `NIGHTGAUGE_BIN`, or reads its program from stdin there, is denied, as python and node
+  already were (#3885).
 - The Action Center's `journal.jsonl` no longer grows forever. The 30-day terminal-card prune
   now also drops journal lines for requests whose card is gone and that are older than the
   30-day retention window; lines for open or retained requests are kept. The prune itself now
