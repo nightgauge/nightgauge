@@ -3,6 +3,8 @@ package stages
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -276,20 +278,124 @@ func TestRun_MergeQueueBackstop_BaseGuards(t *testing.T) {
 }
 
 // The closed-issue hold runs first; a later hook still holds on its own.
-func TestComposeOnPoll_FirstHoldWins(t *testing.T) {
+func TestComposeQueuePollHooks_FirstHoldWins(t *testing.T) {
 	first, second := errors.New("closed"), errors.New("review")
 	var calls []string
 	hook := func(name string, hold error) queuePollHook {
 		return func(context.Context, github.MergeQueueStatus) error { calls = append(calls, name); return hold }
 	}
-	if composeOnPoll(nil, nil) != nil {
+	if ComposeQueuePollHooks(nil, nil) != nil {
 		t.Fatal("no hooks: want nil")
 	}
-	if err := composeOnPoll(hook("a", first), hook("b", second))(context.Background(), github.MergeQueueStatus{}); err != first || len(calls) != 1 {
+	if err := ComposeQueuePollHooks(hook("a", first), hook("b", second))(context.Background(), github.MergeQueueStatus{}); err != first || len(calls) != 1 {
 		t.Fatalf("err=%v calls=%v, want the first hold and no second call", err, calls)
 	}
 	calls = nil
-	if err := composeOnPoll(hook("a", nil), nil, hook("b", second))(context.Background(), github.MergeQueueStatus{}); err != second || len(calls) != 2 {
+	if err := ComposeQueuePollHooks(hook("a", nil), nil, hook("b", second))(context.Background(), github.MergeQueueStatus{}); err != second || len(calls) != 2 {
 		t.Fatalf("err=%v calls=%v, want the second hold after the first passed", err, calls)
+	}
+}
+
+// fakeClosedIssueReader is a ClosedIssueReader with canned answers (#3840).
+type fakeClosedIssueReader struct {
+	state    string
+	stateErr error
+	body     string
+	bodyErr  error
+}
+
+func (f fakeClosedIssueReader) IssueState(context.Context, int) (string, error) {
+	return f.state, f.stateErr
+}
+func (f fakeClosedIssueReader) PRBody(context.Context, int) (string, error) { return f.body, f.bodyErr }
+
+func TestQueueClosedIssueRecheck_Exported(t *testing.T) {
+	r := NewDeterministicRunner()
+	dir := t.TempDir()
+	if r.QueueClosedIssueRecheck(fakeClosedIssueReader{}, dir, 0, 42) != nil {
+		t.Fatal("issue 0 must install no hook")
+	}
+	if r.QueueClosedIssueRecheck(nil, dir, 7, 42) != nil {
+		t.Fatal("nil reader must install no hook")
+	}
+	cases := map[string]struct {
+		rc   fakeClosedIssueReader
+		hold bool
+	}{
+		"closed+closes": {fakeClosedIssueReader{state: "CLOSED", body: "Closes #7"}, true},
+		"open":          {fakeClosedIssueReader{state: "OPEN", body: "Closes #7"}, false},
+		"refs body":     {fakeClosedIssueReader{state: "CLOSED", body: "Refs #7"}, false},
+		"state error":   {fakeClosedIssueReader{stateErr: errors.New("boom"), body: "Closes #7"}, false},
+		"body error":    {fakeClosedIssueReader{state: "CLOSED", bodyErr: errors.New("boom")}, false},
+	}
+	for name, tc := range cases {
+		err := r.QueueClosedIssueRecheck(tc.rc, dir, 7, 42)(context.Background(), github.MergeQueueStatus{})
+		var hold *queueClosedIssueHold
+		if tc.hold && !errors.As(err, &hold) {
+			t.Errorf("%s: err = %v, want a *queueClosedIssueHold", name, err)
+		}
+		if !tc.hold && err != nil {
+			t.Errorf("%s: err = %v, want nil (pass or fail open)", name, err)
+		}
+	}
+}
+
+func TestQueueClosedIssueHoldOutcome(t *testing.T) {
+	closed := &github.MergeQueueError{Kind: github.MergeQueueHeld, Cause: &queueClosedIssueHold{issueNumber: 7}}
+	if reason, ok := QueueClosedIssueHoldOutcome(closed); !ok || reason != ReasonIssueClosed {
+		t.Fatalf("closed-issue hold: got %q,%v", reason, ok)
+	}
+	for name, err := range map[string]error{
+		"nil":         nil,
+		"review hold": &github.MergeQueueError{Kind: github.MergeQueueHeld, Cause: &queueReviewHold{}},
+		"not held":    &github.MergeQueueError{Kind: github.MergeQueueTimeout, Cause: &queueClosedIssueHold{}},
+	} {
+		if _, ok := QueueClosedIssueHoldOutcome(err); ok {
+			t.Errorf("%s: reported as a closed-issue hold", name)
+		}
+	}
+}
+
+func TestNewRepoClosedIssueReader_BindsTheRepository(t *testing.T) {
+	if got := NewRepoClosedIssueReader("", "acme/widget").(*execGhClient).repoPath(); got != "acme/widget" {
+		t.Errorf("repo-bound path = %q", got)
+	}
+	if got := NewRepoClosedIssueReader("", "").(*execGhClient).repoPath(); got != "{owner}/{repo}" {
+		t.Errorf("unbound path = %q, want gh's cwd placeholder", got)
+	}
+}
+
+// TestExecGhClient_ClosedIssueReadsHonourRepo is #3840: IssueState and the
+// body reads go to the pinned repository, and to gh's cwd repository unpinned.
+func TestExecGhClient_ClosedIssueReadsHonourRepo(t *testing.T) {
+	bin := t.TempDir()
+	argv := filepath.Join(t.TempDir(), "argv")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + argv + "\"\n" +
+		"if [ \"$1\" = api ]; then echo closed; else echo '{\"body\":\"Closes #7\"}'; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx := context.Background()
+	for _, tc := range []struct{ repo, wantAPI, wantView string }{
+		{"acme/widget", "api repos/acme/widget/issues/7 --jq .state", "pr view 42 --json body --repo acme/widget"},
+		{"", "api repos/{owner}/{repo}/issues/7 --jq .state", "pr view 42 --json body"},
+	} {
+		_ = os.Remove(argv)
+		c := &execGhClient{workdir: t.TempDir(), repo: tc.repo}
+		if st, err := c.IssueState(ctx, 7); err != nil || st != "CLOSED" {
+			t.Fatalf("repo=%q IssueState = %q, %v", tc.repo, st, err)
+		}
+		if body, err := c.PRBody(ctx, 42); err != nil || body != "Closes #7" {
+			t.Fatalf("repo=%q PRBody = %q, %v", tc.repo, body, err)
+		}
+		raw, err := os.ReadFile(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if len(lines) != 2 || lines[0] != tc.wantAPI || lines[1] != tc.wantView {
+			t.Errorf("repo=%q argv = %q, want [%q %q]", tc.repo, lines, tc.wantAPI, tc.wantView)
+		}
 	}
 }

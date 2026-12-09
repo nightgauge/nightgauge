@@ -3422,7 +3422,11 @@ nightgauge pr merge [pr-number] \
 # from --issue or the head branch's type/N-slug (neither: no re-check). The
 # review already on the PR counts too (no enqueue gate ran). A stop verdict of
 # the enqueue gate's rules dequeues the PR, keeps the branch and exits non-zero;
-# `file` findings are filed and the wait continues; a failed read never holds:
+# `file` findings are filed and the wait continues; a failed read never holds.
+# Ahead of the review, each queued poll re-reads the issue state (#3840): a
+# CLOSED issue whose PR body still closes it dequeues the PR, keeps the branch
+# and exits non-zero with hold_reason "issue-closed"; a failed read never
+# holds. Both reads use --owner/--repo, not the working directory's remote:
 # {"merged":false,"sha":"","strategy":"squash","branch_deleted":false,"held":true,"hold_reason":"<reason>"}
 
 # Wait for PR CI checks to complete

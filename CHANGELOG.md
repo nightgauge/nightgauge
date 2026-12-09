@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge pr merge` now holds a queued PR whose issue is closed during the merge-queue
+  wait while the PR body still closes it, as the pipeline's pr-merge stage does. The merge
+  exits non-zero with `held: true` and `hold_reason: "issue-closed"`, the PR is dequeued and
+  its branch kept. A failed issue or PR read never holds the merge. The check reads the
+  repository named by `--repo`, not the one the working directory points at (#3840).
 - The acceptance-criteria diff verifier now caps `git diff --text` output at 1 MiB and
   reports an oversize diff as unreadable instead of buffering it whole, so a committed
   large binary can no longer exhaust memory (#3813).

@@ -931,31 +931,76 @@ func (h *queueClosedIssueHold) Error() string {
 	return fmt.Sprintf("issue #%d was closed while its PR was queued", h.issueNumber)
 }
 
+// ClosedIssueReader reads what the closed-issue check needs (#3840): the
+// issue's state and the PR body.
+type ClosedIssueReader interface {
+	// IssueState returns "OPEN" or "CLOSED".
+	IssueState(ctx context.Context, issueNumber int) (string, error)
+	PRBody(ctx context.Context, prNumber int) (string, error)
+}
+
+// NewRepoClosedIssueReader returns a ClosedIssueReader whose reads are pinned
+// to ownerRepo (owner/name) instead of the repository gh resolves from
+// workdir (#3840), as NewRepoReviewReader does for review reads.
+func NewRepoClosedIssueReader(workdir, ownerRepo string) ClosedIssueReader {
+	return &execGhClient{workdir: workdir, repo: ownerRepo}
+}
+
 // queueClosedIssueCheck returns the merge-queue poll hook that enforces
 // refuseClosedIssue (#3151) while the PR is queued (#3253), or nil for a
 // client that cannot read issue state and PR bodies. It covers a PR resumed
 // already in the queue, which never passed the pre-enqueue check, and an issue
 // closed during the wait. It fails open exactly as refuseClosedIssue does.
-func (r *DeterministicRunner) queueClosedIssueCheck(gh ghClient, workdir string, issueNumber, prNumber int, snap PRViewSnapshot) queuePollHook {
-	if issueNumber <= 0 {
+func (r *DeterministicRunner) queueClosedIssueCheck(gh ghClient, workdir string, issueNumber, prNumber int) queuePollHook {
+	sc, ok := gh.(issueStateClient)
+	if !ok {
 		return nil
 	}
-	if _, ok := gh.(issueStateClient); !ok {
+	bc, ok := gh.(prBodyClient)
+	if !ok {
 		return nil
 	}
-	if _, ok := gh.(prBodyClient); !ok {
+	return r.QueueClosedIssueRecheck(closedIssueReader{sc, bc}, workdir, issueNumber, prNumber)
+}
+
+// closedIssueReader joins the two orchestrator capabilities into a
+// ClosedIssueReader.
+type closedIssueReader struct {
+	issueStateClient
+	prBodyClient
+}
+
+// QueueClosedIssueRecheck returns the merge-queue poll hook that holds a
+// queued PR whose issue was closed during the wait while its body still
+// closes it (#3253). The orchestrator and `nightgauge pr merge` share it
+// (#3840). It returns nil for issueNumber <= 0 or a nil reader, and fails
+// open on any read error.
+func (r *DeterministicRunner) QueueClosedIssueRecheck(rc ClosedIssueReader, workdir string, issueNumber, prNumber int) func(context.Context, github.MergeQueueStatus) error {
+	if issueNumber <= 0 || rc == nil {
 		return nil
 	}
 	return func(ctx context.Context, _ github.MergeQueueStatus) error {
-		if r.refuseClosedIssue(ctx, gh, workdir, issueNumber, prNumber, snap) != nil {
+		if closedIssueRefused(ctx, rc, workdir, issueNumber, prNumber) {
 			return &queueClosedIssueHold{issueNumber: issueNumber}
 		}
 		return nil
 	}
 }
 
-// composeOnPoll runs each non-nil poll hook in order; the first hold wins.
-func composeOnPoll(hooks ...queuePollHook) queuePollHook {
+// QueueClosedIssueHoldOutcome reports whether err is a merge-queue hold
+// raised by QueueClosedIssueRecheck (#3840), with the refusal reason.
+func QueueClosedIssueHoldOutcome(err error) (string, bool) {
+	var qe *github.MergeQueueError
+	var hold *queueClosedIssueHold
+	if !errors.As(err, &qe) || qe.Kind != github.MergeQueueHeld || !errors.As(err, &hold) {
+		return "", false
+	}
+	return ReasonIssueClosed, true
+}
+
+// ComposeQueuePollHooks runs each non-nil poll hook in order; the first hold
+// wins. It returns nil when every hook is nil.
+func ComposeQueuePollHooks(hooks ...queuePollHook) queuePollHook {
 	var set []queuePollHook
 	for _, h := range hooks {
 		if h != nil {
@@ -1013,8 +1058,8 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 		opts.OnQueued = func(github.MergeQueueStatus) { begin() }
 		defer end()
 	}
-	if hook := composeOnPoll(
-		r.queueClosedIssueCheck(gh, workdir, issueNumber, prNumber, snap),
+	if hook := ComposeQueuePollHooks(
+		r.queueClosedIssueCheck(gh, workdir, issueNumber, prNumber),
 		r.QueueReviewRecheck(reviewReaderOf(gh), workdir, issueNumber, prNumber, reviewSeen),
 	); hook != nil {
 		opts.OnPoll = hook
@@ -1291,29 +1336,38 @@ func (r *DeterministicRunner) refuseClosedIssue(ctx context.Context, gh ghClient
 	if !ok {
 		return nil
 	}
-	st, err := sc.IssueState(ctx, issueNumber)
-	if err != nil {
-		log.Printf("pr-merge: issue-state check skipped for #%d: %v", issueNumber, err)
+	if !closedIssueRefused(ctx, closedIssueReader{sc, bc}, workdir, issueNumber, prNumber) {
 		return nil
 	}
-	if !strings.EqualFold(st, "CLOSED") {
-		return nil
-	}
-	prBody, err := bc.PRBody(ctx, prNumber)
-	if err != nil {
-		log.Printf("pr-merge: issue-state check skipped for PR #%d: read PR body: %v", prNumber, err)
-		return nil
-	}
-	if !BodyClosesIssue(prBody, readPRContextRepo(workdir, issueNumber), issueNumber) {
-		return nil
-	}
-	log.Printf("pr-merge: #%d was closed while PR #%d waited and the PR body closes it — refusing to merge", issueNumber, prNumber)
 	return &PRMergeResult{
 		Path:     PathRefused,
 		PRNumber: prNumber,
 		PRState:  snap.State,
 		Reason:   ReasonIssueClosed,
 	}
+}
+
+// closedIssueRefused reports whether issueNumber is CLOSED and the PR body
+// still closes it. Any read error fails open (false).
+func closedIssueRefused(ctx context.Context, rc ClosedIssueReader, workdir string, issueNumber, prNumber int) bool {
+	st, err := rc.IssueState(ctx, issueNumber)
+	if err != nil {
+		log.Printf("pr-merge: issue-state check skipped for #%d: %v", issueNumber, err)
+		return false
+	}
+	if !strings.EqualFold(st, "CLOSED") {
+		return false
+	}
+	prBody, err := rc.PRBody(ctx, prNumber)
+	if err != nil {
+		log.Printf("pr-merge: issue-state check skipped for PR #%d: read PR body: %v", prNumber, err)
+		return false
+	}
+	if !BodyClosesIssue(prBody, readPRContextRepo(workdir, issueNumber), issueNumber) {
+		return false
+	}
+	log.Printf("pr-merge: #%d was closed while PR #%d waited and the PR body closes it — refusing to merge", issueNumber, prNumber)
+	return true
 }
 
 // acBackstop re-reads the issue body and, when the PR body still closes the
@@ -2100,7 +2154,7 @@ func (c *execGhClient) IssueBody(ctx context.Context, issueNumber int) (string, 
 // "OPEN"/"CLOSED".
 func (c *execGhClient) IssueState(ctx context.Context, issueNumber int) (string, error) {
 	stdout, err := github.RunGhSubprocess(ctx, c.workdir,
-		"api", fmt.Sprintf("repos/{owner}/{repo}/issues/%d", issueNumber), "--jq", ".state")
+		"api", fmt.Sprintf("repos/%s/issues/%d", c.repoPath(), issueNumber), "--jq", ".state")
 	if err != nil {
 		return "", normalizeGhError(err)
 	}
@@ -2114,7 +2168,11 @@ func (c *execGhClient) IssueState(ctx context.Context, issueNumber int) (string,
 }
 
 func (c *execGhClient) viewBody(ctx context.Context, kind string, number int) (string, error) {
-	stdout, err := github.RunGhSubprocess(ctx, c.workdir, kind, "view", strconv.Itoa(number), "--json", "body")
+	args := []string{kind, "view", strconv.Itoa(number), "--json", "body"}
+	if c.repo != "" {
+		args = append(args, "--repo", c.repo)
+	}
+	stdout, err := github.RunGhSubprocess(ctx, c.workdir, args...)
 	if err != nil {
 		return "", normalizeGhError(err)
 	}

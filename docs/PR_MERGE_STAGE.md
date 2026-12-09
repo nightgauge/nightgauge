@@ -301,6 +301,10 @@ on core, #2225). The runner therefore:
    closed during the wait, used to merge. When the issue reads `CLOSED` and the
    PR body still closes it, the PR is dequeued and refused with
    `issue-closed`; a `Refs #N` body keeps waiting. A failed read never holds.
+   `nightgauge pr merge N` installs the same check (#3840), ahead of its review
+   re-check and against the same issue, reading the `--owner`/`--repo`
+   repository; a hold dequeues the PR, keeps the branch and reports
+   `issue-closed`.
 
 5. **Routes a queue-side conflict** (#2611). When the queue reports the PR
    unmergeable, the runner re-reads its mergeability, polling while GitHub
