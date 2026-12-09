@@ -23,6 +23,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The bin-dir guard no longer misses sed commands after a letter delimiter: an
+  `s///w` flag or a `w` after a `\cREc` address (`sed 'sxaxbxw DIR/gh'`) is
+  checked against the bin dir, and the fallback sed rules catch an `e` command
+  or `s///e` flag after a letter delimiter (#4020).
 - The `internal/execution` race test run no longer bzip2-decodes the 9 MB OpenCode models
   catalog on every OpenCode stage it dispatches, and its `MergedPRLookup` wiring guard walks
   the tree once, parsing only files that name a watched type: about 297s down to 180s

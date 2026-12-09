@@ -1083,9 +1083,10 @@ func sedShellTexts(script string) []string {
 // every e and every s with no skipping, so a mis-parse cannot hide one.
 func sedShellTextsBytes(script string) []string {
 	var out []string
+	bounds := sedCmdBoundaries(script)
 	for i := 0; i < len(script); i++ {
 		c := script[i]
-		if i > 0 && isSedWordByte(script[i-1]) {
+		if i > 0 && isSedWordByte(script[i-1]) && !bounds[i] {
 			continue
 		}
 		switch c {
@@ -1114,10 +1115,9 @@ func sedShellTextsBytes(script string) []string {
 	// contributes the rest of its line and every s that parses contributes
 	// its e-flagged replacement, with no skipping.
 	for i := 0; i < len(script); i++ {
-		if i > 0 && isSedWordByte(script[i-1]) {
-			continue
-		}
 		if script[i] == 's' {
+			// Every s that parses, wherever it sits: a letter delimiter
+			// (sx^xcmdxe) puts it after a word byte (#4020).
 			repl, flags, _, ok := sedSubst(script, i)
 			if ok && strings.ContainsRune(flags, 'e') && strings.TrimSpace(repl) != "" &&
 				!slices.Contains(out, repl) {
@@ -1125,7 +1125,7 @@ func sedShellTextsBytes(script string) []string {
 			}
 			continue
 		}
-		if script[i] != 'e' {
+		if script[i] != 'e' || i > 0 && isSedWordByte(script[i-1]) && !bounds[i] {
 			continue
 		}
 		end := strings.IndexByte(script[i:], '\n')
@@ -1223,15 +1223,63 @@ func sedExecs(script string) bool {
 }
 
 // sedExecsBytes is sedExecs' fallback: an e not preceded by a letter other
-// than an s-command flag (so `ge` counts and `ye` does not). It is broad, as
-// sedWriteFiles' is: it only matters with a binDir condition.
+// than an s-command flag (so `ge` counts and `ye` does not), an e at a
+// sedCmdBoundaries position (\xaxe), and any parsable s whose flags carry e
+// wherever it sits (sx^xcmdxe) (#4020). It is broad, as sedWriteFiles' is: it
+// only matters with a binDir condition.
 func sedExecsBytes(script string) bool {
+	bounds := sedCmdBoundaries(script)
 	for i := 0; i < len(script); i++ {
-		if script[i] == 'e' && (i == 0 || !isSedWordByte(script[i-1])) {
+		if script[i] == 'e' && (i == 0 || !isSedWordByte(script[i-1]) || bounds[i]) {
 			return true
+		}
+		if script[i] == 's' {
+			if _, flags, _, ok := sedSubst(script, i); ok && strings.ContainsRune(flags, 'e') {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// sedCmdBoundaries reports, for each byte position, whether a command or flag
+// letter may follow a letter there (#4020): where each parsable s command's
+// flags start and end, so a letter delimiter (sxaxbxe) does not hide them, and
+// after each \cREc address's closing delimiter (\xaxe). It scans every s and \
+// with no word-byte skip, so it fails closed; a position it reports overrides
+// isSedWordByte in the byte rules. An address is consumed once it closes, and
+// an unclosed one (which sed rejects) ends the scan of its line, so the work
+// stays linear in the script's length.
+func sedCmdBoundaries(script string) []bool {
+	bounds := make([]bool, len(script)+1)
+	for i := 0; i < len(script); i++ {
+		switch script[i] {
+		case 's':
+			if _, flags, end, ok := sedSubst(script, i); ok {
+				bounds[end-len(flags)] = true
+				bounds[end] = true
+			}
+		case '\\':
+			if i+1 >= len(script) || script[i+1] == '\\' || script[i+1] == '\n' {
+				continue
+			}
+			delim := script[i+1]
+			j := i + 2
+			for ; j < len(script) && script[j] != '\n' && script[j] != delim; j++ {
+				if script[j] == '\\' {
+					j++
+				}
+			}
+			if j < len(script) && script[j] == delim {
+				bounds[j+1] = true
+			}
+			i = j - 1
+			if i < 0 || j >= len(script) {
+				i = len(script)
+			}
+		}
+	}
+	return bounds
 }
 
 // sedParsed is what sedParse reads from a sed script: whether it executes a
@@ -1501,15 +1549,20 @@ func (e *binDirEval) scriptWritten(verb string, op shVal) {
 }
 
 // sedWriteFiles returns the filename after each w/W in script that is not
-// part of a word: the rest of its line, leading blanks trimmed.
+// part of a word, or that follows an s command's flags or a \cREc address
+// (sedCmdBoundaries): the rest of its line, leading blanks trimmed.
 func sedWriteFiles(script string) []string {
 	var out []string
+	bounds := sedCmdBoundaries(script)
+	off := 0
 	for _, line := range strings.Split(script, "\n") {
+		base := off
+		off += len(line) + 1
 		for i := 0; i < len(line); i++ {
 			if line[i] != 'w' && line[i] != 'W' {
 				continue
 			}
-			if i > 0 && isSedWordByte(line[i-1]) {
+			if i > 0 && isSedWordByte(line[i-1]) && !bounds[base+i] {
 				continue
 			}
 			if f := strings.TrimLeft(line[i+1:], " \t"); f != "" {
