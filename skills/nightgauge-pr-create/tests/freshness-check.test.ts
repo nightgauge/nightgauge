@@ -1,259 +1,273 @@
 /**
- * Specification tests for pr-create Phase 2.3: Proactive Main Branch Merge
+ * pr-create Phase 2.3 (Proactive Main Branch Merge): runs the shipped
+ * STALE_BRANCH_MERGE.md block verbatim under bash (and zsh when installed)
+ * against a real temporary clone with a bare origin (#3867, #2781).
  *
- * These tests document the expected behavior of the freshness check (STALE_BRANCH_MERGE.md)
- * embedded in pr-create. They model the git operations and expected outcomes for each scenario.
- *
- * Issue: #2781 — Auto-merge main into feature branch before pr-create
+ * The block's stale-branch-merge-conflict classification is tested in Go,
+ * where the classifier lives: internal/intelligence/failure/taxonomy_test.go.
  */
 
-import { describe, it, expect } from "vitest";
+import { spawnSync, execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Types mirroring the bash variable contract from STALE_BRANCH_MERGE.md
-// ---------------------------------------------------------------------------
+const BLOCK_PATH = fileURLToPath(new URL("../../_shared/STALE_BRANCH_MERGE.md", import.meta.url));
+const BRANCH = "feat/3867-fixture";
 
-type FreshnessStatus = "up-to-date" | "merged" | "conflict" | "push-failed" | "merge-in-progress";
-
-interface FreshnessResult {
-  performed: boolean;
-  status: FreshnessStatus;
-  /** exit code emitted by the phase (0 = success, 1 = failure) */
-  exitCode: number;
-  /** stderr output when exitCode !== 0 */
-  stderrContains?: string;
+function liftBlock(): string {
+  const doc = readFileSync(BLOCK_PATH, "utf8");
+  const start = doc.indexOf('MERGE_BASE="${BASE_BRANCH:-main}"');
+  if (start < 0) throw new Error("block start not found in STALE_BRANCH_MERGE.md");
+  const end = doc.indexOf("\nfi\n", start);
+  if (end < 0) throw new Error("block end not found in STALE_BRANCH_MERGE.md");
+  const block = doc.slice(start, end + 4);
+  for (const marker of ["stale-branch-merge-conflict", "merge-in-progress", "push-failed"]) {
+    if (!block.includes(marker)) throw new Error(`lifted block lacks ${marker}: bounds drifted`);
+  }
+  return block;
 }
 
-interface GitScenario {
-  /** commits on base NOT in the feature branch */
-  behindCount: number;
-  /** whether git merge will produce conflicts */
-  hasConflicts: boolean;
-  /** whether git push succeeds */
-  pushSucceeds: boolean;
-  /** whether a merge is already open (MERGE_HEAD exists) — #2755 */
-  mergeInProgress?: boolean;
+const BLOCK = liftBlock();
+
+function shells(): string[] {
+  const out = ["bash"];
+  if (spawnSync("sh", ["-c", "command -v zsh"]).status === 0) out.push("zsh");
+  return out;
 }
 
-/**
- * Simulates the STALE_BRANCH_MERGE.md logic given a git scenario.
- * This mirrors the bash logic without executing real git commands.
- */
-function simulateFreshnessCheck(scenario: GitScenario): FreshnessResult {
-  const { behindCount, hasConflicts, pushSucceeds, mergeInProgress } = scenario;
-
-  if (mergeInProgress) {
-    return { performed: false, status: "merge-in-progress", exitCode: 1 };
-  }
-
-  if (behindCount === 0) {
-    return { performed: false, status: "up-to-date", exitCode: 0 };
-  }
-
-  if (hasConflicts) {
-    return {
-      performed: false,
-      status: "conflict",
-      exitCode: 1,
-      stderrContains: "stale-branch-merge-conflict",
-    };
-  }
-
-  if (!pushSucceeds) {
-    return {
-      performed: false,
-      status: "push-failed",
-      exitCode: 1,
-    };
-  }
-
-  return { performed: true, status: "merged", exitCode: 0 };
-}
-
-// ---------------------------------------------------------------------------
-// Unit tests — single-issue scenarios
-// ---------------------------------------------------------------------------
-
-describe("Phase 2.3: Proactive Main Branch Merge — single-issue", () => {
-  it("a merge is already open — fails without claiming a base conflict (#2755)", () => {
-    const result = simulateFreshnessCheck({
-      behindCount: 1,
-      hasConflicts: false,
-      pushSucceeds: true,
-      mergeInProgress: true,
-    });
-
-    expect(result.performed).toBe(false);
-    expect(result.status).toBe("merge-in-progress");
-    expect(result.exitCode).toBe(1);
-    expect(result.stderrContains).toBeUndefined();
-  });
-
-  it("branch is already up-to-date — skips merge", () => {
-    const result = simulateFreshnessCheck({
-      behindCount: 0,
-      hasConflicts: false,
-      pushSucceeds: true,
-    });
-
-    expect(result.performed).toBe(false);
-    expect(result.status).toBe("up-to-date");
-    expect(result.exitCode).toBe(0);
-  });
-
-  it("branch is behind by 1 commit, no conflicts — merge and push succeed", () => {
-    const result = simulateFreshnessCheck({
-      behindCount: 1,
-      hasConflicts: false,
-      pushSucceeds: true,
-    });
-
-    expect(result.performed).toBe(true);
-    expect(result.status).toBe("merged");
-    expect(result.exitCode).toBe(0);
-  });
-
-  it("branch is behind by multiple commits, no conflicts — merge and push succeed", () => {
-    const result = simulateFreshnessCheck({
-      behindCount: 5,
-      hasConflicts: false,
-      pushSucceeds: true,
-    });
-
-    expect(result.performed).toBe(true);
-    expect(result.status).toBe("merged");
-    expect(result.exitCode).toBe(0);
-  });
-
-  it("branch is behind with conflicts — fails with stale-branch-merge-conflict outcome", () => {
-    const result = simulateFreshnessCheck({
-      behindCount: 2,
-      hasConflicts: true,
-      pushSucceeds: true,
-    });
-
-    expect(result.performed).toBe(false);
-    expect(result.status).toBe("conflict");
-    expect(result.exitCode).toBe(1);
-    expect(result.stderrContains).toBe("stale-branch-merge-conflict");
-  });
-
-  it("merge succeeds but push fails — exits with error", () => {
-    const result = simulateFreshnessCheck({
-      behindCount: 1,
-      hasConflicts: false,
-      pushSucceeds: false,
-    });
-
-    expect(result.status).toBe("push-failed");
-    expect(result.exitCode).toBe(1);
-  });
+const tmpDirs: string[] = [];
+afterEach(() => {
+  while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// Regression tests — batch (epic) scenario (Acceptance Criterion #4)
-// ---------------------------------------------------------------------------
+function baseEnv(home: string, stub: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.NIGHTGAUGE_BIN;
+  delete env.BASE_BRANCH;
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  const cfg: [string, string][] = [
+    ["gc.auto", "0"],
+    ["gc.autoDetach", "false"],
+    ["maintenance.auto", "false"],
+    ["core.fsmonitor", "false"],
+    ["commit.gpgsign", "false"],
+    ["core.hooksPath", "/dev/null"],
+  ];
+  cfg.forEach(([k, v], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = k;
+    env[`GIT_CONFIG_VALUE_${i}`] = v;
+  });
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(cfg.length),
+    GIT_CONFIG_NOSYSTEM: "1",
+    HOME: home,
+    PATH: `${stub}:${process.env.PATH}`,
+    GIT_AUTHOR_NAME: "Fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "Fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+    LC_ALL: "C",
+  };
+}
 
-describe("Phase 2.3: Proactive Main Branch Merge — batch regression", () => {
-  /**
-   * Scenario: Epic with sub-issues A and B.
-   * A merges first (advancing main). B's pr-create runs freshness check.
-   *
-   * Case 1: A merges a compatible change → B's merge succeeds, PR created.
-   * Case 2: A merges an incompatible change → B's merge conflicts, PR NOT created.
-   */
+interface Repo {
+  root: string;
+  ws: string;
+  origin: string;
+  env: NodeJS.ProcessEnv;
+  git: (...args: string[]) => string;
+  gitOrigin: (...args: string[]) => string;
+}
 
-  it("batch scenario: sibling A merges compatible change — sibling B freshness check succeeds", () => {
-    // A's merge has advanced main by 3 commits; B's changes are compatible
-    const siblingBResult = simulateFreshnessCheck({
-      behindCount: 3,
-      hasConflicts: false,
-      pushSucceeds: true,
+/** Stub nightgauge: `git push-branch` pushes (or exits pushExit); everything else exits 0. */
+function writeStub(dir: string, pushExit = 0): void {
+  mkdirSync(dir, { recursive: true });
+  const push =
+    pushExit === 0
+      ? "exec git push -q origin HEAD"
+      : `echo "stub push failed" >&2; exit ${pushExit}`;
+  const file = join(dir, "nightgauge");
+  writeFileSync(
+    file,
+    `#!/bin/sh\nif [ "$1" = git ] && [ "$2" = push-branch ]; then\n  ${push}\nfi\nexit 0\n`
+  );
+  chmodSync(file, 0o755);
+}
+
+function makeRepo(pushExit = 0): Repo {
+  const root = mkdtempSync(join(tmpdir(), "ng-3867-"));
+  tmpDirs.push(root);
+  const home = join(root, "home");
+  mkdirSync(home);
+  const stub = join(root, "bin");
+  writeStub(stub, pushExit);
+  const env = baseEnv(home, stub);
+  const origin = join(root, "origin.git");
+  const ws = join(root, "ws");
+  const run = (cwd: string, args: string[]) =>
+    execFileSync("git", args, {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  run(root, ["init", "-q", "--bare", "-b", "main", origin]);
+  run(root, ["clone", "-q", origin, ws]);
+  const git = (...args: string[]) => run(ws, args);
+  git("checkout", "-q", "-B", "main");
+  writeFileSync(join(ws, "f.txt"), "base\n");
+  git("add", "f.txt");
+  git("commit", "-q", "-m", "base");
+  git("push", "-q", "-u", "origin", "main");
+  git("checkout", "-q", "-b", BRANCH);
+  writeFileSync(join(ws, "feature.txt"), "feature\n");
+  git("add", "feature.txt");
+  git("commit", "-q", "-m", "feature");
+  git("push", "-q", "-u", "origin", BRANCH);
+  return { root, ws, origin, env, git, gitOrigin: (...args) => run(origin, args) };
+}
+
+/** Advance origin/main by n commits; conflicting edits touch the line the feature edits. */
+function advanceMain(r: Repo, n: number, kind: "compatible" | "conflicting"): void {
+  r.git("checkout", "-q", "main");
+  for (let i = 1; i <= n; i++) {
+    const file = kind === "conflicting" ? "f.txt" : `main-${i}.txt`;
+    writeFileSync(join(r.ws, file), `main change ${i}\n`);
+    r.git("add", file);
+    r.git("commit", "-q", "-m", `main ${i}`);
+  }
+  r.git("push", "-q", "origin", "main");
+  r.git("checkout", "-q", BRANCH);
+}
+
+/** Feature edits the same line of f.txt that a conflicting main edits. */
+function featureTouchesF(r: Repo): void {
+  writeFileSync(join(r.ws, "f.txt"), "feature edit\n");
+  r.git("commit", "-q", "-am", "feature edits f");
+  r.git("push", "-q", "origin", BRANCH);
+}
+
+function runBlock(sh: string, r: Repo) {
+  const file = join(r.root, "block.sh");
+  writeFileSync(file, BLOCK);
+  const res = spawnSync(sh, [file], { cwd: r.ws, env: r.env, encoding: "utf8" });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
+
+const isAncestor = (r: Repo, a: string, b: string) =>
+  spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: r.ws, env: r.env }).status === 0;
+const hasMergeHead = (r: Repo) =>
+  spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { cwd: r.ws, env: r.env })
+    .status === 0;
+const originTip = (r: Repo) => r.gitOrigin("rev-parse", `refs/heads/${BRANCH}`);
+
+describe.each(shells())("STALE_BRANCH_MERGE block under %s", (sh) => {
+  it("up-to-date: exits 0 and changes nothing", () => {
+    const r = makeRepo();
+    const head = r.git("rev-parse", "HEAD");
+    const tip = originTip(r);
+    const res = runBlock(sh, r);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toContain("no merge needed");
+    expect(r.git("rev-parse", "HEAD")).toBe(head);
+    expect(originTip(r)).toBe(tip);
+  });
+
+  it.each([1, 5])("behind %i: merges origin/main and pushes the merge", (n) => {
+    const r = makeRepo();
+    advanceMain(r, n, "compatible");
+    const res = runBlock(sh, r);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toContain(`${n} commit(s) behind`);
+    expect(res.stdout).toContain("Merge successful");
+    expect(r.git("rev-list", "--parents", "-n1", "HEAD").split(" ")).toHaveLength(3);
+    expect(isAncestor(r, "origin/main", "HEAD")).toBe(true);
+    expect(originTip(r)).toBe(r.git("rev-parse", "HEAD"));
+  });
+
+  it("conflict: exits 1, names the file, aborts the merge, pushes nothing", () => {
+    const r = makeRepo();
+    featureTouchesF(r);
+    advanceMain(r, 1, "conflicting");
+    const head = r.git("rev-parse", "HEAD");
+    const tip = originTip(r);
+    const res = runBlock(sh, r);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("Outcome: stale-branch-merge-conflict");
+    expect(res.stderr).toContain("Conflicting files: f.txt");
+    expect(hasMergeHead(r)).toBe(false);
+    expect(r.git("status", "--porcelain")).toBe("");
+    expect(r.git("rev-parse", "HEAD")).toBe(head);
+    expect(originTip(r)).toBe(tip);
+  });
+
+  it.each([
+    [1, "ERROR: Failed to push merged branch"],
+    [3, "origin rejected"],
+    [4, "refused this machine's credentials"],
+  ])("push-failed (stub exit %i): exits 1, keeps the local merge", (code, line) => {
+    const r = makeRepo(code);
+    advanceMain(r, 1, "compatible");
+    const tip = originTip(r);
+    const res = runBlock(sh, r);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain(line);
+    expect(originTip(r)).toBe(tip);
+    expect(isAncestor(r, "origin/main", "HEAD")).toBe(true);
+  });
+
+  it("merge-in-progress: exits 1 and leaves the open merge as found", () => {
+    const r = makeRepo();
+    featureTouchesF(r);
+    advanceMain(r, 1, "conflicting");
+    spawnSync("git", ["merge", "--no-edit", "origin/main"], { cwd: r.ws, env: r.env });
+    expect(hasMergeHead(r)).toBe(true);
+    const unmerged = r.git("ls-files", "-u");
+    expect(unmerged).not.toBe("");
+    const tip = originTip(r);
+    const res = runBlock(sh, r);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("A merge is already in progress");
+    expect(res.stderr).not.toContain("stale-branch-merge-conflict");
+    expect(hasMergeHead(r)).toBe(true);
+    expect(r.git("ls-files", "-u")).toBe(unmerged);
+    expect(originTip(r)).toBe(tip);
+  });
+
+  describe("batch: sibling A merged 3 commits to main before B's pr-create", () => {
+    it("compatible change: B is merged and pushed", () => {
+      const r = makeRepo();
+      advanceMain(r, 3, "compatible");
+      const res = runBlock(sh, r);
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).toContain("3 commit(s) behind");
+      expect(originTip(r)).toBe(r.git("rev-parse", "HEAD"));
+      expect(isAncestor(r, "origin/main", originTip(r))).toBe(true);
     });
 
-    expect(siblingBResult.performed).toBe(true);
-    expect(siblingBResult.status).toBe("merged");
-    expect(siblingBResult.exitCode).toBe(0);
-    // PR creation proceeds; B's branch is now compatible with latest main
-  });
-
-  it("batch scenario: sibling A merges breaking change — sibling B gets stale-branch-merge-conflict", () => {
-    // A's merge has advanced main; B's changes conflict with A's type renames
-    const siblingBResult = simulateFreshnessCheck({
-      behindCount: 3,
-      hasConflicts: true,
-      pushSucceeds: true,
+    it("breaking change on B's line: stale-branch-merge-conflict, exit 1", () => {
+      const r = makeRepo();
+      featureTouchesF(r);
+      advanceMain(r, 3, "conflicting");
+      const res = runBlock(sh, r);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain("Outcome: stale-branch-merge-conflict");
     });
 
-    expect(siblingBResult.performed).toBe(false);
-    expect(siblingBResult.status).toBe("conflict");
-    expect(siblingBResult.exitCode).toBe(1);
-    expect(siblingBResult.stderrContains).toBe("stale-branch-merge-conflict");
-    // PR is NOT created for B; orchestrator routes to remediation
-  });
-
-  it("batch scenario: sibling B is already up-to-date (ran after A's merge was fetched) — no merge needed", () => {
-    const siblingBResult = simulateFreshnessCheck({
-      behindCount: 0,
-      hasConflicts: false,
-      pushSucceeds: true,
+    it("B already merged A's main: up-to-date, exit 0", () => {
+      const r = makeRepo();
+      advanceMain(r, 3, "compatible");
+      r.git("merge", "-q", "--no-edit", "origin/main");
+      r.git("push", "-q", "origin", BRANCH);
+      const head = r.git("rev-parse", "HEAD");
+      const res = runBlock(sh, r);
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).toContain("no merge needed");
+      expect(r.git("rev-parse", "HEAD")).toBe(head);
     });
-
-    expect(siblingBResult.performed).toBe(false);
-    expect(siblingBResult.status).toBe("up-to-date");
-    expect(siblingBResult.exitCode).toBe(0);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Taxonomy classification tests
-// ---------------------------------------------------------------------------
-
-describe("failure/taxonomy.go — CatStaleBranchMergeConflict classification", () => {
-  /**
-   * Verifies the Go classifier maps the outcome string to the correct category.
-   * These test the classification behavior documented in taxonomy.go.
-   *
-   * NOTE: These are specification tests — the actual Go classifier is tested
-   * via Go unit tests in internal/intelligence/failure/taxonomy_test.go.
-   * This file documents the expected behavior for cross-language consistency.
-   */
-
-  it("stderrContaining 'stale-branch-merge-conflict' → CatStaleBranchMergeConflict", () => {
-    const stderr = "Outcome: stale-branch-merge-conflict\nMerge conflicts detected.";
-    const lowerStderr = stderr.toLowerCase();
-
-    const matchesStaleBranch =
-      lowerStderr.includes("stale-branch-merge-conflict") ||
-      lowerStderr.includes("outcome: stale-branch-merge-conflict");
-
-    expect(matchesStaleBranch).toBe(true);
-  });
-
-  it("stderrContaining generic 'conflict' does NOT match stale-branch-merge-conflict pattern", () => {
-    const genericConflictStderr = "merge conflict detected in src/types.ts";
-    const lowerStderr = genericConflictStderr.toLowerCase();
-
-    // The specific pattern requires the exact outcome string
-    const matchesStaleBranch = lowerStderr.includes("stale-branch-merge-conflict");
-    const matchesGeneric = lowerStderr.includes("merge conflict");
-
-    expect(matchesStaleBranch).toBe(false);
-    expect(matchesGeneric).toBe(true);
-    // → classified as CatDeterministic (generic merge conflict), not CatStaleBranchMergeConflict
-  });
-
-  it("stale-branch classification is non-retryable and escalates", () => {
-    // Mirrors the Go Classification struct returned for CatStaleBranchMergeConflict
-    const expected = {
-      category: "stale-branch-merge-conflict",
-      severity: "high",
-      retryable: false,
-      escalate: true,
-    };
-
-    expect(expected.retryable).toBe(false);
-    expect(expected.escalate).toBe(true);
-    expect(expected.severity).toBe("high");
   });
 });

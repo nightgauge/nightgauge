@@ -213,3 +213,27 @@ func TestClassification_ShouldRetry(t *testing.T) {
 		t.Error("attempt 2 should not retry (at max)")
 	}
 }
+
+// The stderr STALE_BRANCH_MERGE.md emits on a base conflict (#3867).
+func TestClassifier_StaleBranchMergeConflict(t *testing.T) {
+	c := NewClassifier()
+	stderr := "\nERROR: Merge conflicts detected.\nConflicting files: f.txt\n\n" +
+		"Outcome: stale-branch-merge-conflict\n\n" +
+		"The feature branch is behind origin/main and has merge conflicts.\n"
+	cl := c.Classify("pr-create", 1, stderr)
+	if cl.Category != CatStaleBranchMergeConflict {
+		t.Fatalf("category = %s, want %s", cl.Category, CatStaleBranchMergeConflict)
+	}
+	if cl.Severity != SevHigh || cl.Retryable || !cl.Escalate {
+		t.Errorf("got severity=%s retryable=%v escalate=%v, want high/false/true",
+			cl.Severity, cl.Retryable, cl.Escalate)
+	}
+}
+
+func TestClassifier_StaleBranch_GenericConflictIsNotStale(t *testing.T) {
+	c := NewClassifier()
+	cl := c.Classify("pr-merge", 1, "merge conflict detected in src/types.ts")
+	if cl.Category == CatStaleBranchMergeConflict {
+		t.Fatalf("generic conflict classified as %s", cl.Category)
+	}
+}
