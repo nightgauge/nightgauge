@@ -599,17 +599,32 @@ func TestReconcileACs_GrepForSymbol_RemovalScope(t *testing.T) {
 
 func TestACAsksRemoval(t *testing.T) {
 	for text, want := range map[string]bool{
-		"`TestCheckParity_*` is removed.":              true,
-		"The `TestCheckParity_*` tests are removed.":   true,
-		"Delete `TestFoo`.":                            true,
-		"`Bar` removed":                                true,
-		"`Bar` no longer exists":                       true,
-		"`function Foo` is added and `Bar` removed":    true,
-		"function `RemoveStale` is added":              false,
-		"a helper that drops expired rows is defined":  false,
-		"`TestSkip` checks deleted rows are skipped":   false,
-		"`TestX` covers the case where `Y` is removed": false,
-		"`TestPasses` is removed":                      true,
+		"`TestCheckParity_*` is removed.":                true,
+		"The `TestCheckParity_*` tests are removed.":     true,
+		"Delete `TestFoo`.":                              true,
+		"`Bar` removed":                                  true,
+		"`Bar` no longer exists":                         true,
+		"`function Foo` is added and `Bar` removed":      true,
+		"function `RemoveStale` is added":                false,
+		"a helper that drops expired rows is defined":    false,
+		"`TestSkip` checks deleted rows are skipped":     false,
+		"`TestX` covers the case where `Y` is removed":   false,
+		"`TestPasses` is removed":                        true,
+		"no `execSync` call remains in `a.go`":           true,
+		"`A` runs; no `execSync` call remains":           true,
+		"no `X` was added":                               false,
+		"no `execSync` remains in that file":             true,
+		"No `execSync` or `exec` call remains in `a.ts`": true,
+		"No change to `Y`: `X` remains exported":         false,
+		"no `X` changes, `Y` remains exported":           false,
+		"no `--force` flag is added, so `X` stays":       false,
+		"no `--force` flag is added and `X` stays":       false,
+		"Ensure no `X` remains":                          true,
+		"Verify that no `X` call remains":                true,
+		"`A` runs so that no `X` remains":                true,
+		"no `X` call or wrapper remains in `a.ts`":       true,
+		"`TestX` verifies `Y` is removed":                false,
+		"no `X` call or `Y` remains":                     false,
 	} {
 		if got := ACAsksRemoval(text); got != want {
 			t.Errorf("ACAsksRemoval(%q) = %v, want %v", text, got, want)
@@ -619,11 +634,16 @@ func TestACAsksRemoval(t *testing.T) {
 
 func TestACRemovalSpan(t *testing.T) {
 	for text, want := range map[string]string{
-		"Add `TestNew` and remove `TestOld`":       "TestOld",
-		"Add `newFn` and remove `oldOne`":          "oldOne",
-		"`TestOld` is removed":                     "TestOld",
-		"`TestNew` stays and `TestOld` is deleted": "TestOld",
-		"function `RemoveStale` is added":          "",
+		"Add `TestNew` and remove `TestOld`":                                "TestOld",
+		"Add `newFn` and remove `oldOne`":                                   "oldOne",
+		"`TestOld` is removed":                                              "TestOld",
+		"`TestNew` stays and `TestOld` is deleted":                          "TestOld",
+		"function `RemoveStale` is added":                                   "",
+		"`A` runs; no `execSync` call with a `gh` string remains in `a.go`": "execSync",
+		"Ensure no `X` remains":                                             "X",
+		"Verify that no `X` call remains":                                   "X",
+		"`A` runs so that no `X` remains":                                   "X",
+		"no `X` call or wrapper remains in `a.ts`":                          "X",
 	} {
 		if got := ACRemovalSpan(text); got != want {
 			t.Errorf("ACRemovalSpan(%q) = %q, want %q", text, got, want)
@@ -651,6 +671,25 @@ func TestACAsksPreservation(t *testing.T) {
 		"function `KeepAlive` is added":            false,
 		"the value stays the same":                 false,
 		"`TestNew` stays and `TestOld` is deleted": false,
+		// #4004: a negated subject asks for absence, not preservation.
+		"no `execSync` call with an interpolated `gh` command string remains in that file":                                                                                         false,
+		"`RecommendationTracker.ts` runs `gh issue view` with `execFileSync` and an argv array; no `execSync` call with an interpolated `gh` command string remains in that file.": false,
+		"nothing named `X` stays in `a.go`":                   false,
+		"none of the `X` callers remain":                      false,
+		"`X` remains unchanged":                               true,
+		"`X` remains, and no test changes":                    true,
+		"the no-op path `X` stays":                            true,
+		"no new flags are added and `X` stays at its default": true,
+		"with no edits `X` remains exported":                  true,
+		"No change to `Y`: `X` remains exported":              true,
+		"No change to `Y` - `X` remains exported":             true,
+		"`A` remains exported and no `B` call remains":        true,
+		"no `execSync` remains in that file":                  false,
+		"No `execSync` or `exec` call remains in `a.ts`":      false,
+		"Ensure no `X` remains":                               false,
+		"Verify that no `X` call remains":                     false,
+		"`A` runs so that no `X` remains":                     false,
+		"no `X` call or wrapper remains in `a.ts`":            false,
 	} {
 		if got := ACAsksPreservation(text); got != want {
 			t.Errorf("ACAsksPreservation(%q) = %v, want %v", text, got, want)
@@ -667,5 +706,14 @@ func TestACPreservationNotRemoval(t *testing.T) {
 	}
 	if got := ACPreservationVerbs("Keep `X` and add `Y`, so `Z` still passes"); len(got) != 2 || got[0][0] != 0 {
 		t.Errorf("ACPreservationVerbs = %v, want two verbs, the first at 0", got)
+	}
+}
+
+// #4004: only the negated clause's verb is dropped; the other clause's stays.
+func TestACPreservationVerbsDropsNegatedClause(t *testing.T) {
+	text := "`A` remains exported and no `B` call remains"
+	got := ACPreservationVerbs(text)
+	if len(got) != 1 || got[0][0] != strings.Index(text, "remains") {
+		t.Errorf("ACPreservationVerbs(%q) = %v, want only the first remains", text, got)
 	}
 }

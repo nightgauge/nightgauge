@@ -171,3 +171,29 @@ func TestNormaliseCriterionFoldsClosingKeywords(t *testing.T) {
 		t.Errorf("a keyword with no issue ref folded: %q", got)
 	}
 }
+
+// Pins the remainder side of #4004 (the fix is in preflight): an unticked
+// criterion the PR body marks met is not listed as unmet; one it marks unmet
+// is listed with its text intact.
+func TestComputeRemainderUntickedMetNotListed(t *testing.T) {
+	ac := "no `execSync` call with an interpolated `gh` command string remains in that file."
+	issue := "## Acceptance Criteria\n\n- [ ] " + ac + "\n"
+	for _, c := range []struct {
+		name, pr string
+		listed   bool
+	}{
+		{"met", "## Acceptance criteria\n\n- ✅ met: " + ac + " (diff: a.ts:1)\n", false},
+		{"unmet", "## ⚠️ Unmet acceptance criteria\n\n- " + ac + "\n  _❌ unmet — x_\n", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := computeRemainder(issue, c.pr, nil)
+			comment := remainderComment(4002, got.Remaining, nil, nil, false, false, false, false)
+			if listed := reflect.DeepEqual(got.Remaining, []string{ac}); listed != c.listed {
+				t.Errorf("Remaining = %q, want listed=%v", got.Remaining, c.listed)
+			}
+			if c.listed != strings.Contains(comment, "- "+ac) {
+				t.Errorf("comment lists criterion = %v, want %v:\n%s", !c.listed, c.listed, comment)
+			}
+		})
+	}
+}
