@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -489,7 +490,22 @@ func TestVerifyACAgainstDiff_UnreadableNotEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
+	// #3813: an oversize diff text is rejected, so the oversize file lives in
+	// the merge base; the file itself must still read as unreadable.
+	gitOut(t, dir, "commit", "-qam", "big")
+	gitOut(t, dir, "branch", "-f", "main", "HEAD")
+	f, err = os.OpenFile(big, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("- new bullet\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
 	d := collect(t, dir)
+	if d.Files["CHANGELOG.md"] == nil {
+		t.Fatal("CHANGELOG.md is not in the diff")
+	}
 	if _, ok := d.lines("CHANGELOG.md"); ok {
 		t.Fatal("oversized CHANGELOG.md was read")
 	}
@@ -3098,5 +3114,56 @@ func TestCollectACDiff_DiffAttributeReadAsText(t *testing.T) {
 		if f := files["blob.bin"]; !hasLine(f, "wanted line") {
 			t.Errorf("%s: blob.bin = %+v, want added line %q", name, f, "wanted line")
 		}
+	}
+}
+
+// #3813: --text emits binaries byte-for-byte, so the diff text is capped at
+// acReadMaxBytes and an oversize diff is an error naming its revisions.
+func TestCollectACDiff_OversizeDiffRejected(t *testing.T) {
+	dir := t.TempDir()
+	gitOut(t, dir, "init", "-q", "-b", "main")
+	gitOut(t, dir, "config", "user.email", "test@example.com")
+	gitOut(t, dir, "config", "user.name", "Test")
+	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	writeFile(t, dir, "README.md", "base\n")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "base")
+	mergeBase := strings.TrimSpace(gitOut(t, dir, "rev-parse", "main"))
+	gitOut(t, dir, "checkout", "-q", "-b", "fix/3813")
+	writeFile(t, dir, "blob.bin", "new\x00bytes\nwanted line\n")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "small")
+	small := strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+	writeFile(t, dir, "big.bin", "\x00"+strings.Repeat("x\n", acReadMaxBytes/2))
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "big")
+
+	r, err := CollectACDiffRange(context.Background(), dir, "main", small)
+	if err != nil {
+		t.Fatalf("normal-size range: %v", err)
+	}
+	found := false
+	if f := r.Files["blob.bin"]; f != nil {
+		for _, l := range f.Added {
+			found = found || l.Text == "wanted line"
+		}
+	}
+	if !found {
+		t.Errorf("blob.bin = %+v, want added line %q", r.Files["blob.bin"], "wanted line")
+	}
+	if _, err := CollectACDiffRange(context.Background(), dir, "main", "HEAD"); !errors.Is(err, errACDiffTooLarge) {
+		t.Errorf("range: err = %v, want errACDiffTooLarge", err)
+	} else if !strings.Contains(err.Error(), "git diff main HEAD") {
+		t.Errorf("range: err = %q, want it to name main and HEAD", err)
+	}
+	if _, err := acGitDiffText(context.Background(), dir, "no-such-rev"); err == nil {
+		t.Error("acGitDiffText on a bogus revision returned no error")
+	}
+	_, err = CollectACDiff(context.Background(), dir, "main")
+	if !errors.Is(err, errACDiffTooLarge) {
+		t.Fatalf("worktree: err = %v, want errACDiffTooLarge", err)
+	}
+	if !strings.Contains(err.Error(), mergeBase) {
+		t.Errorf("worktree: err = %q, want it to name merge base %s", err, mergeBase)
 	}
 }

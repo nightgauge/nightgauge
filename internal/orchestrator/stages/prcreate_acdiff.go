@@ -180,8 +180,48 @@ const acDiffTimeout = 20 * time.Second
 
 // acReadMaxBytes bounds every file the verifier reads: a larger file is too
 // big to be a hand-written deliverable (generated output, fixtures), and is
-// skipped by size before it is read.
+// skipped by size before it is read. The diff text the collectors read is
+// bounded by it too (acGitDiffText).
 const acReadMaxBytes = 1 << 20
+
+// errACDiffTooLarge reports a diff whose text exceeds acReadMaxBytes. It is an
+// error, not a truncation: a partial diff would let the judge answer on
+// evidence it never saw.
+var errACDiffTooLarge = fmt.Errorf("diff output exceeds the %d-byte read limit", acReadMaxBytes)
+
+// acGitDiffText runs the collectors' shared `git diff --text` and streams its
+// output through a reader capped at acReadMaxBytes+1, killing git on overflow
+// rather than buffering an unbounded diff (#3813).
+func acGitDiffText(ctx context.Context, workdir string, args ...string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// --text: a `-diff`/`binary` attribute or sniffed-binary path must still yield lines (#3811).
+	argv := append([]string{"-c", "core.quotePath=false", "diff", "--unified=0", "--no-color",
+		"--no-ext-diff", "--text", "--src-prefix=a/", "--dst-prefix=b/", "-M"}, args...)
+	cmd := exec.CommandContext(ctx, "git", argv...)
+	cmd.Dir = workdir
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(stdout, acReadMaxBytes+1))
+	if len(data) > acReadMaxBytes {
+		cancel()
+		_ = cmd.Wait()
+		return "", errACDiffTooLarge
+	}
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return "", readErr
+	}
+	if waitErr != nil {
+		return "", waitErr
+	}
+	return string(data), nil
+}
 
 // acReadBounded reads a regular file, or a symlink to one, no larger than
 // acReadMaxBytes; ok=false for anything else.
@@ -201,6 +241,7 @@ func acReadBounded(path string) ([]byte, bool) {
 // HEAD, so work the commit owner has not committed yet is included, and adds
 // untracked deliverable files as wholly added. origin/<base> is tried before
 // the local ref. Pipeline exhaust is excluded, as the commit owner excludes it.
+// Diff text over acReadMaxBytes is an error (errACDiffTooLarge), never truncated.
 func CollectACDiff(ctx context.Context, workdir, base string) (*ACDiff, error) {
 	if base == "" {
 		base = defaultBaseBranch
@@ -227,9 +268,7 @@ func CollectACDiff(ctx context.Context, workdir, base string) (*ACDiff, error) {
 	if mergeBase == "" {
 		return nil, fmt.Errorf("resolve merge base of %q: %w", base, lastErr)
 	}
-	// --text: a `-diff`/`binary` attribute or sniffed-binary path must still yield lines (#3811).
-	out, err := git("diff", "--unified=0", "--no-color", "--no-ext-diff",
-		"--text", "--src-prefix=a/", "--dst-prefix=b/", "-M", mergeBase)
+	out, err := acGitDiffText(ctx, workdir, mergeBase)
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s: %w", mergeBase, err)
 	}
@@ -3657,7 +3696,8 @@ func acCommentLine(path, line string) bool {
 // one commit range made, with content read at to, never from the working
 // tree. A partial-delivery remainder is judged on the earlier PR's merge
 // commit against its first parent (`<merge>^1`, `<merge>`). It fails when
-// either revision is not a commit in the local object store.
+// either revision is not a commit in the local object store, or with
+// errACDiffTooLarge when the diff text exceeds acReadMaxBytes.
 func CollectACDiffRange(ctx context.Context, workdir, from, to string) (*ACDiff, error) {
 	if workdir == "" || from == "" || to == "" || strings.HasPrefix(from, "-") || strings.HasPrefix(to, "-") {
 		return nil, fmt.Errorf("diff range %q..%q in %q: missing or invalid revision", from, to, workdir)
@@ -3675,9 +3715,7 @@ func CollectACDiffRange(ctx context.Context, workdir, from, to string) (*ACDiff,
 			return nil, fmt.Errorf("revision %s is not a commit in %s: %w", rev, workdir, err)
 		}
 	}
-	// --text: a `-diff`/`binary` attribute or sniffed-binary path must still yield lines (#3811).
-	out, err := git("diff", "--unified=0", "--no-color", "--no-ext-diff",
-		"--text", "--src-prefix=a/", "--dst-prefix=b/", "-M", from, to)
+	out, err := acGitDiffText(ctx, workdir, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s %s: %w", from, to, err)
 	}
