@@ -189,7 +189,7 @@ func TestSedModel4034(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: sedParse(%q) failed", c.name, c.script)
 		}
-		texts, evaluated := sedModel(p.cmds)
+		texts, evaluated := sedModel("", p.cmds, new(int(sedModelBudget)))
 		if evaluated != c.evaluated {
 			t.Errorf("%s: sedModel(%q) evaluated = %v, want %v", c.name, c.script, evaluated, c.evaluated)
 		}
@@ -211,7 +211,7 @@ func TestSedModel4034(t *testing.T) {
 	}
 	script := b.String() + "e"
 	p, _ := sedParse(script)
-	if _, evaluated := sedModel(p.cmds); evaluated {
+	if _, evaluated := sedModel("", p.cmds, new(int(sedModelBudget))); evaluated {
 		t.Errorf("sedModel(%q) evaluated past the candidate cap", script)
 	}
 }

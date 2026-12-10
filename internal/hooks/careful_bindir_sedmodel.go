@@ -21,9 +21,10 @@ type sedCmd struct {
 
 // sedModelMaxCands and sedModelMaxLen bound sedModel's candidate pattern
 // spaces, sedModelMaxTexts the texts it returns, and sedModelBudget the
-// candidate bytes it reads and writes over a whole script, so the guard's
-// hook stays within its timeout on any script: past any of them the script
-// counts as not evaluated, and past the budget modelling stops.
+// candidate bytes it reads and writes over a whole script, or over a whole
+// sed command when sedInputs models each input line (#4037), so the guard's
+// hook stays within its timeout: past any of them the script counts as not
+// evaluated, past the budget modelling stops, and sedInputs denies.
 const (
 	sedModelMaxCands = 64
 	sedModelMaxLen   = 4096
@@ -35,8 +36,9 @@ const (
 const sedCtrlMask = 0x40
 
 // sedModel models sed's pattern space over cmds (#4034) and returns the
-// shell texts a bare e and each s///e run from it. The input is unknown, so
-// the pattern space starts as the empty string; it is kept as a set of
+// shell texts a bare e and each s///e run from it. The pattern space starts
+// as start: the empty string when the input is unknown, or an input line
+// sedInputs reads (#4037). It is kept as a set of
 // candidates, and a conditional command keeps both the applied and the
 // unapplied one. s (a regex in the subset sedRE translates), y, z and a, i, c
 // text (added as a candidate, as sedShellTexts' bare-e rule does) are
@@ -44,12 +46,13 @@ const sedCtrlMask = 0x40
 // flow some other way (n N D g G h H x b t T, an untranslatable regex, a y of
 // unequal sides) is not evaluated, nor is the output an earlier e or s///e
 // left; evaluated is false when such a command precedes a bare e or s///e,
-// or a cap is passed. The texts can only add checks: callers keep their own.
-func sedModel(cmds []sedCmd) (texts []string, evaluated bool) {
-	cands := []string{""}
+// or a cap is passed. budget is the caller's, so one sed command shares one
+// bound across its input lines; past it the result is not evaluated. The
+// texts can only add checks: callers keep their own.
+func sedModel(start string, cmds []sedCmd, budget *int) (texts []string, evaluated bool) {
+	cands := []string{start}
 	evaluated = true
 	pending := false
-	budget := sedModelBudget
 	emit := func(ts []string) {
 		if pending {
 			evaluated = false
@@ -84,16 +87,16 @@ func sedModel(cmds []sedCmd) (texts []string, evaluated bool) {
 	}
 	for _, c := range cmds {
 		for _, s := range cands {
-			budget -= len(s)
+			*budget -= len(s)
 		}
-		if budget < 0 {
+		if *budget < 0 {
 			return texts, false
 		}
 		switch c.name {
 		case 's':
 			exec := strings.ContainsRune(c.flags, 'e')
-			outs, changed, ok := sedModelSubst(c, cands, &budget)
-			if budget < 0 {
+			outs, changed, ok := sedModelSubst(c, cands, budget)
+			if *budget < 0 {
 				return texts, false
 			}
 			if !ok {

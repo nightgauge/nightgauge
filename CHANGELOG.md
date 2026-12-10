@@ -16,12 +16,22 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The bin-dir guard now judges an executing `sed` script on the command each input line
+  completes: `sed 's/^/cp x $HO/e' f`, with `f` holding `ME/bin/gh`, is denied as `sed e`,
+  as is the same split run by a bare `e` or a `-f` script. It models the pattern space from
+  every input line, and lines joined by `N`; a command whose inputs pass one shared bound is
+  denied as too large to model (#4037).
 - The bin-dir guard now checks what an executing inline `sed` script actually runs: it models
   the pattern space through earlier `s`, `y`, `z` and `a`/`i`/`c` commands for a bare `e` and
   an `s///e`, joins `-e` scripts and `-f` files in argument order as sed does, decodes `e` command text and reads its `e\`
   continuation, and decodes `\o`, `\d`, `\c` and `\U`/`\L`/`\u`/`\l`/`\E` escapes. A script
   that names the bin dir through `$HOME` or `~` before a command the model cannot evaluate is
   denied (#4034).
+
+### Security
+
+- Upgrade `protobufjs` (via `@google/genai`) to 7.6.6, fixing two moderate advisories:
+  unbounded recursion in `Any.fromObject` and decoding across message boundaries.
 
 ## [0.8.12] - 2026-12-09
 
