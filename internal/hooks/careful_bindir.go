@@ -746,7 +746,7 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 					joined.tainted = joined.tainted || pt.v.tainted
 					continue
 				}
-				if len(scripts) == 0 || stdinScriptPaths[pt.v.val] {
+				if stdinScriptPaths[pt.v.val] {
 					continue
 				}
 				b, read, deny := e.readScriptFile(sedVerb, pt.v)
@@ -757,14 +757,16 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 					parts = append(parts, string(b))
 				}
 			}
-			if len(parts) > 0 && len(scripts) > 0 {
+			// The joined script also feeds sedInputs, so a -f script
+			// that executes has its inputs read too (#4037).
+			if len(parts) > 0 {
 				joined.val = strings.Join(parts, "\n")
-				if e.sedInlineExec(joined) {
+				if len(scripts) > 0 && e.sedInlineExec(joined) {
 					return true
 				}
 				execs = execs || sedExecs(joined.val)
 			}
-			if execs && e.sedInputs(inputs) {
+			if execs && e.sedInputs(joined, inputs) {
 				return true
 			}
 			for _, t := range targets {
@@ -1093,7 +1095,27 @@ const sedInputLineMax = 4096
 // Input lines are evaluated only at the top level: a line evaluated from an
 // input that itself reads an input file is denied, so a self-referencing
 // input cannot multiply the work per nesting level.
-func (e *binDirEval) sedInputs(inputs []shVal) bool {
+//
+// A script that starts a command an input line completes (s/^/cp x $HO/e
+// over a line ME/bin/gh) is judged on the completed text (#4037): when the
+// joined script resolves and parses, sedModel runs from each input line, and
+// every text it emits is evaluated like the line itself. When that model is
+// not evaluated, each s replacement and a/i/c text joined with the line,
+// either way round, is evaluated too. One sedModelBudget bounds the whole
+// command; past it the command is denied.
+func (e *binDirEval) sedInputs(script shVal, inputs []shVal) bool {
+	var parsed *sedParsed
+	if script.ok {
+		sp, ok := sedParse(script.val)
+		if !ok {
+			// Unreadable to sedParse: no model, so every text the byte scan
+			// finds is joined with each line instead (fail closed).
+			sp = sedParsed{repls: sedShellTextsBytes(script.val), unparsed: true}
+		}
+		parsed = &sp
+	}
+	budget := sedModelBudget
+	prev := ""
 	stdin := len(inputs) == 0
 	for _, in := range inputs {
 		if in.ok && stdinScriptPaths[in.val] {
@@ -1153,7 +1175,78 @@ func (e *binDirEval) sedInputs(inputs []shVal) bool {
 				e.denyVerb, e.denyWhat = sub.denyVerb, sub.denyWhat
 				return true
 			}
+			if parsed != nil && e.sedInputCompleted(p, prev, line, parsed, &budget) {
+				return true
+			}
+			prev = line
 		}
+	}
+	return false
+}
+
+// sedInputRunCost is charged to sedInputs' budget for each text it
+// evaluates, on top of the text's length, so the bound covers evaluation.
+const sedInputRunCost = 256
+
+// sedInputCompleted evaluates what the parsed script runs when its pattern
+// space starts as the input line (#4037), and denies as sedExecVerb a text
+// naming binDir or NIGHTGAUGE_BIN, or one the guard's shell evaluation denies,
+// naming the input p and the completed command's own deny reason. When the
+// model is not evaluated (or the script was not parsed), each s replacement
+// and a/i/c text joined with the line either way round, and the previous
+// line joined with this one (N, G and the like join lines), are evaluated
+// too. Every text is charged to budget; past it the command is denied.
+func (e *binDirEval) sedInputCompleted(p, prev, line string, parsed *sedParsed, budget *int) bool {
+	tooLarge := func() bool {
+		return e.deny(sedExecVerb, "an input "+p+" too large to model")
+	}
+	var texts []string
+	evaluated := false
+	if !parsed.unparsed {
+		texts, evaluated = sedModel(line, parsed.cmds, budget)
+		if *budget < 0 {
+			return tooLarge()
+		}
+	}
+	if !evaluated {
+		for _, r := range parsed.repls {
+			texts = append(texts, r+line, line+r)
+		}
+		if prev != "" {
+			texts = append(texts, prev+line, prev+"\n"+line)
+		}
+	}
+	for _, text := range texts {
+		if strings.TrimSpace(text) == "" || text == line {
+			continue
+		}
+		if *budget -= len(text) + sedInputRunCost; *budget < 0 {
+			return tooLarge()
+		}
+		if e.sedInputText(p, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// sedInputText denies a text an input p completes when it names binDir or
+// NIGHTGAUGE_BIN, or the guard's shell evaluation denies it.
+func (e *binDirEval) sedInputText(p, text string) bool {
+	what := "an input " + p + " completing a command"
+	if strings.Contains(text, binDirEnvVar) {
+		return e.deny(sedExecVerb, what+" naming "+binDirEnvVar)
+	}
+	for _, form := range e.forms {
+		if strings.Contains(text, form) {
+			return e.deny(sedExecVerb, what+" naming "+form)
+		}
+	}
+	sub := e.clone()
+	sub.depth++
+	sub.sedInputDepth = true
+	if sub.run(text) {
+		return e.deny(sedExecVerb, what+": "+sub.denyVerb+" "+sub.denyWhat)
 	}
 	return false
 }
@@ -1163,7 +1256,8 @@ func (e *binDirEval) sedInputs(inputs []shVal) bool {
 // e command text or s///e replacement the guard's shell evaluation denies,
 // as it does sh -c's script: $HOME, ~, quote splicing and command
 // substitution resolve there. A bare e or an s///e whose replacement only
-// completes a command read from sed's input is judged by the script alone.
+// completes a command read from sed's input is judged here on the script,
+// and by sedInputs on the text each input line completes (#4037).
 // The texts include what sedModel finds a bare e or s///e runs from the
 // modelled pattern space; when a command it cannot evaluate precedes one, a
 // script naming binDir as $HOME/rel, ${HOME}/rel or ~/rel, raw or decoded,
@@ -1229,7 +1323,8 @@ func sedShellTexts(script string) (out []string, evaluated bool) {
 	for _, t := range p.texts {
 		add(t)
 	}
-	texts, evaluated := sedModel(p.cmds)
+	budget := sedModelBudget
+	texts, evaluated := sedModel("", p.cmds, &budget)
 	for _, t := range texts {
 		add(t)
 	}
@@ -1462,6 +1557,8 @@ type sedParsed struct {
 	// may have built it.
 	bareExec bool
 	repls    []string
+	// unparsed marks a sedParsed sedInputs built from the byte scan alone.
+	unparsed bool
 	// cmds is every command in script order, for sedModel (#4034).
 	cmds []sedCmd
 }

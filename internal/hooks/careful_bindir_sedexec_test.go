@@ -137,6 +137,24 @@ func TestCarefulGateBinDirSedExecShell(t *testing.T) {
 	if err := os.WriteFile(in, []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// #4037: an input line that completes the command a script starts.
+	tail := filepath.Join(t.TempDir(), "sedin4037.txt")
+	if err := os.WriteFile(tail, []byte("ME/bin/gh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	slashed := strings.ReplaceAll(root, "/", `\/`)
+	inTail := filepath.Join(t.TempDir(), "sedin4037in.txt")
+	if err := os.WriteFile(inTail, []byte("in/gh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inOther := filepath.Join(t.TempDir(), "sedin4037out.txt")
+	if err := os.WriteFile(inOther, []byte("oot/gh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binTail := filepath.Join(t.TempDir(), "sedin4037bin.txt")
+	if err := os.WriteFile(binTail, []byte("BIN\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name, cwd, cmd, reason string
@@ -158,6 +176,14 @@ func TestCarefulGateBinDirSedExecShell(t *testing.T) {
 		{"e after comment backslash", cwd, "sed '# c \\\n1e cp /tmp/x $HOME/bin/gh' /tmp/f", "cp", true},
 		{"e command elsewhere", cwd, `sed '1e cp /tmp/x $HOME/other/gh' ` + in, "", false},
 		{"s///e elsewhere", cwd, `sed 's/^/cp x \/tmp\/y/e' ` + in, "", false},
+		{"s///e completed by input", cwd, `sed 's/^/cp x $HO/e' ` + tail, "completing a command", true},
+		{"bare e completed by input", cwd, `sed 's/^/cp x $HO/;e' ` + tail, "completing a command", true},
+		{"-e e completed by input", cwd, `sed -e 's/^/cp x $HO/' -e e ` + tail, "completing a command", true},
+		{"s///e input completes NIGHTGAUGE_BIN", cwd, `sed 's/^/cat $NIGHTGAUGE_/e' ` + binTail, "sed e", true},
+		{"s///e input completes literal path", cwd, `sed 's/^/cp x ` + slashed + `\/b/e' ` + inTail, "completing a command", true},
+		{"bare e input completes literal path", cwd, `sed 's/^/cp x ` + slashed + `\/b/;e' ` + inTail, "completing a command", true},
+		{"s///e input completes elsewhere", cwd, `sed 's/^/cp x ` + slashed + `\/b/e' ` + inOther, "", false},
+		{"s without e over input", cwd, `sed 's/^/cp x $HO/' ` + tail, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
