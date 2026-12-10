@@ -3,6 +3,7 @@ package hooks
 import (
 	"math"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 )
@@ -43,8 +44,8 @@ const sedCtrlMask = 0x40
 // unapplied one. s (a regex in the subset sedRE translates), y, z and a, i, c
 // text (added as a candidate, as sedShellTexts' bare-e rule does) are
 // applied. A command that changes the pattern or hold space or the control
-// flow some other way (n N D g G h H x b t T, an untranslatable regex, a y of
-// unequal sides) is not evaluated, nor is the output an earlier e or s///e
+// flow some other way (n N D g G h H x b t T, an s that sedModelSubst cannot
+// model, a y of unequal sides) is not evaluated, nor is the output an earlier e or s///e
 // left; evaluated is false when such a command precedes a bare e or s///e,
 // or a cap is passed. budget is the caller's, so one sed command shares one
 // bound across its input lines; past it the result is not evaluated. The
@@ -151,9 +152,11 @@ func sedModel(start string, cmds []sedCmd, budget *int) (texts []string, evaluat
 }
 
 // sedModelSubst applies the s command c to every candidate, under each sed
-// regex dialect (BRE, and ERE for sed -E) that translates the regex: the
-// resulting candidates, those a substitution changed, and false when neither
-// dialect translates it or a result passes sedModelMaxLen. Each result's
+// regex dialect (BRE, and ERE for sed -E), matching leftmost-longest as sed
+// does: the resulting candidates, those a substitution changed, and false
+// when either dialect does not translate or compile, when the replacement
+// reads a group whose POSIX submatch RE2 may choose differently
+// (sedAmbiguousGroups), or when a result passes sedModelMaxLen. Each result's
 // length is taken from budget.
 func sedModelSubst(c sedCmd, cands []string, budget *int) (outs, changed []string, ok bool) {
 	nth, global, prefix := 1, false, "(?s)"
@@ -185,19 +188,26 @@ func sedModelSubst(c sedCmd, cands []string, budget *int) (outs, changed []strin
 	var res []*regexp.Regexp
 	seen := map[string]bool{}
 	for _, ere := range []bool{false, true} {
+		// A dialect that cannot be modelled leaves sed's result unknown, so
+		// the command is not evaluated (#4040).
 		src, good := sedRE(c.pat, ere)
-		if !good || seen[src] {
+		if !good {
+			return nil, nil, false
+		}
+		if seen[src] {
 			continue
 		}
 		seen[src] = true
 		re, err := regexp.Compile(prefix + src)
 		if err != nil {
-			continue
+			return nil, nil, false
+		}
+		// sed matches POSIX leftmost-longest; RE2 is leftmost-first (#4040).
+		re.Longest()
+		if sedReplGroups(c.repl) && sedAmbiguousGroups(prefix+src) {
+			return nil, nil, false
 		}
 		res = append(res, re)
-	}
-	if len(res) == 0 {
-		return nil, nil, false
 	}
 	for _, re := range res {
 		for _, s := range cands {
@@ -215,6 +225,55 @@ func sedModelSubst(c sedCmd, cands []string, budget *int) (outs, changed []strin
 		}
 	}
 	return outs, changed, true
+}
+
+// sedReplGroups reports whether a sed replacement reads a group \1-\9;
+// \\ is a literal backslash and \0 and & are the whole match.
+func sedReplGroups(repl string) bool {
+	for i := 0; i+1 < len(repl); i++ {
+		if repl[i] != '\\' {
+			continue
+		}
+		i++
+		if repl[i] >= '1' && repl[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// sedAmbiguousGroups reports whether RE2's submatches for the source src
+// can differ from POSIX's: src has an alternation, or a repetition around a
+// group. Regexp.Longest fixes only the overall match; RE2 then picks
+// submatches by backtracking priority, where POSIX picks each leftmost
+// group's longest (#4040). Without alternation or a repeated group, RE2's
+// greedy choice already gives each group, left to right, its longest. A
+// source that does not parse counts as ambiguous.
+func sedAmbiguousGroups(src string) bool {
+	tree, err := syntax.Parse(src, syntax.Perl)
+	if err != nil {
+		return true
+	}
+	var walk func(r *syntax.Regexp, repeated bool) bool
+	walk = func(r *syntax.Regexp, repeated bool) bool {
+		switch r.Op {
+		case syntax.OpAlternate:
+			return true
+		case syntax.OpCapture:
+			if repeated {
+				return true
+			}
+		case syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
+			repeated = true
+		}
+		for _, sub := range r.Sub {
+			if walk(sub, repeated) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(tree, false)
 }
 
 // sedApply replaces the nth match of re in s, and every later one when
@@ -407,18 +466,30 @@ func sedYSide(s string, delim byte) string {
 // ., *, ^ and $ anchors, bracket expressions with [:class:], groups,
 // alternation, + and ? and intervals (escaped in a BRE, plain in an ERE),
 // \n \t \w \W \s \S \b \B \< \> \` \', and the \x \o \d \c byte escapes. ok is
-// false for anything else (a back-reference, an empty regex, [. or [=), and
-// sedModel then does not evaluate the command.
+// false for anything else (a back-reference, an empty regex, [. or [=, a
+// quantifier following a quantifier), and sedModel then does not evaluate
+// the command.
 func sedRE(pat string, ere bool) (re string, ok bool) {
 	if pat == "" {
 		return "", false
 	}
 	var b strings.Builder
 	start := true
+	// quant is set while the last token emitted is a quantifier. A
+	// quantifier after one (a*?, a+?, a{2}?, a**) is refused (#4040): GNU
+	// nests the repetition, where RE2 reads a trailing ? as lazy and
+	// rejects other stacked quantifiers.
+	quant := false
 	for i := 0; i < len(pat); i++ {
 		c := pat[i]
 		atStart := start
 		start = false
+		prevQuant := quant
+		quant = false
+		acceptQuant := func() bool {
+			quant = true
+			return !prevQuant
+		}
 		switch {
 		case c == '\\':
 			if i+1 >= len(pat) {
@@ -431,6 +502,9 @@ func sedRE(pat string, ere bool) (re string, ok bool) {
 				if ere {
 					b.WriteString(regexp.QuoteMeta(string(d)))
 					continue
+				}
+				if (d == '{' || d == '+' || d == '?') && !acceptQuant() {
+					return "", false
 				}
 				if d == '{' {
 					end := strings.Index(pat[i+1:], `\}`)
@@ -482,6 +556,9 @@ func sedRE(pat string, ere bool) (re string, ok bool) {
 			if atStart {
 				b.WriteString(`\*`)
 			} else {
+				if !acceptQuant() {
+					return "", false
+				}
 				b.WriteByte('*')
 			}
 		case c == '^':
@@ -511,9 +588,15 @@ func sedRE(pat string, ere bool) (re string, ok bool) {
 				if atStart {
 					b.WriteString(`\` + string(c))
 				} else {
+					if !acceptQuant() {
+						return "", false
+					}
 					b.WriteByte(c)
 				}
 			case '{':
+				if !acceptQuant() {
+					return "", false
+				}
 				end := strings.IndexByte(pat[i+1:], '}')
 				if end < 0 || !sedInterval(pat[i+1:i+1+end]) {
 					return "", false

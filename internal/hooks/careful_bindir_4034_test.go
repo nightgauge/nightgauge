@@ -159,6 +159,13 @@ func TestSedModel4034(t *testing.T) {
 		{"B s", `s/^/cp x $HOME\/bXn\/gh/;s/X/i/;e`, []string{"cp x $HOME/bin/gh"}, true},
 		{"B y", `s/^/cp x QHOME\/bin\/gh/;y/Q/$/;e`, []string{"cp x $HOME/bin/gh"}, true},
 		{"groups", `s/^/cp x \/tmp\/a/;s/\(tmp\)\/\(a\)/\2\/\1/;e`, []string{"cp x /a/tmp"}, true},
+		{"leftmost-longest", `s/^/ab/;s/a|ab/X/;e`, []string{"ab", "X"}, true},
+		{"& with alternation", `s/^/ab/;s/a|ab/[&]/;e`, []string{"ab", "[ab]"}, true},
+		{"ambiguous group", `s/^/abb/;s/\(a\|ab\)\(b*\)/\1/;e`, nil, false},
+		{"repeated group", `s/^/aa/;s/\(a\)*/\1/;e`, nil, false},
+		{"lazy ERE refused", `s/^/aaa/;s/a*?/X/;e`, nil, false},
+		{"uncompilable BRE", `s/^/a/;s/a\{1001\}/b/;e`, nil, false},
+		{"group with inner repetition", `s/^/aab/;s/\(a*\)b/\1/;e`, []string{"aa"}, true},
 		{"nth", `s/^/aaa/;s/a/b/2;e`, []string{"aba"}, true},
 		{"nth and g", `s/^/aaa/;s/a/b/2g;e`, []string{"abb"}, true},
 		{"I flag", `s/^/abc/;s/B/X/I;e`, []string{"aXc"}, true},
@@ -265,6 +272,23 @@ func TestSedModelBounded4034(t *testing.T) {
 	}
 }
 
+// TestSedGroupHelpers4040 pins which replacements read a group and which
+// sources make RE2's submatches unreliable.
+func TestSedGroupHelpers4040(t *testing.T) {
+	repls := map[string]bool{`\1`: true, `x\9`: true, `\\1`: false, `\0&`: false, `a\`: false}
+	for repl, want := range repls {
+		if got := sedReplGroups(repl); got != want {
+			t.Errorf("sedReplGroups(%q) = %v; want %v", repl, got, want)
+		}
+	}
+	srcs := map[string]bool{`(a*)b`: false, `(a)(b)`: false, `(a)*`: true, `(a|ab)`: true, `(?:a(b))+`: true}
+	for src, want := range srcs {
+		if got := sedAmbiguousGroups(src); got != want {
+			t.Errorf("sedAmbiguousGroups(%q) = %v; want %v", src, got, want)
+		}
+	}
+}
+
 // TestSedRE4034 pins the BRE and ERE translation and what it refuses.
 func TestSedRE4034(t *testing.T) {
 	cases := []struct {
@@ -288,6 +312,16 @@ func TestSedRE4034(t *testing.T) {
 		{``, false, "", false},
 		{`[[.a.]]`, false, "", false},
 		{`\q`, false, "", false},
+		{`a*?`, true, "", false},
+		{`a+?`, true, "", false},
+		{`a??`, true, "", false},
+		{`a{2}?`, true, "", false},
+		{`a**`, true, "", false},
+		{`a*\?`, false, "", false},
+		{`a\{2\}\?`, false, "", false},
+		{`a**`, false, "", false},
+		{`a*?`, false, `a*\?`, true},
+		{`(a*)?`, true, `(a*)?`, true},
 	}
 	for _, c := range cases {
 		got, ok := sedRE(c.pat, c.ere)

@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The bin-dir guard's sed model now matches POSIX leftmost-longest, as sed
+  does, instead of Go's leftmost-first. It no longer evaluates a sed command
+  whose regex stacks quantifiers (`a*?`, `a+?`, `a{2}?`, `a**`), whose BRE or
+  ERE reading cannot be modelled, or whose replacement reads a group that sed
+  and Go could split differently; those fall back to the guard's naming check
+  (#4040).
 - The bin-dir guard now judges an executing `sed` script on the command each input line
   completes: `sed 's/^/cp x $HO/e' f`, with `f` holding `ME/bin/gh`, is denied as `sed e`,
   as is the same split run by a bare `e` or a `-f` script. It models the pattern space from
