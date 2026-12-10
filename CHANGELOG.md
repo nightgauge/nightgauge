@@ -28,6 +28,11 @@ changelog, and the release workflow refuses a tag that does not.
   that names the bin dir through `$HOME` or `~` before a command the model cannot evaluate is
   denied (#4034).
 
+### Security
+
+- Upgrade `protobufjs` (via `@google/genai`) to 7.6.6, fixing two moderate advisories:
+  unbounded recursion in `Any.fromObject` and decoding across message boundaries.
+
 ## [0.8.12] - 2026-12-09
 
 ### Added
