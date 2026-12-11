@@ -36,6 +36,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Security
 
+- Build with Go 1.27.5, which fixes GO-2026-7052 (excessive CPU use in
+  `net/http/httputil`'s `ReverseProxy` when forwarding many trailers, reached
+  through the standard library's HTTP/2 code). `go.mod`'s `go` directive and
+  the README's Go minimum are now 1.27.5; a source build needs Go 1.27.5 or
+  later (#4051).
 - Upgrade `protobufjs` (via `@google/genai`) to 7.6.6, fixing two moderate advisories:
   unbounded recursion in `Any.fromObject` and decoding across message boundaries.
 
