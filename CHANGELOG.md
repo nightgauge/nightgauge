@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The extension README, the VS Code guide and `docs/PLATFORM_SMOKE.md` no
+  longer say that signing in, the reachability check and license activation
+  work against the hosted service, or that the smoke test's anonymous tier
+  passes. Hosted accounts are by invitation, and the hosted API answers only
+  requests that carry a Nightgauge credential; the clients catch up in #4049.
+
 - The publication-boundary self-test plants a seven-digit issue number as its
   never-issued reference. The old number, 4072, had fallen inside the guard's ceiling (the
   high-water mark plus the slack window), so two self-tests stopped testing
