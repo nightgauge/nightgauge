@@ -102,7 +102,7 @@ other guides link here.
 | **git**                 | 2.43 (tested)  | `xcode-select --install`                          | `sudo apt install git`                                            | Branching and commits                                                         |
 | **gh CLI**              | 2.45 (tested)  | `brew install gh`                                 | `sudo apt install gh`                                             | Issues, PRs and the project board ([token scopes](#terminal-claude-code-cli)) |
 | **Claude Code**         | 2.1.223        | `curl -fsSL https://claude.ai/install.sh \| bash` | `curl -fsSL https://claude.ai/install.sh \| bash`                 | Stage execution — bring your own subscription/keys; nothing is proxied        |
-| **Go**                  | 1.27.4         | `brew install go`                                 | [go.dev/dl](https://go.dev/dl/) (distribution packages are older) | Only for `go install` or a source build                                       |
+| **Go**                  | 1.27.5         | `brew install go`                                 | [go.dev/dl](https://go.dev/dl/) (distribution packages are older) | Only for `go install` or a source build                                       |
 | **Node.js**             | 24             | `brew install node@24`                            | `nvm install 24` ([nvm](https://github.com/nvm-sh/nvm))           | Only for SDK and extension builds and the Codex adapter                       |
 
 Claude Code, Go and Node.js minimums are the floors the code enforces
@@ -133,7 +133,7 @@ without it a slash command fails at its first `nightgauge` call.
 
 ```bash
 brew install --cask nightgauge/tap/nightgauge    # macOS
-# or, with Go 1.27.4+ and $GOPATH/bin on PATH:
+# or, with Go 1.27.5+ and $GOPATH/bin on PATH:
 go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest
 ```
 

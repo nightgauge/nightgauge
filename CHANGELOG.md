@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The publication-boundary self-test plants a seven-digit issue number as its
+  never-issued reference. The old number, 4072, had fallen inside the guard's ceiling (the
+  high-water mark plus the slack window), so two self-tests stopped testing
+  anything and the merge queue rejected every pull request (#4053).
 - The bin-dir guard's sed model now matches POSIX leftmost-longest, as sed
   does, instead of Go's leftmost-first. It no longer evaluates a sed command
   whose regex stacks quantifiers (`a*?`, `a+?`, `a{2}?`, `a**`), whose BRE or
@@ -36,6 +40,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Security
 
+- Build with Go 1.27.5, which fixes GO-2026-7052 (excessive CPU use in
+  `net/http/httputil`'s `ReverseProxy` when forwarding many trailers, reached
+  through the standard library's HTTP/2 code). `go.mod`'s `go` directive and
+  the README's Go minimum are now 1.27.5; a source build needs Go 1.27.5 or
+  later (#4051).
 - Upgrade `protobufjs` (via `@google/genai`) to 7.6.6, fixing two moderate advisories:
   unbounded recursion in `Any.fromObject` and decoding across message boundaries.
 
