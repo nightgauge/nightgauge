@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The OpenCode installer pin follows upstream's reviewed change (#4057).**
+  `https://opencode.ai/v2/install` now serves upstream commit `f2a31d5`
+  ("explain unsupported CPUs instead of a bare Illegal instruction"), which
+  only adds a CPU-feature check that prints a message and exits. It adds no
+  network, download or write. The pin moves from `64b7f16c` to `d29b6c2d`;
+  until then the checksum guard failed every gate and merge-queue run.
 - The extension README, the VS Code guide and `docs/PLATFORM_SMOKE.md` no
   longer say that signing in, the reachability check and license activation
   work against the hosted service, or that the smoke test's anonymous tier
