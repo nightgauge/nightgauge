@@ -13,7 +13,7 @@ Every Go binary Nightgauge ships is built **without** the linker strip flags
 archives, the binaries bundled in each VSIX, and the Homebrew cask's. Each
 binary keeps its symbol table and its DWARF debug information, and the release
 targets keep that DWARF uncompressed (`-compressdwarf=false`). The toolchain is
-go1.27.4. Every RC also scans its shipped binaries at three neighbouring version
+go1.27.5. Every RC also scans its shipped binaries at three neighbouring version
 strings, and a release is promoted only from an RC whose margin scan was clean
 ([Linux amd64 margin and the margin scan](#linux-amd64-margin-and-the-margin-scan-3192)).
 
@@ -444,12 +444,14 @@ each clean at one string, and that was read as a fix. It was not.
 **What ships.** `-compressdwarf=false` on every release target
 (`RELEASE_LDFLAGS` in the `Makefile`, mirrored in `.goreleaser.yml`) on the
 go1.27 toolchain: the lowest rate measured, 1 of 18 on go1.27.3, against 3 of 6
-as rc.3 was built. Neither change alone did as well. `go.mod` names go1.27.4,
+as rc.3 was built. Neither change alone did as well. `go.mod` names go1.27.5,
 not go1.27.3: GO-2026-6859, a `net/http` vulnerability this code reaches, is
-fixed only in go1.27.4 (main's go1.26.11 already had the fix), so go1.27.3
-would fail `govulncheck`. go1.27.4 is unmeasured; the first RC's own scan and
-its three margin strings measure it at four version strings, and the release
-gate holds the release until they are clean. The residual is not zero, so the
+fixed only in go1.27.4 (main's go1.26.11 already had the fix), and
+GO-2026-7052, in the standard library's HTTP/2 code, is fixed only in
+go1.27.5, so either older patch would fail `govulncheck`. A new patch release
+is unmeasured until the first RC built on it: that RC's own scan and its three
+margin strings measure it at four version strings, and the release gate holds
+the release until they are clean. The residual is not zero, so the
 build is paired with the margin scan. Uncompressed DWARF adds about 17 MB to
 the Linux binary before compression.
 
