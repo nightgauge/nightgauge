@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The publication-boundary self-test plants a seven-digit issue number as its
+  never-issued reference. The old number, 4072, had fallen inside the guard's ceiling (the
+  high-water mark plus the slack window), so two self-tests stopped testing
+  anything and the merge queue rejected every pull request (#4053).
 - The bin-dir guard's sed model now matches POSIX leftmost-longest, as sed
   does, instead of Go's leftmost-first. It no longer evaluates a sed command
   whose regex stacks quantifiers (`a*?`, `a+?`, `a{2}?`, `a**`), whose BRE or

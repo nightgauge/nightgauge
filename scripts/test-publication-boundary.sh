@@ -308,7 +308,7 @@ PLANTED=""
 # The issue-reference rule is doubly blind to untracked content: the file is
 # neither tracked nor part of any diff. Its lines must still count as added.
 PLANTED="docs/_untracked_issue_ref_probe.md"
-printf 'Superseded by the work in #4072.\n' > "$PLANTED"
+printf 'Superseded by the work in #9000017.\n' > "$PLANTED"
 expect_exit 1 "an unresolvable reference in an UNTRACKED file is rejected (#716)"
 rm -f "$PLANTED"
 PLANTED=""
@@ -471,21 +471,26 @@ PLANTED=""
 # The rule is "no NEWLY INTRODUCED reference to a number this repository has
 # never issued". A rule asserted in prose is not a rule, so every case below
 # plants a real line and reads the exit code.
+# The planted number must stay above the ceiling (the high-water mark plus
+# issue_references.slack) however far the repository grows, or these cases
+# silently stop testing anything (#4053: the old number 4072 fell inside it).
+# Seven digits is far beyond any reachable mark and is not a hex-colour width
+# (6 or 8), which the guard skips.
 cp "$BACKUP" "$MANIFEST"
 
 PLANTED="docs/_issue_ref_probe.md"
-printf 'Superseded by the work in #4072; see also #3605.\n' > "$PLANTED"
+printf 'Superseded by the work in #9000017; see also #3605.\n' > "$PLANTED"
 git add -f "$PLANTED" 2>/dev/null
-expect_exit 1 "a newly introduced unresolvable reference (#4072) is rejected"
+expect_exit 1 "a newly introduced unresolvable reference (#9000017) is rejected"
 git rm --cached -q "$PLANTED" 2>/dev/null
 rm -f "$PLANTED"
 
 # The same number written as this repository's own qualified form still cannot
 # resolve, so it is still rejected.
 PLANTED="docs/_issue_ref_qualified_probe.md"
-printf 'The earlier attempt is nightgauge/nightgauge#4500.\n' > "$PLANTED"
+printf 'The earlier attempt is nightgauge/nightgauge#9000017.\n' > "$PLANTED"
 git add -f "$PLANTED" 2>/dev/null
-expect_exit 1 "self-qualified nightgauge/nightgauge#4500 is rejected"
+expect_exit 1 "self-qualified nightgauge/nightgauge#9000017 is rejected"
 git rm --cached -q "$PLANTED" 2>/dev/null
 rm -f "$PLANTED"
 
@@ -637,7 +642,7 @@ PLANTED=""
 # live above the mark today and every one of them is legitimate.
 mkdir -p packages/nightgauge/tests/_boundary_probe
 PLANTED="packages/nightgauge/tests/_boundary_probe/issueRef.test.ts"
-printf '// #4500 — a synthetic run identifier, not a citation.\nexport const probe = "nightgauge/nightgauge#4501";\n' > "$PLANTED"
+printf '// #9000017 — a synthetic run identifier, not a citation.\nexport const probe = "nightgauge/nightgauge#9000018";\n' > "$PLANTED"
 git add -f "$PLANTED" 2>/dev/null
 expect_exit 0 "synthetic identifiers under a tests/ path are exempt"
 git rm --cached -q "$PLANTED" 2>/dev/null
