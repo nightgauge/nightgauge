@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The extension README, the VS Code guide and `docs/PLATFORM_SMOKE.md` no
+  longer say that signing in, the reachability check and license activation
+  work against the hosted service, or that the smoke test's anonymous tier
+  passes. Hosted accounts are by invitation, and the hosted API answers only
+  requests that carry a Nightgauge credential; the clients catch up in #4049.
+
 - The bin-dir guard's sed model now matches POSIX leftmost-longest, as sed
   does, instead of Go's leftmost-first. It no longer evaluates a sed command
   whose regex stacks quantifiers (`a*?`, `a+?`, `a{2}?`, `a**`), whose BRE or

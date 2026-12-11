@@ -39,10 +39,10 @@ Complete guide to using the Nightgauge VSCode extension — from installation to
    - The extension activates automatically when the workspace contains `.nightgauge/config.yaml`
    - You'll see the **Nightgauge** sidebar appear on the left activity bar
 
-3. **Authenticate with GitHub**
-   - If your extension shows "Sign In" prompts, click **Nightgauge: Sign In with GitHub**
-   - Authorize the GitHub OAuth flow
-   - The extension connects to your GitHub repositories and project boards
+3. **Sign in to the hosted service (optional)**
+   - The pipeline reaches GitHub through `gh auth login` or a token in `.nightgauge/config.yaml`, not through this sign-in
+   - **Nightgauge: Sign In with GitHub** connects a Nightgauge account for hosted features. Hosted accounts are by invitation
+   - Until [#4049](https://github.com/nightgauge/nightgauge/issues/4049) ships, sign-in from the extension does not work against the hosted service, which answers only requests that carry a Nightgauge credential
 
 4. **Configure Your Project**
    - The extension reads `.nightgauge/config.yaml` for:

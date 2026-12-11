@@ -314,6 +314,13 @@ telemetry, and more) is best browsed through
 Cloud features are optional and off by default. The local pipeline needs
 neither of the two switches below.
 
+> **Hosted service status.** Hosted accounts are by invitation. The hosted
+> API answers only requests that carry a Nightgauge credential, so the
+> extension's and CLI's sign-in, the check that the service is reachable,
+> and license activation do not work against it until
+> [#4049](https://github.com/nightgauge/nightgauge/issues/4049) ships. The
+> web dashboard signs in on its own.
+
 - **`"nightgauge.cloud.enabled": true`** in VS Code settings shows the account,
   subscription and team commands in the Command Palette, sign-in among them,
   and the Subscription and Team sections in the sidebar. It changes what the

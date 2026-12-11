@@ -7,6 +7,10 @@
   `status: "ok"`, and the user-scoped routes `GET /v1/analytics/health` and
   `GET /v1/audit/reports` must refuse a caller with no credential (`401`). A
   `2xx` there is a route open to the world and fails the run as `FAIL (open)`.
+  The hosted API no longer answers a caller with no credential, so this tier
+  fails against production until
+  [#4049](https://github.com/nightgauge/nightgauge/issues/4049) replaces it
+  with credentialed checks.
 - **Signed-in, when `PLATFORM_SMOKE_SESSION_TOKEN` is set.** It authenticates
   as a dedicated test account and calls every platform-backed surface the Go
   daemon talks to, asserting on HTTP status codes and — for Health — that the 200
