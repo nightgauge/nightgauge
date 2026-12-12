@@ -23,6 +23,8 @@ changelog, and the release workflow refuses a tag that does not.
   An advisory or remediation-PR URL reaches an Action Center card body only when it
   is an absolute `http` or `https` URL on one line; a `javascript:`, `data:` or
   relative value is dropped and the rest of the card is unchanged.
+  A URL whose path or query contains `_`, such as a repository named `my_repo`,
+  is kept.
 - **An epic no longer gets a branch its final merge cannot land (#4061).** The
   epic merge check now reads the default branch's `required_linear_history`,
   from a ruleset rule or classic branch protection. Such a branch refuses

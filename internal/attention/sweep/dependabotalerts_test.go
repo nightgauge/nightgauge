@@ -905,6 +905,7 @@ func TestDependabotAlerts_BodyWritesOnlyHTTPURLs(t *testing.T) {
 			{"data:text/html,<b>x</b>", false},
 			{"/octocat/acme/pull/412", false},
 			{"https://forge/valid/412", true},
+			{"https://github.com/acme/my_repo/pull/412", true},
 		} {
 			a := alertWithPR()
 			if field == "advisory" {

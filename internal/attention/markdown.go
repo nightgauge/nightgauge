@@ -115,7 +115,7 @@ func CodeSpan(s string) string {
 // carry a bidi override, is dropped rather than rendered.
 // linkURLReject holds the characters that could open Markdown or HTML structure
 // around a URL written raw into a body.
-const linkURLReject = "<>[]()`*_\\"
+const linkURLReject = "<>[]()`*\\"
 
 func LinkURL(s string) string {
 	for _, r := range s {
