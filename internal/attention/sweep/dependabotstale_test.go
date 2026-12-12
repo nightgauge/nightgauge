@@ -584,6 +584,7 @@ func TestStaleRemediationBodyWritesOnlyHTTPURLs(t *testing.T) {
 			{"data:text/html,<b>x</b>", false},
 			{"/octocat/acme/pull/412", false},
 			{"https://forge/valid/412", true},
+			{"https://github.com/acme/my_repo/pull/412", true},
 		} {
 			a := staleAlert(7, 412, 10*24*time.Hour)
 			pr := openPR(412)

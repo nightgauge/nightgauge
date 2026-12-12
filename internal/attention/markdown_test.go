@@ -70,7 +70,10 @@ func TestCodeSpan(t *testing.T) {
 }
 
 func TestLinkURL(t *testing.T) {
-	for _, ok := range []string{"https://forge/x", "http://h/p?q=1#f", "HTTPS://H/x"} {
+	for _, ok := range []string{
+		"https://forge/x", "http://h/p?q=1#f", "HTTPS://H/x",
+		"https://github.com/acme/my_repo/pull/412", "https://h/a_b?x_y=1",
+	} {
 		if got := LinkURL(ok); got != ok {
 			t.Errorf("LinkURL(%q) = %q, want it unchanged", ok, got)
 		}
