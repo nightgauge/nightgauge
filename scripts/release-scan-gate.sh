@@ -37,7 +37,8 @@
 #   -R, --repo OWNER/REPO  scan/verify: repository. Default: $GITHUB_REPOSITORY.
 #   --report PATH          scan/local: also keep the report here (run artifact).
 #   --prior-report PATH    local: an earlier vt-scan report with status
-#                          ml-recheck-pending, passed to vt-scan.sh --prior-report.
+#                          ml-recheck-pending or analysis-pending, passed to
+#                          vt-scan.sh --prior-report.
 #
 # Environment: VT_API_KEY (scan, local), plus vt-scan.sh's optional VT_* settings.
 #

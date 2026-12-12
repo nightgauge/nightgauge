@@ -181,6 +181,9 @@ touch "$STATE/never-complete"
 scan -- "$CLEAN"
 rm -f "$STATE/never-complete"
 expect "analysis never completes -> exit 2" 2 "did not complete within 2s"
+[ "$(report_status)" = "analysis-pending" ] && [ "$(jq -r '.files | length' "$REPORT")" = 0 ] &&
+  ok "an analysis that never completes: status analysis-pending, nothing judged clean" ||
+  bad "never completes: report $(jq -c '{status, files, analysis_pending}' "$REPORT" 2>/dev/null)"
 touch "$STATE/garble-file"
 scan -- "$CLEAN"
 rm -f "$STATE/garble-file"
@@ -505,7 +508,9 @@ rec_total=$((rec_lookups + rec_upload + rec_reanalysis + rec_polls))
 replay() {
   awk -v now="$(date +%s)" '{ print $1, now - $2, $3 }' "$REPLAY_SEED" >"$STATE/seed"
   EPOCH=$((EPOCH + 1)); echo "$EPOCH" >"$STATE/epoch"
-  KEEP_VT=1 scan "$@" -- "${REPLAY_FILES[@]}"
+  # Deadlines count from each submission (#4064), and 31 lookups and
+  # submissions outlast the suite's 2s default; the replay counts requests.
+  KEEP_VT=1 scan VT_ANALYSIS_TIMEOUT=120 "$@" -- "${REPLAY_FILES[@]}"
   rm -f "$STATE/seed"
 }
 [ "${#REPLAY_FILES[@]}" = 31 ] && [ "$rec_total" = 108 ] &&
@@ -595,8 +600,9 @@ grep -qF "is gone (404)" <<<"$OUT" && [ "$(report_status)" = "findings" ] &&
 touch "$STATE/never-complete"
 scan VT_MIN_INTERVAL=1 VT_POLL_MAX_INTERVAL=1 VT_ANALYSIS_TIMEOUT=5 -- "$GONE"
 rm -f "$STATE/never-complete" "$STATE/analysis-404" "$STATE/pending-polls"
-expect "analysis 404 and no newer file report -> exit 2 on the timeout" 2 "HARNESS ERROR: analysis of $GONE"
-grep -qF "did not complete within 5s" <<<"$OUT" && [ "$(grep -c '^GET /api/v3/analyses/' "$STATE/requests.log")" = 1 ] &&
+expect "analysis 404 and no newer file report -> exit 2 on the timeout" 2 \
+  "HARNESS ERROR: analysis did not complete within 5s of its submission, or a re-judge found no newer report: $GONE ("
+[ "$(report_status)" = "analysis-pending" ] && [ "$(grep -c '^GET /api/v3/analyses/' "$STATE/requests.log")" = 1 ] &&
   ok "after the 404 only the file is polled, until VT_ANALYSIS_TIMEOUT" ||
   bad "404 timeout: requests $(tr '\n' ' ' <"$STATE/requests.log")"
 
@@ -990,6 +996,175 @@ gate_local "$RJA" --prior-report
 expect "gate local: --prior-report with no value -> exit 2" 2 "--prior-report needs a value"
 scan VT_ML_RECHECK_DEADLINE=1d -- "$CLEAN"
 expect "VT_ML_RECHECK_DEADLINE not in seconds -> exit 2" 2 "HARNESS ERROR: VT_ML_RECHECK_DEADLINE"
+
+# 19-pending (#4064): a first-pass analysis that misses its deadline is
+# recorded under analysis_pending instead of stopping the scan; every other file
+# is judged, and a lookup re-judge decides it later.
+AP_ENV=(VT_MIN_INTERVAL=1 VT_POLL_MAX_INTERVAL=1)
+AP_T=10
+PRIOR_AP="$WORK/prior-ap.json"
+APC="$(art ap-clean.js 'console.log("ap clean")')"
+APC_SHA="$(sha_of "$APC")"
+APQ1="$(art ap-q1.bin 'payload ap queued one')"
+APQ1_SHA="$(sha_of "$APQ1")"
+APQ2="$(art ap-q2.bin 'payload ap queued two')"
+APQ2_SHA="$(sha_of "$APQ2")"
+gets_of() { grep -c "^GET /api/v3/files/$1 " "$STATE/requests.log"; }
+# (a) Two uploads stay queued beside a clean file.
+touch "$STATE/first-never-complete-$APQ1_SHA" "$STATE/first-never-complete-$APQ2_SHA"
+scan "${AP_ENV[@]}" "VT_ANALYSIS_TIMEOUT=$AP_T" -- "$APC" "$APQ1" "$APQ2"
+# From the last submission to the report: about T when deadlines count from
+# each submission, about 2T when each waits its own timeout in turn.
+AP_ELAPSED="$(jq -r '(.scanned_at | fromdateiso8601) - ([.analysis_pending[].submitted_at | fromdateiso8601] | max)' "$REPORT" 2>/dev/null)"
+expect "(a) two queued uploads beside a clean file -> exit 2 naming both" 2 \
+  "HARNESS ERROR: analysis did not complete within ${AP_T}s of its submission, or a re-judge found no newer report: $APQ1 ($APQ1_SHA), $APQ2 ($APQ2_SHA)"
+[ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] &&
+  jq -e --arg c "$APC_SHA" --arg q1 "$APQ1_SHA" --arg q2 "$APQ2_SHA" --arg p1 "$APQ1" --arg p2 "$APQ2" '
+    .status == "analysis-pending" and .ml_recheck_pending == []
+    and [.files[].sha256] == [$c] and .files[0].source == "uploaded" and (.files[0].findings | length) == 0
+    and [.analysis_pending[] | {path, sha256, source, lookup_analysis_date}]
+        == [{path: $p1, sha256: $q1, source: "uploaded", lookup_analysis_date: null},
+            {path: $p2, sha256: $q2, source: "uploaded", lookup_analysis_date: null}]
+    and all(.analysis_pending[]; (.submitted_at | fromdateiso8601) > 0)' "$REPORT" >/dev/null &&
+  ok "(a) both recorded under analysis_pending, neither in files[], the clean file judged" ||
+  bad "(a) report $(jq -c '{status, files: [.files[] | {sha256, source}], analysis_pending}' "$REPORT" 2>/dev/null)"
+[ "$(gets_of "$APQ1_SHA")" -ge 2 ] && [ "$(gets_of "$APQ2_SHA")" -ge 2 ] &&
+  ok "(a) every queued file is polled at least once after its lookup" ||
+  bad "(a) polls: $APQ1_SHA $(gets_of "$APQ1_SHA"), $APQ2_SHA $(gets_of "$APQ2_SHA")"
+[ "${AP_ELAPSED:-999}" -lt $((AP_T + AP_T / 2)) ] &&
+  ok "(a) one timeout waited, not two (${AP_ELAPSED}s after the last submission, VT_ANALYSIS_TIMEOUT=$AP_T)" ||
+  bad "(a) the run ended ${AP_ELAPSED}s after the last submission: two timeouts of ${AP_T}s"
+# (b) The same beside a finding: the finding wins, the pending files are named.
+scan "${AP_ENV[@]}" -- "$APQ1" "$APQ2" "$MAL"
+expect "(b) queued uploads beside a malicious file -> exit 1" 1 "engine StubEngineA: malicious Stub.Forced.Detection"
+grep -qF "vt-scan: analysis did not complete within 2s of its submission, or a re-judge found no newer report: $APQ1 ($APQ1_SHA), $APQ2 ($APQ2_SHA)" <<<"$OUT" &&
+  jq -e '.status == "findings" and (.analysis_pending | length) == 2' "$REPORT" >/dev/null &&
+  ok "(b) status findings; the pending files still named and recorded" ||
+  bad "(b) out $OUT, report $(jq -c '{status, analysis_pending}' "$REPORT" 2>/dev/null)"
+rm -f "$STATE/first-never-complete-$APQ2_SHA"
+# (c) The analysis lands later: the re-judge's one lookup judges it clean.
+scan "${AP_ENV[@]}" -- "$APQ1"
+cp "$REPORT" "$PRIOR_AP"
+rm -f "$STATE/first-never-complete-$APQ1_SHA"
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$PRIOR_AP" "$APQ1"
+expect "(c) re-judge finds a clean report -> exit 0" 0 "every file clean"
+! grep -q '^POST' "$STATE/requests.log" &&
+  jq -e --arg q "$APQ1_SHA" '.status == "clean" and .analysis_pending == [] and [.files[].sha256] == [$q]
+    and .requests_by_class.lookup == 1 and .requests_by_class.upload == 0 and .requests_by_class.reanalysis == 0' \
+    "$REPORT" >/dev/null &&
+  ok "(c) one lookup, nothing posted, judged as a known file" ||
+  bad "(c) requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, requests_by_class, files}' "$REPORT" 2>/dev/null)"
+# (d) The analysis lands with a detection: exit 1.
+APM="$(art ap-mal.bin 'payload VT-STUB-MALICIOUS ap pending')"
+APM_SHA="$(sha_of "$APM")"
+touch "$STATE/first-never-complete-$APM_SHA"
+scan "${AP_ENV[@]}" -- "$APM"
+cp "$REPORT" "$PRIOR_AP"
+rm -f "$STATE/first-never-complete-$APM_SHA"
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$PRIOR_AP" "$APM"
+expect "(d) re-judge finds a detection -> exit 1" 1 "::error::$APM ($APM_SHA): engine StubEngineA: malicious"
+! grep -q '^POST' "$STATE/requests.log" && [ "$(report_status)" = "findings" ] &&
+  ok "(d) judged by every rule, nothing posted" ||
+  bad "(d) requests $(tr '\n' ' ' <"$STATE/requests.log"), status $(report_status)"
+# (e) A 404 and a not-newer report: still pending, the records carried, and the
+# stub fails any upload or reanalysis of either file.
+APQ3="$(art ap-q3.bin 'payload ap queued three')"
+APQ3_SHA="$(sha_of "$APQ3")"
+APS="$(art ap-seeded.bin 'payload ap seeded known')"
+APS_SHA="$(sha_of "$APS")"
+seed_reset; seed_ml "$APS" 3600
+APS_DATE="$(awk -v s="$APS_SHA" '$1 == s { print $2 }' "$STATE/seed")"
+touch "$STATE/first-never-complete-$APQ3_SHA" "$STATE/recheck-never-complete-$APS_SHA"
+KEEP_VT=1 scan "${AP_ENV[@]}" VT_REUSE_MAX_AGE=0 -- "$APQ3" "$APS"
+cp "$REPORT" "$PRIOR_AP"
+expect "(e) a queued upload and a stalled reanalysis -> exit 2" 2 "HARNESS ERROR: analysis did not complete within 2s"
+jq -e --arg s "$APS_SHA" --argjson d "$APS_DATE" '.status == "analysis-pending"
+  and ([.analysis_pending[] | select(.sha256 == $s)][0]
+       | .source == "reanalysed" and (.lookup_analysis_date | fromdateiso8601) == $d)' "$REPORT" >/dev/null &&
+  ok "(e) a reanalysis that missed its deadline records the lookup's analysis date" ||
+  bad "(e) report $(jq -c '{status, analysis_pending}' "$REPORT" 2>/dev/null)"
+touch "$STATE/no-submit-$APQ3_SHA" "$STATE/no-submit-$APS_SHA"
+KEEP_VT=1 scan "${AP_ENV[@]}" VT_REUSE_MAX_AGE=0 -- --prior-report "$PRIOR_AP" "$APQ3" "$APS"
+expect "(e) re-judge: a 404 and a not-newer report -> exit 2, analysis-pending" 2 \
+  "HARNESS ERROR: analysis did not complete within 2s of its submission, or a re-judge found no newer report: $APQ3 ($APQ3_SHA), $APS ($APS_SHA)"
+! grep -q '^POST' "$STATE/requests.log" &&
+  grep -qF "still pending $APQ3 ($APQ3_SHA): VirusTotal has no report for it" <<<"$OUT" &&
+  grep -qF "still pending $APS ($APS_SHA): its report of" <<<"$OUT" &&
+  jq -e --slurpfile p "$PRIOR_AP" '.status == "analysis-pending" and .files == []
+    and .analysis_pending == $p[0].analysis_pending
+    and .requests_by_class.lookup == 2 and .requests_by_class.poll == 0' "$REPORT" >/dev/null &&
+  ok "(e) one lookup each, nothing posted, both records carried unchanged" ||
+  bad "(e) requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, requests_by_class, analysis_pending}' "$REPORT" 2>/dev/null)"
+# Both analyses land: a newer report for each is judged as a known file, by
+# the reuse window, still with nothing posted.
+rm -f "$STATE/first-never-complete-$APQ3_SHA" "$STATE/recheck-never-complete-$APS_SHA"
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$PRIOR_AP" "$APQ3" "$APS"
+expect "(e) re-judge: an upload and a reanalysis both landed -> exit 0" 0 "every file clean"
+! grep -q '^POST' "$STATE/requests.log" &&
+  jq -e '.status == "clean" and .analysis_pending == [] and (.files | length) == 2
+    and all(.files[]; .source == "reused")' "$REPORT" >/dev/null &&
+  ok "(e) a reanalysed entry with a newer report is judged, nothing posted" ||
+  bad "(e) landed: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, files: [.files[] | {sha256, source}]}' "$REPORT" 2>/dev/null)"
+rm -f "$STATE/no-submit-$APQ3_SHA" "$STATE/no-submit-$APS_SHA"
+seed_reset
+# (f) Every refusal of the prior report comes before the first request.
+jq '.status = "error"' "$PRIOR_AP" >"$WORK/prior-ap-error.json"
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$WORK/prior-ap-error.json" "$APQ3" "$APS"
+expect "(f) a prior report with status error -> exit 2" 2 "has status 'error', not ml-recheck-pending or analysis-pending"
+no_requests && ok "(f) status error: nothing sent" || bad "(f) status error: $(tr '\n' ' ' <"$STATE/requests.log")"
+jq '.analysis_pending = []' "$PRIOR_AP" >"$WORK/prior-ap-empty.json"
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$WORK/prior-ap-empty.json" "$APQ3" "$APS"
+expect "(f) no entry in either array -> exit 2" 2 "and no analysis_pending entries to re-judge"
+no_requests && ok "(f) empty record: nothing sent" || bad "(f) empty record: $(tr '\n' ' ' <"$STATE/requests.log")"
+for shape in '.sha256 = "abc"' '.source = "reused"' '.submitted_at = "soon"' \
+  '.source = "uploaded" | .lookup_analysis_date = "2026-01-01T00:00:00Z"'; do
+  jq ".analysis_pending[0] |= ($shape)" "$PRIOR_AP" >"$WORK/prior-ap-shape.json"
+  KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$WORK/prior-ap-shape.json" "$APQ3" "$APS"
+  expect "(f) an analysis_pending entry with $shape -> exit 2" 2 "has analysis_pending entries not in the shape"
+  no_requests && ok "(f) entry $shape: nothing sent" || bad "(f) entry $shape: $(tr '\n' ' ' <"$STATE/requests.log")"
+done
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$PRIOR_AP" "$APQ3"
+expect "(f) a file of the prior analysis_pending missing -> exit 2" 2 "missing [$APS_SHA], extra []"
+no_requests && ok "(f) missing file: nothing sent" || bad "(f) missing file: $(tr '\n' ' ' <"$STATE/requests.log")"
+jq --arg s "$APS_SHA" '.ml_recheck_pending = [{file: "x", sha256: $s,
+    first_submission_date: "2026-01-01T00:00:00Z", due: "2026-01-01T03:00:00Z",
+    deadline: "2026-01-02T00:00:00Z", reanalysis_requested_at: "2026-01-01T03:00:00Z",
+    first_sight_findings: [], first_sight_at: "2026-01-01T00:00:00Z"}]' "$PRIOR_AP" >"$WORK/prior-ap-both.json"
+KEEP_VT=1 scan "${AP_ENV[@]}" -- --prior-report "$WORK/prior-ap-both.json" "$APQ3" "$APS"
+expect "(f) a file under both pending arrays -> exit 2" 2 "lists a file under both ml_recheck_pending and analysis_pending"
+no_requests && ok "(f) both arrays: nothing sent" || bad "(f) both arrays: $(tr '\n' ' ' <"$STATE/requests.log")"
+# A pending analysis beside a stalled first-sight !ml re-check: analysis-pending
+# outranks ml-recheck-pending, one HARNESS ERROR names both, both arrays are
+# written, and one re-judge decides both.
+APB="$(art ap-both-q.bin 'payload ap both queued')"
+APB_SHA="$(sha_of "$APB")"
+APML="$(art ap-both-ml.bin 'payload VT-STUB-MS-ML-FIRST ap both')"
+APML_SHA="$(sha_of "$APML")"
+AP_ML_ENV=("${AP_ENV[@]}" VT_ML_RECHECK_DELAY=1 "VT_ML_RECHECK_TIMEOUT=$ML_BATCH_TIMEOUT")
+touch "$STATE/first-never-complete-$APB_SHA" "$STATE/recheck-never-complete-$APML_SHA"
+scan "${AP_ML_ENV[@]}" -- "$APB" "$APML"
+cp "$REPORT" "$PRIOR_AP"
+expect "a pending analysis beside a stalled re-check -> exit 2, analysis-pending" 2 \
+  "HARNESS ERROR: analysis did not complete within 2s of its submission, or a re-judge found no newer report: $APB ($APB_SHA); re-judge by lookup with --prior-report <this report>, or run a normal scan; first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $APML ($APML_SHA)"
+[ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] &&
+  jq -e --arg b "$APB_SHA" --arg m "$APML_SHA" '.status == "analysis-pending"
+    and [.analysis_pending[].sha256] == [$b] and [.ml_recheck_pending[].sha256] == [$m]' "$REPORT" >/dev/null &&
+  ok "analysis-pending over ml-recheck-pending: one line, both arrays written" ||
+  bad "combined: out $OUT, report $(jq -c '{status, analysis_pending, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+KEEP_VT=1 scan "${AP_ML_ENV[@]}" VT_ML_RECHECK_DEADLINE=1 -- --prior-report "$PRIOR_AP" "$APB" "$APML"
+expect "an expired re-check beside a pending analysis -> exit 2, expired" 2 "HARNESS ERROR: first-sight !ml re-check expired"
+! grep -q '^POST' "$STATE/requests.log" &&
+  jq -e --arg b "$APB_SHA" '.status == "ml-recheck-expired" and [.analysis_pending[].sha256] == [$b]' "$REPORT" >/dev/null &&
+  ok "ml-recheck-expired outranks analysis-pending; the pending record is still carried" ||
+  bad "expired beside pending: report $(jq -c '{status, analysis_pending}' "$REPORT" 2>/dev/null)"
+rm -f "$STATE/first-never-complete-$APB_SHA" "$STATE/recheck-never-complete-$APML_SHA"
+KEEP_VT=1 scan "${AP_ML_ENV[@]}" -- --prior-report "$PRIOR_AP" "$APB" "$APML"
+expect "re-judge of both pending kinds -> exit 0" 0 "every file clean"
+! grep -q '^POST' "$STATE/requests.log" &&
+  jq -e --arg m "$APML_SHA" '.status == "clean" and .analysis_pending == [] and .ml_recheck_pending == []
+    and ([.files[] | select(.sha256 == $m)][0].source == "reanalysed-after-ml")' "$REPORT" >/dev/null &&
+  ok "one re-judge decides both arrays, nothing posted" ||
+  bad "re-judge both: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, files}' "$REPORT" 2>/dev/null)"
 
 # 20. The request budget stops the run before it sends past VT_MAX_REQUESTS.
 scan VT_MAX_REQUESTS=2 -- "$CLEAN"

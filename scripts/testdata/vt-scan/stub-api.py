@@ -68,6 +68,13 @@ Run-wide state and failures are selected by files in <state-dir>:
                        once that file has one completed analysis, later
                        analyses of it never complete: its first-sight upload
                        completes, its re-check stalls (#3519)
+  first-never-complete-<sha256>
+                       while that file has no completed analysis, its
+                       analyses never complete: its first-pass upload stays
+                       queued (#4064)
+  no-submit-<sha256>   answer HTTP 500 to any upload (POST /files) of that
+                       file's bytes and any POST /files/<sha256>/analyse: a
+                       re-judge must submit nothing for it (#4064)
   fold-analyse-dated   with fold-analyse, the completed analysis is dated now
                        (VirusTotal dates an analysis at creation); the file's
                        date still does not move
@@ -298,6 +305,8 @@ def poll_file(sha):
         return
     if flag("recheck-never-complete-" + sha) and ANALYSIS_COUNT.get(sha, 0) >= 1:
         return
+    if flag("first-never-complete-" + sha) and ANALYSIS_COUNT.get(sha, 0) == 0:
+        return
     del PENDING[sha]
     age = 0
     if flag("analysis-age"):
@@ -386,6 +395,10 @@ class Handler(BaseHTTPRequestHandler):
             if sep and b'name="file"' in head:
                 content = rest[:-2] if rest.endswith(b"\r\n") else rest
         sha = hashlib.sha256(content).hexdigest()
+        if flag("no-submit-" + sha):
+            return self.answer(
+                "upload", 500, {"error": {"code": "StubNoSubmit", "message": sha}}
+            )
         CONTENTS[sha] = content
         start_analysis(sha)
         with open(os.path.join(STATE, "uploads.log"), "a", encoding="utf-8") as f:
@@ -404,6 +417,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.upload("large")
         if self.path.startswith("/api/v3/files/") and self.path.endswith("/analyse"):
             sha = self.path.split("/")[-2]
+            if flag("no-submit-" + sha):
+                return self.answer(
+                    "analyse", 500, {"error": {"code": "StubNoSubmit", "message": sha}}
+                )
             if sha not in DATES:
                 return self.answer("analyse", 404, {"error": {"code": "NotFoundError"}})
             if flag("fold-analyse"):
