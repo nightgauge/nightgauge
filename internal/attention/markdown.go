@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"net/url"
 	"strings"
 	"unicode"
 )
@@ -105,4 +106,30 @@ func CodeSpan(s string) string {
 		content = " " + content + " "
 	}
 	return fence + content + fence
+}
+
+// LinkURL returns s unchanged when it is an absolute http or https URL with a
+// host and no whitespace, control, Unicode format or Markdown/HTML-significant
+// characters (<>[]()`*_\\), and "" otherwise. Forge-supplied URLs written into a card body pass through it so a
+// javascript:, data: or relative value, or one that would leave its line or
+// carry a bidi override, is dropped rather than rendered.
+// linkURLReject holds the characters that could open Markdown or HTML structure
+// around a URL written raw into a body.
+const linkURLReject = "<>[]()`*_\\"
+
+func LinkURL(s string) string {
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
+			strings.ContainsRune(linkURLReject, r) {
+			return ""
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return ""
+	}
+	return s
 }

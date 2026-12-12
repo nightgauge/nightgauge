@@ -144,7 +144,10 @@ tried" point an operator at different first questions.
 Every card also states the advisory identifier (GHSA/CVE when the forge
 reports one), the affected manifest and dependency scope, the vulnerable
 version range, and the first patched version — or "none published" when the
-advisory has none yet.
+advisory has none yet. The advisory and remediation-PR links are written only
+when they are absolute `http`/`https` URLs with no whitespace or Markdown/HTML
+characters; any other forge-supplied value is dropped, so a card with no link
+under "Advisory:" had a link the forge sent but nobody could safely render.
 
 ### No repair verb, deliberately
 

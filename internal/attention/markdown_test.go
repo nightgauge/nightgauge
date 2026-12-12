@@ -68,3 +68,22 @@ func TestCodeSpan(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkURL(t *testing.T) {
+	for _, ok := range []string{"https://forge/x", "http://h/p?q=1#f", "HTTPS://H/x"} {
+		if got := LinkURL(ok); got != ok {
+			t.Errorf("LinkURL(%q) = %q, want it unchanged", ok, got)
+		}
+	}
+	for _, bad := range []string{
+		"", "javascript:alert(1)", "data:text/html,<b>x</b>", "/relative/path",
+		"forge/pull/1", "//host/x", "ftp://h/x", "https://", "https://h/a b",
+		"https://h/x\n- injected", "https://h/a\u202eb",
+		"https://h/<img/src=x/onerror=alert(1)>", "https://h/x)[a](javascript:alert(1))",
+		"https://h/`x`", "https://h/*x*",
+	} {
+		if got := LinkURL(bad); got != "" {
+			t.Errorf("LinkURL(%q) = %q, want \"\"", bad, got)
+		}
+	}
+}

@@ -891,3 +891,44 @@ func TestDependabotAlerts_AlertWithNoAdvisoryStillIdentifiesItself(t *testing.T)
 		t.Errorf("card URL = %q, want the alert deep link — with no advisory there is no other link at all", got[0].Context.URL)
 	}
 }
+
+// TestDependabotAlerts_BodyWritesOnlyHTTPURLs — #3921: a forge-supplied URL
+// reaches the body only when it is an absolute http(s) URL; the rest of the
+// body is unchanged either way.
+func TestDependabotAlerts_BodyWritesOnlyHTTPURLs(t *testing.T) {
+	for _, field := range []string{"advisory", "pr"} {
+		for _, tc := range []struct {
+			url  string
+			want bool
+		}{
+			{"javascript:alert(1)", false},
+			{"data:text/html,<b>x</b>", false},
+			{"/octocat/acme/pull/412", false},
+			{"https://forge/valid/412", true},
+		} {
+			a := alertWithPR()
+			if field == "advisory" {
+				a.AdvisoryURL = tc.url
+			} else {
+				a.Remediation.PRURL = tc.url
+			}
+			got, err := newAlertProducer().Evaluate(context.Background(), alertInput(enabled(a)))
+			if err != nil || len(got) != 1 {
+				t.Fatalf("Evaluate: %v, %d cards", err, len(got))
+			}
+			body := got[0].Body
+			if strings.Contains(body, tc.url) != tc.want {
+				t.Errorf("%s=%q: present=%v, want %v:\n%s", field, tc.url, !tc.want, tc.want, body)
+			}
+			for _, want := range []string{
+				"- Advisory: GHSA-aaaa-bbbb-cccc",
+				"A remediation PR is already open: #412",
+				"The next action is to review and merge it.",
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s=%q: body lost %q:\n%s", field, tc.url, want, body)
+				}
+			}
+		}
+	}
+}
