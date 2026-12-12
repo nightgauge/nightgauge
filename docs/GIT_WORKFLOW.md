@@ -259,6 +259,14 @@ repository, so every workspace repository carries a byte-identical copy.
 
 #### Merge queue readiness
 
+**Core has no merge queue (ADR-028).** A queue lands every pull request with
+one method, and the epic merge strategy needs two: stories squash, epics merge
+with a merge commit. So `main` requires a pull request to be up to date before
+it merges, and every required check, the heavy suites included, runs on the
+pull request. The workflows below keep their `merge_group` trigger so a queue
+can be re-enabled without editing them; the rest of this section describes
+how they behave when one is.
+
 Every workflow that produces a required check on `main` also runs on
 `merge_group` (`types: [checks_requested]`), so `main` can require GitHub's
 merge queue instead of the strict up-to-date policy. In the queue the required
@@ -633,6 +641,9 @@ Epics use a two-tier merge strategy to preserve sub-issue granularity on main:
 2. **Epic branch → main**: Always a merge commit (`MERGE`). This preserves all
    individual sub-issue commits on main, keeping them independently revertable
    and bisectable.
+
+Every Nightgauge workspace repository, core included, allows both, so every
+epic gets a branch (ADR-028).
 
 **A default branch that refuses merge commits gets no epic branch.** Before
 creating `epic/<N>-*`, the scheduler reads the repository setting

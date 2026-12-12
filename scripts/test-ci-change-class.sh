@@ -378,18 +378,33 @@ assert_block changes "if grep -qx merge_queue" \
   "enforcement is read from the live ruleset"
 assert_block changes 'if: .*github\.event_name == .pull_request.' \
   "only a pull request can skip on the queue's account"
-if [ "$(jq '[.rules[].type] | index("merge_queue") != null' "$REPO_ROOT/.github/rulesets/main-branch.json")" = "true" ]; then
-  ok "the recorded ruleset requires the merge queue"
+# Core has no merge queue (ADR-028): an epic merges with a merge commit, and a
+# queue lands everything with one method. With no queue the changes job's live
+# read finds no merge_queue rule, so every pull request runs the heavy suites,
+# and strict required checks keep the tested tree the tree that lands.
+RULESET="$REPO_ROOT/.github/rulesets/main-branch.json"
+if [ "$(jq '[.rules[].type] | index("merge_queue") == null' "$RULESET")" = "true" ]; then
+  ok "the recorded ruleset has no merge queue (ADR-028)"
 else
-  bad "the recorded ruleset requires the merge queue" "no merge_queue rule"
+  bad "the recorded ruleset has no merge queue (ADR-028)" "a merge_queue rule is recorded"
 fi
-# The queue is the only place the heavy suites run, so losing its trigger would
-# leave them running nowhere, with every check green.
+if [ "$(jq '[.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy] == [true]' "$RULESET")" = "true" ]; then
+  ok "the recorded ruleset requires up-to-date pull requests"
+else
+  bad "the recorded ruleset requires up-to-date pull requests" "strict_required_status_checks_policy is not true"
+fi
+if [ "$(jq '[.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods[]] | (index("merge") != null and index("squash") != null)' "$RULESET")" = "true" ]; then
+  ok "the recorded ruleset allows merge (epics) and squash (stories)"
+else
+  bad "the recorded ruleset allows merge (epics) and squash (stories)" "allowed_merge_methods lacks merge or squash"
+fi
+# Both workflows keep merge_group so a queue can be re-enabled by a ruleset
+# change alone; without the trigger a queue would run their suites nowhere.
 for wf in "$WORKFLOW" "$REPO_ROOT/.github/workflows/lint.yml"; do
   if [ "$(yq '.on | has("merge_group")' "$wf")" = "true" ]; then
-    ok "$(basename "$wf") runs in the merge queue"
+    ok "$(basename "$wf") keeps its merge_group trigger"
   else
-    bad "$(basename "$wf") runs in the merge queue" "no merge_group trigger"
+    bad "$(basename "$wf") keeps its merge_group trigger" "no merge_group trigger"
   fi
 done
 assert_block changes 'scripts/ci-change-class\.sh' \
