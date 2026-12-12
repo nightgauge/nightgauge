@@ -27,6 +27,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A slow VirusTotal analysis no longer throws away the whole RC scan
+  (#4064).** A file whose first analysis missed `VT_ANALYSIS_TIMEOUT` stopped
+  `vt-scan.sh` at once, and the only recourse was a full re-scan. Now each
+  file's deadline counts from its own submission, the other files are still
+  judged, and the run ends exit 2 with status `analysis-pending`, listing each
+  such file under `analysis_pending`. Re-judge it by lookup with
+  `-f rejudge-run=<run id>`: a file whose report has landed is judged by every
+  rule, and one still pending is carried forward with nothing resubmitted. No
+  finding is waived and nothing pending counts as clean.
+
 - **The OpenCode installer pin follows upstream's reviewed change (#4057).**
   `https://opencode.ai/v2/install` now serves upstream commit `f2a31d5`
   ("explain unsupported CPUs instead of a bare Illegal instruction"), which

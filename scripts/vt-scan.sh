@@ -83,8 +83,22 @@
 # report later showed a newer date. A 404 there is not fatal. From then on only
 # the file object is polled, under the same backoff, until its report is newer
 # than the lookup's and inside its window, and that report is judged by the
-# same rules as any other. Only VT_ANALYSIS_TIMEOUT ends that poll (exit 2).
+# same rules as any other. Only VT_ANALYSIS_TIMEOUT ends that poll.
 # Nothing is accepted on this path that the file's own report does not show.
+#
+# AN ANALYSIS THAT MISSES ITS DEADLINE (#4064)
+#
+# Each submitted file's deadline is VT_ANALYSIS_TIMEOUT after its own
+# submission (the upload or the POST .../analyse), and it is checked after each
+# poll, so every file gets at least one poll. Submissions all happen in the
+# first pass, so several slow analyses add one timeout to the run, not one
+# each. A file that reaches its deadline without a qualifying report does not
+# stop the scan: it is recorded, the remaining files are polled and judged,
+# and the report lists it under analysis_pending (path, sha256, source
+# uploaded or reanalysed, lookup_analysis_date, null for an upload, and
+# submitted_at). It is never in files[] and never counted as clean. Without a
+# finding the run ends exit 2, status analysis-pending, with one HARNESS ERROR
+# naming every such file; re-judge it by lookup (LOOKUP RE-JUDGE, below).
 #
 # Every run ends with one line counting its requests by class: the quota read,
 # lookups (the first GET of each file), uploads (upload_url and POST /files),
@@ -164,10 +178,23 @@
 # A re-run of the scan above would find the same first-sight report, sleep,
 # request a new reanalysis and wait the same bounded time, so it could fail the
 # same way forever. Given the failed attempt's report (--prior-report FILE,
-# status ml-recheck-pending), the scan first checks, before any request, that
-# the sha256 set of its files equals the set that report covers (files[] plus
-# ml_recheck_pending[]); any difference is exit 2 naming the missing and extra
-# hashes. A file listed in ml_recheck_pending is then looked up once and never
+# status ml-recheck-pending or analysis-pending), the scan first checks, before
+# any request, that the report lists at least one entry across
+# ml_recheck_pending and analysis_pending, that no file is listed under both,
+# and that the sha256 set of its files equals the set that report covers
+# (files[] plus both arrays); any difference is exit 2 naming the missing and
+# extra hashes. Any other status is refused.
+#
+# A file listed in analysis_pending (#4064) is looked up once. When VirusTotal
+# has no report for it (404), or its last_analysis_date is not later than the
+# recorded lookup_analysis_date, it is still pending: nothing is uploaded or
+# reanalysed for it, its record is carried into the new report unchanged, and
+# without a finding the run ends exit 2, status analysis-pending. When a
+# re-judge stays pending, a normal scan is the recourse. Otherwise the file
+# takes the unchanged path of a known file below: VT_MIN_ENGINES, the
+# first-sight !ml rule, the reuse windows, findings, YARA and Code insights.
+#
+# A file listed in ml_recheck_pending is looked up once and never
 # reanalysed (no POST /files/{sha}/analyse): its reanalysis was already
 # requested. Its lookup must carry the recorded first_submission_date.
 #   - The report is dated at or after the recorded due time: it is judged by
@@ -200,9 +227,11 @@
 # WHAT IS A HARNESS ERROR (exit 2)
 #
 # Anything other than a parsed, complete answer: no key, a malformed key, no
-# files, an unreadable file, an HTTP error or timeout, a 429, an analysis that
-# does not complete in time, an answer about a different file, or a body that
-# does not parse. Each prints one `HARNESS ERROR:` line. The gate fails closed.
+# files, an unreadable file, an HTTP error or timeout, a 429, an answer about a
+# different file, or a body that does not parse. Each prints one `HARNESS
+# ERROR:` line and stops the scan. The gate fails closed. An analysis that does
+# not complete in time stops nothing: it ends the run exit 2, status
+# analysis-pending, after every other file is judged (above).
 #
 # THE KEY
 #
@@ -225,8 +254,8 @@
 #   VT_API_BASE            API root. Default https://www.virustotal.com/api/v3.
 #                          Overridden only by the offline test suites.
 #   VT_MIN_INTERVAL        Seconds between requests. Default 15 (4/min).
-#   VT_ANALYSIS_TIMEOUT    Seconds to wait for one file's analysis in the first
-#                          pass. Default 1800.
+#   VT_ANALYSIS_TIMEOUT    Seconds after a file's submission in the first pass
+#                          within which its analysis must arrive. Default 1800.
 #   VT_HTTP_TIMEOUT        Seconds per HTTP request. Default 600.
 #   VT_POLL_MAX_INTERVAL   Longest wait between polls of one analysis. The
 #                          first wait is VT_MIN_INTERVAL and each later one
@@ -253,8 +282,10 @@
 #                          expired (exit 2). Default 86400.
 #
 # Exit: 0 every file clean; 1 any finding; 2 HARNESS ERROR.
-# Report status: clean, findings, error, ml-recheck-pending (exit 2; re-judge
-# by lookup with --prior-report) or ml-recheck-expired (exit 2; final).
+# Report status: clean, findings, error, analysis-pending or
+# ml-recheck-pending (exit 2; re-judge by lookup with --prior-report), or
+# ml-recheck-expired (exit 2; final). Precedence: findings, ml-recheck-expired,
+# analysis-pending, ml-recheck-pending; exit 0 needs a judged report per file.
 #
 # Portable to the macOS runner's bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail
@@ -291,7 +322,8 @@ FILES=()
 WORK=""
 REPORT_STATUS="error"
 REPORT_ERROR=""
-# The status harness() records: error, or ml-recheck-pending/-expired.
+# The status harness() records: error, analysis-pending, or
+# ml-recheck-pending/-expired.
 HARNESS_STATUS="error"
 ENTRIES="[]"
 REQUESTS=0 # API requests sent this run, failed ones included: each spends quota.
@@ -340,9 +372,27 @@ pending_json() {
     "$WORK/ml-pending-out.tsv"
 }
 
+# analysis_pending_json — the report's analysis_pending: one entry per
+# first-pass analysis that missed its deadline, or a re-judge found still
+# pending, from $WORK/analysis-pending-out.tsv ("sha<TAB>path<TAB>source
+# <TAB>lookup adate (0 = none)<TAB>submitted epoch").
+analysis_pending_json() {
+  if [ -z "$WORK" ] || [ ! -s "$WORK/analysis-pending-out.tsv" ]; then
+    echo '[]'
+    return
+  fi
+  jq -R -s -c '
+    split("\n") | map(select(length > 0) | split("\t")
+      | {path: .[1], sha256: .[0], source: .[2],
+         lookup_analysis_date: (if .[2] == "uploaded" or .[3] == "0" then null
+                                else .[3] | tonumber | todate end),
+         submitted_at: (.[4] | tonumber | todate)})' \
+    "$WORK/analysis-pending-out.tsv"
+}
+
 write_report() {
   [ -n "$REPORT" ] || return 0
-  local pending
+  local pending apending
   # A record that cannot be written leaves nothing to re-judge: say so in the
   # report instead of writing an empty list under ml-recheck-pending.
   if ! pending="$(pending_json)"; then
@@ -350,8 +400,14 @@ write_report() {
     REPORT_STATUS="error"
     REPORT_ERROR="${REPORT_ERROR:+$REPORT_ERROR; }could not write ml_recheck_pending"
   fi
+  if ! apending="$(analysis_pending_json)"; then
+    apending='[]'
+    REPORT_STATUS="error"
+    REPORT_ERROR="${REPORT_ERROR:+$REPORT_ERROR; }could not write analysis_pending"
+  fi
   jq -n \
     --argjson pending "$pending" \
+    --argjson apending "$apending" \
     --arg prior "$PRIOR_REPORT" \
     --arg status "$REPORT_STATUS" \
     --arg error "$REPORT_ERROR" \
@@ -372,6 +428,7 @@ write_report() {
       reuse_max_age: $reuse, reuse_max_age_text: $reuse_text,
       prior_report: (if $prior == "" then null else $prior end),
       ml_recheck_pending: $pending,
+      analysis_pending: $apending,
       judged_on_reanalysis: [$files[] | select(.source == "reanalysed-after-ml")
         | {file, sha256, first_sight_findings: .first_sight.findings,
            first_sight_at: .first_sight.analysed_at, reanalysed_at: .analysed_at}],
@@ -579,18 +636,22 @@ echo "vt-scan: ${#FILES[@]} file(s), $(printf '%s\n' "$UNIQUE" | wc -l | tr -d '
 # --- Lookup re-judge: check the prior report before any request (#3803) ------
 # $ML_LISTED holds the prior report's ml_recheck_pending, normalised to epochs:
 # [{sha256, first, due, requested, first_sight: {analysed_at, findings}}].
+# $AP_LISTED holds its analysis_pending (#4064), normalised the same way:
+# [{sha256, source, lookup (0 = none), submitted}].
 ML_LISTED="$WORK/ml-listed.json"
+AP_LISTED="$WORK/ap-listed.json"
 echo '[]' >"$ML_LISTED"
+echo '[]' >"$AP_LISTED"
 if [ -n "$PRIOR_REPORT" ]; then
   [ -f "$PRIOR_REPORT" ] && [ -r "$PRIOR_REPORT" ] ||
     harness "--prior-report $PRIOR_REPORT is not a readable file"
   jq -e '.tool == "vt-scan.sh"' "$PRIOR_REPORT" >/dev/null 2>&1 ||
     harness "--prior-report $PRIOR_REPORT is not a vt-scan.sh report"
   PRIOR_STATUS="$(jq -r '.status | tostring' "$PRIOR_REPORT")"
-  [ "$PRIOR_STATUS" = "ml-recheck-pending" ] ||
-    harness "--prior-report $PRIOR_REPORT has status '$PRIOR_STATUS', not ml-recheck-pending: only a scan whose first-sight !ml re-check is pending can be re-judged by lookup; run a normal scan"
-  jq -ce '.ml_recheck_pending as $p
-    | if ($p | type) == "array" and ($p | length) > 0 then . else error("none") end
+  [ "$PRIOR_STATUS" = "ml-recheck-pending" ] || [ "$PRIOR_STATUS" = "analysis-pending" ] ||
+    harness "--prior-report $PRIOR_REPORT has status '$PRIOR_STATUS', not ml-recheck-pending or analysis-pending: only a scan whose first-sight !ml re-check or first analysis is pending can be re-judged by lookup; run a normal scan"
+  jq -ce '(.ml_recheck_pending // []) as $p
+    | if ($p | type) == "array" then . else error("type") end
     | [$p[] | if (.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$"))
                  and (.first_sight_findings | type) == "array"
                  and all(.first_sight_findings[]; type == "string")
@@ -601,7 +662,25 @@ if [ -n "$PRIOR_REPORT" ]; then
                     first_sight: {analysed_at: .first_sight_at, findings: .first_sight_findings}}
               else error("entry") end]' "$PRIOR_REPORT" >"$ML_LISTED" 2>/dev/null ||
     harness "--prior-report $PRIOR_REPORT has no ml_recheck_pending entries in the shape vt-scan.sh writes"
-  PRIOR_SET="$(jq -r '[(.files // [])[].sha256, .ml_recheck_pending[].sha256] | unique | .[]' "$PRIOR_REPORT" 2>/dev/null)" ||
+  jq -ce '(.analysis_pending // []) as $a
+    | if ($a | type) == "array" then . else error("type") end
+    | [$a[] | if (.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$"))
+                 and ((.source == "uploaded" and .lookup_analysis_date == null)
+                      or (.source == "reanalysed"
+                          and (.lookup_analysis_date == null or (.lookup_analysis_date | type) == "string")))
+                 and (.submitted_at | type) == "string"
+              then {sha256, source,
+                    lookup: (if .lookup_analysis_date == null then 0
+                             else .lookup_analysis_date | fromdateiso8601 end),
+                    submitted: (.submitted_at | fromdateiso8601)}
+              else error("entry") end]' "$PRIOR_REPORT" >"$AP_LISTED" 2>/dev/null ||
+    harness "--prior-report $PRIOR_REPORT has analysis_pending entries not in the shape vt-scan.sh writes"
+  [ "$(jq -s '(.[0] | length) + (.[1] | length)' "$ML_LISTED" "$AP_LISTED")" -gt 0 ] ||
+    harness "--prior-report $PRIOR_REPORT has no ml_recheck_pending entries and no analysis_pending entries to re-judge; run a normal scan"
+  [ "$(jq -s '[.[0][].sha256] - ([.[0][].sha256] - [.[1][].sha256]) | length' "$ML_LISTED" "$AP_LISTED")" -eq 0 ] ||
+    harness "--prior-report $PRIOR_REPORT lists a file under both ml_recheck_pending and analysis_pending"
+  PRIOR_SET="$(jq -r '[(.files // [])[].sha256, (.ml_recheck_pending // [])[].sha256,
+      (.analysis_pending // [])[].sha256] | unique | .[]' "$PRIOR_REPORT" 2>/dev/null)" ||
     harness "--prior-report $PRIOR_REPORT does not list its files' sha256"
   THIS_SET="$(printf '%s\n' "$UNIQUE" | LC_ALL=C sort -u)"
   PRIOR_SET="$(printf '%s\n' "$PRIOR_SET" | LC_ALL=C sort -u)"
@@ -610,10 +689,17 @@ if [ -n "$PRIOR_REPORT" ]; then
     EXTRA="$(LC_ALL=C comm -13 <(printf '%s\n' "$PRIOR_SET") <(printf '%s\n' "$THIS_SET") | tr '\n' ' ')"
     harness "these files are not the ones --prior-report $PRIOR_REPORT scanned: missing [${MISSING% }], extra [${EXTRA% }]; nothing was sent to VirusTotal"
   fi
-  echo "vt-scan: lookup re-judge of $(jq 'length' "$ML_LISTED") pending first-sight !ml re-check(s) from $PRIOR_REPORT; no new reanalysis is requested for them"
+  echo "vt-scan: lookup re-judge of $(jq 'length' "$ML_LISTED") pending first-sight !ml re-check(s) and $(jq 'length' "$AP_LISTED") pending analysis(es) from $PRIOR_REPORT; no new upload or reanalysis is requested for them unless their lookup shows a newer report"
 fi
 # listed SHA — the prior report's record for SHA, or nothing (return 1).
 listed() { jq -ce --arg s "$1" 'first(.[] | select(.sha256 == $s))' "$ML_LISTED" 2>/dev/null; }
+# ap_listed SHA — the prior report's analysis_pending record for SHA (#4064).
+ap_listed() { jq -ce --arg s "$1" 'first(.[] | select(.sha256 == $s))' "$AP_LISTED" 2>/dev/null; }
+# First-pass analyses that missed their deadline, and analysis_pending files a
+# re-judge found still pending: "sha<TAB>path<TAB>source<TAB>lookup adate
+# <TAB>submitted epoch" (analysis_pending_json).
+AP_OUT="$WORK/analysis-pending-out.tsv"
+: >"$AP_OUT"
 # Undecided re-checks for the report (pending_json), and the lookup re-judge's
 # still-pending and expired files: "sha<TAB>path<TAB>adate<TAB>deadline".
 ML_PENDING_OUT="$WORK/ml-pending-out.tsv"
@@ -889,8 +975,8 @@ ml_defer() {
 
 # --- 1. Look up every unique file; judge a fresh report, submit the rest -----
 # Submissions are made in this pass, so analyses run while later files are
-# looked up. Lines of
-# "sha256<TAB>last_analysis_date before<TAB>source<TAB>analysis id".
+# looked up. Lines of "sha256<TAB>last_analysis_date before<TAB>source
+# <TAB>analysis id<TAB>submission epoch".
 SUBMITTED="$WORK/submitted.tsv"
 : >"$SUBMITTED"
 for sha in $UNIQUE; do
@@ -898,9 +984,32 @@ for sha in $UNIQUE; do
   size="$(cut -f2 <<<"$line")"
   path="$(cut -f3 <<<"$line")"
   vt_file "$sha" lookup
+  # Lookup re-judge (#4064): a file whose first analysis the prior report left
+  # pending is decided by this one lookup. With no report newer than the one
+  # recorded, its record is carried forward and nothing is submitted for it.
+  if aprec="$(ap_listed "$sha")"; then
+    a_source="$(jq -r '.source' <<<"$aprec")"
+    a_lookup="$(jq -r '.lookup' <<<"$aprec")"
+    a_sub="$(jq -r '.submitted' <<<"$aprec")"
+    a_now=0
+    if [ "$HTTP_STATUS" != "404" ]; then
+      facts="$(file_facts "$sha" "$path")" || exit 2
+      a_now="${facts%%$'\t'*}"
+    fi
+    if [ "$HTTP_STATUS" = "404" ] || [ "$a_now" -le "$a_lookup" ]; then
+      printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$path" "$a_source" "$a_lookup" "$a_sub" >>"$AP_OUT"
+      if [ "$HTTP_STATUS" = "404" ]; then
+        echo "  still pending $path ($sha): VirusTotal has no report for it; nothing is submitted"
+      else
+        echo "  still pending $path ($sha): its report of $(utc "$a_now") is not newer than the recorded lookup's; nothing is submitted"
+      fi
+      continue
+    fi
+    echo "  $path ($sha): its first analysis has landed ($(utc "$a_now")); judged as a known file"
+  fi
   if [ "$HTTP_STATUS" = "404" ]; then
     upload "$path" "$size"
-    printf '%s\t0\tuploaded\t%s\n' "$sha" "$ANALYSIS_ID" >>"$SUBMITTED"
+    printf '%s\t0\tuploaded\t%s\t%s\n' "$sha" "$ANALYSIS_ID" "$LAST_REQUEST" >>"$SUBMITTED"
     echo "  uploaded $path ($sha): VirusTotal did not know it"
     continue
   fi
@@ -961,7 +1070,7 @@ for sha in $UNIQUE; do
   REQ_CLASS=reanalysis
   vt_request POST "$API_BASE/files/$sha/analyse"
   expect_analysis "POST /files/$sha/analyse for $path"
-  printf '%s\t%s\treanalysed\t%s\n' "$sha" "$adate" "$ANALYSIS_ID" >>"$SUBMITTED"
+  printf '%s\t%s\treanalysed\t%s\t%s\n' "$sha" "$adate" "$ANALYSIS_ID" "$LAST_REQUEST" >>"$SUBMITTED"
   if [ "$adate" -gt 0 ]; then
     echo "  reanalysing $path ($sha): last analysed $(utc "$adate"), ${age}s ago"
   else
@@ -983,21 +1092,21 @@ LAG_FILE_POLLS=3
 # first report is pending (ml_defer) is not judged here: it is listed in
 # $ML_PENDING for one re-check (FIRST-SIGHT MICROSOFT !ml FINDINGS).
 #
-# Batch mode, used only by the re-check: when AWAIT_DEADLINE holds an absolute
-# epoch it replaces the per-file now + ANALYSIS_TIMEOUT, and reaching it records
-# the file in $ML_INCOMPLETE and returns instead of exiting 2, so the rest of
-# the batch is still judged. The deadline is checked after each poll, so every
-# file gets at least one poll. Empty (the first pass): exit 2 on the timeout.
+# AWAIT_DEADLINE holds the absolute epoch by which the report must arrive: in
+# the first pass the file's own submission + VT_ANALYSIS_TIMEOUT (#4064), in
+# the re-check one deadline shared by the batch. Reaching it records
+# "sha<TAB>path" in $AWAIT_SINK and returns, so the rest of the files are still
+# judged; it never exits. The deadline is checked after each poll, so every
+# file gets at least one poll.
 AWAIT_DEADLINE=""
+AWAIT_SINK=""
 await_report() {
   local sha="$1" before="$2" source="$3" aid="$4" extra="${5:-"{}"}"
   local path deadline gap next analysis_newer analysis_gone lag_polls report_outside_window facts pdate status adate
   path="$(awk -F'\t' -v s="$sha" '$1 == s { print $3; exit }' "$INDEX")"
-  if [ -n "$AWAIT_DEADLINE" ]; then
-    deadline="$AWAIT_DEADLINE"
-  else
-    deadline=$(($(date +%s) + ANALYSIS_TIMEOUT))
-  fi
+  [ -n "$AWAIT_DEADLINE" ] && [ -n "$AWAIT_SINK" ] ||
+    harness "internal: await_report for $path has no deadline or sink"
+  deadline="$AWAIT_DEADLINE"
   gap="$MIN_INTERVAL"
   next="file"
   analysis_newer=0
@@ -1082,19 +1191,34 @@ await_report() {
       esac
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      if [ -n "$AWAIT_DEADLINE" ]; then
-        printf '%s\t%s\n' "$sha" "$path" >>"$ML_INCOMPLETE"
+      printf '%s\t%s\n' "$sha" "$path" >>"$AWAIT_SINK"
+      if [ "$source" = reanalysed-after-ml ]; then
         echo "  re-check of $path ($sha) did not complete by the batch deadline"
-        return 0
+      else
+        echo "  pending $path ($sha): its analysis did not complete within ${ANALYSIS_TIMEOUT}s of its submission; the other files are still judged"
       fi
-      harness "analysis of $path ($sha) did not complete within ${ANALYSIS_TIMEOUT}s"
+      return 0
     fi
   done
 }
 
-while IFS=$'\t' read -r sha before source aid; do
+# AP_MISSED lines: "sha256<TAB>path", each first-pass analysis that missed its
+# deadline; its SUBMITTED line completes the analysis_pending record.
+AP_MISSED="$WORK/analysis-missed.tsv"
+: >"$AP_MISSED"
+AWAIT_SINK="$AP_MISSED"
+while IFS=$'\t' read -r sha before source aid submitted; do
+  AWAIT_DEADLINE=$((submitted + ANALYSIS_TIMEOUT))
   await_report "$sha" "$before" "$source" "$aid"
 done <"$SUBMITTED"
+AWAIT_DEADLINE=""
+AWAIT_SINK=""
+# SUBMITTED's columns 3, 2 and 5 become AP_OUT's source, lookup adate and
+# submission epoch.
+while IFS=$'\t' read -r sha path; do
+  awk -F'\t' -v s="$sha" -v p="$path" '$1 == s { printf "%s\t%s\t%s\t%s\t%s\n", s, p, $3, $2, $5; exit }' \
+    "$SUBMITTED" >>"$AP_OUT"
+done <"$AP_MISSED"
 
 # --- 3. One re-check of each first-sight Microsoft !ml finding ---------------
 # One sleep for the whole batch, until the latest due time
@@ -1128,11 +1252,13 @@ if [ -s "$ML_PENDING" ]; then
       "$LAST_REQUEST" "$first_sub" "$due" >>"$ML_SUBMITTED"
   done <"$ML_PENDING"
   AWAIT_DEADLINE=$(($(date +%s) + ML_RECHECK_TIMEOUT))
+  AWAIT_SINK="$ML_INCOMPLETE"
   echo "vt-scan: every reanalysis requested; re-checks must complete by $(utc "$AWAIT_DEADLINE") (${ML_RECHECK_TIMEOUT}s)"
   while IFS=$'\t' read -r sha before first aid _req _first_sub _due; do
     await_report "$sha" "$before" reanalysed-after-ml "$aid" "$(jq -c '{first_sight: .}' <<<"$first")"
   done <"$ML_SUBMITTED"
   AWAIT_DEADLINE=""
+  AWAIT_SINK=""
 fi
 # Every re-check that missed the batch deadline is recorded for a lookup
 # re-judge (ml_recheck_pending, #3803): ML_SUBMITTED's columns 6, 7, 5 and 3
@@ -1152,6 +1278,20 @@ done <"$ML_STILL_PENDING" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')"
 ML_EXPIRED_LIST="$(while IFS=$'\t' read -r sha path adate dl; do
   printf '%s (%s): report of %s, deadline %s\n' "$path" "$sha" "$(utc "$adate")" "$(utc "$dl")"
 done <"$ML_EXPIRED" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')"
+ML_PENDING_MSG="first-sight !ml re-check still pending: $ML_STILL_LIST; re-judge by lookup again before the deadline"
+# The ml-recheck-pending message: the incomplete re-checks, the still-pending
+# listed files, or both.
+ML_MSG=""
+if [ -n "$ML_INCOMPLETE_LIST" ] && [ -n "$ML_STILL_LIST" ]; then
+  ML_MSG="$ML_INCOMPLETE_MSG; $ML_PENDING_MSG"
+elif [ -n "$ML_INCOMPLETE_LIST" ]; then
+  ML_MSG="$ML_INCOMPLETE_MSG"
+elif [ -n "$ML_STILL_LIST" ]; then
+  ML_MSG="$ML_PENDING_MSG"
+fi
+# One "path (sha)" per pending analysis (#4064), comma-joined.
+AP_LIST="$(awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }' "$AP_OUT")"
+AP_MSG="analysis did not complete within ${ANALYSIS_TIMEOUT}s of its submission, or a re-judge found no newer report: $AP_LIST; re-judge by lookup with --prior-report <this report>, or run a normal scan"
 
 if [ "$FINDINGS" -gt 0 ]; then
   REPORT_STATUS="findings"
@@ -1161,6 +1301,7 @@ if [ "$FINDINGS" -gt 0 ]; then
     echo "vt-scan: $ML_INCOMPLETE_MSG" >&2
   [ -z "$ML_STILL_LIST" ] || echo "vt-scan: first-sight !ml re-check still pending: $ML_STILL_LIST" >&2
   [ -z "$ML_EXPIRED_LIST" ] || echo "vt-scan: first-sight !ml re-check expired: $ML_EXPIRED_LIST" >&2
+  [ -z "$AP_LIST" ] || echo "vt-scan: $AP_MSG" >&2
   print_summary
   echo "vt-scan: $FINDINGS finding(s). Nothing may publish until the owner decides." >&2
   exit 1
@@ -1170,16 +1311,17 @@ if [ -n "$ML_EXPIRED_LIST" ]; then
   HARNESS_STATUS="ml-recheck-expired"
   harness "first-sight !ml re-check expired: no report dated at or after the due time arrived before first_submission_date + ${ML_RECHECK_DEADLINE}s: $ML_EXPIRED_LIST; this build is not released"
 fi
-if [ -n "$ML_INCOMPLETE_LIST" ] || [ -n "$ML_STILL_LIST" ]; then
+# A pending analysis outranks a pending re-check: both are re-judged by the
+# same lookup, and ml_recheck_pending is still written beside it (#4064).
+if [ -n "$AP_LIST" ]; then
+  print_reanalysis_notes
+  HARNESS_STATUS="analysis-pending"
+  harness "$AP_MSG${ML_MSG:+; $ML_MSG}"
+fi
+if [ -n "$ML_MSG" ]; then
   print_reanalysis_notes
   HARNESS_STATUS="ml-recheck-pending"
-  ML_PENDING_MSG="first-sight !ml re-check still pending: $ML_STILL_LIST; re-judge by lookup again before the deadline"
-  if [ -z "$ML_STILL_LIST" ]; then
-    harness "$ML_INCOMPLETE_MSG"
-  elif [ -z "$ML_INCOMPLETE_LIST" ]; then
-    harness "$ML_PENDING_MSG"
-  fi
-  harness "$ML_INCOMPLETE_MSG; $ML_PENDING_MSG"
+  harness "$ML_MSG"
 fi
 # Exit 0 only with exactly one judged report for every unique file (#3803):
 # no path, flag or variable reaches here with a file undecided.
