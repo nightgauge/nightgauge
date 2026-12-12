@@ -14,6 +14,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An epic no longer gets a branch its final merge cannot land (#4061).** The
+  epic merge check now reads the default branch's `required_linear_history`,
+  from a ruleset rule or classic branch protection. Such a branch refuses
+  every merge commit, so the epic's stories land on it as squash commits
+  instead of failing with `integration_merge_refused` after all the work.
+
 ### Changed
 
 - **Core's epics get branches again: core leaves the merge queue (ADR-028,
