@@ -932,3 +932,43 @@ func TestDependabotAlerts_BodyWritesOnlyHTTPURLs(t *testing.T) {
 		}
 	}
 }
+
+// TestDependabotAlerts_ContextURLOnlyHTTP: Context.URL is held to the same
+// attention.LinkURL rule as the body, and a rejected candidate yields to the
+// next in order: remediation PR, alert, advisory (#4072).
+func TestDependabotAlerts_ContextURLOnlyHTTP(t *testing.T) {
+	const (
+		pr  = "https://forge/pull/412"
+		al  = "https://forge/octocat/acme/security/dependabot/7"
+		adv = "https://forge/advisories/GHSA-aaaa-bbbb-cccc"
+	)
+	contextURL := func(prURL, alertU, advU string) string {
+		a := alertWithPR()
+		a.Remediation.PRURL, a.URL, a.AdvisoryURL = prURL, alertU, advU
+		got, err := newAlertProducer().Evaluate(context.Background(), alertInput(enabled(a)))
+		if err != nil || len(got) != 1 {
+			t.Fatalf("Evaluate: %v, %d cards", err, len(got))
+		}
+		return got[0].Context.URL
+	}
+	for _, b := range []string{"javascript:alert(1)", "data:text/html,x", "/relative/path"} {
+		for _, tc := range []struct {
+			name                    string
+			prURL, alertURL, advURL string
+			want                    string
+		}{
+			{"all invalid", b, b, b, ""},
+			{"pr invalid", b, al, adv, al},
+			{"pr and alert invalid", b, b, adv, adv},
+			{"alert invalid", pr, b, adv, pr},
+		} {
+			got := contextURL(tc.prURL, tc.alertURL, tc.advURL)
+			if got != tc.want {
+				t.Errorf("%s (%q): Context.URL = %q, want %q", tc.name, b, got, tc.want)
+			}
+		}
+	}
+	if got := contextURL(pr, al, adv); got != pr {
+		t.Errorf("valid PR lost to fallback: Context.URL = %q, want %q", got, pr)
+	}
+}
