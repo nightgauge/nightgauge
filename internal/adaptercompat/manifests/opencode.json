@@ -19,7 +19,7 @@
   ],
   "install": {
     "installer": "https://opencode.ai/v2/install",
-    "installer_sha256": "64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255"
+    "installer_sha256": "d29b6c2dd5b05c554f9fdf30641f94f5ecdd595ceaafa91b74fa5b352800004a"
   },
   "managed_install": "",
   "required_flags": ["--format", "--log-level", "--print-logs", "--standalone", "-m", "-s"],

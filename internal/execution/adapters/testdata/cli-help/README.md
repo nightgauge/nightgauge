@@ -73,7 +73,7 @@ hand.
 | `codex-0.145.0.txt`           | `codex --help`        | npm `@openai/codex@0.145.0`                                                                                                                       | 0         |
 | `codex-exec-0.145.0.txt`      | `codex exec --help`   | npm `@openai/codex@0.145.0`                                                                                                                       | 0         |
 | `grok-1.0.4.txt`              | `grok --help`         | `https://x.ai/cli/install.sh` with version argument `1.0.4` (installer sha256 `7fd6fdc75d9418b2e58356726fcbf1ae849416f773925da07d0ccc7a60d3e791`) | 0         |
-| `opencode-run-2.3.2.txt`      | `opencode run --help` | `https://opencode.ai/v2/install` with `--version 2.3.2` (installer sha256 `64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255`)     | 0         |
+| `opencode-run-2.3.2.txt`      | `opencode run --help` | `https://opencode.ai/v2/install` with `--version 2.3.2` (installer sha256 `d29b6c2dd5b05c554f9fdf30641f94f5ecdd595ceaafa91b74fa5b352800004a`)     | 0         |
 
 opencode 2.3.2 prints `run --help` on stdout, byte for byte what 2.2.7
 printed (1.x printed it on stderr); the script captures stdout and stderr together, as `../opencode-cli/capture.sh`

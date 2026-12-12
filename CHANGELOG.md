@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The OpenCode installer pin follows upstream's reviewed change (#4057).**
+  `https://opencode.ai/v2/install` now serves upstream commit `f2a31d5`
+  ("explain unsupported CPUs instead of a bare Illegal instruction"), which
+  only adds a CPU-feature check that prints a message and exits. It adds no
+  network, download or write. The pin moves from `64b7f16c` to `d29b6c2d`;
+  until then the checksum guard failed every gate and merge-queue run.
 - **Attention sync splits its upload by size, not only by count.** The
   platform refuses a body over 1 MiB, and a sweep of up to 500 cards could
   exceed it: a store of 732 cards (the largest 113 KB) failed every 30-second
