@@ -22,6 +22,12 @@ changelog, and the release workflow refuses a tag that does not.
   only adds a CPU-feature check that prints a message and exits. It adds no
   network, download or write. The pin moves from `64b7f16c` to `d29b6c2d`;
   until then the checksum guard failed every gate and merge-queue run.
+- **Attention sync splits its upload by size, not only by count.** The
+  platform refuses a body over 1 MiB, and a sweep of up to 500 cards could
+  exceed it: a store of 732 cards (the largest 113 KB) failed every 30-second
+  sweep with 413, so no card reached the dashboard mirror. Each body now stays
+  under 768 KiB, and a card too large for any body is left out and logged
+  instead of failing the rest.
 - The extension README, the VS Code guide and `docs/PLATFORM_SMOKE.md` no
   longer say that signing in, the reachability check and license activation
   work against the hosted service, or that the smoke test's anonymous tier
