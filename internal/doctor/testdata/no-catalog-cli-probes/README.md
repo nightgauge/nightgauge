@@ -134,6 +134,24 @@ The command list has `login` and no `logout`, `auth`, `status` or `whoami`.
 decision; `copilot-cli-help.txt` is the real CLI. Pinned by
 `TestNoAuthStatusEvidence_CopilotHelpHasNoStatusCommand`.
 
+### Re-verified 2026-12-12 (#3923)
+
+Both CLIs were re-captured with the same harness (`alarm 30`). Neither release
+adds a status subcommand, so both skip reasons and every committed fixture
+stay unchanged.
+
+| CLI     | Version (`--version`)         | `--help` | `auth status` |
+| ------- | ----------------------------- | -------- | ------------- |
+| gemini  | `0.73.0`                      | exit 0   | exit 41       |
+| copilot | `GitHub Copilot CLI 1.0.125.` | exit 0   | exit 1        |
+
+`gemini --help` and `gemini auth status` output is byte-identical to
+`gemini-help.txt` and `gemini-auth-status-logged-out.txt`. `copilot auth
+status` output is byte-identical to `copilot-auth-status-logged-out.txt`.
+`copilot --help` differs from `copilot-cli-help.txt` only in flag
+descriptions and examples; its command list is unchanged, with `login` and no
+`logout`, `auth`, `status` or `whoami`.
+
 Both CLIs were installed with `npm install --prefix <tmp>` (never `-g`) and
 run with `HOME` set to an empty temporary directory and `GEMINI_API_KEY`,
 `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_APPLICATION_CREDENTIALS`,
