@@ -571,3 +571,45 @@ func TestStaleRemediationSurvivesAMissingWorkspaceRoot(t *testing.T) {
 		t.Fatalf("requests = %d, want 1 on the compiled default", len(got))
 	}
 }
+
+// TestStaleRemediationBodyWritesOnlyHTTPURLs — #3921, for the PR URL and the
+// advisory URL of an advisory with no card of its own.
+func TestStaleRemediationBodyWritesOnlyHTTPURLs(t *testing.T) {
+	for _, field := range []string{"pr", "remediation-only", "advisory"} {
+		for _, tc := range []struct {
+			url  string
+			want bool
+		}{
+			{"javascript:alert(1)", false},
+			{"data:text/html,<b>x</b>", false},
+			{"/octocat/acme/pull/412", false},
+			{"https://forge/valid/412", true},
+		} {
+			a := staleAlert(7, 412, 10*24*time.Hour)
+			pr := openPR(412)
+			switch field {
+			case "advisory":
+				a.AdvisoryURL = tc.url
+			case "remediation-only": // the forge PR has no URL of its own
+				a.Remediation.PRURL = tc.url
+				pr.URL = ""
+			default:
+				a.Remediation.PRURL = tc.url
+				pr.URL = tc.url
+			}
+			got := evaluateStale(t, staleInput(enabled(a), prTable(pr)))
+			if len(got) != 1 {
+				t.Fatalf("requests = %d, want 1", len(got))
+			}
+			body := got[0].Body
+			if strings.Contains(body, tc.url) != tc.want {
+				t.Errorf("%s=%q: present=%v, want %v:\n%s", field, tc.url, !tc.want, tc.want, body)
+			}
+			for _, want := range []string{"- Pull request: #412", "Unmerged for:", "GHSA-0007-aaaa-bbbb"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s=%q: body lost %q:\n%s", field, tc.url, want, body)
+				}
+			}
+		}
+	}
+}

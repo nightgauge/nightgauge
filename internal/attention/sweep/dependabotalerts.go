@@ -365,8 +365,8 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 	}
 
 	fmt.Fprintf(&b, "- Advisory: %s", attention.EscapeMarkdown(identifierLine(a)))
-	if a.AdvisoryURL != "" {
-		fmt.Fprintf(&b, "\n  %s", a.AdvisoryURL)
+	if u := attention.LinkURL(a.AdvisoryURL); u != "" {
+		fmt.Fprintf(&b, "\n  %s", u)
 	}
 	b.WriteString("\n")
 	if a.ManifestPath != "" {
@@ -393,8 +393,8 @@ func alertBody(repo string, a forgetypes.SecurityAlert) string {
 			fmt.Fprintf(&b, " (%s)", attention.EscapeMarkdown(a.Remediation.PRTitle))
 		}
 		b.WriteString(".\nThe next action is to review and merge it.\n")
-		if a.Remediation.PRURL != "" {
-			fmt.Fprintf(&b, "\n%s\n", a.Remediation.PRURL)
+		if u := attention.LinkURL(a.Remediation.PRURL); u != "" {
+			fmt.Fprintf(&b, "\n%s\n", u)
 		}
 	case forgetypes.RemediationNotPossible:
 		b.WriteString("NO REMEDIATION PR EXISTS, and the forge reports it cannot open one")

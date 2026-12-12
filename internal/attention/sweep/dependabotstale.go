@@ -508,8 +508,8 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 		fmt.Fprintf(&b, " (%s)", attention.EscapeMarkdown(g.prTitle))
 	}
 	b.WriteString("\n")
-	if g.prURL != "" {
-		fmt.Fprintf(&b, "  %s\n", g.prURL)
+	if u := attention.LinkURL(g.prURL); u != "" {
+		fmt.Fprintf(&b, "  %s\n", u)
 	}
 	fmt.Fprintf(&b, "- Unmerged for: %s (threshold: %d days)\n",
 		humanizeDuration(g.waited), thresholdDays(threshold))
@@ -536,8 +536,8 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 			if a.Summary != "" {
 				fmt.Fprintf(&b, "\n  %s", attention.EscapeMarkdown(a.Summary))
 			}
-			if a.AdvisoryURL != "" {
-				fmt.Fprintf(&b, "\n  %s", a.AdvisoryURL)
+			if u := attention.LinkURL(a.AdvisoryURL); u != "" {
+				fmt.Fprintf(&b, "\n  %s", u)
 			}
 		}
 		b.WriteString("\n")
