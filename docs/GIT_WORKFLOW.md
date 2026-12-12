@@ -648,7 +648,9 @@ epic gets a branch (ADR-028).
 **A default branch that refuses merge commits gets no epic branch.** Before
 creating `epic/<N>-*`, the scheduler reads the repository setting
 `allow_merge_commit`, the default branch's `pull_request` rule
-`allowed_merge_methods`, and its merge-queue `merge_method`. If any of them
+`allowed_merge_methods`, its merge-queue `merge_method`, and whether it
+requires linear history (`required_linear_history`, as a ruleset rule or in
+classic branch protection, which refuses every merge commit). If any of them
 refuses `MERGE`, no epic branch is created, stage evidence names the refusing
 setting, and each story lands on the default branch as its own squash commit.
 
