@@ -1001,7 +1001,7 @@ expect "VT_ML_RECHECK_DEADLINE not in seconds -> exit 2" 2 "HARNESS ERROR: VT_ML
 # recorded under analysis_pending instead of stopping the scan; every other file
 # is judged, and a lookup re-judge decides it later.
 AP_ENV=(VT_MIN_INTERVAL=1 VT_POLL_MAX_INTERVAL=1)
-AP_T=10
+AP_T=20
 PRIOR_AP="$WORK/prior-ap.json"
 APC="$(art ap-clean.js 'console.log("ap clean")')"
 APC_SHA="$(sha_of "$APC")"
@@ -1013,9 +1013,12 @@ gets_of() { grep -c "^GET /api/v3/files/$1 " "$STATE/requests.log"; }
 # (a) Two uploads stay queued beside a clean file.
 touch "$STATE/first-never-complete-$APQ1_SHA" "$STATE/first-never-complete-$APQ2_SHA"
 scan "${AP_ENV[@]}" "VT_ANALYSIS_TIMEOUT=$AP_T" -- "$APC" "$APQ1" "$APQ2"
-# From the last submission to the report: about T when deadlines count from
-# each submission, about 2T when each waits its own timeout in turn.
-AP_ELAPSED="$(jq -r '(.scanned_at | fromdateiso8601) - ([.analysis_pending[].submitted_at | fromdateiso8601] | max)' "$REPORT" 2>/dev/null)"
+# From the first submission to the report: about T when deadlines count from
+# each submission, about 2T when each waits its own timeout in turn. Measuring
+# from the last submission would pass a serial wait too: it also ends about T
+# after the last one. AP_T is large enough that the few seconds between
+# submissions stay well inside the AP_T/2 margin on both sides.
+AP_ELAPSED="$(jq -r '(.scanned_at | fromdateiso8601) - ([.analysis_pending[].submitted_at | fromdateiso8601] | min)' "$REPORT" 2>/dev/null)"
 expect "(a) two queued uploads beside a clean file -> exit 2 naming both" 2 \
   "HARNESS ERROR: analysis did not complete within ${AP_T}s of its submission, or a re-judge found no newer report: $APQ1 ($APQ1_SHA), $APQ2 ($APQ2_SHA)"
 [ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] &&
@@ -1032,8 +1035,8 @@ expect "(a) two queued uploads beside a clean file -> exit 2 naming both" 2 \
   ok "(a) every queued file is polled at least once after its lookup" ||
   bad "(a) polls: $APQ1_SHA $(gets_of "$APQ1_SHA"), $APQ2_SHA $(gets_of "$APQ2_SHA")"
 [ "${AP_ELAPSED:-999}" -lt $((AP_T + AP_T / 2)) ] &&
-  ok "(a) one timeout waited, not two (${AP_ELAPSED}s after the last submission, VT_ANALYSIS_TIMEOUT=$AP_T)" ||
-  bad "(a) the run ended ${AP_ELAPSED}s after the last submission: two timeouts of ${AP_T}s"
+  ok "(a) one timeout waited, not two (${AP_ELAPSED}s after the first submission, VT_ANALYSIS_TIMEOUT=$AP_T)" ||
+  bad "(a) the run ended ${AP_ELAPSED}s after the first submission: two timeouts of ${AP_T}s"
 # (b) The same beside a finding: the finding wins, the pending files are named.
 scan "${AP_ENV[@]}" -- "$APQ1" "$APQ2" "$MAL"
 expect "(b) queued uploads beside a malicious file -> exit 1" 1 "engine StubEngineA: malicious Stub.Forced.Detection"
