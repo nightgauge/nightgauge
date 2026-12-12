@@ -14,6 +14,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **Core's epics get branches again: core leaves the merge queue (ADR-028,
+  #4060).** A merge queue lands every pull request with one method, and the
+  epic merge strategy needs two: each story squashes into `epic/<N>-*`, and
+  the finished epic merges into `main` with a merge commit, keeping one
+  commit per story. With core's `SQUASH` queue the scheduler skipped epic
+  branches. `main` now requires pull requests to be up to date instead, and
+  `lint.yml`'s three slowest self-tests run on every pull request, since no
+  queue runs them before the merge.
+
 ### Fixed
 
 - **The OpenCode installer pin follows upstream's reviewed change (#4057).**
