@@ -343,14 +343,20 @@ func alertBlocker(a forgetypes.SecurityAlert) string {
 // manifest, so sending a "there is nothing to merge, go decide something" card
 // there gives its reader nothing to decide with. forgetypes.SecurityAlert.URL
 // is required of every adapter for exactly this reason.
+//
+// Every candidate is forge-supplied, so each passes attention.LinkURL — the
+// rule the card body applies to the same URLs — and a rejected one yields to
+// the next. With none accepted the card carries no link ("").
 func alertURL(a forgetypes.SecurityAlert) string {
-	if a.Remediation.State == forgetypes.RemediationPROpen && a.Remediation.PRURL != "" {
-		return a.Remediation.PRURL
+	if a.Remediation.State == forgetypes.RemediationPROpen {
+		if u := attention.LinkURL(a.Remediation.PRURL); u != "" {
+			return u
+		}
 	}
-	if a.URL != "" {
-		return a.URL
+	if u := attention.LinkURL(a.URL); u != "" {
+		return u
 	}
-	return a.AdvisoryURL
+	return attention.LinkURL(a.AdvisoryURL)
 }
 
 // alertBody states what was OBSERVED. The remediation paragraph is the load

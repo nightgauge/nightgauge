@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Dependabot card action links follow the same web-URL rule as card bodies (#4072).**
+  A `javascript:`, `data:`, relative or whitespace-bearing link is skipped in favour
+  of the next valid one (PR, then alert, then advisory), or the card carries no link.
 - **Dependabot cards write forge-supplied links only when they are web URLs (#3921).**
   An advisory or remediation-PR URL reaches an Action Center card body only when it
   is an absolute `http` or `https` URL on one line; a `javascript:`, `data:` or
