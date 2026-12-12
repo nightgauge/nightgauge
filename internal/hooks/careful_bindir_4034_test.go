@@ -13,8 +13,8 @@ import (
 // the pattern space s///e and a bare e run is modelled over earlier s and y
 // commands (Parts A, B), -e scripts are joined (Part C), e command text and
 // its e\ continuation are decoded (Part D), sed's \o \d \c and case
-// conversion escapes are decoded (Part E), and a script naming the bin dir
-// before a command the model does not evaluate is denied (#4034). The input
+// conversion escapes are decoded (Part E), and an executing script after a
+// command the model does not evaluate is denied (#4034, #4047). The input
 // file is readable, so no row is denied for an unreadable input.
 func TestCarefulGateBinDirSed4034(t *testing.T) {
 	bin, cwd := binDirFixture(t)
@@ -61,7 +61,9 @@ func TestCarefulGateBinDirSed4034(t *testing.T) {
 		{"s then bare e", `'s/a/b/;e'`, false},
 		{"s///e over a harmless pattern space", `'s/^/echo hi/;s/$//e'`, false},
 		{"joined -e harmless e", `-e 's/^/echo /' -e e`, false},
-		{"unevaluated x not naming the bin dir", `'s/x/y/;x;s/$//e'`, false},
+		// #4047: an executing script the model does not evaluate is denied
+		// whatever it names.
+		{"fail closed x not naming the bin dir", `'s/x/y/;x;s/$//e'`, true},
 	}
 	// -f files join the -e scripts in argument order (#4034).
 	ef := filepath.Join(t.TempDir(), "e4034.sed")

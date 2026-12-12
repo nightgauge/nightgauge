@@ -71,22 +71,30 @@ changelog, and the release workflow refuses a tag that does not.
   does, instead of Go's leftmost-first. It no longer evaluates a sed command
   whose regex stacks quantifiers (`a*?`, `a+?`, `a{2}?`, `a**`), whose BRE or
   ERE reading cannot be modelled, or whose replacement reads a group that sed
-  and Go could split differently; those fall back to the guard's naming check
-  (#4040).
+  and Go could split differently; an executing script that relies on one is
+  denied (#4040, #4047).
 - The bin-dir guard now judges an executing `sed` script on the command each input line
   completes: `sed 's/^/cp x $HO/e' f`, with `f` holding `ME/bin/gh`, is denied as `sed e`,
   as is the same split run by a bare `e` or a `-f` script. It models the pattern space from
-  every input line, and lines joined by `N`; a command whose inputs pass one shared bound is
-  denied as too large to model (#4037).
+  every input line; a command whose inputs pass one shared bound is denied as too large to
+  model (#4037).
 - The bin-dir guard now checks what an executing inline `sed` script actually runs: it models
   the pattern space through earlier `s`, `y`, `z` and `a`/`i`/`c` commands for a bare `e` and
   an `s///e`, joins `-e` scripts and `-f` files in argument order as sed does, decodes `e` command text and reads its `e\`
-  continuation, and decodes `\o`, `\d`, `\c` and `\U`/`\L`/`\u`/`\l`/`\E` escapes. A script
-  that names the bin dir through `$HOME` or `~` before a command the model cannot evaluate is
-  denied (#4034).
+  continuation, and decodes `\o`, `\d`, `\c` and `\U`/`\L`/`\u`/`\l`/`\E` escapes. An
+  executing script after a command the model cannot evaluate is denied (#4034, #4047).
 
 ### Security
 
+- **The bin-dir guard now denies every executing sed script it cannot
+  evaluate (#4047).** A `sed -f` script the guard can read, alone or joined
+  with other `-f` files and `-e` scripts in argument order, is judged as the
+  same inline script is, including the command and cwd rules. An `e` or `s///e` that
+  follows a command the model does not evaluate (`h`, `H`, `g`, `G`, `x`,
+  `n`, `N`, `b` and the like) is denied whatever the script names, since the
+  hold space can assemble a bin-dir path from fragments. Under `-z`,
+  `--null-data` or `--zero-terminated`, input files are split on NUL, so a
+  record that `s/\n//` joins is judged whole.
 - Build with Go 1.27.5, which fixes GO-2026-7052 (excessive CPU use in
   `net/http/httputil`'s `ReverseProxy` when forwarding many trailers, reached
   through the standard library's HTTP/2 code). `go.mod`'s `go` directive and

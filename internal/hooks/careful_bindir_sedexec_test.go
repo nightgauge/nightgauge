@@ -91,16 +91,17 @@ func TestCarefulGateBinDirSedExecScriptFile(t *testing.T) {
 	execFlagEnv := write("flagenv.sed", "s/^/cp x $NIGHTGAUGE_BIN/e\n")
 	plain := write("plain.sed", "s/a/b/g\n")
 
+	// A file naming a form raw is denied by sedScriptFile as sed -f; an
+	// escaped form is decoded by the joined check, as sed e (#4047).
 	cases := []struct {
-		name string
-		cmd  string
-		deny bool
+		name, cmd, verb string
+		deny            bool
 	}{
-		{"-f e command", `sed -f ` + execCmd + ` /tmp/f`, true},
-		{"-f s///e flag", `sed -f ` + execFlag + ` /tmp/f`, true},
-		{"--file= s///e flag", `sed --file=` + execFlag + ` /tmp/f`, true},
-		{"-f s///e naming NIGHTGAUGE_BIN", `sed -f ` + execFlagEnv + ` /tmp/f`, true},
-		{"-f without exec", `sed -f ` + plain + ` /tmp/f`, false},
+		{"-f e command", `sed -f ` + execCmd + ` /tmp/f`, sedVerb, true},
+		{"-f s///e flag", `sed -f ` + execFlag + ` /tmp/f`, sedExecVerb, true},
+		{"--file= s///e flag", `sed --file=` + execFlag + ` /tmp/f`, sedExecVerb, true},
+		{"-f s///e naming NIGHTGAUGE_BIN", `sed -f ` + execFlagEnv + ` /tmp/f`, sedVerb, true},
+		{"-f without exec", `sed -f ` + plain + ` /tmp/f`, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -111,8 +112,8 @@ func TestCarefulGateBinDirSedExecScriptFile(t *testing.T) {
 			if got := d.Decision == "block"; got != c.deny {
 				t.Errorf("%q: block=%v want %v (%q)", c.cmd, got, c.deny, d.Reason)
 			}
-			if c.deny && strings.Contains(c.name, "s///e") && !strings.Contains(d.Reason, sedVerb) {
-				t.Errorf("%q: reason %q does not name %q", c.cmd, d.Reason, sedVerb)
+			if c.deny && !strings.Contains(d.Reason, "blocked: "+c.verb+" ") {
+				t.Errorf("%q: reason %q does not name %q", c.cmd, d.Reason, c.verb)
 			}
 		})
 	}
@@ -226,5 +227,105 @@ func TestSedExecs(t *testing.T) {
 		if got := sedExecs(script); got != want {
 			t.Errorf("sedExecs(%q) = %v, want %v", script, got, want)
 		}
+	}
+}
+
+// TestCarefulGateBinDirSed4047 pins #4047: a -f script is judged joined with
+// the other -e scripts and -f files, in argument order, like the same inline
+// script (Parts A, B); an executing script the model does not evaluate, such
+// as one assembling its command in the hold space, is denied (Part C); and
+// under -z/--null-data input is split on NUL, so a record whose lines s/\n//
+// joins is judged whole (Part D). verb is the denial's verb: sed e for a
+// denial the guard makes itself, the completed command's own verb when that
+// command's evaluation denies it, as the same inline script's does.
+func TestCarefulGateBinDirSed4047(t *testing.T) {
+	bin, cwd := binDirFixture(t)
+	clearArchiveEnv(t)
+	dir := filepath.Dir(bin)
+	root := filepath.Dir(dir)
+	t.Setenv("HOME", root)
+	s := t.TempDir()
+	write := func(name, body string) string {
+		t.Helper()
+		p := filepath.Join(s, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	tail := write("tail4047.txt", "ME/bin/gh\n")
+	hello := write("hello4047.txt", "hello\n")
+	seed := write("seed4047.txt", "OM\n")
+	blank := write("blank4047.txt", "\n")
+	aSed := write("a4047.sed", "s/^/cp x $HO/e\n")
+	touch := write("touch4047.sed", "1e touch gh\n")
+	echo := write("echo4047.sed", "1e echo hi\n")
+	aFront := write("afront4047.sed", "s/^/cp x $HO/\n")
+	front := write("front4047.sed", "s/.*/cp x $HO/\n")
+	back := write("back4047.sed", "s/$/ME\\/bin\\/gh/;e\n")
+	split := write("split4047.txt", "cp x $HOME/b\nin/gh")
+	whole := write("whole4047.txt", "cp x $HOME/bin/\ngh")
+	other := write("other4047.txt", "cp x $HOME/b\noot/gh")
+	records := write("records4047.txt", strings.Repeat("a\x00", sedInputLineMax))
+
+	const sedE, cp = sedExecVerb, "cp"
+	cases := []struct {
+		name, cwd, cmd, verb, reason string
+		deny                         bool
+	}{
+		// A: one -f file completed by an input line, as its inline twin.
+		{"A -f completed by input", cwd, `sed -f ` + aSed + ` ` + tail, sedE, "completing a command", true},
+		{"A inline twin", cwd, `sed 's/^/cp x $HO/e' ` + tail, sedE, "completing a command", true},
+		// A: a -f script gets the inline script's command and cwd rules.
+		{"A -f from a cwd inside the bin dir", dir, `sed -f ` + touch + ` ` + hello, sedE, "run from the cwd", true},
+		{"A -f in a command naming NIGHTGAUGE_BIN", cwd, `sed -f ` + echo + ` ` + hello + `; echo "$NIGHTGAUGE_BIN"`, sedE, "naming binDir", true},
+		{"A -f naming neither", cwd, `sed -f ` + echo + ` ` + hello, "", "", false},
+		// B: the executing command is completed only across two -f files.
+		// A blank input line is not modelled, so only the joined script
+		// sees the command the two files build from an empty pattern space.
+		{"B joined -f files over a blank line", cwd, `sed -f ` + aFront + ` -f ` + back + ` ` + blank, cp, "writes", true},
+		{"B joined -f files, -e between", cwd, `sed -f ` + front + ` -e p -f ` + back + ` ` + hello, cp, "writes", true},
+		{"B joined -f files over input", cwd, `sed -f ` + front + ` -f ` + back + ` ` + hello, cp, "writes", true},
+		// C: hold-space assembly, no bin-dir form in the script.
+		{"C hold-space assembly", cwd, `sed 'x;s/.*/cp x $H/;G;s/\n//;s/$/E\/bin\/gh/;e' ` + seed, sedE, "cannot evaluate", true},
+		{"C h", cwd, `sed 's/^/echo /;h;e' ` + hello, sedE, "cannot evaluate", true},
+		{"C H", cwd, `sed 'H;s/$//e' ` + hello, sedE, "cannot evaluate", true},
+		{"C g", cwd, `sed 'g;e' ` + hello, sedE, "cannot evaluate", true},
+		{"C G", cwd, `sed 'G;s/^//e' ` + hello, sedE, "cannot evaluate", true},
+		{"C x", cwd, `sed 'x;e' ` + hello, sedE, "cannot evaluate", true},
+		{"C -f hold space", cwd, `sed -f ` + write("x4047.sed", "x;e\n") + ` ` + hello, sedE, "cannot evaluate", true},
+		{"C hold space without exec", cwd, `sed 'h;x;G;s/a/b/' ` + hello, "", "", false},
+		// D: -z splits input on NUL.
+		{"D -z joins lines", cwd, `sed -z 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D --null-data", cwd, `sed --null-data 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D --null", cwd, `sed --null 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D --zero-terminated", cwd, `sed --zero-terminated 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D -nz cluster", cwd, `sed -nz 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D -zE cluster", cwd, `sed -zE 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D -ze attached", cwd, `sed -ze 's/\n//;e' ` + split, sedE, "completing a command", true},
+		{"D -z counts records", cwd, `sed -z 's/^//;e' ` + records, sedE, "too many lines to inspect", true},
+		// The issue's own form: its first line writes the bin dir alone.
+		{"D -z issue form", cwd, `sed -z 's/\n//;e' ` + whole, cp, "writes", true},
+		{"D -z elsewhere", cwd, `sed -z 's/\n//;e' ` + other, "", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if !c.deny && (strings.Contains(root, "/e") || strings.Contains(s, "/e")) {
+				t.Skipf("fixture dir has a segment starting with e, which sedExecs counts")
+			}
+			d := EvaluateCarefulGate(carefulPayload(t, c.cwd, c.cmd))
+			if got := d.Decision == "block"; got != c.deny {
+				t.Fatalf("%q: block=%v want %v (%q)", c.cmd, got, c.deny, d.Reason)
+			}
+			if !c.deny {
+				return
+			}
+			if !strings.Contains(d.Reason, "blocked: "+c.verb+" ") {
+				t.Errorf("%q: reason %q does not name %q", c.cmd, d.Reason, c.verb)
+			}
+			if !strings.Contains(d.Reason, c.reason) {
+				t.Errorf("%q: reason %q does not contain %q", c.cmd, d.Reason, c.reason)
+			}
+		})
 	}
 }
