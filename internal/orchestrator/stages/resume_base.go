@@ -187,11 +187,16 @@ type mergedPRHead struct {
 	HeadRefOid string `json:"headRefOid"`
 }
 
+// mergedPRHeadsArgs is the gh argv mergedPRHeadsOnForge runs. It lists only
+// MERGED PRs, so an open PR's head can never trigger resetMergedHead.
+func mergedPRHeadsArgs(branch string) []string {
+	return []string{"pr", "list", "--head", branch, "--state", "merged", "--json", "number,headRefOid"}
+}
+
 // mergedPRHeadsOnForge lists the MERGED PRs with branch as their head. A seam
 // for tests.
 var mergedPRHeadsOnForge = func(ctx context.Context, workdir, branch string) ([]mergedPRHead, error) {
-	cmd := exec.CommandContext(ctx, "gh", "pr", "list", "--head", branch, "--state", "merged",
-		"--json", "number,headRefOid")
+	cmd := exec.CommandContext(ctx, "gh", mergedPRHeadsArgs(branch)...)
 	cmd.Dir = workdir
 	out, err := cmd.Output()
 	if err != nil {
