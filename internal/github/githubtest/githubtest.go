@@ -66,6 +66,8 @@ type Issue struct {
 	ClosedByPR   int
 	// Comments are the bodies of the issue's comments, oldest first.
 	Comments []string
+	// Milestone is the title of the issue's milestone, empty for none.
+	Milestone string
 }
 
 // Numbers returns n consecutive issue numbers starting at from, for building a
@@ -221,6 +223,14 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 				},
 			},
 		}}
+	case strings.Contains(q, "issues(first: 100, states: OPEN"):
+		// The ListIssues read: every open issue carrying all $labels.
+		data = map[string]interface{}{"repository": map[string]interface{}{
+			"issues": map[string]interface{}{
+				"pageInfo": map[string]interface{}{"hasNextPage": false, "endCursor": ""},
+				"nodes":    f.openIssues(req.Variables["labels"]),
+			},
+		}}
 	case strings.Contains(q, "after: $after"):
 		// A follow-up page of a relationship connection.
 		f.mu.Lock()
@@ -236,7 +246,12 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		data = map[string]interface{}{}
 		if field == "addProjectV2ItemById" {
-			data[field] = map[string]interface{}{"item": map[string]interface{}{"id": "PVTI_1"}}
+			// One item per issue: PVTI_<issue node id>.
+			id := "PVTI_1"
+			if in, ok := req.Variables["input"].(map[string]interface{}); ok && in["contentId"] != nil {
+				id = fmt.Sprintf("PVTI_%v", in["contentId"])
+			}
+			data[field] = map[string]interface{}{"item": map[string]interface{}{"id": id}}
 		}
 	case strings.Contains(q, "projectV2(number: $projectNumber)") && strings.Contains(q, "fields("):
 		data = map[string]interface{}{"organization": map[string]interface{}{
@@ -378,6 +393,55 @@ func (f *Forge) boardItems(q, filter string) []interface{} {
 		})
 	}
 	return nodes
+}
+
+// openIssues renders the open issues carrying every label in labels (a
+// GraphQL list variable, nil for no filter), in ascending number order.
+func (f *Forge) openIssues(labels interface{}) []interface{} {
+	want, _ := labels.([]interface{})
+	numbers := make([]int, 0, len(f.issues))
+	for n := range f.issues {
+		numbers = append(numbers, n)
+	}
+	sort.Ints(numbers)
+	nodes := []interface{}{}
+	for _, n := range numbers {
+		iss := f.issues[n]
+		if f.state(n) != "OPEN" || !hasAll(iss.Labels, want) {
+			continue
+		}
+		labelNodes := make([]interface{}, 0, len(iss.Labels))
+		for _, l := range iss.Labels {
+			labelNodes = append(labelNodes, map[string]interface{}{"name": l})
+		}
+		nodes = append(nodes, map[string]interface{}{
+			"id":        nodeID(n),
+			"number":    n,
+			"title":     fmt.Sprintf("Issue %d", n),
+			"state":     "OPEN",
+			"url":       fmt.Sprintf("https://github.com/%s/%s/issues/%d", Owner, Repo, n),
+			"labels":    map[string]interface{}{"totalCount": len(iss.Labels), "nodes": labelNodes},
+			"milestone": map[string]interface{}{"title": iss.Milestone},
+		})
+	}
+	return nodes
+}
+
+// hasAll reports whether have holds every name in want.
+func hasAll(have []string, want []interface{}) bool {
+	for _, w := range want {
+		found := false
+		for _, h := range have {
+			if h == fmt.Sprint(w) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // issueFields renders issue n with the first page of each relationship

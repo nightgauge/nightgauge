@@ -227,16 +227,17 @@ func (p *ProjectService) AddIssueByNumber(ctx context.Context, owner, repo strin
 // BulkAddIssues mirrors the GitHub adapter — sequential per-issue calls,
 // errors accumulated. GitLab has no batch endpoint here, but the call is
 // short-circuited (no roundtrip) when an issue already carries a Status::*
-// label.
-func (p *ProjectService) BulkAddIssues(ctx context.Context, owner, repo string, issues []forgetypes.Issue) forgetypes.BulkAddResult {
-	out := forgetypes.BulkAddResult{Total: len(issues), Mode: "bulk"}
+// label. A non-nil afterAdd runs on every added issue with the input issue's
+// labels (no re-read); its error marks the issue failed.
+func (p *ProjectService) BulkAddIssues(ctx context.Context, owner, repo string, issues []forgetypes.Issue, afterAdd forgetypes.AfterAddFunc) forgetypes.BulkAddResult {
+	out := forgetypes.BulkAddResult{Total: len(issues), Mode: "bulk", Items: []forgetypes.BulkAddItem{}}
 	for _, iss := range issues {
-		if _, err := p.AddIssueByNumber(ctx, owner, repo, iss.Number); err != nil {
-			out.Failed++
-			out.Errors = append(out.Errors, fmt.Sprintf("#%d: %s", iss.Number, err))
-		} else {
-			out.Added++
+		itemID, err := p.AddIssueByNumber(ctx, owner, repo, iss.Number)
+		var fields []forgetypes.AppliedField
+		if err == nil && afterAdd != nil {
+			fields, err = afterAdd(ctx, iss, itemID, iss.Labels)
 		}
+		out.Record(iss.Number, itemID, fields, err)
 	}
 	return out
 }

@@ -467,15 +467,17 @@ type BulkAddResult = forgetypes.BulkAddResult
 
 // BulkAddIssues adds all provided issues to the project board sequentially.
 // Errors are accumulated — all issues are attempted even if some fail.
-func (p *ProjectService) BulkAddIssues(ctx context.Context, owner, repo string, issues []types.Issue) BulkAddResult {
-	result := BulkAddResult{Total: len(issues), Mode: "bulk"}
+// Each issue's current labels are re-read, and afterAdd (when non-nil) runs on
+// every added issue; its error marks that issue failed.
+func (p *ProjectService) BulkAddIssues(ctx context.Context, owner, repo string, issues []types.Issue, afterAdd forgetypes.AfterAddFunc) BulkAddResult {
+	result := BulkAddResult{Total: len(issues), Mode: "bulk", Items: []forgetypes.BulkAddItem{}}
 	for _, issue := range issues {
-		if _, err := p.AddIssueByNumber(ctx, owner, repo, issue.Number); err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("#%d: %s", issue.Number, err))
-		} else {
-			result.Added++
+		itemID, labels, err := p.AddIssueByNumberWithLabels(ctx, owner, repo, issue.Number)
+		var fields []forgetypes.AppliedField
+		if err == nil && afterAdd != nil {
+			fields, err = afterAdd(ctx, issue, itemID, labels)
 		}
+		result.Record(issue.Number, itemID, fields, err)
 	}
 	return result
 }

@@ -235,6 +235,12 @@ const LOAD_REPLAY_INCREMENTAL_TRIGGER = "load:deferredIncremental";
  * // and updates in real-time during pipeline execution
  * ```
  */
+/** History-derived analytics inputs memoized by Dashboard (#4001). */
+interface AnalyticsInputs {
+  perModeRollup: import("./CostSummaryCalculator").PerModeCostRollup | null;
+  budgetVsActual: import("./CostSummaryCalculator").BudgetVsActualStageStat[];
+}
+
 export class Dashboard implements vscode.Disposable {
   /** Delay after run completion before loading tool calls from JSONL (Issue #2578).
    *  Gives the Go scheduler's authoritative history write time to flush before
@@ -274,6 +280,23 @@ export class Dashboard implements vscode.Disposable {
    */
   private firewallMode: FirewallMode = null;
   private workspaceRoot: string | undefined;
+  /** Bumped on every config change; keys the memoized cost-cap rows (#4001). */
+  private configGeneration = 0;
+  /**
+   * Memoized analytics inputs (#4001). Every token-usage and tool-call event
+   * posts an incremental update; these derive only from history, so they are
+   * keyed on the history version.
+   */
+  private analyticsMemo: (AnalyticsInputs & { historyVersion: number }) | null = null;
+  /** Cost-cap rows read the config once per stage to build: cached separately (#4001). */
+  private costCapMemo: {
+    historyVersion: number;
+    configGeneration: number;
+    workspaceRoot: string | undefined;
+    rows: CostCapWarningRow[];
+  } | null = null;
+  /** Per-section memo for the change-tracked widgets: rebuilt only when an input changes (#4001). */
+  private readonly sectionMemo = new Map<string, { inputs: readonly unknown[]; html: string }>();
   /** Project board service for fetching status counts (Issue #134) */
   private projectBoardService: IWorkItemProvider | null = null;
   /** Project iteration service for sprint info (Issue #134) */
@@ -552,6 +575,13 @@ export class Dashboard implements vscode.Disposable {
     this.state = new DashboardState(workspaceState, workspaceRoot, telemetryStore);
     this.workspaceRoot = workspaceRoot;
     this.historyDisplayCount = this.state.getHistoryPageSize();
+
+    // Cost-cap rows read the config tiers: recompute them after any change (#4001).
+    this.disposables.push(
+      ConfigBridge.getInstance().onConfigChanged(() => {
+        this.configGeneration++;
+      })
+    );
 
     // The slots tracker listens directly to IPC; it's safe to start it
     // even before workspaceRoot is wired so that incoming pipeline events
@@ -1968,13 +1998,11 @@ export class Dashboard implements vscode.Disposable {
       const adapterStatusData = this.getAdapterStatusData();
 
       // Issue #3218 — mode-aware data for header chip, cost rollup, stall table.
-      const perModeRollup = this.computePerModeRollup();
+      const { perModeRollup, budgetVsActual: budgetVsActualStats } = this.getAnalyticsInputs();
       const stallThresholdRows = this.buildStallThresholdRows();
       const modeMismatchAdvisory = this.computeModeMismatchAdvisory();
       // Issue #3276 — cost cap tightness warning rows
-      const costCapWarningRows = this.buildCostCapWarningRows();
-      // Issue #3269 — budget vs actual stats
-      const budgetVsActualStats = this.computeBudgetVsActualStats();
+      const costCapWarningRows = this.getCostCapWarningRows();
 
       const html = getDashboardHtml(
         this.panel.webview,
@@ -2106,6 +2134,7 @@ export class Dashboard implements vscode.Disposable {
       const aggregates = this.state.getAggregates(this.currentScope);
       const timeSavingsConfig = this.state.getTimeSavingsConfig();
       const displayRun = currentRun || (history.length > 0 ? history[0] : null);
+      const { perModeRollup, budgetVsActual } = this.getAnalyticsInputs();
 
       // Send incremental updates for each section
       if (currentRun) {
@@ -2156,11 +2185,11 @@ export class Dashboard implements vscode.Disposable {
           history,
           aggregates.costPerIssue ?? [],
           this.getPtcMetricsData(history),
-          this.computePerModeRollup(),
+          perModeRollup,
           this.currentModeFilter,
           this.buildStallThresholdRows(),
-          this.buildCostCapWarningRows(),
-          this.computeBudgetVsActualStats()
+          this.getCostCapWarningRows(),
+          budgetVsActual
         ),
       });
 
@@ -2188,19 +2217,106 @@ export class Dashboard implements vscode.Disposable {
     currentRun: ReturnType<DashboardState["getCurrentRun"]>,
     appliedCategories: string[]
   ): Map<string, string> {
+    // Each source is replaced, never edited in place, when it changes, so a
+    // reference comparison detects every change (#4001).
+    const projectBoard = this.state.getProjectBoardData();
+    const health = this.healthWidgetData;
+    // NUL cannot occur in a category name, so the joined key is unambiguous.
+    const categories = appliedCategories.join("\u0000");
+    const routing = this.modelRoutingMetrics ?? null;
+    const quota = this.getPlatformQuotaData() ?? null;
+    const discovery = this.discoveryActivityData ?? null;
+    const hasRun = !!currentRun;
+    const estimate = this.costEstimate ?? null;
     return new Map<string, string>([
-      ["project-board", getProjectBoardWidgetHtml(this.state.getProjectBoardData())],
+      [
+        "project-board",
+        this.memoSection("project-board", [projectBoard], () =>
+          getProjectBoardWidgetHtml(projectBoard)
+        ),
+      ],
       [
         "health-widget",
-        this.healthWidgetData
-          ? getHealthWidgetHtml(this.healthWidgetData, false, appliedCategories)
-          : "",
+        this.memoSection("health-widget", [health, categories], () =>
+          health ? getHealthWidgetHtml(health, false, appliedCategories) : ""
+        ),
       ],
-      ["model-routing", getModelRoutingWidgetHtml(this.modelRoutingMetrics ?? null)],
-      ["platform-quota", getPlatformQuotaSectionHtml(this.getPlatformQuotaData() ?? null)],
-      ["discovery", getDiscoveryTabHtml(this.discoveryActivityData ?? null)],
-      ["cost-estimate", currentRun ? getCostEstimateWidgetHtml(this.costEstimate ?? null) : ""],
+      [
+        "model-routing",
+        this.memoSection("model-routing", [routing], () => getModelRoutingWidgetHtml(routing)),
+      ],
+      [
+        "platform-quota",
+        this.memoSection("platform-quota", [quota], () => getPlatformQuotaSectionHtml(quota)),
+      ],
+      [
+        "discovery",
+        this.memoSection("discovery", [discovery], () => getDiscoveryTabHtml(discovery)),
+      ],
+      [
+        "cost-estimate",
+        this.memoSection("cost-estimate", [hasRun, estimate], () =>
+          hasRun ? getCostEstimateWidgetHtml(estimate) : ""
+        ),
+      ],
     ]);
+  }
+
+  /** The section's last markup when its inputs are unchanged, else a fresh build (#4001). */
+  private memoSection(section: string, inputs: readonly unknown[], build: () => string): string {
+    const hit = this.sectionMemo.get(section);
+    if (
+      hit &&
+      hit.inputs.length === inputs.length &&
+      hit.inputs.every((value, i) => Object.is(value, inputs[i]))
+    ) {
+      return hit.html;
+    }
+    const html = build();
+    this.sectionMemo.set(section, { inputs, html });
+    return html;
+  }
+
+  /**
+   * The per-mode rollup and budget-vs-actual stats, recomputed only when the
+   * history changed (#4001). Budgets are the constant size-aware defaults, so
+   * history is their only input.
+   */
+  private getAnalyticsInputs(): AnalyticsInputs {
+    const historyVersion = this.state.getHistoryVersion();
+    if (this.analyticsMemo?.historyVersion !== historyVersion) {
+      this.analyticsMemo = {
+        historyVersion,
+        perModeRollup: this.computePerModeRollup(),
+        budgetVsActual: this.computeBudgetVsActualStats(),
+      };
+    }
+    return this.analyticsMemo;
+  }
+
+  /**
+   * Cost-cap rows, rebuilt only when the history (stage medians), the config
+   * or the workspace changed (#4001): building them reads the config per stage.
+   */
+  private getCostCapWarningRows(): CostCapWarningRow[] {
+    const historyVersion = this.state.getHistoryVersion();
+    const memo = this.costCapMemo;
+    if (
+      memo &&
+      memo.historyVersion === historyVersion &&
+      memo.configGeneration === this.configGeneration &&
+      memo.workspaceRoot === this.workspaceRoot
+    ) {
+      return memo.rows;
+    }
+    const rows = this.buildCostCapWarningRows();
+    this.costCapMemo = {
+      historyVersion,
+      configGeneration: this.configGeneration,
+      workspaceRoot: this.workspaceRoot,
+      rows,
+    };
+    return rows;
   }
 
   /** Post a section only when its markup differs from what the document shows (#3984). */

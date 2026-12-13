@@ -855,7 +855,20 @@ export type HistoryLoadResult = { ok: true; count: number } | { ok: false; messa
 
 export class DashboardState {
   private currentRun: PipelineRunSummary | null = null;
-  private history: PipelineRunSummary[] = [];
+  private historyRuns: PipelineRunSummary[] = [];
+  /**
+   * Bumped on every change to history: reassignment (through the setter),
+   * in-place array edits, and in-place edits of a history record. Dashboard
+   * keys its memoized analytics on it (#4001).
+   */
+  private historyVersion = 0;
+  private get history(): PipelineRunSummary[] {
+    return this.historyRuns;
+  }
+  private set history(runs: PipelineRunSummary[]) {
+    this.historyRuns = runs;
+    this.historyVersion++;
+  }
   /** Message from the last failed telemetry load; null once one succeeds. */
   private historyLoadFailure: string | null = null;
   private workspaceState: vscode.Memento | null = null;
@@ -1278,6 +1291,7 @@ export class DashboardState {
           result: tc.result,
           error: tc.error,
         }));
+        this.historyVersion++;
       }
     } catch (error) {
       // Non-critical: preload failure never blocks dashboard load
@@ -1697,6 +1711,7 @@ export class DashboardState {
    */
   private addToHistory(run: PipelineRunSummary): void {
     this.history.unshift(run);
+    this.historyVersion++;
 
     // Only apply cap when using Memento as primary source (Issue #983, #1007)
     if (!this.telemetryStore && this.history.length > this.historyLimit) {
@@ -1711,6 +1726,14 @@ export class DashboardState {
    */
   getHistory(): PipelineRunSummary[] {
     return this.history;
+  }
+
+  /**
+   * Monotonic counter that changes whenever history changes (#4001). Equal
+   * values mean the history, and everything derived from it, is unchanged.
+   */
+  getHistoryVersion(): number {
+    return this.historyVersion;
   }
 
   /**
@@ -1742,6 +1765,7 @@ export class DashboardState {
     const run = this.getHistoryRun(issueNumber, identity);
     if (!run) return false;
     run.toolCalls = toolCalls;
+    this.historyVersion++;
     return true;
   }
 
@@ -2597,6 +2621,7 @@ export class DashboardState {
       if (imported > 0) {
         // Sort history by startedAt (most recent first)
         this.history.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+        this.historyVersion++;
         // Trim to max size
         if (this.history.length > this.historyLimit) {
           this.history = this.history.slice(0, this.historyLimit);
@@ -2785,6 +2810,7 @@ export class DashboardState {
     }
 
     this.history.push(run);
+    this.historyVersion++;
     return true;
   }
 
@@ -3562,6 +3588,8 @@ export class DashboardState {
         startedAt: run.startedAt.toISOString(),
       });
       if (!record) return;
+      // Everything below edits the run in place, synchronously.
+      this.historyVersion++;
 
       const perStage = record.tokens?.per_stage as
         | Record<

@@ -1505,7 +1505,9 @@ func DefaultRoots(workspaceRoot string) []string {
 	if err != nil {
 		exe = ""
 	}
-	return defaultRoots(workspaceRoot, exe, os.Getenv(SkillsRootEnv), PluginSkillsRoot())
+	// A refused plugin tree is omitted, as a refused bundle is.
+	plugin, _ := PluginSkillsRoot()
+	return defaultRoots(workspaceRoot, exe, os.Getenv(SkillsRootEnv), plugin)
 }
 
 // PluginMarketplaceName is the marketplace name the `#stable` install
@@ -1542,10 +1544,12 @@ var pluginSkillsRootDisplay = "~/.claude/" + strings.Join(pluginSkillsSubpath, "
 // that must name the directory whether or not it exists.
 func PluginSkillsRootDisplay() string { return pluginSkillsRootDisplay }
 
-// PluginSkillsRoot is the Claude Code marketplace clone's skills tree, or ""
-// when it does not exist. The Claude directory follows Claude Code's own rule:
-// $CLAUDE_CONFIG_DIR when set, else ~/.claude.
-func PluginSkillsRoot() string {
+// PluginSkillsRoot is the Claude Code marketplace clone's skills tree. It
+// returns ("", nil) when there is none, ("", *BundleRefusal) when one exists
+// but the bundle trust rule refused it (#4008), and (root, nil) when trusted.
+// The Claude directory follows Claude Code's own rule: $CLAUDE_CONFIG_DIR when
+// set, else ~/.claude.
+func PluginSkillsRoot() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""
@@ -1554,24 +1558,22 @@ func PluginSkillsRoot() string {
 }
 
 // pluginSkillsRoot is PluginSkillsRoot with its environment injected.
-// Symlinks are resolved like bundleSkillsRoot's, so the root Locate returns
-// paths under is the real tree.
-func pluginSkillsRoot(claudeConfigDir, home string) string {
+// The tree renders into prompts when nothing above it holds a stage, so it
+// passes the same trust rule as the bundle (#4008): trustedBundleDir judges
+// the symlink chain hop by hop and returns the resolved tree, never a link.
+func pluginSkillsRoot(claudeConfigDir, home string) (string, error) {
 	claudeDir := strings.TrimSpace(claudeConfigDir)
 	if claudeDir == "" {
 		if home == "" {
-			return ""
+			return "", nil
 		}
 		claudeDir = filepath.Join(home, ".claude")
 	}
 	candidate := filepath.Join(append([]string{claudeDir}, pluginSkillsSubpath...)...)
-	if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
-		candidate = resolved
+	if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
+		return "", nil
 	}
-	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-		return candidate
-	}
-	return ""
+	return trustedBundleDir(candidate)
 }
 
 // SkillsRootEnv is the environment variable naming an explicit skills tree:
@@ -1656,10 +1658,11 @@ func defaultRoots(workspaceRoot, exe, override, plugin string) []string {
 	})
 }
 
-// BundleRefusalKind names which trust rule refused a bundled skills tree.
+// BundleRefusalKind names which trust rule refused a skills tree: the bundle
+// (#3790) or the plugin marketplace clone (#4008).
 type BundleRefusalKind string
 
-// The trust rules a bundled skills tree can fail (#3790).
+// The trust rules a bundled or plugin skills tree can fail (#3790, #4008).
 const (
 	// BundleRefusedWritable: the resolved tree is group- or other-writable.
 	BundleRefusedWritable BundleRefusalKind = "writable"
@@ -1678,9 +1681,10 @@ const (
 	BundleRefusedNested BundleRefusalKind = "nested"
 )
 
-// BundleRefusal reports why a bundled skills tree was not trusted.
+// BundleRefusal reports why a skills tree judged by trustedBundleDir — the
+// bundle or the plugin marketplace clone (#4008) — was not trusted.
 type BundleRefusal struct {
-	Candidate string            // the <exe dir>/skills or <prefix>/skills path considered
+	Candidate string            // the bundle or marketplace skills path considered
 	Path      string            // the exact path the failing rule judged
 	Kind      BundleRefusalKind // which rule failed
 	Reason    string            // human text, e.g. "group-writable (mode drwxrwxr-x)"
@@ -1700,7 +1704,7 @@ func (r *BundleRefusal) OwnerRefusal() bool { return strings.Contains(r.Reason, 
 func (r *BundleRefusal) WritableRefusal() bool { return strings.Contains(r.Reason, "-writable (mode ") }
 
 func (r *BundleRefusal) Error() string {
-	return fmt.Sprintf("bundled skills tree %s refused: %s %s", r.Candidate, r.Path, r.Reason)
+	return fmt.Sprintf("skills tree %s refused: %s %s", r.Candidate, r.Path, r.Reason)
 }
 
 // bundleOwnerTrustedFn is the owner rule the trust walk applies; a variable so
@@ -1768,7 +1772,8 @@ func bundleSkillsRoot(exe string) (string, error) {
 // of them and not shared-writable unless sticky (#3791). Each link must have a
 // trusted owner. The resolved tree must be private to the current user or root
 // (#3774), and so must every non-symlink entry inside it (#3791). The resolved
-// path that was judged is returned, never a link.
+// path that was judged is returned, never a link. It also gates the plugin
+// marketplace tree (#4008), so a change to this rule changes both trees.
 func trustedBundleDir(path string) (string, error) {
 	refuse := func(judged string, kind BundleRefusalKind, reason string) (string, error) {
 		return "", &BundleRefusal{Candidate: path, Path: judged, Kind: kind, Reason: reason}

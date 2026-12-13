@@ -405,6 +405,13 @@ the tree, the judged path and the reason; the evidence adds `bundle_refused`,
 `NIGHTGAUGE_SKILLS_ROOT`. When another root supplies every stage, the check
 passes and its detail still ends with `bundled tree ... refused`.
 
+The plugin marketplace tree is held to the same rule (#4008). A refused one is
+not searched, so it reads as not found: the cause adds `The plugin marketplace
+skills tree <candidate> was refused: <path> <reason>`, the evidence adds
+`plugin_refused`, `plugin_refused_path` and `plugin_refused_kind`, and a
+`chmod go-w` or `chown` remedy step for its path follows any bundle step. On a
+pass the detail adds `plugin tree ... refused`.
+
 #### NGD003
 
 **`gh` CLI not found.** `gh` · `blocker`.

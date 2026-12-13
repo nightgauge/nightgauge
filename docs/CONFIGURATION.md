@@ -1577,8 +1577,8 @@ gh project field-list 10 --owner <owner> --format json \
 - Cannot use reserved prefixes: `status`, `priority`, `size`
 - Recommend lowercase with hyphens (e.g., `story-points`)
 
-**Used by:** `nightgauge project add <N>` (single-issue mode), which validates
-the list before any API call and sets each field a label maps to; see
+**Used by:** `nightgauge project add <N>` and `project add --bulk`, which
+validate the list before any API call and set each field a label maps to; see
 [CUSTOM_FIELDS.md](CUSTOM_FIELDS.md#label--field-sync).
 
 ---

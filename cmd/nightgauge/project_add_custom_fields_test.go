@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,14 @@ import (
 // fake forge holding #42 with labels and a board with a Component field.
 func projectAddCustomFieldsRun(t *testing.T, customFieldsYAML string, labels []string, args ...string) (string, string, *githubtest.Forge, error) {
 	t.Helper()
+	forge := githubtest.New(t, map[int]githubtest.Issue{42: {Labels: labels}})
+	return projectAddRun(t, customFieldsYAML, forge, append([]string{"42"}, args...)...)
+}
+
+// projectAddRun runs `project add <args>` against forge from a workspace
+// whose config.yaml carries customFieldsYAML under project.custom_fields.
+func projectAddRun(t *testing.T, customFieldsYAML string, forge *githubtest.Forge, args ...string) (string, string, *githubtest.Forge, error) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	work := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(work, ".nightgauge"), 0o755); err != nil {
@@ -27,7 +36,6 @@ func projectAddCustomFieldsRun(t *testing.T, customFieldsYAML string, labels []s
 	}
 	t.Chdir(work)
 
-	forge := githubtest.New(t, map[int]githubtest.Issue{42: {Labels: labels}})
 	forge.ProjectFields = []githubtest.ProjectField{
 		{ID: "PVTSSF_component", Name: "Component", Type: "single_select", Options: []string{"Frontend", "Backend"}},
 		{ID: "PVTF_points", Name: "Points", Type: "number"},
@@ -38,7 +46,7 @@ func projectAddCustomFieldsRun(t *testing.T, customFieldsYAML string, labels []s
 	var stderr bytes.Buffer
 	cmd.SetOut(&stderr)
 	cmd.SetErr(&stderr)
-	cmd.SetArgs(append([]string{"project", "add", "42", "--repo", "acme/widgets", "--project", "7"}, args...))
+	cmd.SetArgs(append([]string{"project", "add", "--repo", "acme/widgets", "--project", "7"}, args...))
 	var runErr error
 	stdout := captureStdout(t, func() { runErr = cmd.Execute() })
 	return stdout, stderr.String(), forge, runErr
@@ -163,5 +171,110 @@ func TestProjectAddSetsNumberFieldAndNamesFailedLabel(t *testing.T) {
 	}
 	if !strings.Contains(stderr, `using "Component:infra"`) {
 		t.Fatalf("no multiple-match warning: %q", stderr)
+	}
+}
+
+// componentWrites returns the single-select writes in order, as
+// "<itemId>=<optionId>".
+func componentWrites(forge *githubtest.Forge) []string {
+	var out []string
+	for i, m := range forge.Mutations() {
+		if m != "updateProjectV2ItemFieldValue" {
+			continue
+		}
+		input, _ := forge.MutationInputs()[i]["input"].(map[string]interface{})
+		value, _ := input["value"].(map[string]interface{})
+		if id, ok := value["singleSelectOptionId"].(string); ok {
+			out = append(out, fmt.Sprint(input["itemId"])+"="+id)
+		}
+	}
+	return out
+}
+
+type bulkJSON struct {
+	Added, Failed int
+	Items         []struct {
+		IssueNumber  int                 `json:"issueNumber"`
+		Result       string              `json:"result"`
+		CustomFields []map[string]string `json:"customFields"`
+		Error        string              `json:"error"`
+	} `json:"items"`
+}
+
+// TestProjectAddBulkSetsCustomFieldsPerIssue: --bulk applies each issue's
+// mapping and --json reports it under items[].customFields (#4079).
+func TestProjectAddBulkSetsCustomFieldsPerIssue(t *testing.T) {
+	forge := githubtest.New(t, map[int]githubtest.Issue{
+		1: {Labels: []string{"component:frontend"}},
+		2: {Labels: []string{"component:backend"}},
+	})
+	stdout, stderr, _, err := projectAddRun(t, componentFieldYAML, forge, "--bulk", "--json")
+	if err != nil {
+		t.Fatalf("project add --bulk: %v\nstderr: %s", err, stderr)
+	}
+	if got, want := componentWrites(forge), []string{"PVTI_I_1=PVTSSF_component_Frontend", "PVTI_I_2=PVTSSF_component_Backend"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("writes = %q, want %q", got, want)
+	}
+	var out bulkJSON
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("--json stdout: %v\n%s", err, stdout)
+	}
+	if out.Added != 2 || len(out.Items) != 2 || len(out.Items[0].CustomFields) != 1 || len(out.Items[1].CustomFields) != 1 ||
+		out.Items[0].CustomFields[0]["value"] != "Frontend" || out.Items[1].CustomFields[0]["value"] != "Backend" {
+		t.Fatalf("bulk JSON = %+v", out)
+	}
+}
+
+// TestProjectAddBulkFailedFieldFailsIssue: an unknown option fails that issue
+// only, and the verb exits non-zero.
+func TestProjectAddBulkFailedFieldFailsIssue(t *testing.T) {
+	forge := githubtest.New(t, map[int]githubtest.Issue{
+		1: {Labels: []string{"component:frontend"}},
+		2: {Labels: []string{"component:infra"}},
+	})
+	stdout, _, _, err := projectAddRun(t, componentFieldYAML, forge, "--bulk", "--json")
+	if err == nil || !strings.Contains(err.Error(), "1 issue(s) failed") {
+		t.Fatalf("err = %v, want a one-failure error", err)
+	}
+	var out bulkJSON
+	if jerr := json.Unmarshal([]byte(stdout), &out); jerr != nil {
+		t.Fatalf("--json stdout: %v\n%s", jerr, stdout)
+	}
+	if out.Added != 1 || out.Failed != 1 || len(out.Items) != 2 || out.Items[0].Result != "added" ||
+		out.Items[1].Result != "failed" || !strings.Contains(out.Items[1].Error, "infra") {
+		t.Fatalf("bulk JSON = %+v", out)
+	}
+}
+
+// TestProjectAddResyncsChangedLabel: re-running project add on an issue
+// already on the board writes the value for its changed label (#4079).
+func TestProjectAddResyncsChangedLabel(t *testing.T) {
+	issues := map[int]githubtest.Issue{42: {Labels: []string{"component:frontend"}}}
+	forge := githubtest.New(t, issues)
+	if _, stderr, _, err := projectAddRun(t, componentFieldYAML, forge, "42"); err != nil {
+		t.Fatalf("first add: %v\nstderr: %s", err, stderr)
+	}
+	issues[42] = githubtest.Issue{Labels: []string{"component:backend"}}
+	if _, stderr, _, err := projectAddRun(t, componentFieldYAML, forge, "42"); err != nil {
+		t.Fatalf("re-sync add: %v\nstderr: %s", err, stderr)
+	}
+	if got, want := componentWrites(forge), []string{"PVTI_I_42=PVTSSF_component_Frontend", "PVTI_I_42=PVTSSF_component_Backend"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("writes = %q, want %q", got, want)
+	}
+}
+
+// TestProjectAddBulkTextOutput: without --json, bulk prints a field line per
+// issue on stderr and a failed write exits non-zero.
+func TestProjectAddBulkTextOutput(t *testing.T) {
+	forge := githubtest.New(t, map[int]githubtest.Issue{
+		1: {Labels: []string{"component:frontend"}},
+		2: {Labels: []string{"component:infra"}},
+	})
+	_, stderr, _, err := projectAddRun(t, componentFieldYAML, forge, "--bulk")
+	if err == nil || !strings.Contains(err.Error(), "1 issue(s) failed") {
+		t.Fatalf("err = %v, want a one-failure error", err)
+	}
+	if !strings.Contains(stderr, "Set Component = Frontend on #1") {
+		t.Fatalf("no field line for #1 on stderr: %q", stderr)
 	}
 }

@@ -1,6 +1,11 @@
 package forgetypes
 
-import pkgtypes "github.com/nightgauge/nightgauge/pkg/types"
+import (
+	"context"
+	"fmt"
+
+	pkgtypes "github.com/nightgauge/nightgauge/pkg/types"
+)
 
 // BoardItem represents an item on a forge's project/board view.
 // Aliased from pkg/types.BoardItem.
@@ -25,6 +30,51 @@ type BulkAddResult struct {
 	Failed  int      `json:"failed"`
 	Errors  []string `json:"errors"`
 	Mode    string   `json:"mode"`
+	// Items records the per-issue outcome, in input order.
+	Items []BulkAddItem `json:"items"`
+}
+
+// AfterAddFunc runs after an issue is added to the board. labels are the
+// issue's labels as the adapter read them (GitHub re-reads them per issue). A non-nil error marks the issue failed.
+type AfterAddFunc func(ctx context.Context, issue Issue, itemID string, labels []string) ([]AppliedField, error)
+
+// AppliedField is one custom field value written to a board item.
+type AppliedField struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+// BulkAddItem.Result values.
+const (
+	BulkAddAdded  = "added"
+	BulkAddFailed = "failed"
+)
+
+// BulkAddItem is the outcome of one issue in a bulk add.
+type BulkAddItem struct {
+	IssueNumber  int            `json:"issueNumber"`
+	ItemID       string         `json:"itemId,omitempty"`
+	Result       string         `json:"result"` // BulkAddAdded | BulkAddFailed
+	CustomFields []AppliedField `json:"customFields"`
+	Error        string         `json:"error,omitempty"`
+}
+
+// Record tallies one issue's outcome into the result. A non-nil err marks
+// the issue failed; fields may be nil.
+func (r *BulkAddResult) Record(number int, itemID string, fields []AppliedField, err error) {
+	if fields == nil {
+		fields = []AppliedField{}
+	}
+	item := BulkAddItem{IssueNumber: number, ItemID: itemID, Result: BulkAddAdded, CustomFields: fields}
+	if err != nil {
+		r.Failed++
+		r.Errors = append(r.Errors, fmt.Sprintf("#%d: %s", number, err))
+		item.Result = BulkAddFailed
+		item.Error = err.Error()
+	} else {
+		r.Added++
+	}
+	r.Items = append(r.Items, item)
 }
 
 // FieldDrift represents a detected field value mismatch between a labeled

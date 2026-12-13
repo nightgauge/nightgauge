@@ -340,16 +340,16 @@ func TestPluginSkillsRootFollowsClaudeConfigDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pluginSkillsRoot(configDir, home); got != want {
+	if got := pluginRootOnly(t, configDir, home); got != want {
 		t.Errorf("pluginSkillsRoot with CLAUDE_CONFIG_DIR = %q, want %q", got, want)
 	}
-	if got := pluginSkillsRoot("", t.TempDir()); got != "" {
+	if got := pluginRootOnly(t, "", t.TempDir()); got != "" {
 		t.Errorf("pluginSkillsRoot with no marketplace tree = %q, want \"\"", got)
 	}
-	if got := pluginSkillsRoot(t.TempDir(), home); got != "" {
+	if got := pluginRootOnly(t, t.TempDir(), home); got != "" {
 		t.Errorf("CLAUDE_CONFIG_DIR without a tree fell back to ~/.claude: %q", got)
 	}
-	if got := pluginSkillsRoot("  ", home); got != homeWant {
+	if got := pluginRootOnly(t, "  ", home); got != homeWant {
 		t.Errorf("whitespace CLAUDE_CONFIG_DIR = %q, want the ~/.claude tree %q", got, homeWant)
 	}
 	fileHome := t.TempDir()
@@ -360,11 +360,148 @@ func TestPluginSkillsRootFollowsClaudeConfigDir(t *testing.T) {
 	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := pluginSkillsRoot("", fileHome); got != "" {
+	if got := pluginRootOnly(t, "", fileHome); got != "" {
 		t.Errorf("a regular file at the skills path = %q, want \"\"", got)
 	}
-	if got := pluginSkillsRoot("", ""); got != "" {
+	if got := pluginRootOnly(t, "", ""); got != "" {
 		t.Errorf("pluginSkillsRoot with no home = %q, want \"\"", got)
+	}
+}
+
+// pluginRootOnly is pluginSkillsRoot's root; it fails the test on a refusal.
+func pluginRootOnly(t *testing.T, claudeConfigDir, home string) string {
+	t.Helper()
+	root, err := pluginSkillsRoot(claudeConfigDir, home)
+	if err != nil {
+		t.Fatalf("pluginSkillsRoot(%q, %q) refused: %v", claudeConfigDir, home, err)
+	}
+	return root
+}
+
+// wantPluginRefusal asserts pluginSkillsRoot(claudeDir, "") refused with kind
+// and judged path.
+func wantPluginRefusal(t *testing.T, claudeDir string, kind BundleRefusalKind, path string) *BundleRefusal {
+	t.Helper()
+	root, err := pluginSkillsRoot(claudeDir, "")
+	if root != "" {
+		t.Fatalf("pluginSkillsRoot = %q, want a refusal", root)
+	}
+	var refusal *BundleRefusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("pluginSkillsRoot error = %v, want *BundleRefusal", err)
+	}
+	if refusal.Kind != kind {
+		t.Fatalf("refusal kind = %q (%v), want %q", refusal.Kind, refusal, kind)
+	}
+	if path != "" && refusal.Path != path {
+		t.Fatalf("refusal path = %q, want %q", refusal.Path, path)
+	}
+	if refusal.Reason == "" || !strings.Contains(refusal.Error(), refusal.Path) {
+		t.Fatalf("refusal %v lacks a reason or path", refusal)
+	}
+	return refusal
+}
+
+// marketplaceSkillsPath is the marketplace skills path under claudeDir.
+func marketplaceSkillsPath(claudeDir string) string {
+	return filepath.Join(append([]string{claudeDir}, pluginSkillsSubpath...)...)
+}
+
+// TestPluginSkillsRootRefusesAnUntrustedTree is #4008: the plugin marketplace
+// tree renders into prompts, so it passes the bundle trust rule and a refusal
+// names the rule and the path it judged.
+func TestPluginSkillsRootRefusesAnUntrustedTree(t *testing.T) {
+	for _, mode := range []os.FileMode{0o775, 0o757, 0o777} {
+		t.Run("writable tree "+mode.String(), func(t *testing.T) {
+			claudeDir := privateDir(t)
+			tree := writeMarketplaceTree(t, claudeDir)
+			chmodRestore(t, tree, mode)
+			wantPluginRefusal(t, claudeDir, BundleRefusedWritable, realPath(t, tree))
+		})
+	}
+	t.Run("untrusted owner", func(t *testing.T) {
+		claudeDir := privateDir(t)
+		tree := realPath(t, writeMarketplaceTree(t, claudeDir))
+		orig := bundleOwnerTrustedFn
+		bundleOwnerTrustedFn = func(info fs.FileInfo) bool { return info.Name() != filepath.Base(tree) || !info.IsDir() }
+		t.Cleanup(func() { bundleOwnerTrustedFn = orig })
+		wantPluginRefusal(t, claudeDir, BundleRefusedOwner, tree)
+	})
+	for _, tc := range []struct {
+		mode os.FileMode
+		want bool
+	}{{0o755, true}, {0o777, false}} {
+		t.Run("symlinked tree target "+tc.mode.String(), func(t *testing.T) {
+			claudeDir := privateDir(t)
+			target := writeMarketplaceTree(t, privateDir(t))
+			chmodRestore(t, target, tc.mode)
+			link := marketplaceSkillsPath(claudeDir)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want {
+				if got := pluginRootOnly(t, claudeDir, ""); got != realPath(t, target) {
+					t.Fatalf("pluginSkillsRoot = %q, want the resolved target %q", got, realPath(t, target))
+				}
+				return
+			}
+			wantPluginRefusal(t, claudeDir, BundleRefusedWritable, realPath(t, target))
+		})
+	}
+	t.Run("link with an untrusted owner", func(t *testing.T) {
+		claudeDir := privateDir(t)
+		target := writeMarketplaceTree(t, privateDir(t))
+		link := marketplaceSkillsPath(claudeDir)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		orig := bundleOwnerTrustedFn
+		bundleOwnerTrustedFn = func(info fs.FileInfo) bool { return info.Mode()&fs.ModeSymlink == 0 }
+		t.Cleanup(func() { bundleOwnerTrustedFn = orig })
+		wantPluginRefusal(t, claudeDir, BundleRefusedSymlink,
+			filepath.Join(realPath(t, filepath.Dir(link)), skillsDirName))
+	})
+	t.Run("writable container", func(t *testing.T) {
+		claudeDir := privateDir(t)
+		tree := writeMarketplaceTree(t, claudeDir)
+		chmodRestore(t, filepath.Dir(tree), 0o777)
+		wantPluginRefusal(t, claudeDir, BundleRefusedContainer, realPath(t, filepath.Dir(tree)))
+	})
+	t.Run("group-writable nested SKILL.md", func(t *testing.T) {
+		claudeDir := privateDir(t)
+		tree := writeMarketplaceTree(t, claudeDir)
+		skill := filepath.Join(tree, StageSkillDirs["issue-pickup"], "SKILL.md")
+		if err := os.Chmod(skill, 0o664); err != nil {
+			t.Fatal(err)
+		}
+		wantPluginRefusal(t, claudeDir, BundleRefusedNested, realPath(t, skill))
+	})
+}
+
+// TestDefaultRootsOmitsARefusedPluginTree is #4008: a refused marketplace tree
+// is not searched, so a stage nothing else holds does not resolve from it.
+func TestDefaultRootsOmitsARefusedPluginTree(t *testing.T) {
+	home := privateDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(SkillsRootEnv, "")
+	tree := writeMarketplaceTree(t, filepath.Join(home, ".claude"))
+	chmodRestore(t, tree, 0o777)
+
+	roots := DefaultRoots(t.TempDir())
+	for _, root := range roots {
+		if root == tree || root == realPath(t, tree) {
+			t.Fatalf("roots = %v, want the refused marketplace tree omitted", roots)
+		}
+	}
+	if _, err := Locate("issue-pickup", roots); err == nil {
+		t.Fatalf("Locate resolved issue-pickup from %v; want not found", roots)
 	}
 }
 

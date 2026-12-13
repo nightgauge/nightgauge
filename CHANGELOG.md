@@ -14,6 +14,29 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **`project add --bulk` applies `project.custom_fields` label mappings
+  (#4079).** Each added issue gets the same label-to-field writes as
+  single-issue mode. An issue whose write fails counts as failed and the verb
+  exits non-zero, also under `--json`. `--json` adds `items[]` with each
+  issue's result and `customFields`. To re-sync fields after relabelling,
+  re-run `project add` (single or `--bulk`).
+
+- **The Claude Code plugin's skills tree must pass the bundle trust rule
+  (#4008).** The marketplace clone under
+  `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` is now judged like
+  the bundled tree: symlinks hop by hop, owner, shared-write on the tree, its
+  container, its ancestors and its entries. A refused tree is not searched; `nightgauge skill
+roots` and `skill render` print `plugin refused: <reason>`, the scheduler
+  logs a warning, and `nightgauge doctor` names the refused path, the rule and
+  a `chmod go-w` or `chown` fix.
+- **The dashboard stops recomputing analytics on every pipeline event (#4001).**
+  Token-usage and tool-call updates reuse the per-mode cost rollup, the
+  budget-vs-actual stats and the cost-cap rows until the run history or the
+  config changes, so the config file is no longer re-read once per stage on
+  each event. Widgets whose data is unchanged are not re-rendered.
+
 ### Added
 
 - **`project add` sets custom board fields from labels (#3965).**
