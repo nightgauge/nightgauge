@@ -229,7 +229,7 @@ func (f *fakeProjectService) AddIssueByNumber(_ context.Context, _, _ string, _ 
 	f.calls = append(f.calls, "AddIssueByNumber")
 	return f.addItemResp, nil
 }
-func (f *fakeProjectService) BulkAddIssues(_ context.Context, _, _ string, _ []forgetypes.Issue) forgetypes.BulkAddResult {
+func (f *fakeProjectService) BulkAddIssues(_ context.Context, _, _ string, _ []forgetypes.Issue, _ forgetypes.AfterAddFunc) forgetypes.BulkAddResult {
 	return forgetypes.BulkAddResult{}
 }
 func (f *fakeProjectService) SyncStatus(_ context.Context, _, _ string, _ int, _ string) error {

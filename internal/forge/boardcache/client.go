@@ -302,9 +302,9 @@ func (p *invalidatingProject) AddIssueByNumber(ctx context.Context, owner, repo 
 	return p.ProjectService.AddIssueByNumber(ctx, owner, repo, number)
 }
 
-func (p *invalidatingProject) BulkAddIssues(ctx context.Context, owner, repo string, issues []forgetypes.Issue) forgetypes.BulkAddResult {
+func (p *invalidatingProject) BulkAddIssues(ctx context.Context, owner, repo string, issues []forgetypes.Issue, afterAdd forgetypes.AfterAddFunc) forgetypes.BulkAddResult {
 	defer p.invalidate()
-	return p.ProjectService.BulkAddIssues(ctx, owner, repo, issues)
+	return p.ProjectService.BulkAddIssues(ctx, owner, repo, issues, afterAdd)
 }
 
 func (p *invalidatingProject) SyncStatus(ctx context.Context, owner, repo string, issueNumber int, status string) error {

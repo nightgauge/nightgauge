@@ -45,6 +45,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/focus"
 	"github.com/nightgauge/nightgauge/internal/forge"
 	"github.com/nightgauge/nightgauge/internal/forge/boardcache"
+	forgetypes "github.com/nightgauge/nightgauge/internal/forge/types"
 	gitpkg "github.com/nightgauge/nightgauge/internal/git"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/hooks"
@@ -3954,12 +3955,14 @@ func projectAddCmd() *cobra.Command {
 		Short: "Add issue to project board with field mappings",
 		Long: `Add an issue to the project board and set fields from its labels.
 
-priority:*, size:* and status:* labels set the standard fields. In single-issue
-mode, project.custom_fields in .nightgauge/config.yaml maps further label
-prefixes to custom board fields (see docs/CUSTOM_FIELDS.md); the config is
-validated before any network call, and a failed field write exits non-zero.
---json reports the custom fields set as "customFields". --bulk does not apply
-custom fields.`,
+priority:*, size:* and status:* labels set the standard fields.
+project.custom_fields in .nightgauge/config.yaml maps further label prefixes
+to custom board fields (see docs/CUSTOM_FIELDS.md); the config is validated
+before any network call, and a failed field write exits non-zero. --json
+reports the custom fields set as "customFields". In --bulk
+mode an issue whose field write fails counts as failed, and --json reports
+each issue's fields under "items[].customFields". Re-running project add on an
+issue already on the board re-syncs its fields from its current labels.`,
 		Args: cobra.MaximumNArgs(1),
 		Example: `  nightgauge project add 42
   nightgauge project add 42 --status Ready
@@ -4026,10 +4029,25 @@ custom fields.`,
 					issues = filtered
 				}
 
-				result := svc.BulkAddIssues(cmd.Context(), ownerPart, repoPart, issues)
+				afterAdd := func(ctx context.Context, issue forgetypes.Issue, itemID string, issueLabels []string) ([]forgetypes.AppliedField, error) {
+					return applyCustomFields(ctx, svc, customFields, itemID, issue.Number, issueLabels, cmd.ErrOrStderr())
+				}
+				result := svc.BulkAddIssues(cmd.Context(), ownerPart, repoPart, issues, afterAdd)
 
 				if outputJSON {
-					return printJSON(result)
+					if err := printJSON(result); err != nil {
+						return err
+					}
+					if result.Failed > 0 {
+						return fmt.Errorf("%d issue(s) failed", result.Failed)
+					}
+					return nil
+				}
+
+				for _, item := range result.Items {
+					for _, f := range item.CustomFields {
+						fmt.Fprintf(cmd.ErrOrStderr(), "Set %s = %s on #%d\n", f.Field, f.Value, item.IssueNumber)
+					}
 				}
 
 				fmt.Printf("Bulk add: %d total, %d added, %d skipped, %d failed\n",
@@ -4038,7 +4056,7 @@ custom fields.`,
 					fmt.Printf("  error: %s\n", e)
 				}
 				if result.Failed > 0 {
-					return fmt.Errorf("%d issue(s) failed to add", result.Failed)
+					return fmt.Errorf("%d issue(s) failed", result.Failed)
 				}
 				return nil
 			}
@@ -4068,20 +4086,9 @@ custom fields.`,
 
 			// Label → custom-field sync (#3965). Like --status, a failed field
 			// write fails the verb.
-			assignments, warnings := customfields.Resolve(customFields, issueLabels)
-			for _, w := range warnings {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: #%d: %s\n", number, w)
-			}
-			type appliedField struct {
-				Field string `json:"field"`
-				Value string `json:"value"`
-			}
-			appliedFields := []appliedField{}
-			for _, a := range assignments {
-				if err := customfields.Apply(cmd.Context(), svc, itemID, a); err != nil {
-					return fmt.Errorf("set custom field %s from label %q on #%d: %w", a.Field, a.Label, number, err)
-				}
-				appliedFields = append(appliedFields, appliedField{Field: a.Field, Value: a.Value})
+			appliedFields, err := applyCustomFields(cmd.Context(), svc, customFields, itemID, number, issueLabels, cmd.ErrOrStderr())
+			if err != nil {
+				return err
 			}
 
 			if outputJSON {
@@ -4117,6 +4124,25 @@ custom fields.`,
 	cmd.Flags().StringVar(&milestone, "milestone", "", "Filter issues by milestone title (bulk mode only)")
 	cmd.Flags().StringArrayVar(&labels, "label", nil, "Filter issues by label (repeatable, bulk mode only)")
 	return cmd
+}
+
+// applyCustomFields writes the project.custom_fields values the issue's labels
+// map to (#3965, #4079). Resolve warnings go to stderr; the first failed write
+// stops and is returned. Single and bulk project add share it.
+func applyCustomFields(ctx context.Context, w customfields.Writer, fields []config.CustomFieldConfig,
+	itemID string, number int, labels []string, stderr io.Writer) ([]forgetypes.AppliedField, error) {
+	assignments, warnings := customfields.Resolve(fields, labels)
+	for _, warn := range warnings {
+		fmt.Fprintf(stderr, "warning: #%d: %s\n", number, warn)
+	}
+	applied := []forgetypes.AppliedField{}
+	for _, a := range assignments {
+		if err := customfields.Apply(ctx, w, itemID, a); err != nil {
+			return applied, fmt.Errorf("set custom field %s from label %q on #%d: %w", a.Field, a.Label, number, err)
+		}
+		applied = append(applied, forgetypes.AppliedField{Field: a.Field, Value: a.Value})
+	}
+	return applied, nil
 }
 
 func projectSyncStatusCmd() *cobra.Command {
