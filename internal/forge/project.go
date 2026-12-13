@@ -13,7 +13,10 @@ type ProjectService interface {
 	// Item membership.
 	AddItem(ctx context.Context, contentNodeID string) (string, error)
 	AddIssueByNumber(ctx context.Context, owner, repo string, number int) (string, error)
-	BulkAddIssues(ctx context.Context, owner, repo string, issues []forgetypes.Issue) forgetypes.BulkAddResult
+	// BulkAddIssues adds each issue in turn, continuing past failures. A
+	// non-nil afterAdd runs on every added issue; its error marks that issue
+	// failed in Failed, Errors and Items.
+	BulkAddIssues(ctx context.Context, owner, repo string, issues []forgetypes.Issue, afterAdd forgetypes.AfterAddFunc) forgetypes.BulkAddResult
 
 	// Status routing.
 	SyncStatus(ctx context.Context, owner, repo string, issueNumber int, status string) error

@@ -1353,7 +1353,8 @@ nightgauge project add <issue-number> --status Ready
 # Bulk-add all open issues matching filters to project board
 # --bulk: fetches all open issues, adds each to the board (fail-continue)
 # --label: filter by label (repeatable); --milestone: filter by milestone title
-# --json: returns { total, added, skipped, failed, errors, mode }
+# Applies project.custom_fields label mappings to each issue (#4079)
+# --json: returns { total, added, skipped, failed, errors, mode, items }
 nightgauge project add --bulk [--milestone "Sprint 1"] [--label type:feature] [--json]
 
 # Set Priority, Size, and/or Status fields on a board item
@@ -1408,8 +1409,10 @@ canonical>"` (empty string when the flag is omitted).
 forbidden (mutually exclusive). Issues are added sequentially (deterministic, rate-limit safe).
 `--label` is repeatable (`--label type:feature --label type:bug`). `--milestone` filters
 client-side by milestone title. Errors are accumulated — all issues are attempted even if some
-fail. Non-zero exit if any issue failed to add. JSON output includes `total`, `added`,
-`skipped`, `failed`, `errors`, and `mode: "bulk"`.
+fail. Each added issue gets its `project.custom_fields` label mappings; a failed field write
+counts the issue as failed. Non-zero exit if any issue failed. JSON output includes `total`,
+`added`, `skipped`, `failed`, `errors`, `mode: "bulk"`, and `items[]` (`issueNumber`,
+`itemId`, `result`, `customFields`, `error`).
 
 **`project set-field --start-date / --target-date` notes**: Accepts ISO 8601 `YYYY-MM-DD`
 format only. Validation runs before any API call — invalid formats fail immediately with no

@@ -16,6 +16,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **`project add --bulk` applies `project.custom_fields` label mappings
+  (#4079).** Each added issue gets the same label-to-field writes as
+  single-issue mode. An issue whose write fails counts as failed and the verb
+  exits non-zero, also under `--json`. `--json` adds `items[]` with each
+  issue's result and `customFields`. To re-sync fields after relabelling,
+  re-run `project add` (single or `--bulk`).
+
 - **The Claude Code plugin's skills tree must pass the bundle trust rule
   (#4008).** The marketplace clone under
   `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` is now judged like

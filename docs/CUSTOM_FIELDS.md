@@ -228,9 +228,16 @@ are reported as a warning. A failed field write exits non-zero, as a failed
 `--status` write does. `--json` reports the fields set as
 `"customFields": [{"field": "Component", "value": "Frontend"}]`.
 
-The mapping is applied only by single-issue `project add`: `project add --bulk`
-and later label changes do not re-apply it. Run `nightgauge project add <N>`
-again after relabelling an issue.
+`project add --bulk` applies the same mapping to each issue it adds (#4079).
+An issue whose field write fails counts as failed, and the verb exits
+non-zero. `--json` reports each issue's fields under
+`"items": [{"issueNumber": 1, "result": "added", "customFields": [...]}]`.
+
+Label changes made after an issue is on the board are not applied
+automatically. To re-sync, re-run `nightgauge project add <N>` (or
+`project add --bulk` with the same filters). Adding an issue that is already on
+the board is a no-op, so the re-run only re-reads the issue's current labels and
+writes the mapped fields again.
 
 ## Discovery and Setup
 

@@ -95,7 +95,7 @@ func TestProjectService_BulkAddIssues_TalliesAddAndError(t *testing.T) {
 	res := p.BulkAddIssues(context.Background(), "o", "r", []forgetypes.Issue{
 		{Number: 1},
 		{Number: 2},
-	})
+	}, nil)
 	if res.Total != 2 {
 		t.Errorf("Total = %d, want 2", res.Total)
 	}
@@ -104,6 +104,52 @@ func TestProjectService_BulkAddIssues_TalliesAddAndError(t *testing.T) {
 	}
 	if res.Failed < 1 {
 		t.Errorf("Failed = %d, want at least 1 (issue #2 has no stub)", res.Failed)
+	}
+}
+
+// TestProjectService_BulkAddIssues_AfterAdd: the callback receives the item ID
+// and the issue's labels, its fields land on the item, and its error marks
+// the issue failed (#4079).
+func TestProjectService_BulkAddIssues_AfterAdd(t *testing.T) {
+	srv := newStubServer(t)
+	installLicenseHandler(srv, EditionCE)
+	srv.mux.HandleFunc("/api/v4/projects/o%2Fr/labels", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{}`))
+	})
+	installIssueDispatcher(srv, 1, MarshalRawIssue(1, "x", nil))
+	installIssueDispatcher(srv, 3, MarshalRawIssue(3, "y", nil))
+
+	c := NewClient(srv.srv.URL, "tok")
+	p := NewProjectServiceFor(c, "o", "r", StrategyLabelStatus, 0)
+
+	var gotItems []string
+	var gotLabels [][]string
+	res := p.BulkAddIssues(context.Background(), "o", "r", []forgetypes.Issue{
+		{Number: 1, Labels: []string{"component:frontend"}},
+		{Number: 3, Labels: []string{"component:infra"}},
+	}, func(_ context.Context, iss forgetypes.Issue, itemID string, labels []string) ([]forgetypes.AppliedField, error) {
+		gotItems = append(gotItems, itemID)
+		gotLabels = append(gotLabels, labels)
+		if iss.Number == 3 {
+			return nil, errors.New("no option infra")
+		}
+		return []forgetypes.AppliedField{{Field: "Component", Value: "Frontend"}}, nil
+	})
+	if res.Added != 1 || res.Failed != 1 || len(res.Items) != 2 {
+		t.Fatalf("Added=%d Failed=%d Items=%d, want 1/1/2: %+v", res.Added, res.Failed, len(res.Items), res)
+	}
+	if len(gotItems) != 2 || !strings.HasSuffix(gotItems[0], "#1") || gotLabels[1][0] != "component:infra" {
+		t.Fatalf("callback args items=%q labels=%q", gotItems, gotLabels)
+	}
+	if it := res.Items[0]; it.Result != "added" || len(it.CustomFields) != 1 || it.CustomFields[0].Value != "Frontend" {
+		t.Errorf("item #1 = %+v", it)
+	}
+	if it := res.Items[1]; it.Result != "failed" || it.ItemID == "" || !strings.Contains(it.Error, "infra") {
+		t.Errorf("item #3 = %+v", it)
+	}
+	if len(res.Errors) != 1 || !strings.HasPrefix(res.Errors[0], "#3: ") {
+		t.Errorf("Errors = %q, want one #3: entry", res.Errors)
 	}
 }
 

@@ -742,7 +742,7 @@ func TestBulkAddIssues_NetworkFail(t *testing.T) {
 		{NodeID: "I_3", Number: 3, Title: "Issue 3", State: "OPEN"},
 	}
 
-	result := svc.BulkAddIssues(context.Background(), "nightgauge", "nightgauge", issues)
+	result := svc.BulkAddIssues(context.Background(), "nightgauge", "nightgauge", issues, nil)
 	if result.Total != 3 {
 		t.Errorf("Total = %d, want 3", result.Total)
 	}
@@ -758,7 +758,7 @@ func TestBulkAddIssues_NetworkFail(t *testing.T) {
 // TestBulkAddIssues_Empty verifies BulkAddIssues handles an empty issue list.
 func TestBulkAddIssues_Empty(t *testing.T) {
 	svc := NewProjectService(NewClientWithToken("test"), "nightgauge", 1)
-	result := svc.BulkAddIssues(context.Background(), "nightgauge", "nightgauge", nil)
+	result := svc.BulkAddIssues(context.Background(), "nightgauge", "nightgauge", nil, nil)
 	if result.Total != 0 {
 		t.Errorf("Total = %d, want 0", result.Total)
 	}
