@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A billing rejection on a stored provider key pauses only that key's repositories (#3925).**
+  When the failed stage ran on a key stored with `nightgauge auth provider set`, autonomous
+  mode marks the key exhausted and pauses the repositories in its scope. Repositories on the
+  default login or another key keep dispatching. A rejection on the default login still
+  pauses the whole fleet.
 - **Dependabot card action links follow the same web-URL rule as card bodies (#4072).**
   A `javascript:`, `data:`, relative or whitespace-bearing link is skipped in favour
   of the next valid one (PR, then alert, then advisory), or the card carries no link.

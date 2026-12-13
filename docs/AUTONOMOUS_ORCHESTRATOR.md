@@ -601,8 +601,8 @@ before completing its first cycle must not leave `state.json` claiming
 #### The machine-halt latch (Issue #405)
 
 When the scheduler halts the fleet _on its own_ — a terminal stage failure
-(`haltQueueOnSlotFailure`), a provider billing rejection (`providerBilling`,
-Issue #3769), a safety-rail trip, a cascading-failure trip — it
+(`haltQueueOnSlotFailure`), a provider billing rejection on the default login
+(`providerBilling`, Issue #3769), a safety-rail trip, a cascading-failure trip — it
 raises a blocking card and waits for a person. That fact is recorded as its own
 persisted field, `machineHalt: { tag, status }`, **not** inferred from
 `status`:
@@ -622,8 +622,12 @@ whatever the exit wrote; `Run()` does the same, so the loop comes up
 alive-but-halted and dispatches nothing.
 
 The provider-billing halt is raised by the first stage the provider rejects for
-billing while the fleet is running: every other issue on the account would meet
-the same rejection. Runs in flight finish; a later rejection parks only its own
+billing on the default login while the fleet is running: every other issue on
+that account would meet the same rejection. A rejection on a stored provider
+key (#3925) breaks only that key, so it raises no fleet halt: the key is marked
+exhausted and each repository in its `use_for.repos` gets a
+`providerKeyExhausted` repo halt, while repositories on the default login or
+another key keep dispatching. Runs in flight finish; a later rejection parks only its own
 issue and keeps the first issue as the named trigger. The fleet card's
 **Resume dispatch** option, like `nightgauge autonomous resume`, clears it.
 
@@ -1239,7 +1243,9 @@ cleared **only** by an explicit human action:
 Nothing auto-clears it. Narrowing the blast radius does not remove the gate.
 
 A second trigger writes the same record: `providerKeyExhausted`, raised when a
-stored provider API key under `on_exhausted: halt` can no longer be used. It
+stored provider API key under `on_exhausted: halt` can no longer be used, or
+when the provider rejects a stage on a stored key for billing, whatever
+`on_exhausted` says (#3925). It
 pauses every repository in the key's `use_for.repos` at once (#3852; see
 [CONFIGURATION.md](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key)).
 
