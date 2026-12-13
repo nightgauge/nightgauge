@@ -233,11 +233,20 @@ An issue whose field write fails counts as failed, and the verb exits
 non-zero. `--json` reports each issue's fields under
 `"items": [{"issueNumber": 1, "result": "added", "customFields": [...]}]`.
 
+Labels are the source of truth for mapped fields. A mapped field with no
+matching label is cleared, and `--json` reports it as
+`{"field": "Component", "value": "", "cleared": true}`. A label that matches
+but gives an unusable value (a non-number for a `number` field) only warns: the
+field is neither set nor cleared. A failed clear fails the issue like a failed
+write. A manual board edit to a mapped field is overwritten on the next
+`project add`, and each unlabeled mapped field costs one clear mutation per
+issue, including on a first add.
+
 Label changes made after an issue is on the board are not applied
 automatically. To re-sync, re-run `nightgauge project add <N>` (or
 `project add --bulk` with the same filters). Adding an issue that is already on
-the board is a no-op, so the re-run only re-reads the issue's current labels and
-writes the mapped fields again.
+the board is a no-op, so the re-run only re-reads the issue's current labels,
+writes the mapped fields again and clears those whose label was removed.
 
 ## Discovery and Setup
 

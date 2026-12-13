@@ -123,6 +123,43 @@ func (w *recordingWriter) SetNumberField(_ context.Context, _, field string, val
 	return nil
 }
 
+func (w *recordingWriter) ClearField(_ context.Context, _, field string) error {
+	w.writes = append(w.writes, "clear "+field)
+	return nil
+}
+
+// TestUnlabeled: a field is unlabeled when no label matches its prefix with a
+// non-empty suffix, under the same rule Resolve applies (#4079).
+func TestUnlabeled(t *testing.T) {
+	fields := []config.CustomFieldConfig{
+		field("Component", "component", TypeSingleSelect, nil),
+		field("Team", "team:", TypeText, nil),
+		field("Points", "points", TypeNumber, nil),
+	}
+	for _, tc := range []struct {
+		name   string
+		labels []string
+		want   []string
+	}{
+		{"no labels", nil, []string{"Component", "Team", "Points"}},
+		{"matching label", []string{"component:frontend"}, []string{"Team", "Points"}},
+		{"case-folded prefix", []string{"COMPONENT:x", "Team:core"}, []string{"Points"}},
+		{"trailing-colon prefix matches", []string{"team:core"}, []string{"Component", "Points"}},
+		{"empty suffix counts as unlabeled", []string{"component:", "component: ", "team"}, []string{"Component", "Team", "Points"}},
+		{"unusable number value still matches", []string{"points:lots"}, []string{"Component", "Team"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, f := range Unlabeled(fields, tc.labels) {
+				got = append(got, f.Name)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Unlabeled(%q) = %q, want %q", tc.labels, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestApply(t *testing.T) {
 	ctx := context.Background()
 	w := &recordingWriter{}

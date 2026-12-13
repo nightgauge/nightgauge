@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -1010,5 +1011,48 @@ func TestSetSingleSelectField_ExactMatchWinsOverCaseVariant(t *testing.T) {
 				t.Errorf("no folding happened, so no WARN should be logged; log: %s", logged)
 			}
 		})
+	}
+}
+
+// TestClearField sends clearProjectV2ItemFieldValue with the project, item
+// and resolved field ids, and refuses a field the board does not have (#4079).
+func TestClearField(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"clearProjectV2ItemFieldValue":{"clientMutationId":null}}}`))
+	}))
+	defer srv.Close()
+
+	svc := NewProjectService(NewClientWithURL("test", srv.URL), "nightgauge", 5)
+	svc.projectID = "PVT_123"
+	svc.fields["Component"] = projectFieldInfo{ID: "PVTSSF_component", Type: "single_select"}
+
+	if err := svc.ClearField(context.Background(), "PVTI_1", "Component"); err != nil {
+		t.Fatalf("ClearField: %v", err)
+	}
+	var req struct {
+		Query     string `json:"query"`
+		Variables struct {
+			Input map[string]string `json:"input"`
+		} `json:"variables"`
+	}
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("request body: %v\n%s", err, body)
+	}
+	if !strings.Contains(req.Query, "clearProjectV2ItemFieldValue(input: $input)") ||
+		!strings.Contains(req.Query, "ClearProjectV2ItemFieldValueInput!") {
+		t.Fatalf("query = %q, want a clearProjectV2ItemFieldValue mutation", req.Query)
+	}
+	want := map[string]string{"projectId": "PVT_123", "itemId": "PVTI_1", "fieldId": "PVTSSF_component"}
+	if fmt.Sprint(req.Variables.Input) != fmt.Sprint(want) {
+		t.Fatalf("input = %v, want %v", req.Variables.Input, want)
+	}
+
+	err := svc.ClearField(context.Background(), "PVTI_1", "Team")
+	if err == nil || !strings.Contains(err.Error(), `field "Team" not found`) {
+		t.Fatalf("ClearField(Team) = %v, want a field-not-found error", err)
 	}
 }

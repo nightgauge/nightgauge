@@ -962,6 +962,19 @@ type updateProjectFieldMutation struct {
 	} `graphql:"updateProjectV2ItemFieldValue(input: $input)"`
 }
 
+// ClearProjectV2ItemFieldValueInput matches GitHub's GraphQL input type.
+type ClearProjectV2ItemFieldValueInput struct {
+	ProjectID graphql.ID `json:"projectId"`
+	ItemID    graphql.ID `json:"itemId"`
+	FieldID   graphql.ID `json:"fieldId"`
+}
+
+type clearProjectFieldMutation struct {
+	ClearProjectV2ItemFieldValue struct {
+		ClientMutationID *graphql.String
+	} `graphql:"clearProjectV2ItemFieldValue(input: $input)"`
+}
+
 // --- Project Field Creation/Update Mutations ---
 
 // SingleSelectFieldOption is a single option for a SINGLE_SELECT project field.

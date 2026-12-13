@@ -38,10 +38,13 @@ type BulkAddResult struct {
 // issue's labels as the adapter read them (GitHub re-reads them per issue). A non-nil error marks the issue failed.
 type AfterAddFunc func(ctx context.Context, issue Issue, itemID string, labels []string) ([]AppliedField, error)
 
-// AppliedField is one custom field value written to a board item.
+// AppliedField is one custom field value written to a board item. Cleared
+// marks a field whose value was removed because no label maps to it; its
+// Value is then empty.
 type AppliedField struct {
-	Field string `json:"field"`
-	Value string `json:"value"`
+	Field   string `json:"field"`
+	Value   string `json:"value"`
+	Cleared bool   `json:"cleared,omitempty"`
 }
 
 // BulkAddItem.Result values.
