@@ -14,6 +14,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **The dashboard stops recomputing analytics on every pipeline event (#4001).**
+  Token-usage and tool-call updates reuse the per-mode cost rollup, the
+  budget-vs-actual stats and the cost-cap rows until the run history or the
+  config changes, so the config file is no longer re-read once per stage on
+  each event. Widgets whose data is unchanged are not re-rendered.
+
 ### Added
 
 - **`project add` sets custom board fields from labels (#3965).**
