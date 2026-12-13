@@ -240,8 +240,8 @@ The `custom_fields` mapping describes this one-way sync:
 3. Label suffix "frontend" maps to option "Frontend"
 4. The project field is updated via GraphQL
 
-No `nightgauge` command applies the mapping today: the hook script that did,
-`add-to-project.sh`, was removed, and `nightgauge project add` sets only the
+No `nightgauge` command applies the mapping today: the former hook script
+that did was removed, and `nightgauge project add` sets only the
 standard fields. Set custom field values on the board until a command does.
 
 ## Discovery and Setup

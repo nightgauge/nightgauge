@@ -137,8 +137,8 @@ pipeline state directory (`<pipeline>`), through
     {
       "type": "command_failure",
       "severity": "high",
-      "description": "hooks/lib/add-to-project.sh not found",
-      "skill_line_hint": "claude-plugins/nightgauge/hooks/lib/add-to-project.sh <issue-number>",
+      "description": "add-to-project.sh not found",
+      "skill_line_hint": "add-to-project.sh <issue-number>",
       "actual_resolution": "Used gh api graphql to add issue to project board directly",
       "suggested_fix": "Replace with: nightgauge project add <issue-number>"
     }
@@ -152,10 +152,10 @@ pipeline state directory (`<pipeline>`), through
   array, not separate files.
 - **Be specific** — quote the exact instruction text that failed or was wrong.
   Don't write "some commands didn't work." Write "Step 5.2 calls
-  `hooks/lib/add-to-project.sh` but this script was deleted in commit 65915701."
+  `add-to-project.sh` but this script was deleted in commit 65915701."
 - **Suggest the fix** — every finding must include `suggested_fix` with the
   concrete change needed. Not "update the docs" but "replace
-  `hooks/lib/add-to-project.sh <N>` with `nightgauge project add <N>`."
+  `add-to-project.sh <N>` with `nightgauge project add <N>`."
 - **Severity guide**:
   - `high` — skill instruction is **broken** (calls missing script/binary, wrong
     API). Required manual workaround to complete.
@@ -170,7 +170,7 @@ pipeline state directory (`<pipeline>`), through
 | --------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
 | `command_failure`     | A command/script/binary in the instructions failed  | `add-to-project.sh` not found                               |
 | `workaround`          | Had to deviate from instructions to accomplish goal | Used `gh api graphql` directly instead of Go binary         |
-| `stale_reference`     | File path, function, or API in instructions DNE     | `hooks/lib/create-sub-issue.sh` deleted in #1976            |
+| `stale_reference`     | File path, function, or API in instructions DNE     | `create-sub-issue.sh` deleted in #1976                      |
 | `unclear_instruction` | Instructions ambiguous, had to guess intent         | "Sync to board" without specifying which command or flags   |
 | `missing_instruction` | Needed to do something the skill never mentioned    | No instructions for setting `GITHUB_TOKEN` before Go binary |
 
@@ -212,7 +212,7 @@ Synthesis runs at three points:
   "occurrence_count": 3,
   "affected_issues": [1970, 1975, 1980],
   "severity": "high",
-  "proposed_change": "Replace hooks/lib/add-to-project.sh with nightgauge project add",
+  "proposed_change": "Replace add-to-project.sh with nightgauge project add",
   "first_seen": "2026-03-01T10:00:00Z",
   "last_seen": "2026-03-10T14:00:00Z"
 }
@@ -462,8 +462,8 @@ not found. Agent works around it with `gh api graphql`. Epilogue writes:
     {
       "type": "command_failure",
       "severity": "high",
-      "description": "hooks/lib/add-to-project.sh not found",
-      "skill_line_hint": "claude-plugins/nightgauge/hooks/lib/add-to-project.sh <issue-number>",
+      "description": "add-to-project.sh not found",
+      "skill_line_hint": "add-to-project.sh <issue-number>",
       "actual_resolution": "Used gh api graphql to add issue to project board directly",
       "suggested_fix": "Replace with: nightgauge project add <issue-number>"
     }
@@ -480,10 +480,10 @@ high. Proposal generated:
 ```json
 {
   "skill_file": "skills/nightgauge-issue-create/SKILL.md",
-  "finding_pattern": "command_failure: hooks/lib/add-to-project.sh not found",
+  "finding_pattern": "command_failure: add-to-project.sh not found",
   "occurrence_count": 2,
   "severity": "high",
-  "proposed_change": "Replace 'hooks/lib/add-to-project.sh <N>' with 'nightgauge project add <N>'"
+  "proposed_change": "Replace 'add-to-project.sh <N>' with 'nightgauge project add <N>'"
 }
 ```
 

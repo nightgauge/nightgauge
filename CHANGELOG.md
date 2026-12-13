@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The doc script-reference gate now checks every path-like `*.sh` citation
+  (#3944).** `scripts/check-doc-script-refs.sh` used to check only `scripts/`
+  and `docker/` paths, so citations such as `hooks/lib/add-to-project.sh`
+  outlived their scripts. It now resolves any `dir/name.sh` token by the
+  citing file's ancestors or a tracked-path suffix, skips Markdown fixtures
+  under `testdata/` (a testdata README.md stays checked), and the stale hook-script citations it found are gone.
 - **A billing rejection on a stored provider key pauses only that key's repositories (#3925).**
   When the failed stage ran on a key stored with `nightgauge auth provider set`, autonomous
   mode marks the key exhausted and pauses the repositories in its scope. Repositories on the

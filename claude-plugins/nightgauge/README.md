@@ -301,15 +301,6 @@ hooks/
 
 This checks syntax, permissions, dependencies, and platform compatibility.
 
-**Run tests:**
-
-```bash
-./hooks/tests/run-all-tests.sh
-```
-
-Runs 69 tests covering unit tests for utility functions and integration tests
-for hook behavior.
-
 ## Complete Workflow Example
 
 This example shows the actual workflow used to add CHANGELOG.md files to the
