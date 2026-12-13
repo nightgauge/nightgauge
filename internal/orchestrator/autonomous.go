@@ -37,6 +37,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/intelligence/baselineGate"
 	"github.com/nightgauge/nightgauge/internal/intelligence/routing"
 	"github.com/nightgauge/nightgauge/internal/layout"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/runstate"
 	"github.com/nightgauge/nightgauge/internal/skillrender"
 	"github.com/nightgauge/nightgauge/internal/state"
@@ -950,6 +951,12 @@ type AutonomousScheduler struct {
 	sleepAssertionOnce sync.Once
 
 	scheduler *Scheduler
+	// persistedProviderKeyOverride replaces the persisted-snapshot read of the stored
+	// provider key a completing run used (#3925). Tests only.
+	persistedProviderKeyOverride func(repo string, issue int) completionProviderKey
+	// providerKeyGateOverride replaces the scheduler's provider-key gate.
+	// Tests only.
+	providerKeyGateOverride *providerKeyGate
 	// trustGateOverride replaces the scheduler's eligibility gate for the
 	// autonomous loop's own decisions. Tests only; nil in production, where
 	// the loop asks the scheduler's gate (#2130).
@@ -1820,6 +1827,7 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 		as.completeRun(repo, issue, runCompletion{
 			Success: success, TerminalKind: terminalKind, FailureDetail: failureDetail,
 			Merged: merged, PartialNoOp: partialNoOp,
+			ProviderKey: providerKeyForCompletion(runtime, success, terminalKind),
 		})
 		if !success && !merged {
 			as.recordTransientRunPR(repo, issue, runtime, terminalKind)
@@ -2185,10 +2193,47 @@ func (as *AutonomousScheduler) NotifyComplete(repo string, issueNumber int, succ
 	// signal to thread through here. See terminal_behaviors.json's
 	// board-status-failure-sync note for the fuller "no extension change
 	// owed" analysis this mirrors.
+	// A billing rejection on a stored provider key pauses only that key's
+	// scope (#3925); the key is read from the run's persisted record, before
+	// completeRun takes the lock.
+	var providerKey completionProviderKey
+	if !success && terminalFailureKind == TerminalKindProviderBilling {
+		providerKey = as.persistedProviderKey(repo, issueNumber)
+	}
 	as.completeRun(repo, issueNumber, runCompletion{
 		Success: success, ConflictRestart: conflictRestart, TerminalKind: terminalFailureKind,
-		FailureDetail: failureDetail, PartialNoOp: partialNoOp,
+		FailureDetail: failureDetail, PartialNoOp: partialNoOp, ProviderKey: providerKey,
 	})
+}
+
+// persistedProviderKey reads the stored provider key the failed stage of
+// repo's issue ran on from the newest persisted runtime snapshot (#3925). Any
+// error or missing snapshot returns the zero value: the default login, whose
+// billing rejection keeps the fleet-wide pause.
+func (as *AutonomousScheduler) persistedProviderKey(repo string, issue int) completionProviderKey {
+	if as.persistedProviderKeyOverride != nil {
+		return as.persistedProviderKeyOverride(repo, issue)
+	}
+	root := as.workspaceRoot
+	if as.scheduler != nil {
+		if r := as.scheduler.runRoot(repo); r != "" {
+			root = r
+		}
+	}
+	if root == "" {
+		return completionProviderKey{}
+	}
+	stateDir, err := layout.PipelineStateDir(root)
+	if err != nil {
+		log.Printf("autonomous: %s#%d provider key unknown, billing pause stays fleet-wide: %v", repo, issue, err)
+		return completionProviderKey{}
+	}
+	rs, err := state.PickPersistedStateForRepoIssue(stateDir, repo, issue)
+	if err != nil || rs == nil {
+		log.Printf("autonomous: %s#%d provider key unknown, billing pause stays fleet-wide: %v", repo, issue, err)
+		return completionProviderKey{}
+	}
+	return providerKeyForCompletion(rs, false, TerminalKindProviderBilling)
 }
 
 // gateNotifyTerminalKind applies the host-sleep verdict gate to a kind that
@@ -3240,6 +3285,36 @@ func (as *AutonomousScheduler) raiseProviderBillingHaltLocked(repo string, issue
 	}
 }
 
+// raiseProviderKeyBillingHaltLocked pauses the repositories of the stored
+// provider key a stage was rejected on for billing (#3925). Only that key is
+// broken: repositories on the default login or another key keep dispatching,
+// so the fleet's Status is never touched. The scheduler raises the key's card
+// on the Go path. Caller holds as.mu.
+func (as *AutonomousScheduler) raiseProviderKeyBillingHaltLocked(repo string, issue int, key completionProviderKey, detail string) {
+	provider := key.Provider
+	if provider == "" {
+		provider = billingProvider(detail)
+	}
+	repos := providerKeyScopeRepos(key.Repos, repo)
+	reason := fmt.Sprintf("%s rejected %s#%d for billing on stored key %s — dispatch paused for %s until resumed: %s",
+		provider, repo, issue, key.Fingerprint, strings.Join(repos, ", "), providerBillingMessage(detail))
+	for _, r := range repos {
+		as.pauseRepoLocked(r, reason, haltTagProviderKey, issue, "")
+	}
+	log.Printf("autonomous: %s", reason)
+}
+
+// providerKeyGate returns the gate whose ledger holds the stored keys.
+func (as *AutonomousScheduler) providerKeyGate() *providerKeyGate {
+	if as.providerKeyGateOverride != nil {
+		return as.providerKeyGateOverride
+	}
+	if as.scheduler == nil {
+		return nil
+	}
+	return as.scheduler.providerKeyGateFor(as.workspaceRoot)
+}
+
 // PauseRepo halts dispatch for ONE repository (#1148) without touching the
 // fleet's Status. Every other repository in the workspace keeps dispatching;
 // runs already in flight — in this repo or any other — are never aborted, the
@@ -3264,7 +3339,12 @@ func (as *AutonomousScheduler) PauseRepo(repo, reason, triggeredBy string, issue
 	}
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	if as.state == nil {
+	return as.pauseRepoLocked(repo, reason, triggeredBy, issue, stage)
+}
+
+// pauseRepoLocked is PauseRepo under a lock the caller already holds.
+func (as *AutonomousScheduler) pauseRepoLocked(repo, reason, triggeredBy string, issue int, stage string) bool {
+	if repo == "" || as.state == nil {
 		return false
 	}
 	// #3444 parity: decline a slot-failure halt while a quota cooldown is in
@@ -5837,9 +5917,11 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 // false from the extension/IPC path (NotifyComplete) — that breadcrumb has
 // no extension-side equivalent.
 func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, success bool, conflictRestart bool, terminalFailureKind string, failureDetail string, merged bool) {
+	// No runtime reaches this entry, so the run is booked as on the default
+	// login: a billing rejection keeps the fleet-wide pause (#3925).
 	as.completeRun(repo, issue, runCompletion{
 		Success: success, ConflictRestart: conflictRestart, TerminalKind: terminalFailureKind,
-		FailureDetail: failureDetail, Merged: merged,
+		FailureDetail: failureDetail, Merged: merged, ProviderKey: completionProviderKey{},
 	})
 }
 
@@ -5854,6 +5936,36 @@ type runCompletion struct {
 	// (#3487). Only the two entries that carry that signal set it: the Run
 	// callback and NotifyComplete.
 	PartialNoOp bool
+	// ProviderKey is the stored provider key the failed stage ran on, zero
+	// for the default login (#3925). A billing rejection on a key pauses the
+	// key's scope; on the default login it pauses the fleet (#3769).
+	ProviderKey completionProviderKey
+}
+
+// completionProviderKey identifies a stored provider key by fingerprint,
+// never key material, with the repositories its scope covers (#3925).
+type completionProviderKey struct {
+	Provider    string
+	Fingerprint string
+	Repos       []string
+}
+
+// Keyed reports whether the stage ran on a stored key.
+func (k completionProviderKey) Keyed() bool { return k.Fingerprint != "" }
+
+// providerKeyForCompletion returns the stored key the failed stage of
+// runtime ran on. Only a provider_billing failure on a stage recorded as
+// stored_key returns one; everything else is the default login.
+func providerKeyForCompletion(runtime *state.RuntimeState, success bool, terminalKind string) completionProviderKey {
+	if success || runtime == nil || terminalKind != TerminalKindProviderBilling {
+		return completionProviderKey{}
+	}
+	snap := runtime.Snapshot()
+	auth, ok := runtime.ProviderAuthFor(snap.Stage)
+	if !ok || auth.Auth != string(providerkey.AuthStoredKey) || auth.Fingerprint == "" {
+		return completionProviderKey{}
+	}
+	return completionProviderKey{Provider: auth.Provider, Fingerprint: auth.Fingerprint, Repos: providerKeyScopeRepos(auth.ScopeRepos, snap.Repo)}
 }
 
 // completeRun is onPipelineComplete with the partial-delivery no-op booking.
@@ -5865,6 +5977,12 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 	outOfScopeFinding := false
 	if !success && IsOutOfScopeBlockedOutcome(failureDetail) {
 		_, outOfScopeFinding = as.blockedFindingFor(repo, issue)
+	}
+	// Mark a billing-rejected stored key exhausted before the lock: the
+	// ledger write is file I/O (#2895, #3925).
+	keyedBilling := !success && terminalFailureKind == TerminalKindProviderBilling && c.ProviderKey.Keyed()
+	if keyedBilling {
+		as.providerKeyGate().MarkFingerprintBillingRejected(c.ProviderKey.Fingerprint, fmt.Sprintf("%s#%d", repo, issue))
 	}
 
 	as.mu.Lock()
@@ -6741,7 +6859,11 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			log.Printf("autonomous: %s#%d %s — parked for an operator: no retry, no lifetime-cap increment, no cascade feed, no pause — %s",
 				repo, issue, terminalFailureKind, ParkedRemediation(terminalFailureKind, detail))
 			if terminalFailureKind == TerminalKindProviderBilling {
-				as.raiseProviderBillingHaltLocked(repo, issue, detail)
+				if keyedBilling {
+					as.raiseProviderKeyBillingHaltLocked(repo, issue, c.ProviderKey, detail)
+				} else {
+					as.raiseProviderBillingHaltLocked(repo, issue, detail)
+				}
 			}
 			if terminalFailureKind == TerminalKindReviewCapReached {
 				as.dispatchAttention(func() { as.raiseReviewCapReached(repo, issue, title, detail) })

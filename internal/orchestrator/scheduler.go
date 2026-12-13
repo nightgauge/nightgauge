@@ -8002,7 +8002,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			log.Printf("#%d: stored %s API key %s was not applied to %s — no spend is booked to it",
 				item.Number, pkGrant.Provider, pkGrant.Fingerprint, stage)
 			pkGate.Release(pkGrant)
-			runtime.RecordProviderAuth(stage, string(providerkey.AuthFallbackSubscription), pkGrant.Fingerprint, string(providerkey.ReasonNotDelivered))
+			runtime.RecordProviderAuth(stage, string(providerkey.AuthFallbackSubscription), pkGrant.Fingerprint, string(providerkey.ReasonNotDelivered), pkGrant.Provider, nil)
 			pkGrant = providerkey.Grant{}
 		}
 		// Every arm records this attempt's context telemetry, so a retry that

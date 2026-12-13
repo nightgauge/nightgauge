@@ -426,7 +426,9 @@ provider:
   whatever the ledger says. The mark belongs to the key's fingerprint and stays:
   raising `budget_usd` or `expires` does not clear it. Store the key again, or a
   new one, with `nightgauge auth provider set anthropic` once the account is
-  fixed (a new key has a new fingerprint).
+  fixed (a new key has a new fingerprint). Autonomous mode also pauses every
+  repository in the key's `use_for.repos` until each is resumed; the fleet and
+  repositories on the default login or another key keep dispatching (#3925).
 - When the ledger cannot be read, the key is not used either (reason
   `ledger_unreadable`): spend that cannot be read cannot be capped.
 - When the key is expired, exhausted, capped or its ledger unreadable, `fallback` runs the stage on the

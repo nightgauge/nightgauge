@@ -2,13 +2,19 @@ package orchestrator
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
+	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
+	"github.com/nightgauge/nightgauge/internal/runstate"
+	"github.com/nightgauge/nightgauge/internal/state"
+	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
 const billingDetail = `API Error: 400 {"type":"error","error":{"type":"billing_error","message":"Your credit balance is too low"}}`
@@ -235,5 +241,182 @@ func TestProviderBillingRemediation_NamesResumeAndRelease(t *testing.T) {
 	}
 	if strings.Contains(r, "then then") {
 		t.Fatalf("remediation %q repeats 'then'", r)
+	}
+}
+
+// keyedBillingScheduler is the billing fixture with a provider-key gate over
+// a temporary ledger, returned so the exhausted mark can be read (#3925).
+func keyedBillingScheduler(t *testing.T) (*AutonomousScheduler, *providerkey.Ledger) {
+	t.Helper()
+	as := providerBillingScheduler(t)
+	ledger, err := providerkey.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	as.providerKeyGateOverride = &providerKeyGate{openLedger: func() (*providerkey.Ledger, error) { return ledger, nil }}
+	return as, ledger
+}
+
+func assertKeyedBillingHalt(t *testing.T, as *AutonomousScheduler, ledger *providerkey.Ledger, fp string) {
+	t.Helper()
+	as.mu.Lock()
+	st := *as.state
+	rec := as.state.PausedRepos["acme/web"]
+	_, apiPaused := as.state.PausedRepos["acme/api"]
+	as.mu.Unlock()
+	if st.Status != "running" || st.MachineHalt != nil {
+		t.Fatalf("Status=%q MachineHalt=%+v, want running and nil: a keyed rejection must not pause the fleet", st.Status, st.MachineHalt)
+	}
+	if rec == nil || rec.TriggeredBy != haltTagProviderKey {
+		t.Fatalf("acme/web pause = %+v, want a %s repo halt", rec, haltTagProviderKey)
+	}
+	if www := as.pausedRepoRecord("acme/www"); www == nil || www.TriggeredBy != haltTagProviderKey {
+		t.Fatalf("acme/www pause = %+v, want every repository in the key's scope halted", www)
+	}
+	if apiPaused {
+		t.Fatal("acme/api is on the default login but was paused")
+	}
+	for _, want := range []string{"acme/web#10", "acme/web, acme/www", fp} {
+		if !strings.Contains(rec.Reason, want) {
+			t.Fatalf("reason %q does not name %q", rec.Reason, want)
+		}
+	}
+	if got := fleetStop(as); got != dispatchClear {
+		t.Fatalf("dispatchStopFor(acme/api) = %v, want dispatchable", got)
+	}
+	if providerBillingHaltCardOpen(t, as) {
+		t.Fatal("fleet provider-billing card raised for a keyed rejection")
+	}
+	if ex, err := ledger.IsExhausted(fp); err != nil || !ex {
+		t.Fatalf("ledger IsExhausted(%s) = %v, %v; want true", fp, ex, err)
+	}
+}
+
+func TestProviderBilling_KeyedRejectionPausesOnlyKeyScope(t *testing.T) {
+	t.Parallel()
+	as, ledger := keyedBillingScheduler(t)
+	as.persistedProviderKeyOverride = func(repo string, issue int) completionProviderKey {
+		return completionProviderKey{Provider: "anthropic", Fingerprint: "fp1234", Repos: []string{"acme/web", "acme/www"}}
+	}
+
+	as.NotifyComplete("acme/web", 10, false, false, TerminalKindProviderBilling, billingDetail)
+	as.drainBackground()
+
+	assertKeyedBillingHalt(t, as, ledger, "fp1234")
+	if keys := failedKeys(as); len(keys) != 1 || keys[0] != "acme/web#10" {
+		t.Fatalf("Failed = %v, want only the triggering issue", keys)
+	}
+}
+
+// The IPC path reads the key from the run's persisted snapshot.
+func TestProviderBilling_KeyedRejectionReadsPersistedRun(t *testing.T) {
+	t.Parallel()
+	as, ledger := keyedBillingScheduler(t)
+	as.workspaceRoot = layouttest.Repo(t)
+	dir, err := layout.PipelineStateDir(as.workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := runstate.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := state.NewRuntimeState("acme/web", 10, "", runID)
+	rs.BeginStage(state.StageFeatureDev)
+	rs.RecordProviderAuth(state.StageFeatureDev, string(providerkey.AuthStoredKey), "fp5678", "", "anthropic",
+		[]string{"acme/www", "acme/web"})
+	if err := rs.Persist(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	as.NotifyComplete("acme/web", 10, false, false, TerminalKindProviderBilling, billingDetail)
+	as.drainBackground()
+
+	assertKeyedBillingHalt(t, as, ledger, "fp5678")
+}
+
+func (as *AutonomousScheduler) pausedRepoRecord(repo string) *RepoPauseRecord {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	return as.state.PausedRepos[repo]
+}
+
+func TestProviderKeyForCompletion(t *testing.T) {
+	t.Parallel()
+	stored := string(providerkey.AuthStoredKey)
+	cases := []struct {
+		name    string
+		auth    string
+		fp      string
+		scope   []string
+		success bool
+		kind    string
+		nilRun  bool
+		want    completionProviderKey
+	}{
+		{name: "nil runtime", nilRun: true, kind: TerminalKindProviderBilling},
+		{name: "no record", kind: TerminalKindProviderBilling},
+		{name: "fallback subscription", auth: string(providerkey.AuthFallbackSubscription), fp: "fp", kind: TerminalKindProviderBilling},
+		{name: "success", auth: stored, fp: "fp", success: true, kind: TerminalKindProviderBilling},
+		{name: "other kind", auth: stored, fp: "fp", kind: TerminalKindContextWindowExceeded},
+		{name: "empty fingerprint", auth: stored, kind: TerminalKindProviderBilling},
+		{name: "empty scope", auth: stored, fp: "fp", kind: TerminalKindProviderBilling,
+			want: completionProviderKey{Provider: "anthropic", Fingerprint: "fp", Repos: []string{"acme/web"}}},
+		{name: "scope sorted", auth: stored, fp: "fp", scope: []string{"acme/www", "acme/web"}, kind: TerminalKindProviderBilling,
+			want: completionProviderKey{Provider: "anthropic", Fingerprint: "fp", Repos: []string{"acme/web", "acme/www"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var rs *state.RuntimeState
+			if !tc.nilRun {
+				rs = state.NewRuntimeState("acme/web", 10, "", "")
+				rs.BeginStage(state.StageFeatureDev)
+				rs.RecordProviderAuth(state.StageFeatureDev, tc.auth, tc.fp, "", "anthropic", tc.scope)
+			}
+			got := providerKeyForCompletion(rs, tc.success, tc.kind)
+			if got.Provider != tc.want.Provider || got.Fingerprint != tc.want.Fingerprint || !slices.Equal(got.Repos, tc.want.Repos) {
+				t.Fatalf("providerKeyForCompletion = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// applyProviderKeyGrant records the provider and the sorted scope the
+// completion path reads (#3925).
+func TestApplyProviderKeyGrant_RecordsProviderAndScope(t *testing.T) {
+	t.Parallel()
+	s := &Scheduler{}
+	grant := providerkey.Grant{Provider: "anthropic", Fingerprint: "fp9", Auth: providerkey.AuthStoredKey}
+	for _, tc := range []struct {
+		scope []string
+		want  []string
+	}{
+		{scope: []string{"acme/www", " Acme/Docs"}, want: []string{"acme/docs", "acme/www"}},
+		{scope: nil, want: []string{"acme/docs"}},
+	} {
+		rs := state.NewRuntimeState("acme/docs", 3, "", "")
+		s.applyProviderKeyGrant(grant, tc.scope, types.BoardItem{Repo: "acme/docs", Number: 3}, rs, state.StageFeatureDev)
+		got, ok := rs.ProviderAuthFor(state.StageFeatureDev)
+		if !ok || got.Provider != "anthropic" || got.Fingerprint != "fp9" || !slices.Equal(got.ScopeRepos, tc.want) {
+			t.Fatalf("recorded %+v, want provider anthropic and scope %v", got, tc.want)
+		}
+	}
+}
+
+// Scope entries match as InScope matches them: trimmed, case-insensitive, and
+// the rejected repository is always paused under its own spelling (#3925).
+func TestProviderKeyScopeRepos_NormalisesAndIncludesRepo(t *testing.T) {
+	t.Parallel()
+	got := providerKeyScopeRepos([]string{" Acme/Web ", "acme/www", "ACME/WWW", ""}, "acme/web")
+	want := []string{"acme/web", "acme/www"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("providerKeyScopeRepos = %v, want %v", got, want)
+	}
+	if got := providerKeyScopeRepos([]string{"acme/www"}, "acme/web"); strings.Join(got, ",") != "acme/web,acme/www" {
+		t.Fatalf("rejected repo missing from scope: %v", got)
 	}
 }
