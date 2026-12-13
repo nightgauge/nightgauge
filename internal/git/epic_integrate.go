@@ -31,6 +31,10 @@ const (
 	// BaseMergeConflict: a non-CHANGELOG path conflicted; the merge was aborted
 	// and nothing was pushed.
 	BaseMergeConflict = "conflict"
+	// BaseMergeResetToBase: the branch sat on a merged PR's head, so it was
+	// reset to the base instead of merged (#4080). Only the resumed-worktree
+	// refresh (stages.RefreshResumedBase) reports it, never MergeBaseIntoBranch.
+	BaseMergeResetToBase = "reset_to_base"
 )
 
 // BaseMergeResult is the outcome of MergeBaseIntoBranch.

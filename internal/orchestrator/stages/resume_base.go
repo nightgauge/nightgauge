@@ -2,6 +2,7 @@ package stages
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -31,11 +32,15 @@ type BaseRefresh struct {
 	// conflicted paths (an untracked file in the way, an autostash that would
 	// not reapply).
 	Reason string `json:"reason,omitempty"`
+	// MergedPR is the merged PR whose head the branch sat on when the refresh
+	// reset it to the base (git.BaseMergeResetToBase, #4080).
+	MergedPR int `json:"merged_pr,omitempty"`
 }
 
 // Advanced reports whether the refresh moved the branch onto a newer base.
 func (r BaseRefresh) Advanced() bool {
-	return r.Outcome == gitpkg.BaseMergeMerged || r.Outcome == gitpkg.BaseMergeChangelogResolved
+	return r.Outcome == gitpkg.BaseMergeMerged || r.Outcome == gitpkg.BaseMergeChangelogResolved ||
+		r.Outcome == gitpkg.BaseMergeResetToBase
 }
 
 // ConflictReason is the stop reason for a conflicting refresh, or "" when
@@ -68,7 +73,13 @@ func (r BaseRefresh) ConflictReason() string {
 // without touching the stash list every worktree shares. A branch with no
 // commits of its own fast-forwards: a merge commit there would read as one
 // commit of work to ResolvePreservedResume and skip planning and dev on the
-// next dispatch. It never rebases and never pushes (#2699).
+// next dispatch. It never rebases and never pushes the branch (#2699).
+//
+// A branch still sitting on the head of a MERGED PR (a partial delivery's
+// re-run, #4080) restarts from origin/<base> instead: the base already holds
+// that work as a squash commit, so merging it again conflicts on any later
+// edit to the same files. See resetMergedHead for the exact conditions; it
+// deletes origin/<branch> only when that ref is the merged PR's head.
 //
 // Conflicts confined to CHANGELOG.md files are resolved as a union
 // (git.ResolveChangelogUnion, #2560). Any other conflict aborts the merge,
@@ -101,6 +112,13 @@ func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (B
 	if res.Behind == 0 {
 		res.Outcome = gitpkg.BaseMergeUpToDate
 		return res, nil
+	}
+	if res.Ahead > 0 {
+		if pr, ok := resetMergedHead(ctx, workdir, branch, remote); ok {
+			res.Outcome = gitpkg.BaseMergeResetToBase
+			res.MergedPR = pr
+			return res, nil
+		}
 	}
 
 	// An autostash that cannot reapply leaves the edits in a stash entry on
@@ -161,6 +179,98 @@ func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (B
 	}
 	res.Outcome = gitpkg.BaseMergeChangelogResolved
 	return res, nil
+}
+
+// mergedPRHead is a merged PR whose head ref is the branch being refreshed.
+type mergedPRHead struct {
+	Number     int    `json:"number"`
+	HeadRefOid string `json:"headRefOid"`
+}
+
+// mergedPRHeadsOnForge lists the MERGED PRs with branch as their head. A seam
+// for tests.
+var mergedPRHeadsOnForge = func(ctx context.Context, workdir, branch string) ([]mergedPRHead, error) {
+	cmd := exec.CommandContext(ctx, "gh", "pr", "list", "--head", branch, "--state", "merged",
+		"--json", "number,headRefOid")
+	cmd.Dir = workdir
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return nil, fmt.Errorf("%w: %s", err, firstLine(string(exitErr.Stderr)))
+		}
+		return nil, err
+	}
+	return decodeMergedPRHeads(out)
+}
+
+// decodeMergedPRHeads parses `gh pr list --json number,headRefOid` output.
+func decodeMergedPRHeads(out []byte) ([]mergedPRHead, error) {
+	var prs []mergedPRHead
+	if err := json.Unmarshal(out, &prs); err != nil {
+		return nil, fmt.Errorf("decode merged PRs: %w", err)
+	}
+	return prs, nil
+}
+
+// resetMergedHead resets a branch that still sits on a merged PR's head to
+// remote (#4080), reporting the PR. It acts only when the worktree is fully
+// clean, the forge reports a MERGED PR whose head is exactly HEAD (so a branch
+// with later commits is left alone), and origin/<branch> is absent or at that
+// same head. A remote branch at the merged head is deleted first, as
+// delete-on-merge would have done, so the next push is not rejected as a
+// fork; a failed deletion leaves everything as found. Any other case returns
+// false and the caller merges as before. The forge remote is origin, as in
+// RefreshResumedBase's fetch; remote is the origin/<base> ref to reset to.
+func resetMergedHead(ctx context.Context, workdir, branch, remote string) (int, bool) {
+	status, err := gitOutput(ctx, workdir, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		log.Printf("resume: cannot read the status of %s: %v", workdir, err)
+		return 0, false
+	}
+	if status != "" {
+		return 0, false
+	}
+	head, err := gitOutput(ctx, workdir, "rev-parse", "HEAD")
+	if err != nil {
+		log.Printf("resume: cannot resolve HEAD in %s: %v", workdir, err)
+		return 0, false
+	}
+	prs, err := mergedPRHeadsOnForge(ctx, workdir, branch)
+	if err != nil {
+		log.Printf("resume: cannot list merged PRs for %s: %v", branch, err)
+		return 0, false
+	}
+	pr := 0
+	for _, p := range prs {
+		if p.Number > 0 && p.HeadRefOid == head {
+			pr = p.Number
+			break
+		}
+	}
+	if pr == 0 {
+		return 0, false
+	}
+	ls, err := gitOutput(ctx, workdir, "ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	if err != nil {
+		log.Printf("resume: cannot read origin/%s: %v", branch, err)
+		return 0, false
+	}
+	if ls != "" {
+		if fields := strings.Fields(ls); len(fields) == 0 || fields[0] != head {
+			log.Printf("resume: origin/%s moved past merged PR #%d's head; merging instead", branch, pr)
+			return 0, false
+		}
+		if out, err := gitCombined(ctx, workdir, "push", "origin", "--delete", branch); err != nil {
+			log.Printf("resume: cannot delete merged branch origin/%s: %v: %s", branch, err, firstLine(out))
+			return 0, false
+		}
+	}
+	if out, err := gitCombined(ctx, workdir, "reset", "--hard", remote); err != nil {
+		log.Printf("resume: cannot reset %s to %s: %v: %s", branch, remote, err, firstLine(out))
+		return 0, false
+	}
+	return pr, true
 }
 
 // stopped books a merge git refused without naming a conflicted path.

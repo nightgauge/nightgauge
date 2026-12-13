@@ -3363,8 +3363,9 @@ nightgauge pr-stage review-round end <issue> [--workdir W]
 # Whether a re-dispatch can resume at feature-validate, restoring preserved work
 nightgauge pr-stage resume-point <issue> [--workdir W]
 
-# Merge origin/<base> into a resumed worktree before its stages run (#2962);
-# exit 0 when it ran, JSON with outcome, skipped and stop_reason
+# Refresh a resumed worktree onto origin/<base> before its stages run (#2962);
+# a branch on a merged PR's head is reset to the base, outcome reset_to_base (#4080);
+# exit 0 when it ran, JSON with outcome, merged_pr, skipped and stop_reason
 nightgauge pr-stage refresh-base <issue> [--workdir W]
 
 # Re-check a stage-declared blocked verdict that names a closed issue or PR (#3618):
