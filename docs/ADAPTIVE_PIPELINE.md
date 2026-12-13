@@ -329,11 +329,22 @@ first stage runs, the scheduler fetches `origin/<base>`, logs how many commits
 the branch is behind, and merges the base in place with `--autostash`, so
 uncommitted work is kept. The merge fast-forwards a branch with no commits of
 its own, so the next preserved-resume decision does not count a merge commit as
-dev work. It never rebases or pushes. Conflicts only in `CHANGELOG.md` files are
-resolved as a union. Any other conflict, or an uncommitted file the base also
-changed, aborts the merge and ends the run `merge_conflict`, naming the files. A
-failed fetch is logged and the run continues. A pr-merge resume is skipped,
-because that stage brings an open PR up to date itself.
+dev work. It never rebases or pushes the branch. Conflicts only in
+`CHANGELOG.md` files are resolved as a union. Any other conflict, or an
+uncommitted file the base also changed, aborts the merge and ends the run
+`merge_conflict`, naming the files. A failed fetch is logged and the run
+continues. A pr-merge resume is skipped, because that stage brings an open PR
+up to date itself.
+
+A partial delivery's re-run is the exception (#4080). When the worktree is
+clean, the forge reports a merged PR whose head is exactly `HEAD`, and
+`origin/<branch>` is absent or at that head, the refresh resets the branch to
+`origin/<base>` instead of merging, because the base already holds that work as
+a squash commit. It first deletes `origin/<branch>` if the ref is still at the
+merged head, as delete-on-merge would, so the next push is not rejected as a
+fork. That deletion is the only push the refresh makes. The outcome is
+`reset_to_base` with `merged_pr`. A failed forge read or deletion, a later
+commit, uncommitted work, or a remote branch that moved keeps the merge path.
 
 The VS Code extension's `HeadlessOrchestrator` runs the same refresh through
 `nightgauge pr-stage refresh-base` (#2962), after its preserved-resume and

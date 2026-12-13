@@ -90,10 +90,23 @@ type Forge struct {
 	// a GraphQL error, and a batch read returns it null beside an error while
 	// the rest of the batch reads.
 	Unreadable []int
+	// ProjectFields are the board's fields, served by the project-fields
+	// read; none by default.
+	ProjectFields []ProjectField
 
-	mu        sync.Mutex
-	followUps int
-	mutations []string
+	mu             sync.Mutex
+	followUps      int
+	requests       int
+	mutations      []string
+	mutationInputs []map[string]interface{}
+}
+
+// ProjectField is one field of the fake's board. Type is single_select, text
+// or number; Options are a single_select field's option names, each served
+// with the id "<ID>_<name>".
+type ProjectField struct {
+	ID, Name, Type string
+	Options        []string
 }
 
 // New returns a fake serving issues, keyed by number.
@@ -129,6 +142,44 @@ func (f *Forge) Mutations() []string {
 	return append([]string(nil), f.mutations...)
 }
 
+// Requests returns how many requests the fake has received.
+func (f *Forge) Requests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests
+}
+
+// MutationInputs returns the variables of every mutation served, in the order
+// of Mutations.
+func (f *Forge) MutationInputs() []map[string]interface{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]interface{}(nil), f.mutationInputs...)
+}
+
+// projectFieldNodes renders ProjectFields as the project-fields read returns
+// them.
+func (f *Forge) projectFieldNodes() []interface{} {
+	nodes := []interface{}{}
+	for _, pf := range f.ProjectFields {
+		node := map[string]interface{}{"id": pf.ID, "name": pf.Name}
+		switch pf.Type {
+		case "single_select":
+			node["__typename"] = "ProjectV2SingleSelectField"
+			opts := []interface{}{}
+			for _, o := range pf.Options {
+				opts = append(opts, map[string]interface{}{"id": pf.ID + "_" + o, "name": o})
+			}
+			node["options"] = opts
+		default:
+			node["__typename"] = "ProjectV2Field"
+			node["dataType"] = strings.ToUpper(pf.Type)
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes
+}
+
 var (
 	reFirstPage = regexp.MustCompile(`(subIssues|blockedBy|blocking)\(first: (\d+)\)`)
 	reItemQuery = regexp.MustCompile(`#(\d+)$`)
@@ -137,6 +188,9 @@ var (
 )
 
 func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.requests++
+	f.mu.Unlock()
 	if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/repos/%s/%s/labels", Owner, Repo) {
 		f.serveLabels(w)
 		return
@@ -178,6 +232,7 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 		field := reMutation.FindStringSubmatch(q)[1]
 		f.mu.Lock()
 		f.mutations = append(f.mutations, field)
+		f.mutationInputs = append(f.mutationInputs, req.Variables)
 		f.mu.Unlock()
 		data = map[string]interface{}{}
 		if field == "addProjectV2ItemById" {
@@ -187,7 +242,7 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 		data = map[string]interface{}{"organization": map[string]interface{}{
 			"projectV2": map[string]interface{}{
 				"id":     "PVT_1",
-				"fields": map[string]interface{}{"nodes": []interface{}{}},
+				"fields": map[string]interface{}{"nodes": f.projectFieldNodes()},
 			},
 		}}
 	case strings.Contains(q, "fragment IssueFields"):

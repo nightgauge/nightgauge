@@ -155,15 +155,59 @@ func (g *providerKeyGate) MarkBillingRejected(grant providerkey.Grant, repo, sta
 	if g == nil || !grant.Granted() {
 		return
 	}
-	l := g.currentLedger(false)
+	g.MarkFingerprintBillingRejected(grant.Fingerprint, repo+" "+stage)
+}
+
+// MarkFingerprintBillingRejected marks the key with fingerprint fp exhausted
+// after a billing rejection (#3925). It is the one writer of that mark: the
+// scheduler reaches it with a live grant, the completion path with the
+// fingerprint recorded on the run. The ledger keeps the first reason, so a
+// second mark for the same rejection is harmless.
+func (g *providerKeyGate) MarkFingerprintBillingRejected(fp, what string) {
+	if g == nil || fp == "" {
+		return
+	}
+	l := g.currentLedger(true)
 	if l == nil {
 		return
 	}
-	if err := l.MarkExhausted(grant.Fingerprint, TerminalKindProviderBilling); err != nil {
-		log.Printf("provider key %s: could not mark exhausted after a billing rejection: %v", grant.Fingerprint, err)
+	if err := l.MarkExhausted(fp, TerminalKindProviderBilling); err != nil {
+		log.Printf("provider key %s: could not mark exhausted after a billing rejection: %v", fp, err)
 		return
 	}
-	log.Printf("provider key %s: marked exhausted — the provider rejected %s %s for billing", grant.Fingerprint, repo, stage)
+	log.Printf("provider key %s: marked exhausted — the provider rejected %s for billing", fp, what)
+}
+
+// providerKeyScopeRepos is a key's scope as the repositories a halt pauses:
+// a sorted, de-duplicated copy that always includes repo. Entries are matched
+// as config.ProviderAPIKeyScope.InScope matches them — trimmed and
+// case-insensitive — and an entry naming repo is replaced by repo's own
+// spelling, so the halt lands on the key the dispatcher reads.
+func providerKeyScopeRepos(scope []string, repo string) []string {
+	repo = strings.TrimSpace(repo)
+	seen := map[string]bool{}
+	var repos []string
+	add := func(r string) {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			return
+		}
+		if repo != "" && strings.EqualFold(r, repo) {
+			r = repo
+		}
+		k := strings.ToLower(r)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		repos = append(repos, r)
+	}
+	add(repo)
+	for _, r := range scope {
+		add(r)
+	}
+	sort.Strings(repos)
+	return repos
 }
 
 // providerKeyGateFor returns the scheduler's gate, built on first use. Both
@@ -199,8 +243,9 @@ const haltTagProviderKey = "providerKeyExhausted"
 // whether the stage must not be dispatched. A halt pauses every repository in
 // the key's scope and raises the card; the caller books the stage.
 func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []string, item types.BoardItem, runtime *state.RuntimeState, stage state.PipelineStage) (halt bool, reason string) {
+	repos := providerKeyScopeRepos(scope, item.Repo)
 	if runtime != nil {
-		runtime.RecordProviderAuth(stage, string(grant.Auth), grant.Fingerprint, providerKeyRecordReason(grant))
+		runtime.RecordProviderAuth(stage, string(grant.Auth), grant.Fingerprint, providerKeyRecordReason(grant), grant.Provider, repos)
 	}
 	if !grant.Unusable() {
 		return false, ""
@@ -214,11 +259,6 @@ func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []strin
 	if runtime != nil {
 		runID = runtime.RunID
 	}
-	repos := append([]string(nil), scope...)
-	if len(repos) == 0 {
-		repos = []string{item.Repo}
-	}
-	sort.Strings(repos)
 	if s.onProviderKeyHalt != nil {
 		for _, r := range repos {
 			s.onProviderKeyHalt(r, reason, item.Number, string(stage))

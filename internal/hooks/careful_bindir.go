@@ -199,9 +199,6 @@ type binDirEval struct {
 	arch *archiveTrack
 	// namesBin is set when the command text names a binDir form.
 	namesBin bool
-	// homeFor and home cache homeForms for one $HOME value (#4034).
-	homeFor string
-	home    []string
 	// inRedirect is set when the command text has an input redirect (`< f`),
 	// which lexShell drops, so a program read from it is never seen (#3883).
 	inRedirect bool
@@ -716,7 +713,7 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 		}
 		if verb == "sed" {
-			targets, files, scripts, inputs, order := sedArgs(args)
+			targets, files, scripts, inputs, order, nullData := sedArgs(args)
 			for _, f := range files {
 				if e.sedScriptFile(f) {
 					return true
@@ -724,8 +721,8 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			}
 			// sed joins its -e scripts and -f files, in argument order and
 			// with newlines, into one script, so they are checked joined
-			// (#4034); an unresolved script alone. With no -e script the
-			// files were judged above, each as sed reads it.
+			// (#4034), -f files alone or several included (#4047); an
+			// unresolved script alone.
 			execs := false
 			joined := shVal{ok: true}
 			var parts []string
@@ -761,12 +758,12 @@ func (e *binDirEval) dispatch(argv []shVal, rawArgs []string) bool {
 			// that executes has its inputs read too (#4037).
 			if len(parts) > 0 {
 				joined.val = strings.Join(parts, "\n")
-				if len(scripts) > 0 && e.sedInlineExec(joined) {
+				if e.sedInlineExec(joined) {
 					return true
 				}
 				execs = execs || sedExecs(joined.val)
 			}
-			if execs && e.sedInputs(joined, inputs) {
+			if execs && e.sedInputs(joined, inputs, nullData) {
 				return true
 			}
 			for _, t := range targets {
@@ -949,6 +946,13 @@ const sedValueLetters = "efl"
 // sedSubstFlagLetters are the s command's flags, which may precede its w flag.
 const sedSubstFlagLetters = "gpiImMe"
 
+// sedPart is one -e script or -f file in argument order: sed joins them all,
+// with newlines, into one script (#4034).
+type sedPart struct {
+	v    shVal
+	file bool
+}
+
 // sedArgs returns the files sed's script writes with its w/W command or the
 // s command's w flag (#3877), the script files sed reads with -f/--file
 // (#3893), and the inline scripts themselves, whose e command and s///e flag
@@ -958,15 +962,10 @@ const sedSubstFlagLetters = "gpiImMe"
 // Script files are read and checked wherever they are (sedScriptFile).
 // inputs are the operands sed reads its pattern space from (#4021): every
 // operand, less the first when it is taken as the script; `-` and those
-// after `--` included.
-// sedPart is one -e script or -f file in argument order: sed joins them all,
-// with newlines, into one script (#4034).
-type sedPart struct {
-	v    shVal
-	file bool
-}
-
-func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal, order []sedPart) {
+// after `--` included. order is every -e script and -f file in argument
+// order. nullData is -z/--null-data/--zero-terminated: sed then reads its
+// input as NUL-separated records, not lines (#4047).
+func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal, order []sedPart, nullData bool) {
 	haveFile, opts := false, true
 	var operands []shVal
 	for j := 0; j < len(args); j++ {
@@ -981,6 +980,9 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal, order []sed
 		}
 		v := a.val
 		if strings.HasPrefix(v, "--") {
+			_, _, null := longPrefix(v, "--null-data", 3)
+			_, _, zero := longPrefix(v, "--zero-terminated", 3)
+			nullData = nullData || null || zero
 			if val, has, ok := longPrefix(v, "--expression", 3); ok {
 				if has {
 					scripts = append(scripts, shVal{val: val, ok: true, tainted: a.tainted})
@@ -1005,7 +1007,8 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal, order []sed
 			}
 			continue
 		}
-		letter, val, needNext, _ := scanShortCluster(v, sedValueLetters)
+		letter, val, needNext, flags := scanShortCluster(v, sedValueLetters)
+		nullData = nullData || strings.IndexByte(flags, 'z') >= 0
 		if letter == 0 {
 			continue
 		}
@@ -1044,7 +1047,7 @@ func sedArgs(args []shVal) (targets, files, scripts, inputs []shVal, order []sed
 			targets = append(targets, shVal{val: f, ok: true, tainted: s.tainted})
 		}
 	}
-	return targets, files, scripts, inputs, order
+	return targets, files, scripts, inputs, order, nullData
 }
 
 // sedExecVerb labels denials from an inline sed script that runs a shell.
@@ -1060,7 +1063,9 @@ const sedExecVerb = "sed e"
 // inside binDir, since it may execute there (#4021). A script that
 // does not execute is left to the w/W target checks, so reading or matching
 // the bin dir stays allowed. An executing script is then checked by
-// sedExecShell. sed -f script files keep sedScriptFile's rule.
+// sedExecShell. sed's -e scripts and -f files reach it joined, so a -f
+// script is judged as the same inline script is (#4047); sedScriptFile
+// keeps its own naming and w-target checks on each file.
 func (e *binDirEval) sedInlineExec(sc shVal) bool {
 	if sc.ok && !sedExecs(sc.val) {
 		return false
@@ -1100,22 +1105,24 @@ const sedInputLineMax = 4096
 // over a line ME/bin/gh) is judged on the completed text (#4037): when the
 // joined script resolves and parses, sedModel runs from each input line, and
 // every text it emits is evaluated like the line itself. When that model is
-// not evaluated, each s replacement and a/i/c text joined with the line,
-// either way round, is evaluated too. One sedModelBudget bounds the whole
-// command; past it the command is denied.
-func (e *binDirEval) sedInputs(script shVal, inputs []shVal) bool {
+// not evaluated, or the script does not parse, the command is denied
+// (#4047). One sedModelBudget bounds the whole command; past it the command
+// is denied. Under nullData each input is split into NUL-separated records,
+// not lines, as sed -z reads it (#4047).
+func (e *binDirEval) sedInputs(script shVal, inputs []shVal, nullData bool) bool {
 	var parsed *sedParsed
 	if script.ok {
 		sp, ok := sedParse(script.val)
 		if !ok {
-			// Unreadable to sedParse: no model, so every text the byte scan
-			// finds is joined with each line instead (fail closed).
-			sp = sedParsed{repls: sedShellTextsBytes(script.val), unparsed: true}
+			sp = sedParsed{unparsed: true}
 		}
 		parsed = &sp
 	}
+	sep := "\n"
+	if nullData {
+		sep = "\x00"
+	}
 	budget := sedModelBudget
-	prev := ""
 	stdin := len(inputs) == 0
 	for _, in := range inputs {
 		if in.ok && stdinScriptPaths[in.val] {
@@ -1161,10 +1168,10 @@ func (e *binDirEval) sedInputs(script shVal, inputs []shVal) bool {
 				return e.deny(sedExecVerb, "an input "+p+" naming "+form)
 			}
 		}
-		if bytes.Count(b, []byte("\n")) >= sedInputLineMax {
+		if bytes.Count(b, []byte(sep)) >= sedInputLineMax {
 			return e.deny(sedExecVerb, "an input "+p+" with too many lines to inspect")
 		}
-		for _, line := range strings.Split(string(b), "\n") {
+		for _, line := range strings.Split(string(b), sep) {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
@@ -1175,10 +1182,9 @@ func (e *binDirEval) sedInputs(script shVal, inputs []shVal) bool {
 				e.denyVerb, e.denyWhat = sub.denyVerb, sub.denyWhat
 				return true
 			}
-			if parsed != nil && e.sedInputCompleted(p, prev, line, parsed, &budget) {
+			if parsed != nil && e.sedInputCompleted(p, line, parsed, &budget) {
 				return true
 			}
-			prev = line
 		}
 	}
 	return false
@@ -1192,29 +1198,20 @@ const sedInputRunCost = 256
 // space starts as the input line (#4037), and denies as sedExecVerb a text
 // naming binDir or NIGHTGAUGE_BIN, or one the guard's shell evaluation denies,
 // naming the input p and the completed command's own deny reason. When the
-// model is not evaluated (or the script was not parsed), each s replacement
-// and a/i/c text joined with the line either way round, and the previous
-// line joined with this one (N, G and the like join lines), are evaluated
-// too. Every text is charged to budget; past it the command is denied.
-func (e *binDirEval) sedInputCompleted(p, prev, line string, parsed *sedParsed, budget *int) bool {
+// model is not evaluated, or the script was not parsed, the command is denied
+// (#4047): a command the model leaves pending (h, G, x, N and the like) may
+// assemble what runs from text no check sees whole. Every text is charged to
+// budget; past it the command is denied.
+func (e *binDirEval) sedInputCompleted(p, line string, parsed *sedParsed, budget *int) bool {
 	tooLarge := func() bool {
 		return e.deny(sedExecVerb, "an input "+p+" too large to model")
 	}
-	var texts []string
-	evaluated := false
-	if !parsed.unparsed {
-		texts, evaluated = sedModel(line, parsed.cmds, budget)
-		if *budget < 0 {
-			return tooLarge()
-		}
+	if parsed.unparsed {
+		return e.deny(sedExecVerb, "an input "+p+sedUnevaluatedReason)
 	}
-	if !evaluated {
-		for _, r := range parsed.repls {
-			texts = append(texts, r+line, line+r)
-		}
-		if prev != "" {
-			texts = append(texts, prev+line, prev+"\n"+line)
-		}
+	texts, evaluated := sedModel(line, parsed.cmds, budget)
+	if *budget < 0 {
+		return tooLarge()
 	}
 	for _, text := range texts {
 		if strings.TrimSpace(text) == "" || text == line {
@@ -1226,6 +1223,9 @@ func (e *binDirEval) sedInputCompleted(p, prev, line string, parsed *sedParsed, 
 		if e.sedInputText(p, text) {
 			return true
 		}
+	}
+	if !evaluated {
+		return e.deny(sedExecVerb, "an input "+p+sedUnevaluatedReason)
 	}
 	return false
 }
@@ -1259,9 +1259,10 @@ func (e *binDirEval) sedInputText(p, text string) bool {
 // completes a command read from sed's input is judged here on the script,
 // and by sedInputs on the text each input line completes (#4037).
 // The texts include what sedModel finds a bare e or s///e runs from the
-// modelled pattern space; when a command it cannot evaluate precedes one, a
-// script naming binDir as $HOME/rel, ${HOME}/rel or ~/rel, raw or decoded,
-// is denied (#4034).
+// modelled pattern space (#4034). When a command the model cannot evaluate
+// precedes one (h H g G x n N D b t T, an s it cannot model, a passed cap), or
+// the script does not parse, the script is denied whatever it names (#4047):
+// the hold space and the like can assemble the bin dir from fragments.
 func (e *binDirEval) sedExecShell(verb, what, script string) bool {
 	if !sedExecs(script) {
 		return false
@@ -1285,15 +1286,7 @@ func (e *binDirEval) sedExecShell(verb, what, script string) bool {
 		}
 	}
 	if !evaluated {
-		// Fail closed (#4034): a command the model does not evaluate may
-		// build the executed text, so a script naming binDir relative to
-		// $HOME or ~, raw or decoded, is denied. A raw absolute form needs
-		// no check here: the inline command or the -f file is checked first.
-		for _, form := range e.homeForms() {
-			if strings.Contains(script, form) || strings.Contains(plain, form) {
-				return e.deny(verb, what+" naming "+form+sedUnevaluatedReason)
-			}
-		}
+		return e.deny(verb, what+sedUnevaluatedReason)
 	}
 	return false
 }
@@ -1557,7 +1550,8 @@ type sedParsed struct {
 	// may have built it.
 	bareExec bool
 	repls    []string
-	// unparsed marks a sedParsed sedInputs built from the byte scan alone.
+	// unparsed marks a script sedParse could not read, which
+	// sedInputCompleted denies (#4047).
 	unparsed bool
 	// cmds is every command in script order, for sedModel (#4034).
 	cmds []sedCmd
@@ -1784,8 +1778,9 @@ func sedParse(script string) (p sedParsed, ok bool) {
 	}
 }
 
-// sedUnevaluatedReason ends a denial by sedExecShell's fail-closed rule.
-const sedUnevaluatedReason = " before a command the guard cannot evaluate"
+// sedUnevaluatedReason ends a denial by the fail-closed rule of sedExecShell
+// and sedInputCompleted (#4047).
+const sedUnevaluatedReason = " that executes after a command the guard cannot evaluate"
 
 // sedVerb labels denials from a sed script file.
 const sedVerb = "sed -f"
@@ -1800,8 +1795,9 @@ const sedScriptTargetMax = 256
 // script read from stdin is handled as perl's: denied when the command names
 // binDir or NIGHTGAUGE_BIN, tracked as a piped program otherwise. A script
 // path the guard cannot resolve is denied when the command names either. An
-// executing script is also checked by sedExecShell, so a bin-dir path written
-// with sed escapes or spelled through $HOME is denied (#3885).
+// executing script is checked by sedExecShell once, joined with sed's other
+// -e scripts and -f files under the sed e verb (#4047), so a bin-dir path
+// written with sed escapes or spelled through $HOME is denied (#3885).
 func (e *binDirEval) sedScriptFile(f shVal) bool {
 	if f.ok && stdinScriptPaths[f.val] {
 		if e.mentions || e.namesBin {
@@ -1834,9 +1830,6 @@ func (e *binDirEval) sedScriptFile(f shVal) bool {
 		if bytes.Contains(b, []byte(form)) {
 			return e.deny(sedVerb, "a script "+p+" naming "+form)
 		}
-	}
-	if e.sedExecShell(sedVerb, "a script "+p, string(b)) {
-		return true
 	}
 	targets := sedWriteFiles(string(b))
 	if len(targets) > sedScriptTargetMax {
@@ -3243,38 +3236,6 @@ func (e *binDirEval) inside(p string) bool {
 		}
 	}
 	return false
-}
-
-// homeForms are binDir's forms that lie under $HOME, spelled as a script
-// would name them: $HOME/rel, ${HOME}/rel and ~/rel (#4034).
-func (e *binDirEval) homeForms() []string {
-	home, ok := e.envVar("HOME")
-	if !ok || !home.ok {
-		return nil
-	}
-	if e.homeFor == home.val && e.home != nil {
-		return e.home
-	}
-	out := []string{}
-	for _, h := range []string{home.val, resolveExisting(home.val)} {
-		h = strings.TrimRight(h, "/")
-		if h == "" {
-			continue
-		}
-		for _, f := range e.forms {
-			rel, under := strings.CutPrefix(f, h+"/")
-			if !under || rel == "" {
-				continue
-			}
-			for _, form := range []string{"$HOME/" + rel, "${HOME}/" + rel, "~/" + rel} {
-				if !slices.Contains(out, form) {
-					out = append(out, form)
-				}
-			}
-		}
-	}
-	e.homeFor, e.home = home.val, out
-	return out
 }
 
 // resolveExisting resolves the symlinks of p's longest existing ancestor and

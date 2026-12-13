@@ -1,9 +1,11 @@
 # Lint — formatting, ESLint, license-header guard, skill metadata.
 name: Lint
 
-# No push to main (#2055): the merge queue tests the commit that lands, so a push
-# run re-checks an identical tree. The slowest self-tests run in the queue only;
-# the local gate has already run them.
+# No push to main (#2055): main requires a pull request to be up to date before
+# it merges, so the PR run tested the tree that lands and a push run would
+# re-check an identical tree. Core left the merge queue (ADR-028) so an epic can
+# merge with a merge commit; merge_group stays so the workflow keeps working if a
+# queue is ever re-enabled.
 on:
   pull_request:
     branches: [main]
@@ -23,8 +25,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The three slowest self-tests run in their own jobs, in parallel, in the
-  # merge queue only (#2923). Run in this job they took it to 13-17 minutes
+  # The three slowest self-tests run in their own jobs, in parallel (#2923). They
+  # ran in the merge queue only until core left it (ADR-028); now every pull
+  # request runs them, since nothing else would before the merge. Run in this job they took it to 13-17 minutes
   # against a 20-minute limit, and a slow runner cancelled the merge. Measured
   # merge-group p95 over 10 runs: this job ~7.5 min, mirror drift 136s,
   # ci-local concurrency 171s, install targets 303s. Each limit is >=2x p95.
@@ -264,7 +267,6 @@ jobs:
   mirror-drift-suite:
     name: "lint suite: mirror drift"
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'pull_request' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,7 +287,6 @@ jobs:
   ci-local-contract-suite:
     name: "lint suite: ci-local concurrency"
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'pull_request' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -304,7 +305,6 @@ jobs:
   install-targets-suite:
     name: "lint suite: agent-skill install targets"
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'pull_request' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -340,7 +340,7 @@ jobs:
 
   # The required `lint` context (.github/rulesets/main-branch.json only records
   # the live ruleset). It passes only when every job above succeeded or was
-  # skipped: the suites skip on pull_request. `!cancelled()` and not a bare
+  # skipped. `!cancelled()` and not a bare
   # `needs:`, which would turn a failed job into a skipped `lint`, and a
   # skipped required check reads as success.
   lint:

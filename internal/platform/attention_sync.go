@@ -32,6 +32,14 @@ import (
 // caps `requests` at maxItems:500.
 const attentionSyncMaxBatch = 500
 
+// attentionSyncMaxBytes bounds one PUT /v1/attention/sync body by size as well
+// as by count. The platform refuses a body over 1 MiB with 413
+// (BODY_SIZE_LIMIT_BYTES, packages/api/src/middleware/body-limit.ts), and a
+// count alone does not keep a batch under it: on 2026-12-11 a store of 732
+// cards (up to 113 KB each) failed every sweep with 413, so nothing mirrored.
+// 768 KiB leaves room for the envelope and for a limit set lower than 1 MiB.
+const attentionSyncMaxBytes = 768 << 10
+
 // attentionSyncInterval is the periodic full-sweep reconciliation cadence. The
 // per-transition push (OnTransition) delivers within milliseconds; the sweep is
 // the safety net that recovers requests skipped while offline.
@@ -267,16 +275,49 @@ func (s *AttentionSyncService) SyncAll(ctx context.Context, store AttentionListe
 	if len(dirty) == 0 {
 		return nil
 	}
-	for start := 0; start < len(dirty); start += attentionSyncMaxBatch {
-		end := start + attentionSyncMaxBatch
-		if end > len(dirty) {
-			end = len(dirty)
-		}
-		if err := s.pushBatch(ctx, dirty[start:end]); err != nil {
+	batches, oversized := attentionSyncBatches(dirty, attentionSyncMaxBatch, attentionSyncMaxBytes)
+	for _, id := range oversized {
+		log.Printf("attention sync: %s is larger than one sync body allows (%d bytes); not mirrored", id, attentionSyncMaxBytes)
+	}
+	for _, batch := range batches {
+		if err := s.pushBatch(ctx, batch); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// attentionSyncBatches splits the dirty set into batches of at most maxItems
+// cards whose encoded size stays under maxBytes, in order. A card that alone
+// exceeds maxBytes can never be accepted, so it is left out and its id
+// returned: sending it would fail its whole batch with 413, sweep after sweep.
+func attentionSyncBatches(reqs []attention.DecisionRequest, maxItems, maxBytes int) ([][]attention.DecisionRequest, []string) {
+	var (
+		batches   [][]attention.DecisionRequest
+		oversized []string
+		cur       []attention.DecisionRequest
+		size      int
+	)
+	for _, r := range reqs {
+		n := maxBytes + 1
+		if b, err := json.Marshal(r); err == nil {
+			n = len(b) + 1 // the comma between array elements
+		}
+		if n > maxBytes {
+			oversized = append(oversized, r.ID)
+			continue
+		}
+		if len(cur) > 0 && (len(cur) >= maxItems || size+n > maxBytes) {
+			batches = append(batches, cur)
+			cur, size = nil, 0
+		}
+		cur = append(cur, r)
+		size += n
+	}
+	if len(cur) > 0 {
+		batches = append(batches, cur)
+	}
+	return batches, oversized
 }
 
 // syncOne pushes exactly one request when it is dirty. Offline or unchanged → a

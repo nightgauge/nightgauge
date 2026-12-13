@@ -36,8 +36,10 @@ var (
 	automationTriggerWaitDelay = 2 * time.Second
 )
 
-// Paths, inside the default branch's tree, of the scripts the trigger runs.
+// Paths, inside the default branch's tree, of the scripts the trigger runs and
+// of the config that names its triggers and run_script targets (#3965).
 const (
+	automationConfigRelPath   = ".nightgauge/config.yaml"
 	automationTriggerRelPath  = "scripts/automation-trigger.sh"
 	automationDispatchRelPath = "scripts/automation-dispatch.sh"
 	automationHandlersRelDir  = "scripts/handlers"
@@ -49,15 +51,19 @@ const (
 var automationTriggerBinary = os.Executable
 
 // automationTrigger is a trigger script materialized from the default
-// branch's tree. RepoRoot is the checkout it acts on. Close removes the
-// materialized scripts; it is safe on a nil receiver.
+// branch's tree. RepoRoot is the checkout it acts on. ConfigPath is the
+// materialized .nightgauge/config.yaml and Ref the commit both were read from
+// (#3965); the trigger reads its config, and run_script its targets, from
+// them. Close removes the materialized files; it is safe on a nil receiver.
 type automationTrigger struct {
-	Script   string
-	RepoRoot string
-	dir      string
+	Script     string
+	RepoRoot   string
+	ConfigPath string
+	Ref        string
+	dir        string
 }
 
-// Close removes the materialized scripts.
+// Close removes the materialized files.
 func (t *automationTrigger) Close() {
 	if t == nil || t.dir == "" {
 		return
@@ -72,12 +78,14 @@ func (t *automationTrigger) Close() {
 // or not a forge remote (fail closed): the script reads the issue from its own
 // repository, so running it for another one would act on the wrong issue.
 //
-// Trust (#3966): the trigger, dispatch and handler scripts are read from
-// origin/<default>'s tree, never from the checked-out branch or working tree,
-// so a branch cannot change what runs with the operator's credentials. A
-// missing origin/<default> ref skips with a warning; a default branch without
-// the trigger script has no automations and skips silently. A package var so
-// tests can substitute it.
+// Trust (#3966, #3965): the trigger, dispatch and handler scripts, the
+// .nightgauge/config.yaml that names the triggers, and (through Ref) the
+// run_script targets are all read from one origin/<default> commit, never from
+// the checked-out branch or working tree, so a branch cannot change what runs
+// with the operator's credentials. A missing origin/<default> ref skips with a
+// warning; a default branch without the trigger script or without the config
+// has no automations and skips silently. A package var so tests can
+// substitute it.
 var automationTriggerScript = func(
 	ctx context.Context, stderr io.Writer, owner, repo string,
 ) *automationTrigger {
@@ -118,7 +126,10 @@ var automationTriggerScript = func(
 	}
 	def := execution.DetectDefaultBranch(top)
 	ref := "refs/remotes/origin/" + def
-	if _, err := git(nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+	// Pin the ref to one commit, so the listing, the read and run_script's
+	// targets all come from the same tree even if origin/<default> moves.
+	shaOut, err := git(nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
 		// `rev-parse --verify --quiet` exits 1 for a ref that does not exist;
 		// any other failure is git itself failing and is reported as such.
 		var exitErr *exec.ExitError
@@ -132,13 +143,17 @@ var automationTriggerScript = func(
 		}
 		return nil
 	}
-	entries, err := listAutomationScripts(git, ref)
+	sha := strings.TrimSpace(string(shaOut))
+	entries, err := listAutomationFiles(git, sha)
 	if err != nil {
 		fmt.Fprintf(stderr,
 			"warning: automation trigger not run: list scripts on origin/%s: %v\n", def, err)
 		return nil
 	}
-	if !slices.ContainsFunc(entries, func(e treeEntry) bool { return e.path == automationTriggerRelPath }) {
+	listed := func(rel string) bool {
+		return slices.ContainsFunc(entries, func(e treeEntry) bool { return e.path == rel })
+	}
+	if !listed(automationTriggerRelPath) || !listed(automationConfigRelPath) {
 		return nil // no automations on the default branch
 	}
 	dir, err := os.MkdirTemp("", "nightgauge-automation-")
@@ -147,9 +162,11 @@ var automationTriggerScript = func(
 		return nil
 	}
 	trigger := &automationTrigger{
-		Script:   filepath.Join(dir, filepath.FromSlash(automationTriggerRelPath)),
-		RepoRoot: top,
-		dir:      dir,
+		Script:     filepath.Join(dir, filepath.FromSlash(automationTriggerRelPath)),
+		RepoRoot:   top,
+		ConfigPath: filepath.Join(dir, filepath.FromSlash(automationConfigRelPath)),
+		Ref:        sha,
+		dir:        dir,
 	}
 	// A missing dispatcher is not listed and so not written: the trigger
 	// reports it itself.
@@ -178,14 +195,15 @@ type treeEntry struct {
 	mode, kind, oid, path string
 }
 
-// listAutomationScripts lists the trigger, dispatch and handler scripts in
-// ref's tree with one NUL-separated `ls-tree`, so a path with a newline or
+// listAutomationFiles lists the config and the trigger, dispatch and handler
+// scripts in ref's tree with one NUL-separated `ls-tree`, so a path with a newline or
 // space survives intact. Presence is read from the listing, never inferred
 // from a git error. A non-regular entry (a symlink or submodule) or a path
 // outside the requested pathspecs is refused: the whole trigger is not run.
-func listAutomationScripts(git gitRunner, ref string) ([]treeEntry, error) {
+func listAutomationFiles(git gitRunner, ref string) ([]treeEntry, error) {
 	out, err := git(nil, "ls-tree", "-r", "-z", ref, "--",
-		automationTriggerRelPath, automationDispatchRelPath, automationHandlersRelDir)
+		automationConfigRelPath, automationTriggerRelPath, automationDispatchRelPath,
+		automationHandlersRelDir)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +221,7 @@ func listAutomationScripts(git gitRunner, ref string) ([]treeEntry, error) {
 		if e.kind != gitObjectBlob || (e.mode != gitModeRegular && e.mode != gitModeExecutable) {
 			return nil, fmt.Errorf("%q is not a regular file (mode %s, %s)", e.path, e.mode, e.kind)
 		}
-		if !isAutomationScriptPath(e.path) {
+		if !isAutomationTreePath(e.path) {
 			return nil, fmt.Errorf("%q is outside the automation scripts", e.path)
 		}
 		entries = append(entries, e)
@@ -211,15 +229,16 @@ func listAutomationScripts(git gitRunner, ref string) ([]treeEntry, error) {
 	return entries, nil
 }
 
-// isAutomationScriptPath reports whether rel is one of the listed pathspecs
+// isAutomationTreePath reports whether rel is one of the listed pathspecs
 // and stays inside the materialization directory once joined to it.
-func isAutomationScriptPath(rel string) bool {
+func isAutomationTreePath(rel string) bool {
 	// A path with "." or ".." elements could match the prefix yet name another
 	// file once cleaned, so only an already clean, local path is accepted.
 	if path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return false
 	}
-	return rel == automationTriggerRelPath || rel == automationDispatchRelPath ||
+	return rel == automationConfigRelPath || rel == automationTriggerRelPath ||
+		rel == automationDispatchRelPath ||
 		strings.HasPrefix(rel, automationHandlersRelDir+"/")
 }
 
@@ -315,6 +334,14 @@ func runAutomationTrigger(
 	if trigger.RepoRoot != "" {
 		cmd.Dir = trigger.RepoRoot
 		env = append(env, "NIGHTGAUGE_AUTOMATION_REPO_ROOT="+trigger.RepoRoot)
+	}
+	// The trigger reads this config, and run-script.sh its targets from this
+	// commit, instead of the working tree (#3965).
+	if trigger.ConfigPath != "" {
+		env = append(env, "NIGHTGAUGE_AUTOMATION_CONFIG="+trigger.ConfigPath)
+	}
+	if trigger.Ref != "" {
+		env = append(env, "NIGHTGAUGE_AUTOMATION_REF="+trigger.Ref)
 	}
 	if bin, err := automationTriggerBinary(); err != nil {
 		fmt.Fprintf(stderr, "warning: automation trigger: cannot resolve the nightgauge binary: %v\n", err)

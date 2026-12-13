@@ -17,6 +17,14 @@
 # CHECK_DOC_SCRIPT_REFS_ROOT and CHECK_DOC_SCRIPT_REFS_ALLOWLIST point the
 # check at another tree and allowlist (the self-test uses both).
 #
+# A second class covers any other path-like shell citation (#3944): a token
+# holding a `/` and ending in `.sh` at a word boundary, such as
+# `hooks/lib/guard.sh`. Absolute (`/tmp/x.sh`) and home (`~/x.sh`) paths are
+# machine paths, not citations; a bare single name (`common.sh`) is not a
+# citation either. Such a token resolves by the same ancestor walk, or when a
+# tracked path ends in `/<token>` (plugin-relative shorthand). Markdown under a
+# `testdata/` directory is a test fixture and is skipped, except README.md.
+#
 # Exit codes: 0 every citation resolves; 1 a violation was found (each named on
 # stderr as VIOLATION:); 2 the check could not run (HARNESS ERROR:).
 set -uo pipefail
@@ -44,11 +52,22 @@ USED=$'\n'
 URL_RE='[a-zA-Z]+://[^[:space:])>]*'
 # shellcheck disable=SC2016 # literal $ and {} in the character class
 TOKEN_RE='[A-Za-z0-9_.~${}/-]*(scripts|docker)/[A-Za-z0-9_./-]*[A-Za-z0-9_]'
+# shellcheck disable=SC2016 # literal $ and {} in the character class
+SH_RE='[A-Za-z0-9_.~${}/-]*/[A-Za-z0-9_.-]*[A-Za-z0-9_]\.sh([^A-Za-z0-9_]|$)'
 
-# Every tracked file plus each of its ancestor directories (#3936).
+# Every tracked file plus each of its ancestor directories (#3936), and every
+# multi-segment proper path suffix of a tracked *.sh file (#3944).
 declare -A TRACKED=()
+declare -A SUFFIX=()
 TRACKED_LIST="$(git -C "$ROOT" -c core.quotePath=off ls-files)" \
   || cannot_run "git ls-files exited $?"
+SUFFIX_LIST="$(printf '%s\n' "$TRACKED_LIST" | awk -F/ '
+  NF > 2 && /\.sh$/ { p = $NF; for (i = NF - 1; i >= 2; i--) { p = $i "/" p; print p } }')" \
+  || cannot_run "listing tracked suffixes failed"
+while IFS= read -r p; do
+  [ -n "$p" ] && SUFFIX["$p"]=1
+done <<<"$SUFFIX_LIST"
+unset SUFFIX_LIST
 TRACKED_LIST="$(printf '%s\n' "$TRACKED_LIST" | awk -F/ '
   NF { p = $1; if (!(p in seen)) { seen[p]; print p }
        for (i = 2; i <= NF; i++) { p = p "/" $i; if (!(p in seen)) { seen[p]; print p } } }')" \
@@ -74,6 +93,29 @@ normalize() {
   NORM="${out[*]}"
 }
 
+# check_cand file lineno candidate — allowlist or report an unresolved citation.
+check_cand() {
+  local g allowed=0
+  for g in "${GLOBS[@]}"; do
+    # shellcheck disable=SC2053 # glob match is intended
+    if [[ "$3" == $g ]]; then
+      case "$USED" in *$'\n'"$g"$'\n'*) ;; *) USED+="$g"$'\n' ;; esac
+      allowed=1
+    fi
+  done
+  [ "$allowed" = 1 ] && return 0
+  echo "VIOLATION: $1:$2: cites missing $3" >&2
+  violations=$((violations + 1))
+}
+
+strip_var() { # sets CAND from a token: drops ./ and a leading $VAR/ or ${VAR}/
+  CAND="${1#./}"
+  if [[ "$CAND" =~ ^(\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*)/(.*)$ ]]; then
+    CAND="${BASH_REMATCH[2]}"
+  fi
+  CAND="${CAND#./}"
+}
+
 resolves() { # citing-dir candidate
   local dir="$1" cand="$2"
   while :; do
@@ -88,7 +130,7 @@ resolves() { # citing-dir candidate
 MATCHES="$(mktemp)" || cannot_run "mktemp failed"
 trap 'rm -f "$MATCHES"' EXIT
 # One pass over the tracked Markdown; exit 1 means no line matched.
-git -C "$ROOT" grep -n -I -E 'scripts/|docker/' -- '*.md' >"$MATCHES"
+git -C "$ROOT" grep -n -I -E 'scripts/|docker/|\.sh([^A-Za-z0-9_]|$)' -- '*.md' >"$MATCHES"
 rc=$?
 [ "$rc" -le 1 ] || cannot_run "git grep exited $rc"
 
@@ -99,33 +141,45 @@ while IFS= read -r hit || [ -n "$hit" ]; do
   lineno="${rest%%:*}"
   text="${rest#*:}"
   [ "${file##*/}" = CHANGELOG.md ] && continue
+  case "/$file" in */testdata/*) [ "${file##*/}" = README.md ] || continue ;; esac
   dir=""
   case "$file" in */*) dir="${file%/*}" ;; esac
   while [[ "$text" =~ $URL_RE ]]; do
     text="${text/"${BASH_REMATCH[0]}"/ }"
+  done
+  shtext="$text"
+  # ${NAME:-x}, ${NAME#x} and similar expansions stand for the variable: reduce
+  # each to ${NAME} so strip_var drops it like a plain prefix.
+  while [[ "$shtext" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)[:#%/^,][^}]*\} ]]; do
+    shtext="${shtext/"${BASH_REMATCH[0]}"/"\${${BASH_REMATCH[1]}}"}"
   done
   while [[ "$text" =~ $TOKEN_RE ]]; do
     tok="${BASH_REMATCH[0]}"
     text="${text#*"$tok"}"
     # scripts/docker must begin the token or follow a `/`.
     [[ "$tok" =~ (^|/)(scripts|docker)/ ]] || continue
-    cand="${tok#./}"
-    if [[ "$cand" =~ ^(\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*)/(.*)$ ]]; then
-      cand="${BASH_REMATCH[2]}"
+    strip_var "$tok"
+    resolves "$dir" "$CAND" && continue
+    check_cand "$file" "$lineno" "$CAND"
+  done
+  while [[ "$shtext" =~ $SH_RE ]]; do
+    tok="${BASH_REMATCH[0]}"
+    pre="${shtext%%"$tok"*}"
+    shtext="${shtext#*"$tok"}"
+    tok="${tok%[^A-Za-z0-9_]}"
+    # A quoted variable prefix ("${VAR}"/x.sh, "$VAR"/x.sh) makes the token
+    # relative to that variable, not an absolute path.
+    if [[ "$tok" == /* && "$pre" =~ \$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)[\"\']$ ]]; then
+      tok="${tok#/}"
     fi
-    cand="${cand#./}"
-    resolves "$dir" "$cand" && continue
-    allowed=0
-    for g in "${GLOBS[@]}"; do
-      # shellcheck disable=SC2053 # glob match is intended
-      if [[ "$cand" == $g ]]; then
-        case "$USED" in *$'\n'"$g"$'\n'*) ;; *) USED+="$g"$'\n' ;; esac
-        allowed=1
-      fi
-    done
-    [ "$allowed" = 1 ] && continue
-    echo "VIOLATION: $file:$lineno: cites missing $cand" >&2
-    violations=$((violations + 1))
+    # Class 1 owns scripts/ and docker/; absolute and home paths are machine paths.
+    [[ "$tok" =~ (^|/)(scripts|docker)/ ]] && continue
+    case "$tok" in /* | "~"*) continue ;; esac
+    strip_var "$tok"
+    [[ "$CAND" == */* ]] || continue
+    resolves "$dir" "$CAND" && continue
+    case "/$CAND/" in */../*) ;; *) [ -n "${SUFFIX[$CAND]:-}" ] && continue ;; esac
+    check_cand "$file" "$lineno" "$CAND"
   done
 done <"$MATCHES"
 
@@ -141,4 +195,4 @@ if [ "$violations" -gt 0 ]; then
     "with a reason to ${ALLOWLIST#"$ROOT"/}" >&2
   exit 1
 fi
-echo "check-doc-script-refs: every scripts/ and docker/ citation resolves"
+echo "check-doc-script-refs: every scripts/, docker/ and *.sh citation resolves"

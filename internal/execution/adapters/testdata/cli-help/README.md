@@ -73,20 +73,21 @@ hand.
 | `codex-0.145.0.txt`           | `codex --help`        | npm `@openai/codex@0.145.0`                                                                                                                       | 0         |
 | `codex-exec-0.145.0.txt`      | `codex exec --help`   | npm `@openai/codex@0.145.0`                                                                                                                       | 0         |
 | `grok-1.0.4.txt`              | `grok --help`         | `https://x.ai/cli/install.sh` with version argument `1.0.4` (installer sha256 `7fd6fdc75d9418b2e58356726fcbf1ae849416f773925da07d0ccc7a60d3e791`) | 0         |
-| `opencode-run-2.3.2.txt`      | `opencode run --help` | `https://opencode.ai/v2/install` with `--version 2.3.2` (installer sha256 `64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255`)     | 0         |
+| `opencode-run-2.3.2.txt`      | `opencode run --help` | `https://opencode.ai/v2/install` with `--version 2.3.2` (installer sha256 `d29b6c2dd5b05c554f9fdf30641f94f5ecdd595ceaafa91b74fa5b352800004a`)     | 0         |
 
 opencode 2.3.2 prints `run --help` on stdout, byte for byte what 2.2.7
 printed (1.x printed it on stderr); the script captures stdout and stderr together, as `../opencode-cli/capture.sh`
 does. 2.x no longer defines `run --dir`, and the adapter no longer emits it:
 the dispatch runs in the worktree as its working directory (#3300).
 
-The installer sha256s above are not only recorded here: each is pinned in its
-compat manifest's `install.installer_sha256`, which
+The installer sha256s above record each installer as it was at capture time.
+The current pin is the compat manifest's `install.installer_sha256` (grok's has
+since moved to `1ae5b99d…`), which
 `scripts/capture-cli-help.sh` and `scripts/adapter-canary.sh` check the freshly
 downloaded installer against before running it, refusing a mismatch (#1721),
 and which the doctor's install remediation verifies before it runs the
-installer (#3300). Update both together, only after confirming a changed
-installer by hand.
+installer (#3300). Update the pin only after confirming a changed installer by hand, and record
+the new hash here when the fixture is recaptured.
 
 ## Not captured
 

@@ -3,7 +3,9 @@
 #
 # Usage: automation-trigger.sh <issue-number> <new-status> [previous-status]
 #
-# Reads .nightgauge/config.yaml for automations.triggers, matches the
+# Reads automations.triggers from the config nightgauge materialized from
+# origin/<default> (NIGHTGAUGE_AUTOMATION_CONFIG), or from this script's
+# repo's .nightgauge/config.yaml on a manual run, matches the
 # new status against trigger conditions, expands template variables, and
 # calls automation-dispatch.sh for each matched action.
 #
@@ -46,15 +48,22 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="${NIGHTGAUGE_AUTOMATION_REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 
 # ---------------------------------------------------------------------------
-# Resolve config path (prefer config.yaml, fall back to legacy nightgauge.yaml)
+# Resolve config path. nightgauge passes the config materialized from the same
+# origin/<default> commit as this script (#3965) and the working tree's copy is
+# never read. A manual run without it reads this script's repo, for debugging.
 # ---------------------------------------------------------------------------
-CONFIG_FILE="${REPO_ROOT}/.nightgauge/config.yaml"
-if [ ! -f "$CONFIG_FILE" ]; then
-  CONFIG_FILE="${REPO_ROOT}/.nightgauge/nightgauge.yaml"
-fi
-if [ ! -f "$CONFIG_FILE" ]; then
-  echo "ERROR: No config file found at .nightgauge/config.yaml" >&2
-  exit 2
+if [ -n "${NIGHTGAUGE_AUTOMATION_CONFIG:-}" ]; then
+  CONFIG_FILE="$NIGHTGAUGE_AUTOMATION_CONFIG"
+  if [ ! -f "$CONFIG_FILE" ]; then
+    echo "ERROR: NIGHTGAUGE_AUTOMATION_CONFIG does not name a file: $CONFIG_FILE" >&2
+    exit 2
+  fi
+else
+  CONFIG_FILE="${REPO_ROOT}/.nightgauge/config.yaml"
+  if [ ! -f "$CONFIG_FILE" ]; then
+    echo "ERROR: No config file found at .nightgauge/config.yaml" >&2
+    exit 2
+  fi
 fi
 
 # ---------------------------------------------------------------------------

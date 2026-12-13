@@ -571,3 +571,111 @@ func TestStaleRemediationSurvivesAMissingWorkspaceRoot(t *testing.T) {
 		t.Fatalf("requests = %d, want 1 on the compiled default", len(got))
 	}
 }
+
+// TestStaleRemediationBodyWritesOnlyHTTPURLs — #3921, for the PR URL and the
+// advisory URL of an advisory with no card of its own.
+func TestStaleRemediationBodyWritesOnlyHTTPURLs(t *testing.T) {
+	for _, field := range []string{"pr", "remediation-only", "advisory"} {
+		for _, tc := range []struct {
+			url  string
+			want bool
+		}{
+			{"javascript:alert(1)", false},
+			{"data:text/html,<b>x</b>", false},
+			{"/octocat/acme/pull/412", false},
+			{"https://forge/valid/412", true},
+			{"https://github.com/acme/my_repo/pull/412", true},
+		} {
+			a := staleAlert(7, 412, 10*24*time.Hour)
+			pr := openPR(412)
+			switch field {
+			case "advisory":
+				a.AdvisoryURL = tc.url
+			case "remediation-only": // the forge PR has no URL of its own
+				a.Remediation.PRURL = tc.url
+				pr.URL = ""
+			default:
+				a.Remediation.PRURL = tc.url
+				pr.URL = tc.url
+			}
+			got := evaluateStale(t, staleInput(enabled(a), prTable(pr)))
+			if len(got) != 1 {
+				t.Fatalf("requests = %d, want 1", len(got))
+			}
+			body := got[0].Body
+			if strings.Contains(body, tc.url) != tc.want {
+				t.Errorf("%s=%q: present=%v, want %v:\n%s", field, tc.url, !tc.want, tc.want, body)
+			}
+			for _, want := range []string{"- Pull request: #412", "Unmerged for:", "GHSA-0007-aaaa-bbbb"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s=%q: body lost %q:\n%s", field, tc.url, want, body)
+				}
+			}
+		}
+	}
+}
+
+// TestStaleRemediationContextURLOnlyHTTP: Context.URL is held to the same
+// attention.LinkURL rule as the body, and a rejected candidate yields to the
+// next in order: PR, alert, advisory (#4072).
+func TestStaleRemediationContextURLOnlyHTTP(t *testing.T) {
+	const (
+		pr  = "https://forge/pull/412"
+		al  = "https://forge/octocat/acme/security/dependabot/7"
+		adv = "https://forge/advisories/GHSA-0007-aaaa-bbbb"
+	)
+	contextURL := func(prURL, alertU, advU string) string {
+		a := staleAlert(7, 412, 10*24*time.Hour)
+		p := openPR(412)
+		a.Remediation.PRURL, p.URL, a.URL, a.AdvisoryURL = prURL, prURL, alertU, advU
+		got := evaluateStale(t, staleInput(enabled(a), prTable(p)))
+		if len(got) != 1 {
+			t.Fatalf("requests = %d, want 1", len(got))
+		}
+		return got[0].Context.URL
+	}
+	for _, b := range []string{"javascript:alert(1)", "data:text/html,x", "/relative/path"} {
+		for _, tc := range []struct {
+			name                    string
+			prURL, alertURL, advURL string
+			want                    string
+		}{
+			{"all invalid", b, b, b, ""},
+			{"pr invalid", b, al, adv, al},
+			{"pr and alert invalid", b, b, adv, adv},
+			{"alert invalid", pr, b, adv, pr},
+		} {
+			got := contextURL(tc.prURL, tc.alertURL, tc.advURL)
+			if got != tc.want {
+				t.Errorf("%s (%q): Context.URL = %q, want %q", tc.name, b, got, tc.want)
+			}
+		}
+	}
+	if got := contextURL(pr, al, adv); got != pr {
+		t.Errorf("valid PR lost to fallback: Context.URL = %q, want %q", got, pr)
+	}
+}
+
+// TestStaleRemediationContextURLAlertBeforeAdvisory: across a group, every
+// alert's own link is tried before any advisory page, and a forge PR URL the
+// validator rejects does not displace a valid remediation PR URL (#4072).
+func TestStaleRemediationContextURLAlertBeforeAdvisory(t *testing.T) {
+	a7 := staleAlert(7, 412, 10*24*time.Hour)
+	a9 := staleAlert(9, 412, 10*24*time.Hour)
+	a7.Remediation.PRURL, a9.Remediation.PRURL = "javascript:x", "javascript:x"
+	a7.URL = "/relative/path"
+	p := openPR(412)
+	p.URL = "javascript:x"
+	got := evaluateStale(t, staleInput(enabled(a7, a9), prTable(p)))
+	if len(got) != 1 || got[0].Context.URL != a9.URL {
+		t.Fatalf("Context.URL = %+v, want alert 9's link %q", got, a9.URL)
+	}
+
+	a := staleAlert(7, 412, 10*24*time.Hour)
+	p = openPR(412)
+	p.URL = "javascript:x"
+	got = evaluateStale(t, staleInput(enabled(a), prTable(p)))
+	if len(got) != 1 || got[0].Context.URL != a.Remediation.PRURL {
+		t.Fatalf("invalid forge PR URL displaced the remediation PR link: %+v", got)
+	}
+}

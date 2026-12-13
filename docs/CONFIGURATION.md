@@ -426,7 +426,9 @@ provider:
   whatever the ledger says. The mark belongs to the key's fingerprint and stays:
   raising `budget_usd` or `expires` does not clear it. Store the key again, or a
   new one, with `nightgauge auth provider set anthropic` once the account is
-  fixed (a new key has a new fingerprint).
+  fixed (a new key has a new fingerprint). Autonomous mode also pauses every
+  repository in the key's `use_for.repos` until each is resumed; the fleet and
+  repositories on the default login or another key keep dispatching (#3925).
 - When the ledger cannot be read, the key is not used either (reason
   `ledger_unreadable`): spend that cannot be read cannot be capped.
 - When the key is expired, exhausted, capped or its ledger unreadable, `fallback` runs the stage on the
@@ -1514,13 +1516,13 @@ Custom field configuration for syncing additional GitHub Project fields beyond
 Status, Priority, and Size. See [CUSTOM_FIELDS.md](./CUSTOM_FIELDS.md) for
 complete documentation.
 
-| Option         | Type   | Required          | Description                                             |
-| -------------- | ------ | ----------------- | ------------------------------------------------------- |
-| `name`         | string | Yes               | GitHub Project field name (exact match)                 |
-| `field_id`     | string | Yes               | GraphQL field ID (PVTSSF*... or PVTF*...)               |
-| `label_prefix` | string | Yes               | Label prefix (e.g., "component" for component:frontend) |
-| `type`         | string | Yes               | Field type: single_select, text, or number              |
-| `mappings`     | object | For single_select | Label suffix to option value mapping                    |
+| Option         | Type   | Required | Description                                             |
+| -------------- | ------ | -------- | ------------------------------------------------------- |
+| `name`         | string | Yes      | GitHub Project field name (exact match)                 |
+| `field_id`     | string | Yes      | GraphQL field ID (PVTSSF*... or PVTF*...)               |
+| `label_prefix` | string | Yes      | Label prefix (e.g., "component" for component:frontend) |
+| `type`         | string | Yes      | Field type: single_select, text, or number              |
+| `mappings`     | object | No       | Label suffix to value mapping (default: the suffix)     |
 
 **Field Types:**
 
@@ -1561,7 +1563,8 @@ project:
 
 **Discovery:**
 
-List the board's fields with `gh` and copy the field and option IDs:
+List the board's fields with `gh`; copy the field name and ID, and use option
+names as `mappings` values:
 
 ```bash
 gh project field-list 10 --owner <owner> --format json \
@@ -1570,12 +1573,13 @@ gh project field-list 10 --owner <owner> --format json \
 
 **Label Prefix Rules:**
 
-- Must be unique across all custom fields
-- Cannot use reserved prefixes: `priority`, `size`
+- Must be unique across all custom fields, compared case-insensitively
+- Cannot use reserved prefixes: `status`, `priority`, `size`
 - Recommend lowercase with hyphens (e.g., `story-points`)
 
-**Used by:** no `nightgauge` command applies `custom_fields` mappings today;
-see [CUSTOM_FIELDS.md](CUSTOM_FIELDS.md#label--field-sync).
+**Used by:** `nightgauge project add <N>` (single-issue mode), which validates
+the list before any API call and sets each field a label maps to; see
+[CUSTOM_FIELDS.md](CUSTOM_FIELDS.md#label--field-sync).
 
 ---
 
@@ -5637,6 +5641,12 @@ Workflow automation configuration. Executes actions when issues transition
 between statuses. See [docs/AUTOMATIONS.md](./AUTOMATIONS.md) for complete
 documentation.
 
+`nightgauge project sync-status` and `project move-status` run the triggers
+after a status write. They read this `automations` block, and run `run_script`
+targets, from the `origin/<default-branch>` commit, never from the checked-out
+branch or working tree: an edit takes effect only once merged. See
+[Trust model](./AUTOMATIONS.md#trust-model).
+
 | Option     | Type    | Default | Description                    |
 | ---------- | ------- | ------- | ------------------------------ |
 | `enabled`  | boolean | `true`  | Enable/disable all automations |
@@ -6780,21 +6790,8 @@ validation:
 
 ### Config Parser
 
-Configuration parsing is implemented in
-`claude-plugins/nightgauge/hooks/lib/common.sh`:
-
-- `get_config_value(key.path, default)` - Get string value
-- `get_config_bool(key.path, default)` - Get boolean value (normalizes
-  true/false/yes/no/1/0)
-- `get_config_list(key.path)` - Get array value (returns newline-separated list)
-
-### Bash 3.2 Compatibility
-
-The config parser is compatible with macOS's default Bash 3.2:
-
-- Uses `tr` for case conversion instead of `${var^^}`
-- Uses awk for YAML parsing instead of associative arrays
-- No external dependencies (no `yq` required)
+Configuration parsing is implemented by the Go config loader in
+`internal/config/config.go`.
 
 ### Security
 
