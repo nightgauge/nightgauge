@@ -128,6 +128,13 @@ import { getDefaultRunsPagination } from "./DashboardState";
 import { classifyPlatformError, type PlatformFailure } from "../../services/platformResult";
 import { isDemoMode } from "../../services/DemoModeController";
 import { DASHBOARD_EXECUTABLE_COMMANDS, checkDashboardMessage } from "./dashboardMessageGuard";
+import {
+  calculatePerModeCostRollup,
+  computeBudgetVsActual,
+  type BudgetVsActualStageStat,
+  type PerModeCostRollup,
+} from "./CostSummaryCalculator";
+import { DEFAULT_SIZE_AWARE_BUDGETS } from "../../utils/budgetEnforcer";
 
 /**
  * Message from WebView to extension. Every message is validated by
@@ -237,8 +244,8 @@ const LOAD_REPLAY_INCREMENTAL_TRIGGER = "load:deferredIncremental";
  */
 /** History-derived analytics inputs memoized by Dashboard (#4001). */
 interface AnalyticsInputs {
-  perModeRollup: import("./CostSummaryCalculator").PerModeCostRollup | null;
-  budgetVsActual: import("./CostSummaryCalculator").BudgetVsActualStageStat[];
+  perModeRollup: PerModeCostRollup | null;
+  budgetVsActual: BudgetVsActualStageStat[];
 }
 
 export class Dashboard implements vscode.Disposable {
@@ -4384,33 +4391,19 @@ export class Dashboard implements vscode.Disposable {
    * Wraps `calculatePerModeCostRollup()` with the runs DashboardState already
    * holds. Returns `null` when no runs are loaded so callers can skip the card.
    */
-  private computePerModeRollup(): import("./CostSummaryCalculator").PerModeCostRollup | null {
+  private computePerModeRollup(): PerModeCostRollup | null {
     const history = this.state.getHistory();
     if (history.length === 0) return null;
-    try {
-      const { calculatePerModeCostRollup } =
-        require("./CostSummaryCalculator") as typeof import("./CostSummaryCalculator");
-      return calculatePerModeCostRollup(history);
-    } catch {
-      return null;
-    }
+    return calculatePerModeCostRollup(history);
   }
 
   /**
    * Compute per-stage, per-execution-path budget vs actual stats (Issue #3269).
    */
-  private computeBudgetVsActualStats(): import("./CostSummaryCalculator").BudgetVsActualStageStat[] {
+  private computeBudgetVsActualStats(): BudgetVsActualStageStat[] {
     const history = this.state.getHistory();
     if (history.length === 0) return [];
-    try {
-      const { computeBudgetVsActual } =
-        require("./CostSummaryCalculator") as typeof import("./CostSummaryCalculator");
-      const { DEFAULT_SIZE_AWARE_BUDGETS } =
-        require("../../utils/budgetEnforcer") as typeof import("../../utils/budgetEnforcer");
-      return computeBudgetVsActual(history, DEFAULT_SIZE_AWARE_BUDGETS);
-    } catch {
-      return [];
-    }
+    return computeBudgetVsActual(history, DEFAULT_SIZE_AWARE_BUDGETS);
   }
 
   /**

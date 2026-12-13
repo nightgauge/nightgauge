@@ -27,7 +27,11 @@ import type {
 } from "../../services/TelemetryStore";
 import type { IssueCostAggregation } from "../../utils/executionHistoryReader";
 import type { HealthWidgetData } from "./HealthWidgetTypes";
-import type { CostSummary, CostHistoryEntry } from "./CostSummaryCalculator";
+import {
+  calculateCostHistory,
+  type CostSummary,
+  type CostHistoryEntry,
+} from "./CostSummaryCalculator";
 import type { PipelineCostEstimate, AutoModelSelectorConfig } from "@nightgauge/sdk";
 import { AUTOMATIC_MODEL_SELECTION_SOURCE } from "@nightgauge/sdk";
 import type { HealthCheckReport } from "../../types/pipelineHealth";
@@ -3691,9 +3695,7 @@ export class DashboardState {
    * @returns Array of cost history entries (oldest first)
    * @see Issue #945 - Per-Pipeline Cost Summary
    */
-  getCostHistory(limit: number = 10): import("./CostSummaryCalculator").CostHistoryEntry[] {
-    const { calculateCostHistory } =
-      require("./CostSummaryCalculator") as typeof import("./CostSummaryCalculator");
+  getCostHistory(limit: number = 10): CostHistoryEntry[] {
     return calculateCostHistory(this.history, limit);
   }
 
