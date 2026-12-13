@@ -20,16 +20,9 @@ const { mockConfigGetProjectConfig, configChangedListeners } = vi.hoisted(() => 
   configChangedListeners: [] as Array<() => void>,
 }));
 
-// The fake webview's document loads at once and reports in after each html
-// assignment, as a real one does: the dashboard holds every render while the
-// last document is unanswered (#3984). `scrollPosition` changes no state.
-const { reportIn } = vi.hoisted(() => ({
-  reportIn(webview: { onDidReceiveMessage: { mock: { calls: unknown[][] } } }): void {
-    const handler = webview.onDidReceiveMessage.mock.calls.at(-1)?.[0] as
-      ((message: unknown) => unknown) | undefined;
-    void handler?.({ type: "scrollPosition", scrollY: 0 });
-  },
-}));
+const { createSelfLoadingWebview } = await vi.hoisted(
+  () => import("../../mocks/self-loading-webview")
+);
 
 vi.mock("../../../src/services/PipelineStateService", () => ({
   PipelineStateService: {
@@ -161,20 +154,10 @@ vi.mock("vscode", () => ({
   ViewColumn: { One: 1 },
   window: {
     createWebviewPanel: vi.fn(() => ({
-      webview: {
-        _html: "",
-        get html(): string {
-          return this._html;
-        },
-        set html(value: string) {
-          this._html = value;
-          reportIn(this);
-        },
-        onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })),
-        postMessage: vi.fn(),
+      webview: createSelfLoadingWebview({
         asWebviewUri: vi.fn((uri: { fsPath: string }) => uri.fsPath),
         cspSource: "vscode-webview://test",
-      },
+      }),
       reveal: vi.fn(),
       onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
       onDidChangeViewState: vi.fn(() => ({ dispose: vi.fn() })),

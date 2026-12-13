@@ -35,6 +35,7 @@
 
 import { vi, type Mock } from "vitest";
 import { stripScriptBlocks, stripStyleBlocks } from "../vscode-host/html";
+import { createSelfLoadingWebview } from "../mocks/self-loading-webview";
 
 // ---------------------------------------------------------------------------
 // Captured webview panels
@@ -61,29 +62,14 @@ export interface CapturedPanel {
 export const capturedPanels: CapturedPanel[] = [];
 
 function makePanel(): CapturedPanel {
-  let messageHandler: ((message: unknown) => unknown) | undefined;
-  let html = "";
+  // Each assignment is a document that loads at once and reports in, as a
+  // real webview's does (#3984); this tier is about data arrival, not timing.
+  const webview = createSelfLoadingWebview({
+    cspSource: "vscode-resource:",
+    asWebviewUri: vi.fn((u: unknown) => u),
+  });
   return {
-    webview: {
-      get html() {
-        return html;
-      },
-      // Each assignment is a document that loads at once and reports in, as
-      // a real webview's does. The dashboard holds every render while the
-      // last document is unanswered (#3984), and this tier is about data
-      // arrival, not load timing. `scrollPosition` changes no dashboard state.
-      set html(value: string) {
-        html = value;
-        void messageHandler?.({ type: "scrollPosition", scrollY: 0 });
-      },
-      cspSource: "vscode-resource:",
-      onDidReceiveMessage: vi.fn((handler: (message: unknown) => unknown) => {
-        messageHandler = handler;
-        return { dispose: vi.fn() };
-      }),
-      postMessage: vi.fn(),
-      asWebviewUri: vi.fn((u: unknown) => u),
-    },
+    webview,
     reveal: vi.fn(),
     onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
     onDidChangeViewState: vi.fn(() => ({ dispose: vi.fn() })),
@@ -91,6 +77,8 @@ function makePanel(): CapturedPanel {
     visible: true,
     title: "Nightgauge Dashboard",
     dispatchMessage: async (message: unknown) => {
+      const messageHandler = webview.onDidReceiveMessage.mock.calls.at(-1)?.[0] as
+        ((message: unknown) => unknown) | undefined;
       if (!messageHandler)
         throw new Error("arrival harness: no webview message handler registered");
       await messageHandler(message);
