@@ -505,4 +505,48 @@ func TestRefreshResumedBase_OpenOrNoPRStillMerges(t *testing.T) {
 			gitT(t, clone, "merge-base", "--is-ancestor", blocker, "HEAD")
 		})
 	}
+	// An open PR on a branch an earlier PR merged from: the forge's only merged
+	// head is an ancestor of HEAD, and the open PR at HEAD is never listed. The
+	// stub replaces gh, so TestMergedPRHeadsArgs_OnlyListsMergedPRs is what
+	// guards that an open PR's head is never returned as merged.
+	t.Run("open PR after an earlier merged PR", func(t *testing.T) {
+		upstream, clone := baseRefreshRepos(t)
+		commitFile(t, clone, "earlier.txt", "earlier\n")
+		earlier := gitT(t, clone, "rev-parse", "HEAD")
+		commitFile(t, clone, "work.txt", "work\n")
+		gitT(t, clone, "push", "-q", "origin", "feat/42-thing")
+		openHead := gitT(t, clone, "rev-parse", "HEAD")
+		stubmergedPRHeads(t, []mergedPRHead{{Number: 7, HeadRefOid: earlier}}, nil)
+		blocker := advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Outcome != gitpkg.BaseMergeMerged || res.MergedPR != 0 {
+			t.Fatalf("got %+v, want a merge", res)
+		}
+		gitT(t, clone, "merge-base", "--is-ancestor", blocker, "HEAD")
+		gitT(t, clone, "merge-base", "--is-ancestor", openHead, "HEAD")
+		if sha := remoteBranchSHA(t, upstream); sha != openHead {
+			t.Fatalf("remote branch at %q, want the open PR's head %s untouched", sha, openHead)
+		}
+	})
+}
+
+// The production seam must list only MERGED PRs: listing open ones too would
+// reset a branch whose PR is still open.
+func TestMergedPRHeadsArgs_OnlyListsMergedPRs(t *testing.T) {
+	args := mergedPRHeadsArgs("feat/42-thing")
+	follows := func(flag, value string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == flag {
+				return args[i+1] == value
+			}
+		}
+		return false
+	}
+	if !follows("--state", "merged") || !follows("--head", "feat/42-thing") {
+		t.Fatalf("argv = %q, want --state merged and --head feat/42-thing", args)
+	}
 }
