@@ -191,9 +191,16 @@ func copyExecutable(t *testing.T, from, to string) {
 }
 
 // initDefaultBranchRepo makes a repository whose origin is o/r and whose
-// origin/main carries the given files.
+// origin/main carries the given files. When files carry the trigger but no
+// .nightgauge/config.yaml, an empty automations config is added: without one
+// the default branch has no automations (#3965).
 func initDefaultBranchRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
+	if _, ok := files[automationTriggerRelPath]; ok {
+		if _, ok := files[automationConfigRelPath]; !ok {
+			files[automationConfigRelPath] = "automations: {}\n"
+		}
+	}
 	repo := t.TempDir()
 	gittest.InitRepo(t, repo, "-q", "-b", "main")
 	gittest.Run(t, repo, "remote", "add", "origin", "git@github.com:o/r.git")
@@ -482,7 +489,7 @@ func TestListAutomationScriptsRefusesBadRecords(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			stub := func(io.Reader, ...string) ([]byte, error) { return []byte(tc.out), nil }
-			_, err := listAutomationScripts(stub, "ref")
+			_, err := listAutomationFiles(stub, "ref")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -491,7 +498,7 @@ func TestListAutomationScriptsRefusesBadRecords(t *testing.T) {
 	stub := func(io.Reader, ...string) ([]byte, error) {
 		return []byte("100755 blob " + oid + "\tscripts/handlers/a.sh\x00"), nil
 	}
-	got, err := listAutomationScripts(stub, "ref")
+	got, err := listAutomationFiles(stub, "ref")
 	if err != nil || len(got) != 1 || got[0].path != "scripts/handlers/a.sh" {
 		t.Fatalf("valid record: got %+v, err %v", got, err)
 	}
@@ -596,5 +603,221 @@ func TestRunAutomationTriggerSkipsUnchangedStatus(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("changed status did not run the script: %v", err)
+	}
+}
+
+// TestAutomationTriggerConfigFromDefaultBranch proves the config the trigger
+// reads comes from origin/main's commit, not the working tree (#3965): a
+// modified working-tree config is ignored, the commit and config path reach
+// the script through the environment, a default branch without a config skips
+// silently, and a symlinked config is refused.
+func TestAutomationTriggerConfigFromDefaultBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	out := filepath.Join(t.TempDir(), "out")
+	trigger := "#!/usr/bin/env bash\n{ printf 'ref=%s\\n' \"$NIGHTGAUGE_AUTOMATION_REF\"; " +
+		"cat \"$NIGHTGAUGE_AUTOMATION_CONFIG\"; } > '" + out + "'\n"
+
+	t.Run("working-tree config is ignored", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{
+			automationTriggerRelPath: trigger,
+			automationConfigRelPath:  "from: main\n",
+		})
+		if err := os.WriteFile(filepath.Join(repo, ".nightgauge", "config.yaml"),
+			[]byte("from: working-tree\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(repo)
+		got := automationTriggerScript(ctx, io.Discard, "o", "r")
+		if got == nil {
+			t.Fatal("got skip")
+		}
+		defer got.Close()
+		sha := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "refs/remotes/origin/main"))
+		if got.Ref != sha {
+			t.Fatalf("Ref = %q, want origin/main's commit %q", got.Ref, sha)
+		}
+		var stderr bytes.Buffer
+		if res := runAutomationTrigger(ctx, &stderr, got, 5, "done", "in-review"); res != automationOK {
+			t.Fatalf("result = %q; output:\n%s", res, stderr.String())
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "ref=" + sha + "\nfrom: main\n"; string(data) != want {
+			t.Fatalf("trigger saw %q, want %q", data, want)
+		}
+	})
+
+	t.Run("default branch without config skips silently", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{automationTriggerRelPath: trigger})
+		gittest.Run(t, repo, "rm", "-q", automationConfigRelPath)
+		gittest.Run(t, repo, "commit", "-q", "-m", "drop config")
+		gittest.Run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+		// A working-tree config does not bring the automations back.
+		mustMkdir(t, filepath.Join(repo, ".nightgauge"))
+		if err := os.WriteFile(filepath.Join(repo, ".nightgauge", "config.yaml"),
+			[]byte("automations: {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(repo)
+		var warn bytes.Buffer
+		if got := automationTriggerScript(ctx, &warn, "o", "r"); got != nil {
+			got.Close()
+			t.Fatalf("got %+v, want skip", got)
+		}
+		if warn.Len() != 0 {
+			t.Fatalf("missing config warned: %q", warn.String())
+		}
+	})
+
+	t.Run("symlinked config is refused", func(t *testing.T) {
+		repo := initDefaultBranchRepo(t, map[string]string{
+			automationTriggerRelPath: trigger,
+			".nightgauge/real.yaml":  "automations: {}\n",
+		})
+		gittest.Run(t, repo, "rm", "-q", automationConfigRelPath)
+		if err := os.Symlink("real.yaml", filepath.Join(repo, ".nightgauge", "config.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Run(t, repo, "add", "-A")
+		gittest.Run(t, repo, "commit", "-q", "-m", "symlink config")
+		gittest.Run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+		t.Chdir(repo)
+		var warn bytes.Buffer
+		if got := automationTriggerScript(ctx, &warn, "o", "r"); got != nil {
+			got.Close()
+			t.Fatalf("got %+v, want skip", got)
+		}
+		if !strings.Contains(warn.String(), "config.yaml") || !strings.Contains(warn.String(), "not a regular file") {
+			t.Fatalf("warning %q", warn.String())
+		}
+	})
+}
+
+// TestRunScriptHandlerReadsDefaultBranch runs the repository's real
+// run-script.sh handler with NIGHTGAUGE_AUTOMATION_REF (#3965): a target on
+// the default-branch commit runs origin/main's content, even when the working
+// tree changed it, and a target that exists only in the working tree is
+// refused with no fallback.
+func TestRunScriptHandlerReadsDefaultBranch(t *testing.T) {
+	for _, bin := range []string{"git", "bash", "jq"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not on PATH", bin)
+		}
+	}
+	handler, err := filepath.Abs(filepath.Join("..", "..", "scripts", "handlers", "run-script.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "marker")
+	body := func(who string) string {
+		return "#!/usr/bin/env bash\nprintf '%s %s' " + who + " \"$PWD\" > '" + marker + "'\n"
+	}
+	repo := initDefaultBranchRepo(t, map[string]string{"scripts/hook.sh": body("main")})
+	sha := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "refs/remotes/origin/main"))
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "hook.sh"), []byte(body("working-tree")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "branch-only.sh"), []byte(body("branch")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string) (string, error) {
+		cmd := exec.Command("bash", handler, "7", `{"script":"`+script+`"}`)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"NIGHTGAUGE_AUTOMATION_REPO_ROOT="+repo, "NIGHTGAUGE_AUTOMATION_REF="+sha)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	if out, err := run("scripts/hook.sh"); err != nil {
+		t.Fatalf("default-branch target: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "main " + mustEval(t, repo); string(data) != want && string(data) != "main "+repo {
+		t.Fatalf("ran %q, want %q (origin/main's content, run from the checkout)", data, want)
+	}
+
+	// Refusals: a target that is not an executable regular file on the
+	// default branch, and a malformed commit id. None runs anything.
+	gittest.Run(t, repo, "checkout", "-q", "-b", "refusals")
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "plain.sh"), []byte(body("plain")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("hook.sh", filepath.Join(repo, "scripts", "link.sh")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "add", "scripts/plain.sh", "scripts/link.sh")
+	gittest.Run(t, repo, "commit", "-q", "-m", "refusals")
+	refSHA := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "HEAD"))
+	runRef := func(ref, script string) (string, error) {
+		cmd := exec.Command("bash", handler, "7", `{"script":"`+script+`"}`)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"NIGHTGAUGE_AUTOMATION_REPO_ROOT="+repo, "NIGHTGAUGE_AUTOMATION_REF="+ref)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for _, tc := range []struct{ ref, script, want string }{
+		{refSHA, "scripts/plain.sh", "not an executable regular file"},
+		{refSHA, "scripts/link.sh", "not an executable regular file"},
+		{"origin/main", "scripts/hook.sh", "not a commit id"},
+	} {
+		_ = os.Remove(marker)
+		out, err := runRef(tc.ref, tc.script)
+		if err == nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("%s at %s: err %v, output %q; want a refusal containing %q", tc.script, tc.ref, err, out, tc.want)
+		}
+		if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("%s at %s ran", tc.script, tc.ref)
+		}
+	}
+
+	_ = os.Remove(marker)
+	out, err := run("scripts/branch-only.sh")
+	if err == nil {
+		t.Fatalf("working-tree-only target ran:\n%s", out)
+	}
+	if !strings.Contains(out, "not found on the default branch") {
+		t.Fatalf("refusal = %q", out)
+	}
+	if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatal("working-tree-only target ran")
+	}
+}
+
+// TestAutomationTriggerScriptConfigEnv runs the real automation-trigger.sh
+// with NIGHTGAUGE_AUTOMATION_CONFIG naming a missing file (#3965): it fails
+// with exit 2 instead of falling back to the repository's own config.
+func TestAutomationTriggerScriptConfigEnv(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "automation-trigger.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	mustMkdir(t, filepath.Join(repo, ".nightgauge"))
+	if err := os.WriteFile(filepath.Join(repo, ".nightgauge", "config.yaml"), []byte("automations: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", script, "5", "done")
+	cmd.Env = append(os.Environ(), "NIGHTGAUGE_AUTOMATION_REPO_ROOT="+repo,
+		"NIGHTGAUGE_AUTOMATION_CONFIG="+filepath.Join(t.TempDir(), "missing.yaml"))
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("err = %v, want exit 2; output %q", err, out)
+	}
+	if !strings.Contains(string(out), "NIGHTGAUGE_AUTOMATION_CONFIG does not name a file") {
+		t.Fatalf("output %q", out)
 	}
 }

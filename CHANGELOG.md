@@ -14,8 +14,31 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **`project add` sets custom board fields from labels (#3965).**
+  `project.custom_fields` label-prefix mappings, documented in
+  `docs/CUSTOM_FIELDS.md`, are now applied by single-issue
+  `nightgauge project add`. The config is validated before any API call
+  (duplicate or reserved prefixes, unknown types), a failed field write exits
+  non-zero, and `--json` reports `customFields`.
+
 ### Fixed
 
+- **Pipeline status changes fire board automations (#3965).**
+  `nightgauge project move-status`, which pipeline stages use, now shares one
+  status-write path with `sync-status`: it resolves the board from config and
+  runs the status-change automation trigger after the write. `--json` adds
+  `automation` and `projectNumber`.
+- **Automation config and `run_script` targets come from the default branch
+  (#3965).** The status verbs read `.nightgauge/config.yaml` from the same
+  pinned `origin/<default-branch>` commit as the trigger scripts, and the
+  `run_script` handler runs its target from that commit, refusing one that
+  exists only on a branch. A branch can no longer run its own code with the
+  operator's credentials. An automation edit takes effect once merged, a
+  default branch without `.nightgauge/config.yaml` has no automations, and the
+  legacy `.nightgauge/nightgauge.yaml` config fallback is gone. A `run_script`
+  target runs as a temporary copy, with the checkout as its working directory.
 - **The doc script-reference gate now checks every path-like `*.sh` citation
   (#3944).** `scripts/check-doc-script-refs.sh` used to check only `scripts/`
   and `docker/` paths, so citations such as `hooks/lib/add-to-project.sh`

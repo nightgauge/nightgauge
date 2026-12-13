@@ -31,13 +31,13 @@ issues change status. This enables:
 │                    AUTOMATION FLOW                               │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
-│  1. nightgauge project sync-status writes the Status field,     │
-│     then runs scripts/automation-trigger.sh as read from        │
-│     origin/<default-branch>'s tree (see Trust model below)      │
+│  1. nightgauge project sync-status or move-status writes the    │
+│     Status field, then runs scripts/automation-trigger.sh as    │
+│     read from origin/<default-branch>'s tree (Trust model)      │
 │                              │                                   │
 │                              ▼                                   │
 │  2. automation-trigger.sh detects matching triggers             │
-│     - Parses automations from config.yaml                      │
+│     - Parses automations from the default branch's config.yaml  │
 │     - Matches trigger conditions to new status                  │
 │     - Expands template variables                                │
 │                              │                                   │
@@ -265,9 +265,19 @@ Executes a custom script in the repository.
 **Security:**
 
 - Script must be within the repository
+- Run by `sync-status` or `move-status`, the script is read from the same
+  `origin/<default-branch>` commit as the config, never from the working tree:
+  a script that exists only on a branch is refused (see [Trust model](#trust-model))
 - Absolute paths are not allowed
 - Path traversal (`..`) is not allowed
-- Script must be executable (`chmod +x`)
+- Script must be executable: run by the status verbs, that is its committed git
+  mode (`100755`), so commit the `chmod +x` and merge it
+
+Run by the status verbs, the target runs as a temporary copy with the checkout
+as its working directory, so `$0` names the copy, not the repository path. The
+trust boundary covers the target file only: anything it reads or runs by a
+working-directory path (a sourced helper, `make`, `npm run`) comes from the
+checked-out branch. Keep a `run_script` target self-contained.
 
 ---
 
@@ -349,19 +359,23 @@ jq 'select(.action == "post_slack")' "$LOG"
 
 ## Environment Variables
 
-| Variable                          | Description                                                         |
-| --------------------------------- | ------------------------------------------------------------------- |
-| `NIGHTGAUGE_AUTOMATIONS_ENABLED`  | Set to `"false"` to disable                                         |
-| `NIGHTGAUGE_AUTOMATIONS_DRY_RUN`  | Set to `"true"` for dry-run mode                                    |
-| `SLACK_WEBHOOK_*`                 | Webhook URLs for Slack integrations                                 |
-| `NIGHTGAUGE_BIN`                  | Set by `sync-status` to the running binary; the trigger calls it    |
-| `NIGHTGAUGE_AUTOMATION_REPO_ROOT` | Set by `sync-status` to the checkout; defaults to the script's repo |
+| Variable                          | Description                                                             |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `NIGHTGAUGE_AUTOMATIONS_ENABLED`  | Set to `"false"` to disable                                             |
+| `NIGHTGAUGE_AUTOMATIONS_DRY_RUN`  | Set to `"true"` for dry-run mode                                        |
+| `SLACK_WEBHOOK_*`                 | Webhook URLs for Slack integrations                                     |
+| `NIGHTGAUGE_BIN`                  | Set by the status verbs to the running binary; the trigger calls it     |
+| `NIGHTGAUGE_AUTOMATION_REPO_ROOT` | Set by the status verbs to the checkout; defaults to the script's repo  |
+| `NIGHTGAUGE_AUTOMATION_CONFIG`    | Set by the status verbs to the default branch's config.yaml copy        |
+| `NIGHTGAUGE_AUTOMATION_REF`       | Set by the status verbs to the default-branch commit `run_script` reads |
 
 ---
 
 ## How Triggers Work
 
-`nightgauge project sync-status` runs
+`nightgauge project sync-status` and `nightgauge project move-status` share one
+status-write path (#3965), so pipeline stage transitions fire automations too.
+Each runs
 `scripts/automation-trigger.sh <issue-number> <new-status> <previous-status>`
 from `origin/<default-branch>` of the git repository holding the working
 directory (see [Trust model](#trust-model)) after it writes the Status
@@ -369,10 +383,10 @@ field (#3959). It is skipped, with a warning, when that repository's `origin`
 is missing or not an `owner/repo` remote, and silently when it is not the
 `--repo` target. Statuses are the normalized tokens
 (`in-review`, `in-progress`). Automations are **not** driven by GitHub webhook
-events, and `nightgauge project move-status` does not run them.
+events.
 
-- A default branch without `scripts/automation-trigger.sh` has no automations; the
-  verb skips the step.
+- A default branch without `scripts/automation-trigger.sh` or without
+  `.nightgauge/config.yaml` has no automations; the verb skips the step.
 - A re-sync to the status the issue already holds is not a change: the
   trigger is skipped.
 - The previous status is read before the write, best-effort; when unreadable it
@@ -385,25 +399,36 @@ events, and `nightgauge project move-status` does not run them.
 
 ### Trust model
 
-`sync-status` never runs the trigger, dispatch or handler scripts from the
-checked-out branch or working tree (#3966). It reads `scripts/automation-trigger.sh`,
-`scripts/automation-dispatch.sh` and `scripts/handlers/*` from the tree of
-`origin/<default-branch>` (the local remote-tracking ref; no fetch) into a
-temporary directory, runs them from the checkout, and removes them afterwards.
-A change to these scripts takes effect only once merged, and a stale ref runs
-the older scripts. When `origin/<default-branch>` is not available locally the
-trigger is skipped with a warning; it never falls back to the working tree.
-Every listed script must be a regular file: a symlink or submodule entry under
-these paths skips the trigger with a warning instead of being followed.
+Automation config, scripts and `run_script` targets all come from the
+**default branch**, never from the checked-out branch or working tree (#3966,
+#3965). The status verbs pin `origin/<default-branch>` (the local
+remote-tracking ref; no fetch) to one commit and read from it
+`.nightgauge/config.yaml`, `scripts/automation-trigger.sh`,
+`scripts/automation-dispatch.sh` and `scripts/handlers/*` into a temporary
+directory. They run the trigger from the checkout and remove the copies
+afterwards. The `run_script` handler reads its target from the same commit
+into a temporary file and refuses a target that is missing there or is not an
+executable regular file; there is no working-tree fallback.
+
+So a branch cannot change what runs with the operator's credentials: an edit
+to `automations` in config.yaml, to these scripts, or to a `run_script` target
+takes effect only once merged, and a stale ref runs the older versions. The
+top-level `owner` and `repo` the trigger uses for templates come from the same
+config. When `origin/<default-branch>` is not available locally the trigger is
+skipped with a warning. The config and every listed script must be regular
+files: a symlink or submodule entry skips the trigger with a warning instead
+of being followed.
 
 The scripts receive the caller's environment, credentials included, plus
-`NIGHTGAUGE_BIN` and `NIGHTGAUGE_AUTOMATION_REPO_ROOT`. `.nightgauge/config.yaml`
-and `run_script` targets are still read from the checkout.
+`NIGHTGAUGE_BIN`, `NIGHTGAUGE_AUTOMATION_REPO_ROOT`,
+`NIGHTGAUGE_AUTOMATION_CONFIG` and `NIGHTGAUGE_AUTOMATION_REF`. Run by hand
+without these, the trigger reads the config from its own repository's working
+tree and `run_script` runs the working tree's target, for local debugging.
 
 ### Invocation
 
 ```bash
-# Run by nightgauge project sync-status; can also be run by hand:
+# Run by nightgauge project sync-status and move-status; can also be run by hand:
 scripts/automation-trigger.sh <issue-number> <new-status> [previous-status]
 ```
 
@@ -542,30 +567,38 @@ automations:
 
 ### Automations Not Triggering
 
+The status verbs read the config from `origin/<default-branch>`, not the working
+tree (see [Trust model](#trust-model)): a local edit has no effect until it is
+merged. Check the default branch's copy.
+
 1. **Check if enabled:**
 
    ```bash
-   grep -A2 "^automations:" .nightgauge/config.yaml
+   git show "$(git symbolic-ref --short refs/remotes/origin/HEAD):.nightgauge/config.yaml" \
+     | grep -A2 "^automations:"
    ```
 
 2. **Check for syntax errors:**
 
    ```bash
-   python3 -c "import yaml; yaml.safe_load(open('.nightgauge/config.yaml'))"
+   git show "$(git symbolic-ref --short refs/remotes/origin/HEAD):.nightgauge/config.yaml" \
+     | python3 -c "import sys, yaml; yaml.safe_load(sys.stdin)"
    ```
 
-3. **Enable debug logging.** `sync-status` runs the default branch's scripts, not the
-   working tree's (see [Trust model](#trust-model)), so trace that copy:
+3. **Enable debug logging.** Trace the default branch's copy, with its config and
+   commit, as the status verbs run it:
 
    ```bash
    d=$(mktemp -d)
    def=$(git symbolic-ref --short refs/remotes/origin/HEAD) # e.g. origin/main
-   git archive "$def" scripts | tar -x -C "$d"
+   git archive "$def" scripts .nightgauge/config.yaml | tar -x -C "$d"
    NIGHTGAUGE_AUTOMATION_REPO_ROOT="$PWD" NIGHTGAUGE_BIN="$(command -v nightgauge)" \
+     NIGHTGAUGE_AUTOMATION_CONFIG="$d/.nightgauge/config.yaml" \
+     NIGHTGAUGE_AUTOMATION_REF="$(git rev-parse "$def^{commit}")" \
      bash -x "$d/scripts/automation-trigger.sh" 137 in-review
    ```
 
-   A `warning: automation trigger not run:` line on `sync-status` stderr names why the
+   A `warning: automation trigger not run:` line on the verb's stderr names why the
    trigger was skipped, including git's own error.
 
 ### Slack Webhook Not Working

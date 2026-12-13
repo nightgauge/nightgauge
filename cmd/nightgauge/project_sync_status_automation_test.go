@@ -46,10 +46,18 @@ func syncStatusAutomationRun(t *testing.T, scriptBody string, args ...string) (s
 // error.
 func syncStatusVerbRun(t *testing.T, workDir, events string, args ...string) (string, string, []string, error) {
 	t.Helper()
+	return statusVerbRun(t, "sync-status", "In progress", workDir, events, args...)
+}
+
+// statusVerbRun runs `project <verb>` (sync-status or move-status, which share
+// one status-write path, #3965) from workDir with #42 at boardStatus on a fake
+// forge and the Status write stubbed to append "write ..." to events.
+func statusVerbRun(t *testing.T, verb, boardStatus, workDir, events string, args ...string) (string, string, []string, error) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Chdir(workDir)
 
-	forge := githubtest.New(t, map[int]githubtest.Issue{42: {Status: "In progress"}})
+	forge := githubtest.New(t, map[int]githubtest.Issue{42: {Status: boardStatus}})
 	client := forge.Client()
 	stubFollowupClient(t, client, nil)
 
@@ -69,7 +77,7 @@ func syncStatusVerbRun(t *testing.T, workDir, events string, args ...string) (st
 	var stderr bytes.Buffer
 	cmd.SetOut(&stderr)
 	cmd.SetErr(&stderr)
-	cmd.SetArgs(append([]string{"project", "sync-status"}, args...))
+	cmd.SetArgs(append([]string{"project", verb}, args...))
 	var runErr error
 	stdout := captureStdout(t, func() { runErr = cmd.Execute() })
 
@@ -175,6 +183,13 @@ func TestProjectSyncStatusInvokesRepoTriggerScript(t *testing.T) {
 			events := filepath.Join(t.TempDir(), "events")
 			script := writeScript(t, scripts, "automation-trigger.sh",
 				`printf 'trigger\t%s\t%s\n' "$0" "$*" >> "`+events+`"`+"\n")
+			// Without a default-branch config there are no automations (#3965).
+			if err := os.MkdirAll(filepath.Join(repo, ".nightgauge"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, ".nightgauge", "config.yaml"), []byte("owner: acme\nrepo: widgets\nautomations: {}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			gittest.Run(t, repo, "add", "-A")
 			gittest.Run(t, repo, "commit", "-q", "-m", "init")
 			gittest.Run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
