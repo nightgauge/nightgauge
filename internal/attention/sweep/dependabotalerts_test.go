@@ -891,3 +891,85 @@ func TestDependabotAlerts_AlertWithNoAdvisoryStillIdentifiesItself(t *testing.T)
 		t.Errorf("card URL = %q, want the alert deep link — with no advisory there is no other link at all", got[0].Context.URL)
 	}
 }
+
+// TestDependabotAlerts_BodyWritesOnlyHTTPURLs — #3921: a forge-supplied URL
+// reaches the body only when it is an absolute http(s) URL; the rest of the
+// body is unchanged either way.
+func TestDependabotAlerts_BodyWritesOnlyHTTPURLs(t *testing.T) {
+	for _, field := range []string{"advisory", "pr"} {
+		for _, tc := range []struct {
+			url  string
+			want bool
+		}{
+			{"javascript:alert(1)", false},
+			{"data:text/html,<b>x</b>", false},
+			{"/octocat/acme/pull/412", false},
+			{"https://forge/valid/412", true},
+			{"https://github.com/acme/my_repo/pull/412", true},
+		} {
+			a := alertWithPR()
+			if field == "advisory" {
+				a.AdvisoryURL = tc.url
+			} else {
+				a.Remediation.PRURL = tc.url
+			}
+			got, err := newAlertProducer().Evaluate(context.Background(), alertInput(enabled(a)))
+			if err != nil || len(got) != 1 {
+				t.Fatalf("Evaluate: %v, %d cards", err, len(got))
+			}
+			body := got[0].Body
+			if strings.Contains(body, tc.url) != tc.want {
+				t.Errorf("%s=%q: present=%v, want %v:\n%s", field, tc.url, !tc.want, tc.want, body)
+			}
+			for _, want := range []string{
+				"- Advisory: GHSA-aaaa-bbbb-cccc",
+				"A remediation PR is already open: #412",
+				"The next action is to review and merge it.",
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s=%q: body lost %q:\n%s", field, tc.url, want, body)
+				}
+			}
+		}
+	}
+}
+
+// TestDependabotAlerts_ContextURLOnlyHTTP: Context.URL is held to the same
+// attention.LinkURL rule as the body, and a rejected candidate yields to the
+// next in order: remediation PR, alert, advisory (#4072).
+func TestDependabotAlerts_ContextURLOnlyHTTP(t *testing.T) {
+	const (
+		pr  = "https://forge/pull/412"
+		al  = "https://forge/octocat/acme/security/dependabot/7"
+		adv = "https://forge/advisories/GHSA-aaaa-bbbb-cccc"
+	)
+	contextURL := func(prURL, alertU, advU string) string {
+		a := alertWithPR()
+		a.Remediation.PRURL, a.URL, a.AdvisoryURL = prURL, alertU, advU
+		got, err := newAlertProducer().Evaluate(context.Background(), alertInput(enabled(a)))
+		if err != nil || len(got) != 1 {
+			t.Fatalf("Evaluate: %v, %d cards", err, len(got))
+		}
+		return got[0].Context.URL
+	}
+	for _, b := range []string{"javascript:alert(1)", "data:text/html,x", "/relative/path"} {
+		for _, tc := range []struct {
+			name                    string
+			prURL, alertURL, advURL string
+			want                    string
+		}{
+			{"all invalid", b, b, b, ""},
+			{"pr invalid", b, al, adv, al},
+			{"pr and alert invalid", b, b, adv, adv},
+			{"alert invalid", pr, b, adv, pr},
+		} {
+			got := contextURL(tc.prURL, tc.alertURL, tc.advURL)
+			if got != tc.want {
+				t.Errorf("%s (%q): Context.URL = %q, want %q", tc.name, b, got, tc.want)
+			}
+		}
+	}
+	if got := contextURL(pr, al, adv); got != pr {
+		t.Errorf("valid PR lost to fallback: Context.URL = %q, want %q", got, pr)
+	}
+}

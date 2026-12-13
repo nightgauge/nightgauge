@@ -190,6 +190,26 @@ available (`ok`, `required`, `optional`, `missing`).
   `needs-info`
 - `--json` — Output JSON
 
+It shares one status-write path with `project sync-status` (#3965): the board
+is resolved from config, and after the write it runs the default branch's
+status-change automation trigger (see
+[AUTOMATIONS.md](AUTOMATIONS.md#how-triggers-work)). Trigger output goes to
+stderr; a trigger failure is a warning and the verb still exits 0.
+
+**Output JSON schema:**
+
+```json
+{
+  "issueNumber": 42,
+  "status": "in-review",
+  "result": "moved",
+  "projectNumber": 7,
+  "automation": "ok"
+}
+```
+
+`automation` values: `"ok"` | `"failed"` | `"skipped"`
+
 **Exit codes:**
 
 | Code | Meaning                                  |

@@ -531,8 +531,9 @@ const noMergeQueueResponse = `{"data":{"node":{"id":"EPIC_PR_ID","number":5,"sta
 // epicMergeAllowedREST answers MergeEpicPR's merge-policy check (#3358) for a
 // repository that permits merge commits on its default branch.
 var epicMergeAllowedREST = map[string]string{
-	"GET /repos/o/r":                     `{"full_name":"o/r","allow_merge_commit":true,"allow_squash_merge":true,"default_branch":"main"}`,
-	"GET /repos/o/r/rules/branches/main": `[]`,
+	"GET /repos/o/r":                          `{"full_name":"o/r","allow_merge_commit":true,"allow_squash_merge":true,"default_branch":"main"}`,
+	"GET /repos/o/r/rules/branches/main":      `[]`,
+	"GET /repos/o/r/branches/main/protection": restNotFoundFixture,
 }
 
 func TestPRService_MergeEpicPR_Success(t *testing.T) {

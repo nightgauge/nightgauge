@@ -144,7 +144,13 @@ tried" point an operator at different first questions.
 Every card also states the advisory identifier (GHSA/CVE when the forge
 reports one), the affected manifest and dependency scope, the vulnerable
 version range, and the first patched version — or "none published" when the
-advisory has none yet.
+advisory has none yet. The advisory and remediation-PR links are written only
+when they are absolute `http`/`https` URLs with no whitespace or Markdown/HTML
+characters; any other forge-supplied value is dropped, so a card with no link
+under "Advisory:" had a link the forge sent but nobody could safely render. The card's
+action link (`Context.URL`) follows the same rule: a rejected remediation-PR
+link falls back to the alert's deep link, then to the advisory page, and a card
+with none accepted carries no link (#4072).
 
 ### No repair verb, deliberately
 
@@ -156,7 +162,7 @@ nothing in the closed verb registry (`internal/attention/verbs.go`) can patch a
 vulnerability, and an affordance that does nothing when clicked is worse than
 no affordance at all — the operator learns to distrust the next card, too. The
 real next action is the URL the card points at: the remediation PR when one
-exists, otherwise the alert's own deep link.
+exists, otherwise the alert's own deep link, otherwise the advisory page.
 
 ### Auto-resolve behavior
 

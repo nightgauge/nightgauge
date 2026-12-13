@@ -35,6 +35,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/conversation"
 	"github.com/nightgauge/nightgauge/internal/conversation/tools"
+	"github.com/nightgauge/nightgauge/internal/customfields"
 	"github.com/nightgauge/nightgauge/internal/depgraph"
 	docspkg "github.com/nightgauge/nightgauge/internal/docs"
 	"github.com/nightgauge/nightgauge/internal/doctor"
@@ -3951,7 +3952,15 @@ func projectAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add [issue-number]",
 		Short: "Add issue to project board with field mappings",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Add an issue to the project board and set fields from its labels.
+
+priority:*, size:* and status:* labels set the standard fields. In single-issue
+mode, project.custom_fields in .nightgauge/config.yaml maps further label
+prefixes to custom board fields (see docs/CUSTOM_FIELDS.md); the config is
+validated before any network call, and a failed field write exits non-zero.
+--json reports the custom fields set as "customFields". --bulk does not apply
+custom fields.`,
+		Args: cobra.MaximumNArgs(1),
 		Example: `  nightgauge project add 42
   nightgauge project add 42 --status Ready
   nightgauge project add 42 --repo acme/platform
@@ -3973,6 +3982,7 @@ func projectAddCmd() *cobra.Command {
 			// credentials — otherwise an unmapped repo surfaces as "no GitHub
 			// token available", naming the wrong problem.
 			ownerPart, repoPart := splitRepo(owner, repo)
+			var customFields []config.CustomFieldConfig
 			if workdir, wdErr := os.Getwd(); wdErr == nil {
 				if cfg, cfgErr := config.Load(workdir); cfgErr == nil && cfg != nil {
 					resolved, resolveErr := resolveProjectNumber(cfg, cmd.Flags().Changed("project"), projectNumber, ownerPart, repoPart, workdir)
@@ -3980,7 +3990,13 @@ func projectAddCmd() *cobra.Command {
 						return resolveErr
 					}
 					projectNumber = resolved
+					customFields = cfg.CustomFields
 				}
+			}
+			// A bad project.custom_fields is a config error, reported before
+			// any network call (#3965).
+			if err := customfields.Validate(customFields); err != nil {
+				return err
 			}
 			if err := boardResolvedHook("project add", projectNumber); err != nil {
 				return err
@@ -4039,7 +4055,7 @@ func projectAddCmd() *cobra.Command {
 			// Status already validated above (before client init).
 			resolvedStatus, _ := validateStatusFlag(status)
 
-			itemID, err := svc.AddIssueByNumber(cmd.Context(), ownerPart, repoPart, number)
+			itemID, issueLabels, err := svc.AddIssueByNumberWithLabels(cmd.Context(), ownerPart, repoPart, number)
 			if err != nil {
 				return err
 			}
@@ -4050,6 +4066,24 @@ func projectAddCmd() *cobra.Command {
 				}
 			}
 
+			// Label → custom-field sync (#3965). Like --status, a failed field
+			// write fails the verb.
+			assignments, warnings := customfields.Resolve(customFields, issueLabels)
+			for _, w := range warnings {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: #%d: %s\n", number, w)
+			}
+			type appliedField struct {
+				Field string `json:"field"`
+				Value string `json:"value"`
+			}
+			appliedFields := []appliedField{}
+			for _, a := range assignments {
+				if err := customfields.Apply(cmd.Context(), svc, itemID, a); err != nil {
+					return fmt.Errorf("set custom field %s from label %q on #%d: %w", a.Field, a.Label, number, err)
+				}
+				appliedFields = append(appliedFields, appliedField{Field: a.Field, Value: a.Value})
+			}
+
 			if outputJSON {
 				return printJSON(map[string]interface{}{
 					"itemId":        itemID,
@@ -4058,9 +4092,13 @@ func projectAddCmd() *cobra.Command {
 					"result":        "added",
 					"status":        resolvedStatus,
 					"projectNumber": projectNumber,
+					"customFields":  appliedFields,
 				})
 			}
 
+			for _, a := range appliedFields {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Set %s = %s on #%d\n", a.Field, a.Value, number)
+			}
 			if resolvedStatus != "" {
 				fmt.Printf("Added #%d to project board %s/%d (item: %s, status: %s)\n", number, ownerPart, projectNumber, itemID, resolvedStatus)
 			} else {
@@ -4136,57 +4174,25 @@ exits 0. --json reports "automation": ok, failed or skipped.`,
 				}
 			}
 
-			// Resolve the board before any network call — see projectAddCmd.
-			ownerPart, repoPart := splitRepo(owner, repo)
-			if workdir, wdErr := os.Getwd(); wdErr == nil {
-				if cfg, cfgErr := config.Load(workdir); cfgErr == nil && cfg != nil {
-					resolved, resolveErr := resolveProjectNumber(cfg, cmd.Flags().Changed("project"), projectNumber, ownerPart, repoPart, workdir)
-					if resolveErr != nil {
-						return resolveErr
-					}
-					projectNumber = resolved
-				}
-			}
-			if err := boardResolvedHook("project sync-status", projectNumber); err != nil {
-				return err
-			}
-
-			client, err := clientFromConfig()
+			res, err := writeStatusWithAutomation(cmd, statusWriteRequest{
+				verb: "sync-status", owner: owner, repo: repo, project: projectNumber,
+				issue: number, status: status, onlyFrom: onlyFrom,
+			})
 			if err != nil {
 				return err
 			}
-			if err := requireCurrentStatus(cmd.Context(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, number, status, onlyFrom); err != nil {
-				return err
-			}
-			if err := requireOpenPRForInReview(cmd.Context(), client, ownerPart, repoPart, number, status); err != nil {
-				return err
-			}
-			// Status-change automations (#3959): read the previous status only
-			// when the default branch has the trigger script, then run it after the
-			// write. Its failure is a warning; the written status stands.
-			// --only-from has already proved the previous status.
-			trigger := automationTriggerScript(cmd.Context(), cmd.ErrOrStderr(), ownerPart, repoPart)
-			defer trigger.Close()
-			prevStatus := onlyFrom
-			if trigger != nil && prevStatus == "" {
-				prevStatus = previousStatusToken(cmd.Context(), cmd.ErrOrStderr(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, number)
-			}
-			if err := syncStatusWrite(cmd.Context(), client, ownerPart, repoPart, projectNumber, number, status); err != nil {
-				return fmt.Errorf("sync-status #%d in %s/%s: %w", number, ownerPart, repoPart, enrichError(err))
-			}
-			automation := runAutomationTrigger(cmd.Context(), cmd.ErrOrStderr(), trigger, number, status, prevStatus)
 
 			if outputJSON {
 				return printJSON(map[string]interface{}{
 					"issueNumber":   number,
 					"status":        status,
 					"result":        "synced",
-					"projectNumber": projectNumber,
-					"automation":    automation,
+					"projectNumber": res.project,
+					"automation":    res.automation,
 				})
 			}
 
-			fmt.Printf("Synced #%d status → %s (board %s/%d)\n", number, status, ownerPart, projectNumber)
+			fmt.Printf("Synced #%d status → %s (board %s/%d)\n", number, status, res.owner, res.project)
 			return nil
 		},
 	}
@@ -4198,6 +4204,70 @@ exits 0. --json reports "automation": ok, failed or skipped.`,
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output as JSON")
 	cmd.SetFlagErrorFunc(statusFlagErrorFunc("sync-status"))
 	return cmd
+}
+
+// statusWriteRequest is one Status change requested by `project sync-status`
+// or `project move-status`.
+type statusWriteRequest struct {
+	verb, owner, repo string
+	project, issue    int
+	status, onlyFrom  string
+}
+
+// statusWriteResult reports where the status was written and what the
+// automation trigger did.
+type statusWriteResult struct {
+	owner, repo string
+	project     int
+	automation  string
+}
+
+// writeStatusWithAutomation is the one status-write path shared by
+// `project sync-status` and `project move-status` (#3965), so the two verbs
+// cannot drift: board resolution from config, the --only-from and in-review
+// guards, the Status write, then the status-change automation trigger
+// (#3959). The trigger's failure is a warning; the written status stands.
+func writeStatusWithAutomation(cmd *cobra.Command, req statusWriteRequest) (statusWriteResult, error) {
+	ctx := cmd.Context()
+	projectNumber := req.project
+	// Resolve the board before any network call — see projectAddCmd.
+	ownerPart, repoPart := splitRepo(req.owner, req.repo)
+	if workdir, wdErr := os.Getwd(); wdErr == nil {
+		if cfg, cfgErr := config.Load(workdir); cfgErr == nil && cfg != nil {
+			resolved, resolveErr := resolveProjectNumber(cfg, cmd.Flags().Changed("project"), projectNumber, ownerPart, repoPart, workdir)
+			if resolveErr != nil {
+				return statusWriteResult{}, resolveErr
+			}
+			projectNumber = resolved
+		}
+	}
+	if err := boardResolvedHook("project "+req.verb, projectNumber); err != nil {
+		return statusWriteResult{}, err
+	}
+
+	client, err := clientFromConfig()
+	if err != nil {
+		return statusWriteResult{}, err
+	}
+	if err := requireCurrentStatus(ctx, gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, req.issue, req.status, req.onlyFrom); err != nil {
+		return statusWriteResult{}, err
+	}
+	if err := requireOpenPRForInReview(ctx, client, ownerPart, repoPart, req.issue, req.status); err != nil {
+		return statusWriteResult{}, err
+	}
+	// Read the previous status only when the default branch has the trigger
+	// script. --only-from has already proved it.
+	trigger := automationTriggerScript(ctx, cmd.ErrOrStderr(), ownerPart, repoPart)
+	defer trigger.Close()
+	prevStatus := req.onlyFrom
+	if trigger != nil && prevStatus == "" {
+		prevStatus = previousStatusToken(ctx, cmd.ErrOrStderr(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, req.issue)
+	}
+	if err := syncStatusWrite(ctx, client, ownerPart, repoPart, projectNumber, req.issue, req.status); err != nil {
+		return statusWriteResult{}, fmt.Errorf("%s #%d in %s/%s: %w", req.verb, req.issue, ownerPart, repoPart, enrichError(err))
+	}
+	automation := runAutomationTrigger(ctx, cmd.ErrOrStderr(), trigger, req.issue, req.status, prevStatus)
+	return statusWriteResult{owner: ownerPart, repo: repoPart, project: projectNumber, automation: automation}, nil
 }
 
 // syncStatusWrite writes the issue's Status on the board. A package var so the
@@ -4661,7 +4731,14 @@ Status is a POSITIONAL argument, not a --status flag.
 
 Valid statuses: backlog, ready, in-progress, in-review, done, blocked, needs-info
 The board's own casing ("In progress", "In review") is accepted and normalized.
-in-review is refused unless an open PR whose head branch names the issue exists.`,
+in-review is refused unless an open PR whose head branch names the issue exists.
+
+move-status and sync-status share one status-write path (#3965): the board is
+resolved from config the same way, and after the write the verb runs the
+status-change automation trigger exactly as sync-status does (see
+"nightgauge project sync-status --help"). A trigger failure is a warning: the
+status change is kept and the verb exits 0. --json reports "automation": ok,
+failed or skipped.`,
 		Args: exactStatusArgs("move-status"),
 		Example: `  nightgauge project move-status 295 in-review
   nightgauge project move-status 295 done`,
@@ -4680,25 +4757,21 @@ in-review is refused unless an open PR whose head branch names the issue exists.
 				return err
 			}
 
-			client, err := clientFromConfig()
+			res, err := writeStatusWithAutomation(cmd, statusWriteRequest{
+				verb: "move-status", owner: owner, repo: repo, project: projectNumber,
+				issue: number, status: status,
+			})
 			if err != nil {
-				return err
-			}
-
-			ownerPart, repoPart := splitRepo(owner, repo)
-			if err := requireOpenPRForInReview(cmd.Context(), client, ownerPart, repoPart, number, status); err != nil {
-				return err
-			}
-			svc := gh.NewProjectService(client, ownerPart, projectNumber)
-			if err := svc.MoveStatus(cmd.Context(), ownerPart, repoPart, number, status); err != nil {
 				return err
 			}
 
 			if outputJSON {
 				return printJSON(map[string]interface{}{
-					"issueNumber": number,
-					"status":      status,
-					"result":      "moved",
+					"issueNumber":   number,
+					"status":        status,
+					"result":        "moved",
+					"projectNumber": res.project,
+					"automation":    res.automation,
 				})
 			}
 

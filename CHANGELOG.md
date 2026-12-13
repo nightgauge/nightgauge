@@ -14,8 +14,107 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **`project add` sets custom board fields from labels (#3965).**
+  `project.custom_fields` label-prefix mappings, documented in
+  `docs/CUSTOM_FIELDS.md`, are now applied by single-issue
+  `nightgauge project add`. The config is validated before any API call
+  (duplicate or reserved prefixes, unknown types), a failed field write exits
+  non-zero, and `--json` reports `customFields`.
+
+### Changed
+
+- The Claude plugin's version is now 1.29.8, because skill files changed after
+  0.8.12 (the `add-to-project.sh` citation sweep, #3944). Without the bump,
+  `check-plugin-version.sh` fails `main-build.yml` and pull-request CI, and
+  installed plugins would not receive the change.
+
 ### Fixed
 
+- **A partial delivery's re-run starts from the base instead of conflicting
+  (#4080).** When a run's branch still sits on the head of its merged PR, the
+  pre-dispatch base refresh now resets it to `origin/<base>` and deletes the
+  merged remote branch. Before, it merged the base into that head and stopped
+  with a `[merge-conflict]`. A branch with later commits, uncommitted changes,
+  an open PR or no PR is refreshed by merge as before. The scheduler and
+  `nightgauge pr-stage refresh-base` share the rule.
+
+- **Pipeline status changes fire board automations (#3965).**
+  `nightgauge project move-status`, which pipeline stages use, now shares one
+  status-write path with `sync-status`: it resolves the board from config and
+  runs the status-change automation trigger after the write. `--json` adds
+  `automation` and `projectNumber`.
+- **Automation config and `run_script` targets come from the default branch
+  (#3965).** The status verbs read `.nightgauge/config.yaml` from the same
+  pinned `origin/<default-branch>` commit as the trigger scripts, and the
+  `run_script` handler runs its target from that commit, refusing one that
+  exists only on a branch. A branch can no longer run its own code with the
+  operator's credentials. An automation edit takes effect once merged, a
+  default branch without `.nightgauge/config.yaml` has no automations, and the
+  legacy `.nightgauge/nightgauge.yaml` config fallback is gone. A `run_script`
+  target runs as a temporary copy, with the checkout as its working directory.
+- **The doc script-reference gate now checks every path-like `*.sh` citation
+  (#3944).** `scripts/check-doc-script-refs.sh` used to check only `scripts/`
+  and `docker/` paths, so citations such as `hooks/lib/add-to-project.sh`
+  outlived their scripts. It now resolves any `dir/name.sh` token by the
+  citing file's ancestors or a tracked-path suffix, skips Markdown fixtures
+  under `testdata/` (a testdata README.md stays checked), and the stale hook-script citations it found are gone.
+- **A billing rejection on a stored provider key pauses only that key's repositories (#3925).**
+  When the failed stage ran on a key stored with `nightgauge auth provider set`, autonomous
+  mode marks the key exhausted and pauses the repositories in its scope. Repositories on the
+  default login or another key keep dispatching. A rejection on the default login still
+  pauses the whole fleet.
+- **Dependabot card action links follow the same web-URL rule as card bodies (#4072).**
+  A `javascript:`, `data:`, relative or whitespace-bearing link is skipped in favour
+  of the next valid one (PR, then alert, then advisory), or the card carries no link.
+- **Dependabot cards write forge-supplied links only when they are web URLs (#3921).**
+  An advisory or remediation-PR URL reaches an Action Center card body only when it
+  is an absolute `http` or `https` URL on one line; a `javascript:`, `data:` or
+  relative value is dropped and the rest of the card is unchanged.
+  A URL whose path or query contains `_`, such as a repository named `my_repo`,
+  is kept.
+- **An epic no longer gets a branch its final merge cannot land (#4061).** The
+  epic merge check now reads the default branch's `required_linear_history`,
+  from a ruleset rule or classic branch protection. Such a branch refuses
+  every merge commit, so the epic's stories land on it as squash commits
+  instead of failing with `integration_merge_refused` after all the work.
+
+### Changed
+
+- **Core's epics get branches again: core leaves the merge queue (ADR-028,
+  #4060).** A merge queue lands every pull request with one method, and the
+  epic merge strategy needs two: each story squashes into `epic/<N>-*`, and
+  the finished epic merges into `main` with a merge commit, keeping one
+  commit per story. With core's `SQUASH` queue the scheduler skipped epic
+  branches. `main` now requires pull requests to be up to date instead, and
+  `lint.yml`'s three slowest self-tests run on every pull request, since no
+  queue runs them before the merge.
+
+### Fixed
+
+- **A slow VirusTotal analysis no longer throws away the whole RC scan
+  (#4064).** A file whose first analysis missed `VT_ANALYSIS_TIMEOUT` stopped
+  `vt-scan.sh` at once, and the only recourse was a full re-scan. Now each
+  file's deadline counts from its own submission, the other files are still
+  judged, and the run ends exit 2 with status `analysis-pending`, listing each
+  such file under `analysis_pending`. Re-judge it by lookup with
+  `-f rejudge-run=<run id>`: a file whose report has landed is judged by every
+  rule, and one still pending is carried forward with nothing resubmitted. No
+  finding is waived and nothing pending counts as clean.
+
+- **The OpenCode installer pin follows upstream's reviewed change (#4057).**
+  `https://opencode.ai/v2/install` now serves upstream commit `f2a31d5`
+  ("explain unsupported CPUs instead of a bare Illegal instruction"), which
+  only adds a CPU-feature check that prints a message and exits. It adds no
+  network, download or write. The pin moves from `64b7f16c` to `d29b6c2d`;
+  until then the checksum guard failed every gate and merge-queue run.
+- **Attention sync splits its upload by size, not only by count.** The
+  platform refuses a body over 1 MiB, and a sweep of up to 500 cards could
+  exceed it: a store of 732 cards (the largest 113 KB) failed every 30-second
+  sweep with 413, so no card reached the dashboard mirror. Each body now stays
+  under 768 KiB, and a card too large for any body is left out and logged
+  instead of failing the rest.
 - The extension README, the VS Code guide and `docs/PLATFORM_SMOKE.md` no
   longer say that signing in, the reachability check and license activation
   work against the hosted service, or that the smoke test's anonymous tier
@@ -30,22 +129,30 @@ changelog, and the release workflow refuses a tag that does not.
   does, instead of Go's leftmost-first. It no longer evaluates a sed command
   whose regex stacks quantifiers (`a*?`, `a+?`, `a{2}?`, `a**`), whose BRE or
   ERE reading cannot be modelled, or whose replacement reads a group that sed
-  and Go could split differently; those fall back to the guard's naming check
-  (#4040).
+  and Go could split differently; an executing script that relies on one is
+  denied (#4040, #4047).
 - The bin-dir guard now judges an executing `sed` script on the command each input line
   completes: `sed 's/^/cp x $HO/e' f`, with `f` holding `ME/bin/gh`, is denied as `sed e`,
   as is the same split run by a bare `e` or a `-f` script. It models the pattern space from
-  every input line, and lines joined by `N`; a command whose inputs pass one shared bound is
-  denied as too large to model (#4037).
+  every input line; a command whose inputs pass one shared bound is denied as too large to
+  model (#4037).
 - The bin-dir guard now checks what an executing inline `sed` script actually runs: it models
   the pattern space through earlier `s`, `y`, `z` and `a`/`i`/`c` commands for a bare `e` and
   an `s///e`, joins `-e` scripts and `-f` files in argument order as sed does, decodes `e` command text and reads its `e\`
-  continuation, and decodes `\o`, `\d`, `\c` and `\U`/`\L`/`\u`/`\l`/`\E` escapes. A script
-  that names the bin dir through `$HOME` or `~` before a command the model cannot evaluate is
-  denied (#4034).
+  continuation, and decodes `\o`, `\d`, `\c` and `\U`/`\L`/`\u`/`\l`/`\E` escapes. An
+  executing script after a command the model cannot evaluate is denied (#4034, #4047).
 
 ### Security
 
+- **The bin-dir guard now denies every executing sed script it cannot
+  evaluate (#4047).** A `sed -f` script the guard can read, alone or joined
+  with other `-f` files and `-e` scripts in argument order, is judged as the
+  same inline script is, including the command and cwd rules. An `e` or `s///e` that
+  follows a command the model does not evaluate (`h`, `H`, `g`, `G`, `x`,
+  `n`, `N`, `b` and the like) is denied whatever the script names, since the
+  hold space can assemble a bin-dir path from fragments. Under `-z`,
+  `--null-data` or `--zero-terminated`, input files are split on NUL, so a
+  record that `s/\n//` joins is judged whole.
 - Build with Go 1.27.5, which fixes GO-2026-7052 (excessive CPU use in
   `net/http/httputil`'s `ReverseProxy` when forwarding many trailers, reached
   through the standard library's HTTP/2 code). `go.mod`'s `go` directive and

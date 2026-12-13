@@ -261,11 +261,10 @@ flowchart TB
         P3["pr-create<br/>• Generate PR description<br/>• Summarize changes<br/>• Write test plans"]
     end
 
-    subgraph Deterministic["DETERMINISTIC (Shell Scripts)"]
+    subgraph Deterministic["DETERMINISTIC (Go binary)"]
         direction TB
         D1["nightgauge project sync-status<br/>• Updates project Status field directly<br/>• Status is a positional argument<br/>• No label manipulation"]
-        D2["signal-stage-start.sh<br/>• Create running-*.json<br/>• Timestamp injection"]
-        D3["cleanup-context-files.sh<br/>• Delete all context files<br/>• Delete plan files"]
+        D2["nightgauge project move-status<br/>• Signal stage start/complete<br/>• Idempotent board move"]
         D4["nightgauge project add<br/>• Add issue to project<br/>• Set priority/size fields"]
     end
 
@@ -273,7 +272,6 @@ flowchart TB
     P1 -->|"calls"| D2
     P2 -->|"calls"| D2
     P3 -->|"calls"| D1
-    P3 -->|"calls"| D3
 ```
 
 ### Decision Framework
@@ -288,13 +286,12 @@ flowchart TB
 
 ### Deterministic Operations Matrix
 
-| Operation                   | Type          | Script                           | Called By               |
+| Operation                   | Type          | Command                          | Called By               |
 | --------------------------- | ------------- | -------------------------------- | ----------------------- |
-| Stage start signal          | Deterministic | `signal-stage-start.sh`          | All skills              |
-| Stage complete signal       | Deterministic | `signal-stage-complete.sh`       | All skills              |
+| Stage start signal          | Deterministic | `nightgauge project move-status` | All skills              |
+| Stage complete signal       | Deterministic | `nightgauge project move-status` | All skills              |
 | Project Status field update | Deterministic | `nightgauge project sync-status` | issue-pickup, pr-create |
 | Add issue to project        | Deterministic | `nightgauge project add`         | issue-create            |
-| Context file cleanup        | Deterministic | `cleanup-context-files.sh`       | pr-merge                |
 | Code generation             | Probabilistic | SKILL.md instructions            | feature-dev             |
 | PR description generation   | Probabilistic | SKILL.md instructions            | pr-create               |
 | Requirements analysis       | Probabilistic | SKILL.md instructions            | feature-planning        |

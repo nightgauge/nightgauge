@@ -41,17 +41,19 @@ run_guard() { # NAME [ALLOWLIST-PATH]
 }
 
 # 1. Dangling scripts/ and docker/ paths fail, naming the file and line; an
-#    untracked file and a `myscripts/` token are not citations.
+#    untracked file is not checked. A `myscripts/` token is not a scripts/
+#    citation, but it is a path-like *.sh citation (#3944).
 new_repo dangling ''
 printf '%s\n' 'Intro.' 'Run `scripts/missing.sh` first.' 'Then `docker/gone.sh`.' \
-  'Not a citation: `myscripts/missing.sh`.' >"$WORK/dangling/README.md" || harness "write"
+  'Path-like: `myscripts/missing.sh`.' >"$WORK/dangling/README.md" || harness "write"
 commit_repo dangling
 echo '`scripts/untracked.sh`' >"$WORK/dangling/UNTRACKED.md" || harness "write"
 run_guard dangling; rc=$?
 if [ "$rc" = 1 ] && grep -q 'README.md:2: cites missing scripts/missing.sh' "$WORK/dangling.err" \
   && grep -q 'README.md:3: cites missing docker/gone.sh' "$WORK/dangling.err" \
-  && ! grep -qE 'myscripts|untracked' "$WORK/dangling.err" \
-  && [ "$(grep -c '^VIOLATION' "$WORK/dangling.err")" = 2 ]; then
+  && grep -q 'README.md:4: cites missing myscripts/missing.sh' "$WORK/dangling.err" \
+  && ! grep -q 'untracked' "$WORK/dangling.err" \
+  && [ "$(grep -c '^VIOLATION' "$WORK/dangling.err")" = 3 ]; then
   pass "dangling path fails"
 else fail "dangling path fails (rc=$rc: $(cat "$WORK/dangling.err"))"; fi
 
@@ -155,6 +157,64 @@ run_guard plain; rc=$?
 if [ "$rc" = 2 ] && grep -q 'HARNESS ERROR:.*not a git work tree' "$WORK/plain.err"; then
   pass "non-git root exits 2"
 else fail "non-git root exits 2 (rc=$rc)"; fi
+
+# 7b. A path-like *.sh citation outside scripts/ and docker/ is checked (#3944).
+new_repo shdangling ''
+printf '%s\n' 'Intro.' 'Run `hooks/lib/missing.sh`.' 'Bare `common.sh` is not a citation.' \
+  >"$WORK/shdangling/README.md" || harness "write"
+commit_repo shdangling
+run_guard shdangling; rc=$?
+if [ "$rc" = 1 ] && grep -q 'README.md:2: cites missing hooks/lib/missing.sh' "$WORK/shdangling.err" \
+  && [ "$(grep -c '^VIOLATION' "$WORK/shdangling.err")" = 1 ]; then
+  pass "dangling *.sh path fails"
+else fail "dangling *.sh path fails (rc=$rc: $(cat "$WORK/shdangling.err"))"; fi
+
+# 7c. *.sh citations resolve by suffix and by walk; machine paths, URLs and
+#     non-.sh extensions are not citations.
+new_repo shclean ''
+mkdir -p "$WORK/shclean/plugin/hooks/lib" "$WORK/shclean/docs" "$WORK/shclean/tool" \
+  && touch "$WORK/shclean/plugin/hooks/lib/guard.sh" "$WORK/shclean/docs/x.sh" \
+    "$WORK/shclean/tool/y.sh" || harness "fixture shclean"
+cat >"$WORK/shclean/docs/X.md" <<'MD'
+Suffix: `hooks/lib/guard.sh`. Walk: `../tool/y.sh`. Bare: `./x.sh`.
+Machine: `/tmp/a/b.sh` and `~/bin/c.sh`. Not shell: `hooks/lib/guard.shx`.
+URL: https://x.ai/cli/install.sh is ignored.
+MD
+[ -s "$WORK/shclean/docs/X.md" ] || harness "write"
+commit_repo shclean
+run_guard shclean; rc=$?
+[ "$rc" = 0 ] && pass "*.sh suffix and walk resolution" \
+  || fail "*.sh suffix and walk resolution (rc=$rc: $(cat "$WORK/shclean.err"))"
+
+# 7c2. Unresolved relative and partial-segment *.sh citations fail.
+new_repo shneg ''
+mkdir -p "$WORK/shneg/plugin/hooks/lib" "$WORK/shneg/docs" \
+  && touch "$WORK/shneg/plugin/hooks/lib/guard.sh" || harness "fixture shneg"
+printf '%s\n' 'Gone: `../tool/gone.sh`.' 'Partial: `ib/guard.sh`.' \
+  'Quoted var: `"${CLAUDE_PLUGIN_ROOT}"/hooks/lib/missing.sh`.' \
+  'Quoted var ok: `"$ROOT"/hooks/lib/guard.sh`.' \
+  'Defaulted var ok: `"${ROOT:-.}/hooks/lib/guard.sh"`.' >"$WORK/shneg/docs/X.md" \
+  || harness "write"
+commit_repo shneg
+run_guard shneg; rc=$?
+if [ "$rc" = 1 ] && grep -q 'X.md:1: cites missing ../tool/gone.sh' "$WORK/shneg.err" \
+  && grep -q 'X.md:2: cites missing ib/guard.sh' "$WORK/shneg.err" \
+  && grep -q 'X.md:3: cites missing hooks/lib/missing.sh' "$WORK/shneg.err" \
+  && [ "$(grep -c '^VIOLATION' "$WORK/shneg.err")" = 3 ]; then
+  pass "unresolved *.sh citations fail"
+else fail "unresolved *.sh citations fail (rc=$rc: $(cat "$WORK/shneg.err"))"; fi
+
+# 7d. testdata Markdown is a fixture and skipped, except its README.md.
+new_repo testdata ''
+mkdir -p "$WORK/testdata/pkg/testdata" || harness "fixture testdata"
+echo 'Run `hooks/lib/gone.sh`.' >"$WORK/testdata/pkg/testdata/golden.md" || harness "write"
+echo 'Run `hooks/lib/gone.sh`.' >"$WORK/testdata/pkg/testdata/README.md" || harness "write"
+commit_repo testdata
+run_guard testdata; rc=$?
+if [ "$rc" = 1 ] && grep -q 'testdata/README.md:1: cites missing hooks/lib/gone.sh' "$WORK/testdata.err" \
+  && [ "$(grep -c '^VIOLATION' "$WORK/testdata.err")" = 1 ]; then
+  pass "testdata fixtures skipped, README checked"
+else fail "testdata fixtures skipped, README checked (rc=$rc: $(cat "$WORK/testdata.err"))"; fi
 
 # 8. The real tree is clean.
 bash "$GUARD" >/dev/null 2>"$WORK/real.err"; rc=$?

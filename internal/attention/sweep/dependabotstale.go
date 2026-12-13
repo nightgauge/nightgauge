@@ -219,8 +219,8 @@ func (p *DependabotStaleRemediation) Evaluate(ctx context.Context, in Input) ([]
 			// Omitting it from the observation is what auto-resolves the card.
 			continue
 		}
-		if pr.URL != "" {
-			c.prURL = pr.URL
+		if u := attention.LinkURL(pr.URL); u != "" {
+			c.prURL = u
 		}
 		if pr.Title != "" {
 			c.prTitle = pr.Title
@@ -460,14 +460,21 @@ func staleBlocker(g *staleRemediation, buckets int, threshold time.Duration) str
 
 // staleURL points at the one place the operator can act: the pull request.
 // The alert page is the fallback, because a card about an unmerged fix that
-// cannot link to the fix is still worth more than no link.
+// cannot link to the fix is still worth more than no link. The advisory page
+// is the last resort. Each candidate passes attention.LinkURL, the rule the
+// card body applies to the same URLs; with none accepted the card has no link.
 func staleURL(g *staleRemediation) string {
-	if g.prURL != "" {
-		return g.prURL
+	if u := attention.LinkURL(g.prURL); u != "" {
+		return u
 	}
 	for _, a := range g.alerts {
-		if a.URL != "" {
-			return a.URL
+		if u := attention.LinkURL(a.URL); u != "" {
+			return u
+		}
+	}
+	for _, a := range g.alerts {
+		if u := attention.LinkURL(a.AdvisoryURL); u != "" {
+			return u
 		}
 	}
 	return ""
@@ -508,8 +515,8 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 		fmt.Fprintf(&b, " (%s)", attention.EscapeMarkdown(g.prTitle))
 	}
 	b.WriteString("\n")
-	if g.prURL != "" {
-		fmt.Fprintf(&b, "  %s\n", g.prURL)
+	if u := attention.LinkURL(g.prURL); u != "" {
+		fmt.Fprintf(&b, "  %s\n", u)
 	}
 	fmt.Fprintf(&b, "- Unmerged for: %s (threshold: %d days)\n",
 		humanizeDuration(g.waited), thresholdDays(threshold))
@@ -536,8 +543,8 @@ func staleBody(in Input, g *staleRemediation, threshold time.Duration) string {
 			if a.Summary != "" {
 				fmt.Fprintf(&b, "\n  %s", attention.EscapeMarkdown(a.Summary))
 			}
-			if a.AdvisoryURL != "" {
-				fmt.Fprintf(&b, "\n  %s", a.AdvisoryURL)
+			if u := attention.LinkURL(a.AdvisoryURL); u != "" {
+				fmt.Fprintf(&b, "\n  %s", u)
 			}
 		}
 		b.WriteString("\n")

@@ -2833,6 +2833,11 @@ type StageProviderAuth struct {
 	Auth        string `json:"auth,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Reason      string `json:"reason,omitempty"`
+	// Provider and ScopeRepos name the key's provider and the repositories
+	// its scope covers, so a billing rejection on the key can pause exactly
+	// those repositories instead of the fleet (#3925).
+	Provider   string   `json:"provider,omitempty"`
+	ScopeRepos []string `json:"scopeRepos,omitempty"`
 }
 
 // apply copies a recorded outcome onto a V2 stage detail; the zero value
@@ -2844,8 +2849,10 @@ func (a StageProviderAuth) apply(d *V2StageDetail) {
 }
 
 // RecordProviderAuth records how stage authenticated with the model provider.
-// An empty auth records nothing.
-func (rs *RuntimeState) RecordProviderAuth(stage PipelineStage, auth, fingerprint, reason string) {
+// provider and scopeRepos name the key's provider and the repositories its
+// scope covers (#3925); scopeRepos is copied, and a caller with no scope
+// passes nil. An empty auth records nothing.
+func (rs *RuntimeState) RecordProviderAuth(stage PipelineStage, auth, fingerprint, reason, provider string, scopeRepos []string) {
 	if auth == "" {
 		return
 	}
@@ -2854,7 +2861,21 @@ func (rs *RuntimeState) RecordProviderAuth(stage PipelineStage, auth, fingerprin
 	if rs.StageProviderAuth == nil {
 		rs.StageProviderAuth = make(map[string]StageProviderAuth)
 	}
-	rs.StageProviderAuth[string(stage)] = StageProviderAuth{Auth: auth, Fingerprint: fingerprint, Reason: reason}
+	rs.StageProviderAuth[string(stage)] = StageProviderAuth{
+		Auth: auth, Fingerprint: fingerprint, Reason: reason,
+		Provider: provider, ScopeRepos: append([]string(nil), scopeRepos...),
+	}
+}
+
+// ProviderAuthFor returns stage's recorded provider-key outcome (#3925).
+func (rs *RuntimeState) ProviderAuthFor(stage PipelineStage) (StageProviderAuth, bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	a, ok := rs.StageProviderAuth[string(stage)]
+	if ok {
+		a.ScopeRepos = append([]string(nil), a.ScopeRepos...)
+	}
+	return a, ok
 }
 
 // StageExecutionPath returns the recorded execution path for a stage, or ""
@@ -3666,6 +3687,7 @@ func (rs *RuntimeState) snapshotLocked() *RuntimeState {
 	if len(rs.StageProviderAuth) > 0 {
 		snap.StageProviderAuth = make(map[string]StageProviderAuth, len(rs.StageProviderAuth))
 		for k, v := range rs.StageProviderAuth {
+			v.ScopeRepos = append([]string(nil), v.ScopeRepos...)
 			snap.StageProviderAuth[k] = v
 		}
 	}

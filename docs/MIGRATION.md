@@ -223,17 +223,12 @@ No action required. The extension now uses `ProjectIterationService` internally.
 
 If you call `sync-project-iteration.sh` directly from scripts:
 
-1. **Immediate**: The shell script still works but shows a deprecation warning
-2. **Suppress warning**: Set `NIGHTGAUGE_SUPPRESS_DEPRECATION=1` environment
-   variable
-3. **Migrate**: Update your scripts to use the VSCode extension or SDK
+The shell script has been removed. Use the VSCode extension, the SDK, or
+`nightgauge project sync-iteration <issue> <iteration-title>`, which takes
+the exact iteration title rather than `@current`.
 
-**Before (deprecated)**:
-
-```bash
-# Direct shell script invocation
-claude-plugins/nightgauge/hooks/lib/sync-project-iteration.sh 123 @current
-```
+**Before (removed)**: scripts invoked the `sync-project-iteration.sh` hook
+script directly with an issue number and iteration (`123 @current`).
 
 **After (recommended)**:
 
@@ -285,23 +280,11 @@ The TypeScript service returns the same JSON structure as the shell script:
 
 ### Timeline
 
-| Milestone       | Version | Action                                        |
-| --------------- | ------- | --------------------------------------------- |
-| Deprecation     | v1.0.0  | Warning added to shell script                 |
-| SDK CLI Support | v1.x.x  | `nightgauge iteration sync` command (planned) |
-| Removal         | v2.0.0  | Shell script removed from repository          |
-
-### Suppressing Deprecation Warnings
-
-During the transition period, you can suppress the deprecation warning:
-
-```bash
-# Single invocation
-NIGHTGAUGE_SUPPRESS_DEPRECATION=1 ./sync-project-iteration.sh 123 @current
-
-# In your environment
-export NIGHTGAUGE_SUPPRESS_DEPRECATION=1
-```
+| Milestone   | Version | Action                                      |
+| ----------- | ------- | ------------------------------------------- |
+| Deprecation | v1.0.0  | Warning added to shell script               |
+| CLI Support | v1.x.x  | `nightgauge project sync-iteration` command |
+| Removal     | v2.0.0  | Shell script removed from repository        |
 
 ### Questions?
 
@@ -331,14 +314,8 @@ no install marker, so Nightgauge leaves them in place; delete them by hand.
 
 Codex (and later Gemini) support was initially shipped as wrapper-first
 invocation only — one shell script per stage under
-`configs/<tool>/commands/`:
-
-- `configs/codex/commands/issue-pickup.sh`
-- `configs/codex/commands/feature-planning.sh`
-- `configs/codex/commands/feature-dev.sh`
-- `configs/codex/commands/feature-validate.sh`
-- `configs/codex/commands/pr-create.sh`
-- `configs/codex/commands/pr-merge.sh`
+`configs/<tool>/commands/`, named after the stage (issue-pickup,
+feature-planning, feature-dev, feature-validate, pr-create, pr-merge).
 
 As cross-tool parity matured, command behavior was centralized in shared skills
 and stage contracts, and the per-tool wrapper scripts were removed in #1804.
@@ -353,14 +330,8 @@ The model is now:
 
 #### Before (removed wrapper-only usage)
 
-```bash
-configs/codex/commands/issue-pickup.sh 570
-configs/codex/commands/feature-planning.sh 570
-configs/codex/commands/feature-dev.sh 570
-configs/codex/commands/feature-validate.sh 570
-configs/codex/commands/pr-create.sh 570
-configs/codex/commands/pr-merge.sh 570
-```
+Each stage ran its own wrapper under `configs/codex/commands/` with the issue
+number as the only argument.
 
 #### After (unified stage runner)
 

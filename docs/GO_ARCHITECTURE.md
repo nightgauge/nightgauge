@@ -78,8 +78,8 @@ API contract must become language-agnostic before the Go binary can consume it.
 
 ### Module 1: GitHub Client
 
-Replaces: `ProjectBoardService`, shell scripts (`add-to-project.sh`,
-`link-sub-issue.sh`, `create-sub-issue.sh`, `check-epic-completion.sh`), and all
+Replaces: `ProjectBoardService`, the former project-board hook
+scripts, and all
 `gh` CLI invocations.
 
 **Responsibilities:**

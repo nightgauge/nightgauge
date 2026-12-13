@@ -28,16 +28,18 @@
 # scanned.
 #
 # When that scan exits with its first-sight Microsoft !ml re-check still
-# pending (report status ml-recheck-pending, #3803), re-judge it by lookup:
+# pending (report status ml-recheck-pending, #3803), or with a file whose first
+# analysis missed its deadline (analysis-pending, #4064), re-judge it by lookup:
 #
 #   gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>
 #
 # naming the dispatched run whose scan left the re-check pending. That run
 # builds nothing: it downloads the named run's artifacts and report and passes
 # the report to vt-scan.sh as --prior-report, which refuses any file set but the
-# report's before its first request and sends no new reanalysis for the listed
-# files. It is limited to 60 minutes, and only a clean re-judge uploads
-# rc-margin-scan-<tag>. Until one does, the RC commit reads red.
+# report's before its first request and sends no new upload or reanalysis
+# for a listed file that is still pending. It is limited to 60 minutes, and
+# only a clean re-judge uploads rc-margin-scan-<tag>. Until one does, the RC
+# commit reads red.
 name: Staging (RC dry-run)
 
 on:
@@ -48,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       rejudge-run:
-        description: "Re-judge by lookup: id of this RC's dispatched staging run whose VirusTotal scan ended ml-recheck-pending (default: build and scan)"
+        description: "Re-judge by lookup: id of this RC's dispatched staging run whose VirusTotal scan ended ml-recheck-pending or analysis-pending (default: build and scan)"
         type: string
         required: false
         default: ""
@@ -622,7 +624,8 @@ jobs:
           run-id: ${{ inputs.rejudge-run }}
           github-token: ${{ inputs.rejudge-run != '' && github.token || '' }}
 
-      # The report whose ml_recheck_pending the re-judge decides by lookup.
+      # The report whose ml_recheck_pending and analysis_pending the re-judge
+      # decides by lookup.
       - name: Download the report being re-judged
         if: inputs.rejudge-run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -661,8 +664,8 @@ jobs:
             exit 1
           }
           # A re-judge: vt-scan.sh refuses any file set but the prior
-          # report's before its first request, and sends no new reanalysis
-          # for the re-checks that report left pending (#3803).
+          # report's before its first request, and sends no new upload or
+          # reanalysis for the files that report left pending (#3803, #4064).
           PRIOR=()
           if [ -n "$REJUDGE_RUN" ]; then
             PRIOR=(--prior-report "$RUNNER_TEMP/prior/vt-scan-report-rc.json")

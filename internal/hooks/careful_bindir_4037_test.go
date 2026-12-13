@@ -32,8 +32,9 @@ func TestSedModelSeededFromInput(t *testing.T) {
 }
 
 // TestCarefulGateBinDirSedInputCompletes pins #4037 at the gate: the text an
-// input line completes is judged, from a -f script, through an unevaluated
-// command, across joined lines, and within one budget per command.
+// input line completes is judged, from a -f script, and within one budget per
+// command; through an unevaluated command or across joined lines the command
+// is denied by the fail-closed rule (#4047).
 func TestCarefulGateBinDirSedInputCompletes(t *testing.T) {
 	bin, cwd := binDirFixture(t)
 	clearArchiveEnv(t)
@@ -61,10 +62,10 @@ func TestCarefulGateBinDirSedInputCompletes(t *testing.T) {
 	}{
 		{"-f script completed by input", `sed -f ` + script + ` ` + tail, "completing a command", true},
 		{"-f script elsewhere", `sed -f ` + script + ` ` + other, "", false},
-		{"unevaluated x, prefix replacement", `sed 's/^/cp x ` + slashed + `\/b/;x;x;e' ` + tail, "completing a command", true},
-		{"untranslatable regex, prefix replacement", `sed 's/\(a*\)\1/cp x ` + slashed + `\/b/e' ` + tail, "completing a command", true},
-		{"unevaluated h, suffix replacement", `sed 's/$/in\/gh/;h;e' ` + head, "completing a command", true},
-		{"N joins lines", `sed 'N;s/\n//;e' ` + two, "completing a command", true},
+		{"unevaluated x, prefix replacement", `sed 's/^/cp x ` + slashed + `\/b/;x;x;e' ` + tail, "cannot evaluate", true},
+		{"untranslatable regex, prefix replacement", `sed 's/\(a*\)\1/cp x ` + slashed + `\/b/e' ` + tail, "cannot evaluate", true},
+		{"unevaluated h, suffix replacement", `sed 's/$/in\/gh/;h;e' ` + head, "cannot evaluate", true},
+		{"N joins lines", `sed 'N;s/\n//;e' ` + two, "cannot evaluate", true},
 		{"budget shared across lines", `sed '` + many + `' ` + big, "too large to model", true},
 	}
 	for _, c := range cases {

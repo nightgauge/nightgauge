@@ -132,7 +132,7 @@ type fakeEpicForge struct {
 
 func (f *fakeEpicForge) serve(w http.ResponseWriter, r *http.Request) {
 	// MergeEpicPR's merge-policy check (#3358): a repository that takes merge
-	// commits on its default branch, with no branch rules.
+	// commits on its default branch, with no branch rules and no classic branch protection.
 	switch r.URL.Path {
 	case "/repos/example-org/platform":
 		w.Header().Set("Content-Type", "application/json")
@@ -141,6 +141,9 @@ func (f *fakeEpicForge) serve(w http.ResponseWriter, r *http.Request) {
 	case "/repos/example-org/platform/rules/branches/main":
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `[]`)
+		return
+	case "/repos/example-org/platform/branches/main/protection":
+		http.Error(w, "Branch not protected", http.StatusNotFound)
 		return
 	}
 	var req gqlRequest

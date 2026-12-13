@@ -676,7 +676,7 @@ func prStageRefreshBaseCmd() *cobra.Command {
 	var workdir string
 	cmd := &cobra.Command{
 		Use:          "refresh-base <issue-number>",
-		Short:        "Merge origin/<base> into a resumed worktree before its stages run",
+		Short:        "Refresh a resumed worktree onto origin/<base> before its stages run",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

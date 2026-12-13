@@ -231,10 +231,27 @@ naming every such file, and the report's status is `ml-recheck-pending`. Its
 `first_submission_date`, due time, deadline, first-sight findings and when its
 reanalysis was requested.
 
+**An analysis that misses its deadline (#4064).** Each file submitted in the
+first pass, uploaded or sent for reanalysis, must have its report within
+`VT_ANALYSIS_TIMEOUT` (default 1800 seconds) of its own submission; every file
+gets at least one poll, so several slow analyses cost one timeout, not one
+each. A file that misses its deadline no longer stops the scan: the other files
+are still polled and judged, and the report lists it under `analysis_pending`
+(path, sha256, `source` `uploaded` or `reanalysed`, `lookup_analysis_date`,
+null for an upload, and `submitted_at`). It is never in `files[]` and never
+counted as clean. A finding anywhere still fails the scan (exit 1); otherwise
+the run is exit 2, one HARNESS ERROR naming every pending file, and the
+report's status is `analysis-pending`. It ranks after `findings` and
+`ml-recheck-expired` and before `ml-recheck-pending`; `ml_recheck_pending` is
+still written beside it. Every other harness error (an HTTP error, a 429,
+`VT_MAX_REQUESTS`, a rejected upload, an analysis completed without a newer
+report, an unknown analysis status) still stops the scan with status `error`.
+
 **The lookup re-judge (#3803).** A re-run of that scan would find the same
 first-sight report, request a new reanalysis and wait the same hour, so it
 could fail the same way forever. Re-judge it by lookup instead, naming the
-dispatched staging run whose scan ended `ml-recheck-pending`:
+dispatched staging run whose scan ended `ml-recheck-pending` or
+`analysis-pending`:
 
 ```bash
 gh workflow run staging.yml --ref vX.Y.Z-rc.N -f rejudge-run=<run id>
@@ -244,9 +261,23 @@ That run builds nothing. Its scan job, still named `VirusTotal scan of the RC`
 and limited to 60 minutes, checks that the named run is a completed dispatched
 staging run of this RC tag at the same commit, downloads its `rc-artifacts`, `rc-margin` and
 `vt-scan-report-rc`, and passes that report to `vt-scan.sh --prior-report`.
-Before its first request vt-scan refuses any file set but the one the report
-covers (exit 2, naming the missing and extra sha256s). Each listed file is then
-looked up once, with no new reanalysis. Its lookup must carry the
+Before its first request vt-scan refuses a report with no entry in either
+`ml_recheck_pending` or `analysis_pending`, a report of any other status, a
+report that lists one file under both arrays, and any file set but the one the
+report covers (`files[]` plus both arrays; exit 2, naming the missing and extra
+sha256s).
+
+A file listed in `analysis_pending` is looked up once. With no report (404),
+or a `last_analysis_date` no later than the recorded `lookup_analysis_date`, it
+is still pending: nothing is uploaded or reanalysed for it, its record is
+carried into the new report unchanged, and without a finding the run is exit 2,
+status `analysis-pending`. Otherwise it is judged as any known file is, by
+`VT_MIN_ENGINES`, the first-sight `!ml` rule, the reuse windows, engine
+findings, YARA and Code insights. When a re-judge stays pending, a normal scan
+(dispatch without `rejudge-run`) is the recourse.
+
+A file listed in `ml_recheck_pending` is looked up once, with no new
+reanalysis. Its lookup must carry the
 `first_submission_date` the report recorded, or the scan exits 2: it is not the
 file that was first seen.
 

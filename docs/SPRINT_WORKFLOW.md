@@ -279,10 +279,10 @@ gh api graphql -f query='...' | jq '.data.node.field.configuration.iterations'
 - [ ] Issue is in the GitHub Project board
 - [ ] Not skipped via `NIGHTGAUGE_SKIP_PROJECT=1`
 
-Enable debug logging:
+Re-run the sync by hand to see its result:
 
 ```bash
-NIGHTGAUGE_HOOKS_DEBUG=1 ./claude-plugins/nightgauge/hooks/lib/sync-project-iteration.sh 90
+nightgauge project sync-iteration 90 "Sprint 5"  # exact iteration title
 ```
 
 ## Edge Cases
