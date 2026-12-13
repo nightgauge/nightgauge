@@ -21,7 +21,10 @@ changelog, and the release workflow refuses a tag that does not.
   single-issue mode. An issue whose write fails counts as failed and the verb
   exits non-zero, also under `--json`. `--json` adds `items[]` with each
   issue's result and `customFields`. To re-sync fields after relabelling,
-  re-run `project add` (single or `--bulk`).
+  re-run `project add` (single or `--bulk`). Every add now clears each mapped
+  field with no matching label, reported with `"cleared": true`, so a removed
+  label no longer leaves a stale value. This overwrites manual board edits to
+  mapped fields and costs one clear mutation per unlabeled mapped field.
 
 - **The Claude Code plugin's skills tree must pass the bundle trust rule
   (#4008).** The marketplace clone under

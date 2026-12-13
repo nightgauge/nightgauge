@@ -347,6 +347,29 @@ func (p *ProjectService) SetTextField(ctx context.Context, itemID, fieldName, va
 	return p.updateTextField(ctx, itemID, field.ID, value)
 }
 
+// ClearField removes the value of a named field on a project item, whatever
+// the field's type.
+func (p *ProjectService) ClearField(ctx context.Context, itemID, fieldName string) error {
+	if err := p.ensureFields(ctx); err != nil {
+		return err
+	}
+
+	field, ok := p.fields[fieldName]
+	if !ok {
+		return fmt.Errorf("field %q not found on project (available: %s)", fieldName, p.fieldNames())
+	}
+
+	var m clearProjectFieldMutation
+	input := map[string]interface{}{
+		"input": ClearProjectV2ItemFieldValueInput{
+			ProjectID: graphql.ID(p.projectID),
+			ItemID:    graphql.ID(itemID),
+			FieldID:   graphql.ID(field.ID),
+		},
+	}
+	return p.client.mutate(ctx, &m, input)
+}
+
 // SetTextFieldOptional sets a text field value on a project item.
 // Returns nil (without error) when the field does not exist on the board.
 // Use this for optional fields such as "Pipeline Stage" that may not be

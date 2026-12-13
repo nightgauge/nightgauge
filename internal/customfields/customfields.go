@@ -22,12 +22,13 @@ const (
 	TypeNumber       = "number"
 )
 
-// Writer writes one value to a named field of a project item;
+// Writer writes or clears a named field of a project item;
 // *github.ProjectService satisfies it.
 type Writer interface {
 	SetSingleSelectField(ctx context.Context, itemID, fieldName, optionName string) error
 	SetTextField(ctx context.Context, itemID, fieldName, value string) error
 	SetNumberField(ctx context.Context, itemID, fieldName string, value float64) error
+	ClearField(ctx context.Context, itemID, fieldName string) error
 }
 
 // Apply writes a resolved assignment to the item through w, by its type.
@@ -121,14 +122,7 @@ func Resolve(fields []config.CustomFieldConfig, labels []string) ([]Assignment, 
 	var warnings []string
 	for _, f := range fields {
 		prefix := prefixOf(f)
-		var matched []string
-		for _, label := range sorted {
-			p, suffix, ok := strings.Cut(label, ":")
-			if !ok || !strings.EqualFold(strings.TrimSpace(p), prefix) || strings.TrimSpace(suffix) == "" {
-				continue
-			}
-			matched = append(matched, label)
-		}
+		matched := matching(f, sorted)
 		if len(matched) == 0 {
 			continue
 		}
@@ -153,6 +147,37 @@ func Resolve(fields []config.CustomFieldConfig, labels []string) ([]Assignment, 
 		out = append(out, Assignment{Field: f.Name, Type: f.Type, Value: value, Label: label})
 	}
 	return out, warnings
+}
+
+// Unlabeled returns, in configuration order, the fields that no label
+// matches under Resolve's rule: a label "<prefix>:<suffix>" with a non-empty
+// suffix. A re-sync clears these so the board follows the labels (#4079). A
+// field whose matching label gives an unusable value (a non-number for a
+// number field) is matched, so it is neither returned here nor resolved.
+// fields must have passed Validate.
+func Unlabeled(fields []config.CustomFieldConfig, labels []string) []config.CustomFieldConfig {
+	var out []config.CustomFieldConfig
+	for _, f := range fields {
+		if len(matching(f, labels)) == 0 {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// matching returns the labels, in their given order, that match f: prefix
+// compared case-insensitively, with a non-empty suffix.
+func matching(f config.CustomFieldConfig, labels []string) []string {
+	prefix := prefixOf(f)
+	var matched []string
+	for _, label := range labels {
+		p, suffix, ok := strings.Cut(label, ":")
+		if !ok || !strings.EqualFold(strings.TrimSpace(p), prefix) || strings.TrimSpace(suffix) == "" {
+			continue
+		}
+		matched = append(matched, label)
+	}
+	return matched
 }
 
 // mapValue looks suffix up in mappings, exact key first, then the lexically

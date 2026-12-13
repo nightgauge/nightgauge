@@ -1409,8 +1409,9 @@ canonical>"` (empty string when the flag is omitted).
 forbidden (mutually exclusive). Issues are added sequentially (deterministic, rate-limit safe).
 `--label` is repeatable (`--label type:feature --label type:bug`). `--milestone` filters
 client-side by milestone title. Errors are accumulated — all issues are attempted even if some
-fail. Each added issue gets its `project.custom_fields` label mappings; a failed field write
-counts the issue as failed. Non-zero exit if any issue failed. JSON output includes `total`,
+fail. Each added issue gets its `project.custom_fields` label mappings, and a mapped field with
+no matching label is cleared (`"cleared": true` in `customFields`; see
+[CUSTOM_FIELDS.md](CUSTOM_FIELDS.md)); a failed field write or clear counts the issue as failed. Non-zero exit if any issue failed. JSON output includes `total`,
 `added`, `skipped`, `failed`, `errors`, `mode: "bulk"`, and `items[]` (`issueNumber`,
 `itemId`, `result`, `customFields`, `error`).
 

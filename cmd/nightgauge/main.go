@@ -3962,7 +3962,9 @@ before any network call, and a failed field write exits non-zero. --json
 reports the custom fields set as "customFields". In --bulk
 mode an issue whose field write fails counts as failed, and --json reports
 each issue's fields under "items[].customFields". Re-running project add on an
-issue already on the board re-syncs its fields from its current labels.`,
+issue already on the board re-syncs its fields from its current labels: a
+mapped field with no matching label is cleared and reported with
+"cleared": true.`,
 		Args: cobra.MaximumNArgs(1),
 		Example: `  nightgauge project add 42
   nightgauge project add 42 --status Ready
@@ -4046,7 +4048,7 @@ issue already on the board re-syncs its fields from its current labels.`,
 
 				for _, item := range result.Items {
 					for _, f := range item.CustomFields {
-						fmt.Fprintf(cmd.ErrOrStderr(), "Set %s = %s on #%d\n", f.Field, f.Value, item.IssueNumber)
+						printAppliedField(cmd.ErrOrStderr(), f, item.IssueNumber)
 					}
 				}
 
@@ -4104,7 +4106,7 @@ issue already on the board re-syncs its fields from its current labels.`,
 			}
 
 			for _, a := range appliedFields {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Set %s = %s on #%d\n", a.Field, a.Value, number)
+				printAppliedField(cmd.ErrOrStderr(), a, number)
 			}
 			if resolvedStatus != "" {
 				fmt.Printf("Added #%d to project board %s/%d (item: %s, status: %s)\n", number, ownerPart, projectNumber, itemID, resolvedStatus)
@@ -4142,7 +4144,25 @@ func applyCustomFields(ctx context.Context, w customfields.Writer, fields []conf
 		}
 		applied = append(applied, forgetypes.AppliedField{Field: a.Field, Value: a.Value})
 	}
+	// Labels are the source of truth for mapped fields: a field no label maps
+	// to is cleared, so a re-sync after removing its label drops the stale
+	// value (#4079).
+	for _, f := range customfields.Unlabeled(fields, labels) {
+		if err := w.ClearField(ctx, itemID, f.Name); err != nil {
+			return applied, fmt.Errorf("clear custom field %s on #%d: %w", f.Name, number, err)
+		}
+		applied = append(applied, forgetypes.AppliedField{Field: f.Name, Cleared: true})
+	}
 	return applied, nil
+}
+
+// printAppliedField reports one custom-field write or clear on stderr.
+func printAppliedField(w io.Writer, f forgetypes.AppliedField, number int) {
+	if f.Cleared {
+		fmt.Fprintf(w, "Cleared %s on #%d\n", f.Field, number)
+		return
+	}
+	fmt.Fprintf(w, "Set %s = %s on #%d\n", f.Field, f.Value, number)
 }
 
 func projectSyncStatusCmd() *cobra.Command {
