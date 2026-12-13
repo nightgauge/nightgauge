@@ -2,6 +2,8 @@ package stages
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,7 @@ func isolateGitIdentity(t *testing.T) {
 func baseRefreshRepos(t *testing.T) (upstream, clone string) {
 	t.Helper()
 	isolateGitIdentity(t)
+	stubmergedPRHeads(t, nil, nil)
 	upstream = t.TempDir()
 	gitT(t, upstream, "init", "-q", "-b", "main")
 	writeFileT(t, filepath.Join(upstream, "a.txt"), "a\n")
@@ -53,6 +56,38 @@ func advanceUpstream(t *testing.T, upstream, path, body string) string {
 	gitT(t, upstream, "add", ".")
 	gitT(t, upstream, "commit", "-q", "-m", "blocker merged")
 	return gitT(t, upstream, "rev-parse", "HEAD")
+}
+
+// stubmergedPRHeads makes the forge report prs (or err) for every branch, so
+// no test shells out to gh.
+func stubmergedPRHeads(t *testing.T, prs []mergedPRHead, err error) {
+	t.Helper()
+	orig := mergedPRHeadsOnForge
+	mergedPRHeadsOnForge = func(context.Context, string, string) ([]mergedPRHead, error) {
+		return prs, err
+	}
+	t.Cleanup(func() { mergedPRHeadsOnForge = orig })
+}
+
+// squashMergedRepos builds a partial delivery (#4080): issue 42's branch
+// commits c.txt and is pushed, upstream main lands the same content as a
+// squash commit, then a later upstream commit edits c.txt. It returns the
+// merged head.
+func squashMergedRepos(t *testing.T) (upstream, clone, mergedHead string) {
+	t.Helper()
+	upstream, clone = baseRefreshRepos(t)
+	commitFile(t, clone, "c.txt", "delivered\n")
+	gitT(t, clone, "push", "-q", "origin", "feat/42-thing")
+	mergedHead = gitT(t, clone, "rev-parse", "HEAD")
+	advanceUpstream(t, upstream, "c.txt", "delivered\n")
+	advanceUpstream(t, upstream, "c.txt", "edited after the merge\n")
+	return upstream, clone, mergedHead
+}
+
+func remoteBranchSHA(t *testing.T, upstream string) string {
+	t.Helper()
+	out := gitT(t, upstream, "for-each-ref", "--format=%(objectname)", "refs/heads/feat/42-thing")
+	return strings.TrimSpace(out)
 }
 
 func commitFile(t *testing.T, dir, path, body string) {
@@ -255,5 +290,219 @@ func TestBaseRefreshConflictReason(t *testing.T) {
 	}
 	if got := (BaseRefresh{Base: "dev", Outcome: gitpkg.BaseMergeConflict}).ConflictReason(); !strings.Contains(got, "origin/dev in the worktree") {
 		t.Fatalf("reason without files = %q", got)
+	}
+}
+
+func TestRefreshResumedBase_ResetsABranchOnAmergedPRHead(t *testing.T) {
+	upstream, clone, merged := squashMergedRepos(t)
+	stubmergedPRHeads(t, []mergedPRHead{{Number: 7, HeadRefOid: merged}}, nil)
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != gitpkg.BaseMergeResetToBase || res.MergedPR != 7 || !res.Advanced() ||
+		res.ConflictReason() != "" {
+		t.Fatalf("got %+v, want a reset to base for PR #7", res)
+	}
+	if head, base := gitT(t, clone, "rev-parse", "HEAD"), gitT(t, clone, "rev-parse", "origin/main"); head != base {
+		t.Fatalf("HEAD = %s, want origin/main %s", head, base)
+	}
+	if sha := remoteBranchSHA(t, upstream); sha != "" {
+		t.Fatalf("merged remote branch still at %s, want it deleted", sha)
+	}
+	if b, _ := os.ReadFile(filepath.Join(clone, "c.txt")); string(b) != "edited after the merge\n" {
+		t.Fatalf("c.txt = %q, want the base's content", b)
+	}
+	assertNoMergeInProgress(t, clone)
+}
+
+// The control for the test above: the same fixture with no merged PR is the
+// bug, a merge conflict on c.txt.
+func TestRefreshResumedBase_SquashMergedBranchWithoutAMergedPRConflicts(t *testing.T) {
+	upstream, clone, merged := squashMergedRepos(t)
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != gitpkg.BaseMergeConflict || len(res.ConflictFiles) != 1 || res.ConflictFiles[0] != "c.txt" {
+		t.Fatalf("got %+v, want a conflict naming c.txt", res)
+	}
+	if head := gitT(t, clone, "rev-parse", "HEAD"); head != merged {
+		t.Fatalf("HEAD moved to %s", head)
+	}
+	if sha := remoteBranchSHA(t, upstream); sha != merged {
+		t.Fatalf("remote branch at %q, want it untouched at %s", sha, merged)
+	}
+}
+
+// Pushed or not, a commit after the merged PR's head keeps the branch on the
+// old merge path; pushed, only the exact HEAD match stops the reset.
+func TestRefreshResumedBase_KeepsCommitsAfterTheMergedHead(t *testing.T) {
+	for _, push := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pushed=%v", push), func(t *testing.T) {
+			upstream, clone, merged := squashMergedRepos(t)
+			commitFile(t, clone, "later.txt", "later\n")
+			before := gitT(t, clone, "rev-parse", "HEAD")
+			wantRemote := merged
+			if push {
+				gitT(t, clone, "push", "-q", "origin", "feat/42-thing")
+				wantRemote = before
+			}
+			stubmergedPRHeads(t, []mergedPRHead{{Number: 7, HeadRefOid: merged}}, nil)
+
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != gitpkg.BaseMergeConflict || res.MergedPR != 0 ||
+				len(res.ConflictFiles) != 1 || res.ConflictFiles[0] != "c.txt" {
+				t.Fatalf("got %+v, want the old merge path's conflict on c.txt", res)
+			}
+			if after := gitT(t, clone, "rev-parse", "HEAD"); after != before {
+				t.Fatalf("HEAD moved %s -> %s", before, after)
+			}
+			if sha := remoteBranchSHA(t, upstream); sha != wantRemote {
+				t.Fatalf("remote branch at %q, want it untouched at %s", sha, wantRemote)
+			}
+			assertNoMergeInProgress(t, clone)
+		})
+	}
+}
+
+// Uncommitted work, untracked or a tracked edit, keeps the branch on the old
+// merge path, which here conflicts on c.txt and leaves the work in place.
+func TestRefreshResumedBase_KeepsAMergedHeadWithUncommittedWork(t *testing.T) {
+	for name, path := range map[string]string{"untracked": "new.txt", "tracked edit": "a.txt"} {
+		t.Run(name, func(t *testing.T) {
+			upstream, clone, merged := squashMergedRepos(t)
+			writeFileT(t, filepath.Join(clone, path), "uncommitted\n")
+			stubmergedPRHeads(t, []mergedPRHead{{Number: 7, HeadRefOid: merged}}, nil)
+
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != gitpkg.BaseMergeConflict || res.MergedPR != 0 ||
+				len(res.ConflictFiles) != 1 || res.ConflictFiles[0] != "c.txt" {
+				t.Fatalf("got %+v, want the old merge path's conflict on c.txt", res)
+			}
+			if head := gitT(t, clone, "rev-parse", "HEAD"); head != merged {
+				t.Fatalf("HEAD moved to %s", head)
+			}
+			if b, _ := os.ReadFile(filepath.Join(clone, path)); string(b) != "uncommitted\n" {
+				t.Fatalf("uncommitted work in %s lost: %q", path, b)
+			}
+			if sha := remoteBranchSHA(t, upstream); sha != merged {
+				t.Fatalf("remote branch at %q, want it untouched", sha)
+			}
+			assertNoMergeInProgress(t, clone)
+		})
+	}
+}
+
+// GitHub usually deletes the head branch on merge: with no remote branch the
+// reset needs no push, and an unrelated merged PR listed first is skipped.
+func TestRefreshResumedBase_ResetsWhenTheMergedBranchIsAlreadyDeleted(t *testing.T) {
+	upstream, clone, merged := squashMergedRepos(t)
+	gitT(t, upstream, "update-ref", "-d", "refs/heads/feat/42-thing")
+	stubmergedPRHeads(t, []mergedPRHead{{Number: 3, HeadRefOid: "0000"}, {Number: 0, HeadRefOid: merged},
+		{Number: 7, HeadRefOid: merged}}, nil)
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != gitpkg.BaseMergeResetToBase || res.MergedPR != 7 {
+		t.Fatalf("got %+v, want a reset to base for PR #7", res)
+	}
+	if head, base := gitT(t, clone, "rev-parse", "HEAD"), gitT(t, clone, "rev-parse", "origin/main"); head != base {
+		t.Fatalf("HEAD = %s, want origin/main %s", head, base)
+	}
+}
+
+// A refused deletion leaves the branch, local and remote, as found and takes
+// the old merge path.
+func TestRefreshResumedBase_FailedDeletionDoesNotReset(t *testing.T) {
+	upstream, clone, merged := squashMergedRepos(t)
+	hook := filepath.Join(upstream, ".git", "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubmergedPRHeads(t, []mergedPRHead{{Number: 7, HeadRefOid: merged}}, nil)
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != gitpkg.BaseMergeConflict || res.MergedPR != 0 {
+		t.Fatalf("got %+v, want the old merge path's conflict", res)
+	}
+	if head := gitT(t, clone, "rev-parse", "HEAD"); head != merged {
+		t.Fatalf("HEAD moved to %s", head)
+	}
+	if sha := remoteBranchSHA(t, upstream); sha != merged {
+		t.Fatalf("remote branch at %q, want it kept at %s", sha, merged)
+	}
+}
+
+func TestDecodeMergedPRHeads(t *testing.T) {
+	got, err := decodeMergedPRHeads([]byte(`[{"headRefOid":"abc","number":7}]`))
+	if err != nil || len(got) != 1 || got[0] != (mergedPRHead{Number: 7, HeadRefOid: "abc"}) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, err := decodeMergedPRHeads([]byte("not json")); err == nil {
+		t.Fatal("want an error on malformed output")
+	}
+}
+
+func TestRefreshResumedBase_KeepsAMergedHeadWhoseRemoteMoved(t *testing.T) {
+	upstream, clone, merged := squashMergedRepos(t)
+	// Someone pushed later work to the remote branch.
+	other := filepath.Join(t.TempDir(), "other")
+	gitT(t, filepath.Dir(other), "clone", "-q", "-b", "feat/42-thing", upstream, other)
+	commitFile(t, other, "pushed.txt", "pushed\n")
+	gitT(t, other, "push", "-q", "origin", "feat/42-thing")
+	pushed := gitT(t, other, "rev-parse", "HEAD")
+	stubmergedPRHeads(t, []mergedPRHead{{Number: 7, HeadRefOid: merged}}, nil)
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome == gitpkg.BaseMergeResetToBase {
+		t.Fatalf("got %+v, want no reset when the remote branch moved", res)
+	}
+	if sha := remoteBranchSHA(t, upstream); sha != pushed {
+		t.Fatalf("remote branch at %q, want the later push %s kept", sha, pushed)
+	}
+	if head := gitT(t, clone, "rev-parse", "HEAD"); head != merged {
+		t.Fatalf("HEAD moved to %s", head)
+	}
+}
+
+// An open PR or no PR lists no merged head, and an unreadable forge is the
+// same: the branch merges exactly as before.
+func TestRefreshResumedBase_OpenOrNoPRStillMerges(t *testing.T) {
+	for name, stub := range map[string]func(*testing.T){
+		"no merged PR":     func(t *testing.T) { stubmergedPRHeads(t, nil, nil) },
+		"unreadable forge": func(t *testing.T) { stubmergedPRHeads(t, nil, errors.New("gh: offline")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream, clone := baseRefreshRepos(t)
+			stub(t)
+			commitFile(t, clone, "work.txt", "work\n")
+			blocker := advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != gitpkg.BaseMergeMerged || res.MergedPR != 0 {
+				t.Fatalf("got %+v, want a merge", res)
+			}
+			gitT(t, clone, "merge-base", "--is-ancestor", blocker, "HEAD")
+		})
 	}
 }

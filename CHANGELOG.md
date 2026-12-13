@@ -32,6 +32,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A partial delivery's re-run starts from the base instead of conflicting
+  (#4080).** When a run's branch still sits on the head of its merged PR, the
+  pre-dispatch base refresh now resets it to `origin/<base>` and deletes the
+  merged remote branch. Before, it merged the base into that head and stopped
+  with a `[merge-conflict]`. A branch with later commits, uncommitted changes,
+  an open PR or no PR is refreshed by merge as before. The scheduler and
+  `nightgauge pr-stage refresh-base` share the rule.
+
 - **Pipeline status changes fire board automations (#3965).**
   `nightgauge project move-status`, which pipeline stages use, now shares one
   status-write path with `sync-status`: it resolves the board from config and
