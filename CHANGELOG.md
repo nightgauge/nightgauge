@@ -23,6 +23,13 @@ changelog, and the release workflow refuses a tag that does not.
   (duplicate or reserved prefixes, unknown types), a failed field write exits
   non-zero, and `--json` reports `customFields`.
 
+### Changed
+
+- The Claude plugin's version is now 1.29.8, because skill files changed after
+  0.8.12 (the `add-to-project.sh` citation sweep, #3944). Without the bump,
+  `check-plugin-version.sh` fails `main-build.yml` and pull-request CI, and
+  installed plugins would not receive the change.
+
 ### Fixed
 
 - **Pipeline status changes fire board automations (#3965).**
