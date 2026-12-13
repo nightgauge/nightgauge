@@ -58,6 +58,13 @@ roots` and `skill render` print `plugin refused: <reason>`, the scheduler
 
 ### Fixed
 
+- **Dashboard cost analytics load their calculators statically (#4087).** The
+  per-mode cost rollup, the budget-vs-actual stats and the cost history import
+  `CostSummaryCalculator` and `budgetEnforcer` at the top of the module instead
+  of with a lazy `require()` inside `try/catch`. Under vitest the lazy form
+  came back empty, and the `catch` hid it, so both cards could be blank in
+  tests with no error.
+
 - **A partial delivery's re-run starts from the base instead of conflicting
   (#4080).** When a run's branch still sits on the head of its merged PR, the
   pre-dispatch base refresh now resets it to `origin/<base>` and deletes the

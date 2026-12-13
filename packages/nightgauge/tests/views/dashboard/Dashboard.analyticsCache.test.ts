@@ -286,6 +286,7 @@ vi.mock("../../../src/views/dashboard/tabs/EpicsTabHtml", async (importOriginal)
 import { Dashboard } from "../../../src/views/dashboard/Dashboard";
 
 import { ConfigBridge } from "../../../src/services/ConfigBridge";
+import { DEFAULT_SIZE_AWARE_BUDGETS } from "../../../src/utils/budgetEnforcer";
 
 function makeRun(issue: number, cost: number) {
   const startedAt = new Date(Date.UTC(2026, 0, issue));
@@ -502,5 +503,28 @@ describe("Dashboard analytics memoization (#4001)", () => {
       expect(posted).not.toContain(unchanged);
     }
     expect(widgetCalls.projectBoard).toBe(0);
+  });
+  describe("analytics compute methods (#4087)", () => {
+    it("computes a populated per-mode rollup from history", () => {
+      const rollup = d.computePerModeRollup();
+      expect(rollup).not.toBeNull();
+      expect(rollup.efficiency.runCount).toBeGreaterThan(0);
+    });
+
+    it("computes budget-vs-actual rows keyed by known budget stages", () => {
+      // computeBudgetVsActual drops stages with fewer than 3 samples.
+      d.state.history = [makeRun(3, 3.5), makeRun(2, 2.5), makeRun(1, 1.5)];
+      const rows = d.computeBudgetVsActualStats();
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(Object.keys(DEFAULT_SIZE_AWARE_BUDGETS)).toContain(row.stage);
+      }
+    });
+
+    it("returns null and [] when history is empty", () => {
+      d.state.history = [];
+      expect(d.computePerModeRollup()).toBeNull();
+      expect(d.computeBudgetVsActualStats()).toEqual([]);
+    });
   });
 });

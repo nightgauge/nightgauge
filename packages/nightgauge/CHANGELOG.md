@@ -17,6 +17,12 @@ and this project adheres to
   config changes, so the config file is no longer re-read once per stage on
   each event. Widgets whose data is unchanged are not re-rendered.
 
+### Fixed
+
+- **Dashboard cost analytics load their calculators statically (#4087).** The
+  per-mode cost rollup and budget-vs-actual stats no longer use a lazy
+  `require()` that came back empty under vitest.
+
 ## [0.8.12] - 2026-12-09
 
 ### Changed
