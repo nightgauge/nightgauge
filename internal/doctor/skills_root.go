@@ -14,30 +14,38 @@ import (
 // skillsRootFindings reports whether THIS binary, run from startDir's repository,
 // can locate every stage's SKILL.md through skillrender.DefaultRoots — the
 // same roots `nightgauge run` and the scheduler render from (#2220). It is
-// offline: a stat per candidate plus one walk of a bundled tree. A miss is a blocker (ADR-025 NGD002) naming the
+// offline: a stat per candidate plus a walk of the bundled and plugin trees. A miss is a blocker (ADR-025 NGD002) naming the
 // roots searched and runnable remedies (#3755), because a run fails in seconds on it.
-// A bundled tree a trust rule refused is named in the finding or the detail (#3790).
+// A bundled or plugin tree a trust rule refused is named in the finding or the
+// detail (#3790, #4008).
 func skillsRootFindings(startDir string) ([]Finding, string) {
 	bundle, refusal := executableBundleRoot()
+	plugin, pluginRefusal := pluginSkillsRoot()
 	roots := skillrender.ResolveRoots(skillrender.RootInputs{
 		Workspace: repoRootOf(startDir),
 		Bundle:    bundle,
 		Override:  os.Getenv(skillrender.SkillsRootEnv),
-		Plugin:    skillrender.PluginSkillsRoot(),
+		Plugin:    plugin,
 	})
-	return skillsRootFindingsIn(roots, refusal)
+	return skillsRootFindingsIn(roots, refusal, pluginRefusal)
 }
 
 // executableBundleRoot is the bundle lookup; a variable so a test can stand a
 // refusal in for the tree beside the test binary.
 var executableBundleRoot = skillrender.ExecutableBundleRoot
 
+// pluginSkillsRoot is the plugin marketplace lookup; a variable so a test can
+// stand a refusal in for the user's real Claude Code install (#4008).
+var pluginSkillsRoot = skillrender.PluginSkillsRoot
+
 // skillsRootFindingsIn judges roots. refusalErr is ExecutableBundleRoot's
 // error: nil, or the *skillrender.BundleRefusal naming why the bundled tree
-// is not among roots (#3790).
-func skillsRootFindingsIn(roots []string, refusalErr error) ([]Finding, string) {
-	var refusal *skillrender.BundleRefusal
+// is not among roots (#3790). pluginErr is PluginSkillsRoot's error, the same
+// for the plugin marketplace tree (#4008).
+func skillsRootFindingsIn(roots []string, refusalErr, pluginErr error) ([]Finding, string) {
+	var refusal, pluginRefusal *skillrender.BundleRefusal
 	errors.As(refusalErr, &refusal)
+	errors.As(pluginErr, &pluginRefusal)
 	stages := make([]string, 0, len(skillrender.StageSkillDirs))
 	for stage := range skillrender.StageSkillDirs {
 		stages = append(stages, stage)
@@ -71,6 +79,10 @@ func skillsRootFindingsIn(roots []string, refusalErr error) ([]Finding, string) 
 		if refusal != nil {
 			detail += fmt.Sprintf("; bundled tree %s refused: %s %s", refusal.Candidate, refusal.Path, refusal.Reason)
 		}
+		if pluginRefusal != nil {
+			detail += fmt.Sprintf("; plugin tree %s refused: %s %s",
+				pluginRefusal.Candidate, pluginRefusal.Path, pluginRefusal.Reason)
+		}
 		return nil, detail
 	}
 	const check, code = "skills", "NGD002"
@@ -87,15 +99,15 @@ func skillsRootFindingsIn(roots []string, refusalErr error) ([]Finding, string) 
 		evidence["bundle_refused"] = refusal.Reason
 		evidence["bundle_refused_path"] = refusal.Path
 		evidence["bundle_refused_kind"] = string(refusal.Kind)
-		quoted := "'" + strings.ReplaceAll(refusal.Path, "'", `'\''`) + "'"
-		switch {
-		case refusal.OwnerRefusal():
-			steps = append(steps, "Run `chown $(id -un) "+quoted+"` so you own it, or set "+skillrender.SkillsRootEnv)
-		case refusal.WritableRefusal():
-			steps = append(steps, "Run `chmod go-w "+quoted+"` so other users cannot write it, or set "+skillrender.SkillsRootEnv)
-		default:
-			steps = append(steps, "Repair "+quoted+" ("+refusal.Reason+"), or set "+skillrender.SkillsRootEnv)
-		}
+		steps = append(steps, refusalStep(refusal))
+	}
+	if pluginRefusal != nil {
+		detail += fmt.Sprintf(". The plugin marketplace skills tree %s was refused: %s %s",
+			pluginRefusal.Candidate, pluginRefusal.Path, pluginRefusal.Reason)
+		evidence["plugin_refused"] = pluginRefusal.Reason
+		evidence["plugin_refused_path"] = pluginRefusal.Path
+		evidence["plugin_refused_kind"] = string(pluginRefusal.Kind)
+		steps = append(steps, refusalStep(pluginRefusal))
 	}
 	steps = append(steps,
 		"Run `"+skillrender.PluginMarketplaceAddCommand+"`, then `"+skillrender.PluginInstallCommand+
@@ -109,6 +121,22 @@ func skillsRootFindingsIn(roots []string, refusalErr error) ([]Finding, string) 
 		detail, evidence, []string{"skills-root"},
 		manualRemedy("install", "Install the Claude Code plugin, or run `export "+skillrender.SkillsRootEnv+"=<dir>`", check,
 			steps...))}, "stage skills missing"
+}
+
+// refusalStep is the runnable fix for a refused skills tree: take ownership,
+// drop shared write, or repair what the reason names.
+func refusalStep(r *skillrender.BundleRefusal) string {
+	quoted := "'" + strings.ReplaceAll(r.Path, "'", `'\''`) + "'"
+	switch {
+	case r.OwnerRefusal():
+		return "Run `chown $(id -un) " + quoted + "` so you own it, or set " +
+			skillrender.SkillsRootEnv
+	case r.WritableRefusal():
+		return "Run `chmod go-w " + quoted + "` so other users cannot write it, or set " +
+			skillrender.SkillsRootEnv
+	default:
+		return "Repair " + quoted + " (" + r.Reason + "), or set " + skillrender.SkillsRootEnv
+	}
 }
 
 // repoRootOf walks up from dir to the nearest directory holding .git (a
