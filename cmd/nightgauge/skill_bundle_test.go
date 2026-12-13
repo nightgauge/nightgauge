@@ -126,6 +126,8 @@ func TestRenderWithoutSkillsRootFallsBackToTheCheckout(t *testing.T) {
 // is omitted from stdout and named on stderr; a trusted one prints nothing there.
 func TestSkillRootsNamesARefusedBundle(t *testing.T) {
 	t.Setenv(skillrender.SkillsRootEnv, "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(skillrender.ClaudeConfigDirEnv, "")
 	refusal := &skillrender.BundleRefusal{
 		Candidate: "/opt/ng/skills", Path: "/opt/ng/skills",
 		Kind: skillrender.BundleRefusedWritable, Reason: "is group-writable (mode drwxrwxr-x)",
@@ -162,5 +164,41 @@ func TestSkillRootsNamesARefusedBundle(t *testing.T) {
 				t.Fatalf("stdout lacks the trusted tree %q:\n%s", tc.root, stdout.String())
 			}
 		})
+	}
+}
+
+// TestSkillRootsNamesARefusedPluginTree is #4008: a shared-writable plugin
+// marketplace tree is omitted from stdout and named on stderr.
+func TestSkillRootsNamesARefusedPluginTree(t *testing.T) {
+	t.Setenv(skillrender.SkillsRootEnv, "")
+	claudeDir := t.TempDir()
+	if err := os.Chmod(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(skillrender.ClaudeConfigDirEnv, claudeDir)
+	tree := filepath.Join(claudeDir, "plugins", "marketplaces", skillrender.PluginMarketplaceName, "skills")
+	if err := os.MkdirAll(tree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tree, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	orig := executableBundleRoot
+	executableBundleRoot = func() (string, error) { return "", nil }
+	t.Cleanup(func() { executableBundleRoot = orig })
+
+	cmd := skillRootsCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--workspace", "/w"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stderr.String(), "plugin refused: skills tree "+tree+" refused: ") {
+		t.Fatalf("stderr = %q, want a plugin refusal naming %s", stderr.String(), tree)
+	}
+	if strings.Contains(stdout.String(), "nightgauge-plugins") {
+		t.Fatalf("stdout lists the refused plugin tree:\n%s", stdout.String())
 	}
 }

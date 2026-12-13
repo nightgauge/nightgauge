@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,11 +70,8 @@ because its self-healed path is a fact the binary cannot see, and its binary
 may come from PATH. The override is read only from the environment.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inputs, refusal := defaultSkillRootInputs(workspace, bundle, workspaceFirst)
-			if refusal != nil {
-				// #3790: name why the tree beside this binary is not in the list.
-				fmt.Fprintf(cmd.ErrOrStderr(), "bundle refused: %v\n", refusal)
-			}
+			inputs, refusal, pluginRefusal := defaultSkillRootInputs(workspace, bundle, workspaceFirst)
+			reportRootRefusals(cmd.ErrOrStderr(), refusal, pluginRefusal)
 			roots := skillrender.ResolveRoots(inputs)
 			if roots == nil {
 				roots = []string{}
@@ -100,20 +98,34 @@ var executableBundleRoot = skillrender.ExecutableBundleRoot
 
 // defaultSkillRootInputs gathers the facts `skill roots` and a `skill render`
 // with no --skills-root resolve from, so both print and use one list (#3774).
-// An empty bundle means the trusted tree beside this binary; the error is the
-// *skillrender.BundleRefusal when that tree exists but was refused (#3790).
-func defaultSkillRootInputs(workspace, bundle string, workspaceFirst bool) (skillrender.RootInputs, error) {
-	var refusal error
+// An empty bundle means the trusted tree beside this binary; refusal is the
+// *skillrender.BundleRefusal when that tree exists but was refused (#3790),
+// and pluginRefusal is the same for the plugin marketplace tree (#4008).
+func defaultSkillRootInputs(workspace, bundle string, workspaceFirst bool) (
+	inputs skillrender.RootInputs, refusal, pluginRefusal error,
+) {
 	if bundle == "" {
 		bundle, refusal = executableBundleRoot()
 	}
+	plugin, pluginRefusal := skillrender.PluginSkillsRoot()
 	return skillrender.RootInputs{
 		Workspace:      workspace,
 		Bundle:         bundle,
 		Override:       os.Getenv(skillrender.SkillsRootEnv),
-		Plugin:         skillrender.PluginSkillsRoot(),
+		Plugin:         plugin,
 		WorkspaceFirst: workspaceFirst,
-	}, refusal
+	}, refusal, pluginRefusal
+}
+
+// reportRootRefusals names on w each skills tree a trust rule kept out of the
+// root list: the bundle (#3790) and the plugin marketplace tree (#4008).
+func reportRootRefusals(w io.Writer, refusal, pluginRefusal error) {
+	if refusal != nil {
+		fmt.Fprintf(w, "bundle refused: %v\n", refusal)
+	}
+	if pluginRefusal != nil {
+		fmt.Fprintf(w, "plugin refused: %v\n", pluginRefusal)
+	}
 }
 
 // cwdGitToplevel is the checkout the current directory belongs to, or "" when
@@ -253,10 +265,8 @@ and the frontmatter tool lists renders once rather than twice.`,
 			// #3774: no --skills-root searches the `skill roots` list for the
 			// checkout the current directory belongs to.
 			if len(roots) == 0 {
-				inputs, refusal := defaultSkillRootInputs(cwdGitToplevel(cmd.Context()), "", false)
-				if refusal != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "bundle refused: %v\n", refusal)
-				}
+				inputs, refusal, pluginRefusal := defaultSkillRootInputs(cwdGitToplevel(cmd.Context()), "", false)
+				reportRootRefusals(cmd.ErrOrStderr(), refusal, pluginRefusal)
 				roots = skillrender.ResolveRoots(inputs)
 			}
 			// The scheduler keys the host overlay off the running adapter's

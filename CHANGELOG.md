@@ -16,6 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **The Claude Code plugin's skills tree must pass the bundle trust rule
+  (#4008).** The marketplace clone under
+  `~/.claude/plugins/marketplaces/nightgauge-plugins/skills` is now judged like
+  the bundled tree: symlinks hop by hop, owner, shared-write on the tree, its
+  container, its ancestors and its entries. A refused tree is not searched; `nightgauge skill
+roots` and `skill render` print `plugin refused: <reason>`, the scheduler
+  logs a warning, and `nightgauge doctor` names the refused path, the rule and
+  a `chmod go-w` or `chown` fix.
 - **The dashboard stops recomputing analytics on every pipeline event (#4001).**
   Token-usage and tool-call updates reuse the per-mode cost rollup, the
   budget-vs-actual stats and the cost-cap rows until the run history or the

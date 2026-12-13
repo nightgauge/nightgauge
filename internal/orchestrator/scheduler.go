@@ -5478,11 +5478,15 @@ func stageSkillRoots(workspaceRoot, liveRoot string, issueNumber int, runID stri
 	if refusal != nil {
 		log.Printf("WARN scheduler: issue #%d: omitting the bundled skills tree: %v", issueNumber, refusal)
 	}
+	plugin, pluginRefusal := skillrender.PluginSkillsRoot()
+	if pluginRefusal != nil {
+		log.Printf("WARN scheduler: issue #%d: omitting the plugin skills tree: %v", issueNumber, pluginRefusal)
+	}
 	return skillrender.ResolveRoots(skillrender.RootInputs{
 		Workspace: snapshot,
 		Bundle:    bundle,
 		Override:  os.Getenv(skillrender.SkillsRootEnv),
-		Plugin:    frozenPluginSkillsRoot(workspaceRoot, skillrender.PluginSkillsRoot(), issueNumber, runID),
+		Plugin:    frozenPluginSkillsRoot(workspaceRoot, plugin, issueNumber, runID),
 	})
 }
 
