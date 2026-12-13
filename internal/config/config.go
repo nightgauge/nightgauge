@@ -936,6 +936,19 @@ type AttentionConfig struct {
 	DependabotStaleRemediationDays int `json:"dependabotStaleRemediationDays,omitempty" yaml:"dependabot_stale_remediation_days,omitempty"`
 }
 
+// CustomFieldConfig maps issue labels "<label_prefix>:<suffix>" to a custom
+// project board field (#3965). It mirrors CustomFieldConfigSchema in
+// packages/nightgauge/src/config/schema.ts. Name is the board field's name;
+// Type is single_select, text or number; Mappings maps a label suffix to the
+// field value (single_select falls back to the suffix itself).
+type CustomFieldConfig struct {
+	Name        string            `yaml:"name"`
+	FieldID     string            `yaml:"field_id"`
+	LabelPrefix string            `yaml:"label_prefix"`
+	Type        string            `yaml:"type"`
+	Mappings    map[string]string `yaml:"mappings,omitempty"`
+}
+
 type Config struct {
 	// Commands overrides commands the deterministic layer runs (#3449).
 	Commands *CommandsConfig `json:"commands,omitempty" yaml:"commands,omitempty"`
@@ -1005,6 +1018,10 @@ type Config struct {
 	// (GitHub has no API to enable one); `nightgauge doctor` compares it to the
 	// live board (#2499).
 	BuiltinWorkflows map[string]any `json:"builtinWorkflows,omitempty" yaml:"-"`
+
+	// CustomFields is project.custom_fields: label prefixes mapped to custom
+	// board fields, applied by `nightgauge project add` (#3965).
+	CustomFields []CustomFieldConfig `json:"customFields,omitempty" yaml:"-"`
 
 	// Knowledge holds knowledge base settings from the knowledge: section.
 	Knowledge *KnowledgeConfig `json:"knowledge,omitempty" yaml:"knowledge,omitempty"`
@@ -2254,6 +2271,10 @@ type yamlConfigNested struct {
 		Repo             string             `yaml:"repo"`
 		SizeToEstimate   map[string]float64 `yaml:"size_to_estimate,omitempty"`
 		BuiltinWorkflows map[string]any     `yaml:"builtin_workflows,omitempty"`
+		// CustomFields maps label prefixes to custom board fields (#3965),
+		// applied by `nightgauge project add`. Validated by
+		// internal/customfields.Validate.
+		CustomFields []CustomFieldConfig `yaml:"custom_fields,omitempty"`
 	} `yaml:"project"`
 	Projects     []ProjectEntry      `yaml:"projects,omitempty"`
 	LogLevel     string              `yaml:"logLevel"`
@@ -2578,6 +2599,9 @@ func parseYAMLNested(data []byte) (*Config, error) {
 	cfg.Commands = nested.Commands
 	if len(nested.Project.SizeToEstimate) > 0 {
 		cfg.SizeToEstimate = nested.Project.SizeToEstimate
+	}
+	if len(nested.Project.CustomFields) > 0 {
+		cfg.CustomFields = nested.Project.CustomFields
 	}
 	if len(nested.Project.BuiltinWorkflows) > 0 {
 		cfg.BuiltinWorkflows = nested.Project.BuiltinWorkflows

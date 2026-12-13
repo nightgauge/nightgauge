@@ -5,15 +5,15 @@ beyond the built-in Status, Priority, and Size fields.
 
 ## Overview
 
-Nightgauge supports syncing arbitrary GitHub Project fields using a
-label-based mapping system. This enables teams to sync custom fields like:
+`nightgauge project add <N>` sets custom GitHub Project fields from an issue's
+labels, using the `project.custom_fields` mapping in `.nightgauge/config.yaml`.
+This enables teams to sync custom fields like:
 
 - **Component/Team assignment** (e.g., `component:frontend`,
   `component:backend`)
 - **Customer/Account tags** (e.g., `customer:acme-corp`)
 - **Release version targets** (e.g., `release:v2.0`)
 - **Effort estimates** (number fields)
-- **Target dates** (date fields)
 
 ## Quick Start
 
@@ -45,8 +45,8 @@ project:
 
 ### 2. Discover Field IDs
 
-List the board's fields with `gh` and copy the field and option IDs into
-`config.yaml`:
+List the board's fields with `gh`. Copy the field's exact name into `name`, its
+ID into `field_id`, and use its option names (not IDs) as `mappings` values:
 
 ```bash
 gh project field-list 1 --owner your-org --format json \
@@ -76,8 +76,8 @@ gh issue edit 42 --add-label "component:frontend"
 nightgauge project add 42
 ```
 
-`nightgauge project add` adds the issue and sets the standard fields. It does
-not apply `custom_fields` mappings; see [Label → Field Sync](#label--field-sync).
+`nightgauge project add` adds the issue, sets the standard fields, then sets
+each custom field a label maps to; see [Label → Field Sync](#label--field-sync).
 
 ## Configuration Schema
 
@@ -90,8 +90,8 @@ project:
   # Custom fields configuration (array)
   custom_fields:
     # Single select field example
-    - name: "Component" # GitHub Project field name (exact match)
-      field_id: "PVTSSF_..." # GraphQL field ID
+    - name: "Component" # GitHub Project field name; writes look the field up by it
+      field_id: "PVTSSF_..." # GraphQL field ID (required; kept for reference)
       label_prefix: "component" # Creates labels like component:frontend
       type: "single_select" # Field type
       mappings: # Label suffix → Field option value
@@ -112,31 +112,6 @@ project:
       type: "number" # Labels like effort:5 sync as number 5
 ```
 
-### config.yaml Custom Fields Extension
-
-Custom fields are added to the `project.fields` section of `config.yaml`:
-
-```yaml
-project:
-  fields:
-    status: { ... }
-    priority: { ... }
-    size: { ... }
-    # Custom fields below
-    component:
-      id: PVTSSF_...
-      type: single_select
-      label_prefix: component
-      options:
-        frontend: abc123
-        backend: def456
-        infrastructure: ghi789
-    customer:
-      id: PVTF_...
-      type: text
-      label_prefix: customer
-```
-
 ## Supported Field Types
 
 | Type            | Description                   | Label Format    | Example              |
@@ -147,8 +122,8 @@ project:
 
 ### Single Select Fields
 
-Single select fields require explicit mappings between label suffixes and field
-option values:
+Single select fields map a label suffix to a field option name. A suffix with
+no mapping is used as the option name itself:
 
 ```yaml
 - name: "Component"
@@ -161,9 +136,9 @@ option values:
     api: "Backend" # Multiple labels can map to same option
 ```
 
-The mapping works bidirectionally:
-
 - **Label → Field**: `component:frontend` label sets field to "Frontend"
+- A mapping key is matched exactly first, then case-insensitively
+- A suffix that is not an option of the board field fails `project add`
 
 ### Text Fields
 
@@ -194,6 +169,8 @@ Number fields parse the label suffix as a numeric value:
 
 - Label `effort:5` → Field value 5
 - Label `effort:13` → Field value 13
+- `mappings` apply before parsing (`effort:xl` with `xl: "8"` → 8); a value that
+  is not a number is skipped with a warning
 
 ## Label Prefix Validation
 
@@ -211,9 +188,13 @@ directly as project board fields via GraphQL at issue creation. Do not use
 
 Nightgauge validates that label prefixes don't conflict:
 
-1. **No duplicate prefixes**: Each custom field must have a unique prefix
+1. **No duplicate prefixes**: Each custom field must have a unique prefix,
+   compared case-insensitively (`component` and `Component:` collide)
 2. **No reserved prefixes**: Cannot use `status`, `priority`, or `size`
-3. **Fail fast**: Configuration errors detected at load time
+3. **Required fields**: `name`, `field_id` and `label_prefix` must be set, and
+   `type` must be `single_select`, `text` or `number`
+4. **Fail fast**: `nightgauge project add` validates the configuration when it
+   loads it, before any API call, and exits non-zero on an error
 
 ```bash
 # This configuration will error:
@@ -226,30 +207,37 @@ custom_fields:
 
 Error message:
 
-```
-ERROR: Duplicate label prefix 'component' found in custom_fields configuration.
-Each custom field must have a unique label_prefix.
+```text
+project.custom_fields[1] (Component): label_prefix "component" is already mapped by "Team"
 ```
 
 ## Label → Field Sync
 
-The `custom_fields` mapping describes this one-way sync:
+`nightgauge project add <N>` applies the `custom_fields` mapping one way,
+labels → fields (#3965):
 
-1. Issue created/updated with `component:frontend` label
-2. The custom field configuration is read
-3. Label suffix "frontend" maps to option "Frontend"
-4. The project field is updated via GraphQL
+1. The configuration is loaded and validated before any API call
+2. The issue is added to the board, reading its labels
+3. Each label `<label_prefix>:<suffix>` (prefix compared case-insensitively)
+   resolves to a value: `component:frontend` maps to option "Frontend"
+4. Each resolved field is written on the board item, in configuration order
 
-No `nightgauge` command applies the mapping today: the former hook script
-that did was removed, and `nightgauge project add` sets only the
-standard fields. Set custom field values on the board until a command does.
+When several labels match one field, the first in byte order wins (uppercase
+sorts before lowercase) and the rest
+are reported as a warning. A failed field write exits non-zero, as a failed
+`--status` write does. `--json` reports the fields set as
+`"customFields": [{"field": "Component", "value": "Frontend"}]`.
+
+The mapping is applied only by single-issue `project add`: `project add --bulk`
+and later label changes do not re-apply it. Run `nightgauge project add <N>`
+again after relabelling an issue.
 
 ## Discovery and Setup
 
 ### Discovering Field IDs
 
-Query the project's fields with `gh`; the output includes each field ID and
-its option IDs:
+Query the project's fields with `gh`; the output includes each field's name,
+ID and option names:
 
 ```bash
 gh project field-list 1 --owner your-org --format json | jq '.fields[] | select(.name == "Component")'
@@ -380,11 +368,12 @@ Labels: `points:1`, `points:2`, `points:3`, `points:5`, `points:8`, `points:13`
    gh project item-list 1 --owner your-org --format json | jq '.items[] | select(.content.number == 42)'
    ```
 
-### Option ID Not Found
+### Option Not Found
 
-If a single_select option ID is not found:
+If `project add` fails with `option "X" not found for field "Y"`:
 
-1. List the field's current options and update the IDs in `config.yaml`:
+1. List the field's current options, then correct the `mappings` value in
+   `config.yaml` or the option name on the board:
 
    ```bash
    gh project field-list 1 --owner your-org --format json | jq '.fields[] | select(.name == "Component")'
@@ -392,7 +381,8 @@ If a single_select option ID is not found:
 
 2. Check the project field options match your configuration
 
-3. Verify option names are exact matches (case-sensitive)
+3. Verify option names match; a single case-insensitive match is accepted with
+   a warning, and two case variants of one name are refused as ambiguous
 
 ### Prefix Conflict Errors
 
@@ -407,8 +397,7 @@ If you see a prefix conflict error:
 1. **Use descriptive prefixes**: `team:`, `release:`, `customer:` are clear
 2. **Keep mappings simple**: Avoid complex suffix-to-option relationships
 3. **Document your fields**: Add comments in config.yaml explaining each field
-4. **Test before production**: Use `--dry-run` when running sync scripts
-5. **Create labels first**: Ensure labels exist before enabling reverse sync
+4. **Create labels first**: Ensure labels exist before relying on the sync
 
 ## Related Documentation
 

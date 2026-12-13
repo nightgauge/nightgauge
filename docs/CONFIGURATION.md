@@ -1516,13 +1516,13 @@ Custom field configuration for syncing additional GitHub Project fields beyond
 Status, Priority, and Size. See [CUSTOM_FIELDS.md](./CUSTOM_FIELDS.md) for
 complete documentation.
 
-| Option         | Type   | Required          | Description                                             |
-| -------------- | ------ | ----------------- | ------------------------------------------------------- |
-| `name`         | string | Yes               | GitHub Project field name (exact match)                 |
-| `field_id`     | string | Yes               | GraphQL field ID (PVTSSF*... or PVTF*...)               |
-| `label_prefix` | string | Yes               | Label prefix (e.g., "component" for component:frontend) |
-| `type`         | string | Yes               | Field type: single_select, text, or number              |
-| `mappings`     | object | For single_select | Label suffix to option value mapping                    |
+| Option         | Type   | Required | Description                                             |
+| -------------- | ------ | -------- | ------------------------------------------------------- |
+| `name`         | string | Yes      | GitHub Project field name (exact match)                 |
+| `field_id`     | string | Yes      | GraphQL field ID (PVTSSF*... or PVTF*...)               |
+| `label_prefix` | string | Yes      | Label prefix (e.g., "component" for component:frontend) |
+| `type`         | string | Yes      | Field type: single_select, text, or number              |
+| `mappings`     | object | No       | Label suffix to value mapping (default: the suffix)     |
 
 **Field Types:**
 
@@ -1563,7 +1563,8 @@ project:
 
 **Discovery:**
 
-List the board's fields with `gh` and copy the field and option IDs:
+List the board's fields with `gh`; copy the field name and ID, and use option
+names as `mappings` values:
 
 ```bash
 gh project field-list 10 --owner <owner> --format json \
@@ -1572,12 +1573,13 @@ gh project field-list 10 --owner <owner> --format json \
 
 **Label Prefix Rules:**
 
-- Must be unique across all custom fields
-- Cannot use reserved prefixes: `priority`, `size`
+- Must be unique across all custom fields, compared case-insensitively
+- Cannot use reserved prefixes: `status`, `priority`, `size`
 - Recommend lowercase with hyphens (e.g., `story-points`)
 
-**Used by:** no `nightgauge` command applies `custom_fields` mappings today;
-see [CUSTOM_FIELDS.md](CUSTOM_FIELDS.md#label--field-sync).
+**Used by:** `nightgauge project add <N>` (single-issue mode), which validates
+the list before any API call and sets each field a label maps to; see
+[CUSTOM_FIELDS.md](CUSTOM_FIELDS.md#label--field-sync).
 
 ---
 
@@ -5638,6 +5640,12 @@ export NIGHTGAUGE_RALPH_LOOP_TOTAL_TOKEN_BUDGET=15000
 Workflow automation configuration. Executes actions when issues transition
 between statuses. See [docs/AUTOMATIONS.md](./AUTOMATIONS.md) for complete
 documentation.
+
+`nightgauge project sync-status` and `project move-status` run the triggers
+after a status write. They read this `automations` block, and run `run_script`
+targets, from the `origin/<default-branch>` commit, never from the checked-out
+branch or working tree: an edit takes effect only once merged. See
+[Trust model](./AUTOMATIONS.md#trust-model).
 
 | Option     | Type    | Default | Description                    |
 | ---------- | ------- | ------- | ------------------------------ |

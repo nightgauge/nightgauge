@@ -158,23 +158,31 @@ func (p *ProjectService) AddItem(ctx context.Context, contentNodeID string) (str
 // Returns the project item ID. It uses the issue's node id and labels, so it
 // reads none of the issue's relationship lists.
 func (p *ProjectService) AddIssueByNumber(ctx context.Context, owner, repo string, number int) (string, error) {
+	itemID, _, err := p.AddIssueByNumberWithLabels(ctx, owner, repo, number)
+	return itemID, err
+}
+
+// AddIssueByNumberWithLabels is AddIssueByNumber that also returns the labels
+// it read from the issue, so a caller can apply label-derived custom fields
+// (#3965) without reading the issue a second time.
+func (p *ProjectService) AddIssueByNumberWithLabels(ctx context.Context, owner, repo string, number int) (string, []string, error) {
 	issueSvc := NewIssueService(p.client)
 	issue, err := issueSvc.GetIssueWithRelations(ctx, owner, repo, number, NoRelations)
 	if err != nil {
-		return "", fmt.Errorf("fetch issue #%d: %w", number, err)
+		return "", nil, fmt.Errorf("fetch issue #%d: %w", number, err)
 	}
 
 	itemID, err := p.AddItem(ctx, issue.NodeID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	// Sync labels to project fields
 	if err := p.syncLabelsToFields(ctx, itemID, issue.Labels, owner, repo, number); err != nil {
-		return itemID, fmt.Errorf("item added but field sync failed: %w", err)
+		return itemID, issue.Labels, fmt.Errorf("item added but field sync failed: %w", err)
 	}
 
-	return itemID, nil
+	return itemID, issue.Labels, nil
 }
 
 // syncLabelsToFields maps issue labels to project field values.
