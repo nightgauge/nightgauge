@@ -409,7 +409,8 @@ func marketplaceSkillsPath(claudeDir string) string {
 
 // TestPluginSkillsRootRefusesAnUntrustedTree is #4008: the plugin marketplace
 // tree renders into prompts, so it passes the bundle trust rule and a refusal
-// names the rule and the path it judged.
+// names the rule and the path it judged. #4089: that includes the ancestor
+// rule, so the marketplace tree is trust-judged, not exempt.
 func TestPluginSkillsRootRefusesAnUntrustedTree(t *testing.T) {
 	for _, mode := range []os.FileMode{0o775, 0o757, 0o777} {
 		t.Run("writable tree "+mode.String(), func(t *testing.T) {
@@ -472,6 +473,20 @@ func TestPluginSkillsRootRefusesAnUntrustedTree(t *testing.T) {
 		tree := writeMarketplaceTree(t, claudeDir)
 		chmodRestore(t, filepath.Dir(tree), 0o777)
 		wantPluginRefusal(t, claudeDir, BundleRefusedContainer, realPath(t, filepath.Dir(tree)))
+	})
+	t.Run("writable ancestor", func(t *testing.T) {
+		claudeDir := privateDir(t)
+		writeMarketplaceTree(t, claudeDir)
+		chmodRestore(t, claudeDir, 0o777)
+		wantPluginRefusal(t, claudeDir, BundleRefusedAncestor, realPath(t, claudeDir))
+	})
+	t.Run("sticky ancestor accepted", func(t *testing.T) {
+		claudeDir := privateDir(t)
+		tree := writeMarketplaceTree(t, claudeDir)
+		chmodRestore(t, claudeDir, 0o777|os.ModeSticky)
+		if got := pluginRootOnly(t, claudeDir, ""); got != realPath(t, tree) {
+			t.Fatalf("pluginSkillsRoot = %q, want %q under a sticky ancestor", got, realPath(t, tree))
+		}
 	})
 	t.Run("group-writable nested SKILL.md", func(t *testing.T) {
 		claudeDir := privateDir(t)
