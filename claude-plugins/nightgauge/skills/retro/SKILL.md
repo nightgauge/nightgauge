@@ -1536,10 +1536,10 @@ The assessment record MUST follow this schema:
     {
       "type": "command_failure",
       "severity": "high",
-      "description": "hooks/lib/add-to-project.sh not found — script was deleted",
-      "skill_line_hint": "claude-plugins/nightgauge/hooks/lib/add-to-project.sh <issue-number>",
+      "description": "`nightgauge iteration sync` not found — no such command",
+      "skill_line_hint": "nightgauge iteration sync <issue-number> <iteration>",
       "actual_resolution": "Used gh api graphql to add issue to project board directly",
-      "suggested_fix": "Replace with: nightgauge project add <issue-number>"
+      "suggested_fix": "Replace with: nightgauge project sync-iteration <issue-number> <iteration>"
     }
   ]
 }
@@ -1559,11 +1559,12 @@ The assessment record MUST follow this schema:
 - **One record per execution** — multiple friction items go in the `friction`
   array, not separate files.
 - **Be specific** — quote the exact instruction text that was wrong. Not "some
-  commands didn't work" but "Step 5.2 calls `hooks/lib/add-to-project.sh` but
-  this script was deleted in commit 65915701."
+  commands didn't work" but "Step 5.2 calls `nightgauge iteration sync`, but
+  the binary has no `iteration` command."
 - **Suggest the fix** — every finding MUST include `suggested_fix` with the
   concrete SKILL.md change needed. Not "update the docs" but "replace
-  `hooks/lib/add-to-project.sh <N>` with `nightgauge project add <N>`."
+  `nightgauge iteration sync <N> <iteration>` with
+  `nightgauge project sync-iteration <N> <iteration>`."
 - **Don't invent friction** — only report issues you actually encountered during
   this execution. Do not speculate about potential problems.
 

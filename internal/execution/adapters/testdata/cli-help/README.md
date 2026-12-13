@@ -80,13 +80,14 @@ printed (1.x printed it on stderr); the script captures stdout and stderr togeth
 does. 2.x no longer defines `run --dir`, and the adapter no longer emits it:
 the dispatch runs in the worktree as its working directory (#3300).
 
-The installer sha256s above are not only recorded here: each is pinned in its
-compat manifest's `install.installer_sha256`, which
+The installer sha256s above record each installer as it was at capture time.
+The current pin is the compat manifest's `install.installer_sha256` (grok's has
+since moved to `1ae5b99d…`), which
 `scripts/capture-cli-help.sh` and `scripts/adapter-canary.sh` check the freshly
 downloaded installer against before running it, refusing a mismatch (#1721),
 and which the doctor's install remediation verifies before it runs the
-installer (#3300). Update both together, only after confirming a changed
-installer by hand.
+installer (#3300). Update the pin only after confirming a changed installer by hand, and record
+the new hash here when the fixture is recaptured.
 
 ## Not captured
 

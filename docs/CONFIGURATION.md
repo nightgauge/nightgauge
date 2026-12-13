@@ -6782,21 +6782,8 @@ validation:
 
 ### Config Parser
 
-Configuration parsing is implemented in
-`claude-plugins/nightgauge/hooks/lib/common.sh`:
-
-- `get_config_value(key.path, default)` - Get string value
-- `get_config_bool(key.path, default)` - Get boolean value (normalizes
-  true/false/yes/no/1/0)
-- `get_config_list(key.path)` - Get array value (returns newline-separated list)
-
-### Bash 3.2 Compatibility
-
-The config parser is compatible with macOS's default Bash 3.2:
-
-- Uses `tr` for case conversion instead of `${var^^}`
-- Uses awk for YAML parsing instead of associative arrays
-- No external dependencies (no `yq` required)
+Configuration parsing is implemented by the Go config loader in
+`internal/config/config.go`.
 
 ### Security
 
