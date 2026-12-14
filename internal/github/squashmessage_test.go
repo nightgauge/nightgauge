@@ -108,6 +108,9 @@ func TestMergeQueue_WIP_NonPRTitledDefaults_CollapsesAndEnqueues(t *testing.T) {
 			if qs.patched != 0 {
 				t.Errorf("patched = %d, repository settings must not change", qs.patched)
 			}
+			if qs.compared != "" {
+				t.Errorf("compared %q, want no merge-base read for a linear history", qs.compared)
+			}
 			if qs.readsAtEnqueue < 2 {
 				t.Errorf("enqueue after %d status reads, want a re-read after the collapse", qs.readsAtEnqueue)
 			}
@@ -179,7 +182,13 @@ func TestMergeQueue_CollapseRefusals(t *testing.T) {
 		cause string
 	}{
 		{"cross-repo", &queueServer{commitMessages: []string{wipMessage}, crossRepo: true}, "fork"},
-		{"merge commit", &queueServer{commitMessages: mixed, mergeParentAt: 1}, "commit c1 has 2 parents"},
+		{"merge base unreadable", &queueServer{commitMessages: mixed, mergeParentAt: 1, compareStatus: 404},
+			"status 404"},
+		{"merge base empty", &queueServer{commitMessages: mixed, mergeParentAt: 1}, "no merge base returned"},
+		{"two merge commits", &queueServer{commitMessages: mixed, mergeParentAt: 1, mergeParents: []int{2},
+			mergeBase: mb1}, "PR has 2 merge commits"},
+		{"fork with merge commit", &queueServer{commitMessages: mixed, mergeParentAt: 1, crossRepo: true,
+			mergeBase: mb1}, "fork"},
 		{"truncated", &queueServer{commitMessages: mixed, totalCommits: 300}, "PR has 300 commits, only 3 read"},
 		{"create fails", &queueServer{commitMessages: mixed, createStatus: 422}, "create collapsed commit"},
 		{"cas lost", &queueServer{commitMessages: mixed, refsErr: "Expected ref to point at c2"}, "move feat/42-x"},
@@ -201,7 +210,63 @@ func TestMergeQueue_CollapseRefusals(t *testing.T) {
 			if qs.enqueued != 0 || qs.patched != 0 {
 				t.Errorf("enqueued=%d patched=%d, want neither", qs.enqueued, qs.patched)
 			}
+			if tc.qs.mergeParentAt > 0 && qs.created != nil {
+				t.Errorf("created = %v, want no commit for a refused merge history", qs.created)
+			}
 		})
+	}
+}
+
+// A WIP-carrying PR that merged its base once collapses onto the merge base
+// read from the REST compare endpoint, not the old fork point (#4099).
+const mb1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestMergeQueue_WIP_MergeFromBase_CollapsesOntoMergeBase(t *testing.T) {
+	qs := nonPRTitled(&queueServer{statuses: collapseStatuses(), mergeParentAt: 1, mergeBase: mb1,
+		commitMessages: []string{"feat: real\n\nbody", "Merge main", wipMessage}})
+	if _, err := newQueuePRService(t, qs).MergePRWithStrategy(context.Background(), "PR_1", "SQUASH"); err != nil {
+		t.Fatalf("MergePRWithStrategy: %v", err)
+	}
+	if qs.compared != "/repos/o/r/compare/main...c2" {
+		t.Errorf("compare path = %q, want base...head", qs.compared)
+	}
+	if qs.created["tree"] != "treec2" || fmt.Sprint(qs.created["parents"]) != "["+mb1+"]" {
+		t.Errorf("created = %v, want head tree on the merge base", qs.created)
+	}
+	if qs.refUpdate["before"] != "c2" || qs.enqueued != 1 {
+		t.Errorf("refUpdate = %v enqueued = %d, want CAS from c2 then one enqueue", qs.refUpdate, qs.enqueued)
+	}
+	msg, _ := qs.created["message"].(string)
+	if !strings.HasPrefix(msg, "fix the thing\n") || strings.Contains(msg, WIPCommitTrailer) {
+		t.Errorf("collapsed message = %q, want the PR title and no WIP trailer", msg)
+	}
+}
+
+func TestCollapseParent(t *testing.T) {
+	src := PRSquashSource{BaseRefName: "main"}
+	_, err := collapseParent(context.Background(), src, WIPCollapse{HeadOID: "h", MergeCommit: "m"}, MergeQueueWaitOptions{})
+	if err == nil || !strings.Contains(err.Error(), "no merge-base reader") {
+		t.Fatalf("err = %v, want the missing reader named", err)
+	}
+	read := func(context.Context, string, string, string, string) (string, error) { return "mb", nil }
+	_, err = collapseParent(context.Background(), src, WIPCollapse{HeadOID: "h", MergeCommit: "m"},
+		MergeQueueWaitOptions{MergeBase: read})
+	if err == nil || !strings.Contains(err.Error(), "not a commit SHA") {
+		t.Fatalf("err = %v, want a non-SHA merge base refused", err)
+	}
+	_, err = collapseParent(context.Background(), PRSquashSource{BaseRefName: "x{branch}"},
+		WIPCollapse{HeadOID: "h", MergeCommit: "m"}, MergeQueueWaitOptions{MergeBase: read})
+	if err == nil || !strings.Contains(err.Error(), "cannot be compared") {
+		t.Fatalf("err = %v, want a placeholder base ref refused", err)
+	}
+	_, err = collapseParent(context.Background(), PRSquashSource{}, WIPCollapse{HeadOID: "h", MergeCommit: "m"},
+		MergeQueueWaitOptions{MergeBase: read})
+	if err == nil || !strings.Contains(err.Error(), "base ref unknown") {
+		t.Fatalf("err = %v, want the missing base ref named", err)
+	}
+	c, err := collapseParent(context.Background(), src, WIPCollapse{Parent: "p"}, MergeQueueWaitOptions{})
+	if err != nil || c.Parent != "p" {
+		t.Fatalf("linear collapse = %+v, %v, want unchanged", c, err)
 	}
 }
 
@@ -217,19 +282,30 @@ func TestPRSquashSource_WIPCollapse(t *testing.T) {
 	}{
 		{"linear", func(*PRSquashSource) {}, ""},
 		{"fork", func(s *PRSquashSource) { s.CrossRepository = true }, "fork"},
-		{"merge parent", func(s *PRSquashSource) { s.Commits[1].Parents = []string{"a1", "m"} }, "2 parents"},
+		{"three parents", func(s *PRSquashSource) { s.Commits[1].Parents = []string{"a1", "m", "n"} }, "3 parents"},
+		{"two merges", func(s *PRSquashSource) {
+			s.Commits[0].Parents = []string{"base", "m0"}
+			s.Commits[1].Parents = []string{"a1", "m1"}
+		}, "2 merge commits"},
 		{"broken chain", func(s *PRSquashSource) { s.Commits[1].Parents = []string{"zz"} }, "does not follow"},
 		{"head mismatch", func(s *PRSquashSource) { s.HeadRefOid = "other" }, "does not reach head"},
 		{"truncated", func(s *PRSquashSource) { s.TotalCommits = 251 }, "only 2 read"},
 		{"no commits", func(s *PRSquashSource) { s.Commits = nil }, "no commits"},
 		{"empty oid", func(s *PRSquashSource) { s.Commits[0].OID = "" }, "has no OID"},
 		{"empty tree", func(s *PRSquashSource) { s.Commits[1].Tree = "" }, "has no tree"},
+		{"merge parent", func(s *PRSquashSource) { s.Commits[1].Parents = []string{"a1", "m"} }, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := PRSquashSource{HeadRefOid: "b2", TotalCommits: 2, Commits: append([]PRSquashCommit(nil), linear...)}
 			tc.mut(&s)
 			c, err := s.WIPCollapse()
+			if tc.name == "merge parent" {
+				if err != nil || c != (WIPCollapse{Tree: "tb", HeadOID: "b2", CommitCount: 2, MergeCommit: "b2"}) {
+					t.Fatalf("WIPCollapse = %+v, %v, want the merge commit named and no parent", c, err)
+				}
+				return
+			}
 			if tc.errHas == "" {
 				if err != nil || c != (WIPCollapse{Tree: "tb", Parent: "base", HeadOID: "b2", CommitCount: 2}) {
 					t.Fatalf("WIPCollapse = %+v, %v", c, err)

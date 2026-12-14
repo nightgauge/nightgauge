@@ -2140,6 +2140,22 @@ func createCommitArgs(owner, repo, message, tree string, parents []string) []str
 	return append(args, "--jq", ".sha")
 }
 
+// mergeBase implements MergeQueueWaitOptions.MergeBase (#4099) with the REST
+// compare endpoint's merge_base_commit over `gh api`. It reads only.
+func (c *execGhClient) mergeBase(ctx context.Context, owner, repo, base, head string) (string, error) {
+	out, err := github.RunGhSubprocess(ctx, c.workdir, mergeBaseArgs(owner, repo, base, head)...)
+	if err != nil {
+		return "", normalizeGhError(err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// mergeBaseArgs builds the gh arguments for mergeBase.
+func mergeBaseArgs(owner, repo, base, head string) []string {
+	return []string{"api", fmt.Sprintf("repos/%s/%s/compare/%s...%s?per_page=1", owner, repo,
+		base, head), "--jq", ".merge_base_commit.sha"}
+}
+
 // PRBody implements prBodyClient.
 func (c *execGhClient) PRBody(ctx context.Context, prNumber int) (string, error) {
 	return c.viewBody(ctx, "pr", prNumber)
@@ -2249,6 +2265,9 @@ func (c *execGhClient) EnqueueAndWait(ctx context.Context, st github.MergeQueueS
 	}
 	if opts.CreateCommit == nil {
 		opts.CreateCommit = c.createCommit
+	}
+	if opts.MergeBase == nil {
+		opts.MergeBase = c.mergeBase
 	}
 	return github.NewMergeQueue(c.graphQL).EnqueueAndWait(ctx, st, opts)
 }
