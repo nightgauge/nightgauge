@@ -467,7 +467,13 @@ release ships a small helper app instead:
   `bin/nightgauge-notifier.app` at `<exe dir>/nightgauge-notifier.app`. The
   cask clears its quarantine with the binary's. `verify-archive-binaries.sh`
   fails a darwin archive whose notifier executable differs from `bin/` or is
-  absent, and a linux archive that carries one. A `go install` build has no
+  absent, and a linux archive that carries one. It also fails a darwin
+  archive whose bundle lacks `Contents/Info.plist` or its `_CodeSignature`
+  seal, and, on macOS, one that fails `codesign --verify --deep --strict` or
+  whose `TeamIdentifier` differs from the archived `nightgauge` (#4103); off
+  macOS it prints a notice and skips the codesign checks.
+  `TestNotifierShipsOnlyInDarwinArchivesAndCask` pins the per-OS builds, the
+  darwin-only archive entry and the cask's quarantine clear. A `go install` build has no
   helper and reports `notifier not found` on macOS.
 
 ## Linux amd64 margin and the margin scan (#3192)

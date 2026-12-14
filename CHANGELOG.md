@@ -16,6 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **The release gate checks the whole signed notifier app (#4103).**
+  `verify-archive-binaries.sh` used to compare only the notifier's executable,
+  so a darwin archive that lost the bundle's `Info.plist` or signature seal
+  still passed. It now fails such an archive and, on macOS, one whose bundle
+  fails `codesign --verify --deep --strict` or is signed by a different team
+  than the archived `nightgauge`. A config test pins the notifier to the
+  darwin archives and the Homebrew cask's quarantine hook.
+
 - **macOS notifications come from Nightgauge, not Script Editor (#3249).**
   The Notification hook posted banners with `osascript`, so macOS credited
   them to Script Editor and a click opened `Untitled.scpt`. Banners now post

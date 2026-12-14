@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -208,5 +209,99 @@ func TestExpandArchiveGlobRefusesLossyDoubleStar(t *testing.T) {
 	want := filepath.Join(repoRoot, "skills", "README.md")
 	if !slices.Contains(matches, want) {
 		t.Errorf("expandArchiveGlob(skills/**) lacks %s, a file directly in skills/", want)
+	}
+}
+
+// TestNotifierShipsOnlyInDarwinArchivesAndCask pins the #3249 packaging that
+// #4103 asked for: one build per OS, the signed notifier app in the darwin
+// archive only, and the cask's post-install hook clearing its quarantine.
+func TestNotifierShipsOnlyInDarwinArchivesAndCask(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot, ".goreleaser.yml"))
+	if err != nil {
+		t.Fatalf("HARNESS ERROR: %v", err)
+	}
+	var cfg struct {
+		Builds []struct {
+			ID   string   `yaml:"id"`
+			Goos []string `yaml:"goos"`
+		} `yaml:"builds"`
+		Archives []struct {
+			ID    string                  `yaml:"id"`
+			IDs   []string                `yaml:"ids"`
+			Files []goreleaserArchiveFile `yaml:"files"`
+		} `yaml:"archives"`
+		Casks []struct {
+			Binaries []string `yaml:"binaries"`
+			Hooks    struct {
+				Post struct {
+					Install string `yaml:"install"`
+				} `yaml:"post"`
+			} `yaml:"hooks"`
+		} `yaml:"homebrew_casks"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("HARNESS ERROR: parse .goreleaser.yml: %v", err)
+	}
+
+	buildOS := map[string][]string{}
+	for _, b := range cfg.Builds {
+		buildOS[b.ID] = b.Goos
+	}
+	osOf := func(ids []string) []string {
+		var out []string
+		for _, id := range ids {
+			goos, ok := buildOS[id]
+			if !ok {
+				t.Errorf("archive selects build id %q, which .goreleaser.yml does not declare", id)
+			}
+			out = append(out, goos...)
+		}
+		sort.Strings(out)
+		return slices.Compact(out)
+	}
+
+	const notifier = "nightgauge-notifier"
+	darwinArchives, linuxArchives := 0, 0
+	for _, a := range cfg.Archives {
+		hasNotifier := false
+		for _, f := range a.Files {
+			if strings.Contains(f.Src, notifier) || strings.Contains(f.Dst, notifier) {
+				hasNotifier = true
+				if f.Src != "bin/nightgauge-notifier.app" || f.Dst != "nightgauge-notifier.app" {
+					t.Errorf("archive %q notifier entry is src=%q dst=%q, want src=bin/nightgauge-notifier.app dst=nightgauge-notifier.app",
+						a.ID, f.Src, f.Dst)
+				}
+			}
+		}
+		goos := osOf(a.IDs)
+		switch {
+		case slices.Equal(goos, []string{"darwin"}):
+			darwinArchives++
+			if !hasNotifier {
+				t.Errorf("darwin archive %q does not carry bin/nightgauge-notifier.app (#3249)", a.ID)
+			}
+		case slices.Equal(goos, []string{"linux"}):
+			linuxArchives++
+			if hasNotifier {
+				t.Errorf("linux archive %q carries the notifier app; only darwin archives may", a.ID)
+			}
+		default:
+			t.Errorf("archive %q selects builds for %v; each archive must select exactly one OS so only darwin carries the notifier", a.ID, goos)
+		}
+	}
+	if darwinArchives != 1 || linuxArchives != 1 {
+		t.Errorf("want one darwin and one linux archive, got %d darwin and %d linux", darwinArchives, linuxArchives)
+	}
+
+	if len(cfg.Casks) == 0 {
+		t.Fatal("HARNESS ERROR: .goreleaser.yml declares no homebrew_casks")
+	}
+	cask := cfg.Casks[0]
+	if !slices.Contains(cask.Binaries, "nightgauge") {
+		t.Errorf("cask binaries = %v, want it to contain nightgauge", cask.Binaries)
+	}
+	clear := regexp.MustCompile(`/usr/bin/xattr".*"-dr", "com\.apple\.quarantine", "#\{staged_path\}/nightgauge-notifier\.app"`)
+	if !clear.MatchString(cask.Hooks.Post.Install) {
+		t.Errorf("cask post-install hook does not clear the notifier app's quarantine:\n%s", cask.Hooks.Post.Install)
 	}
 }

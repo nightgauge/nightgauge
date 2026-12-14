@@ -698,7 +698,9 @@ archiving (`hooks.post` in `.goreleaser.yml`; `builder: prebuilt` is GoReleaser
 Pro only), so the archives and the Homebrew cask carry the same bytes. After
 GoReleaser, `scripts/verify-archive-binaries.sh dist bin "${{ github.sha }}"`
 fails the run unless every archive's binary equals its `bin/` binary and no
-archive ships `skills/` (#3798). A local
+archive ships `skills/` (#3798), and each darwin archive carries an intact
+notifier app that verifies under the binary's team (#4103; see
+[RELEASE_BINARIES.md](RELEASE_BINARIES.md#macos-notifier-app-3249)). A local
 `goreleaser release --snapshot --clean` therefore needs `make build-all` first.
 
 ### Why it is worth doing
