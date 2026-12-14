@@ -10,10 +10,9 @@
 #   1. All-green run: every mocked endpoint returns 2xx -> exit 0.
 #   2. A 401 on one endpoint fails the whole run loudly (::error::, non-zero
 #      exit, summary marks it FAIL (auth)) — the epic's core assertion.
-#   3. A missing credential SKIPS the signed-in tier with a ::notice:: and a
-#      summary line, and the anonymous tier still runs and decides the exit
-#      code (#2425): no request carries a bearer, an anonymous route that
-#      answers 2xx fails the run, and so does an API health that is down.
+#   3. A missing credential SKIPS the run with a ::notice:: naming
+#      PLATFORM_SMOKE_API_KEY, exits 0 and makes no request at all (#4115);
+#      with the key set, an API health that is down fails the run.
 #   4. No credential value ever appears in the script's stdout, stderr, or
 #      $GITHUB_STEP_SUMMARY output, across a normal run.
 #
@@ -95,9 +94,8 @@ class Handler(BaseHTTPRequestHandler):
                 "body": body.decode("utf-8", "replace"),
             }) + "\n")
         route = find(method, path_only)
-        # Like the platform, refuse a caller with no credential unless the
-        # route is marked anonymous ("anon": true).
-        if not auth and not (route and route.get("anon")):
+        # Like the platform, refuse every caller with no credential (#4115).
+        if not auth:
             route = {"status": 401, "body": {"error": "unauthorized"}}
         status = route["status"] if route else 200
         resp_body = json.dumps(route["body"]) if route and "body" in route else "{}"
@@ -143,7 +141,7 @@ PORT=0
 all_green_routes() {
   cat <<EOF
 [
-  {"method":"GET","path":"/v1/health","status":200,"anon":true,"body":{"status":"ok","version":"test"}},
+  {"method":"GET","path":"/v1/health","status":200,"body":{"status":"ok","version":"test"}},
   {"method":"POST","path":"/v1/agents/register","status":201,"body":{"agentId":"agent-123","commandsUrl":"/v1/agents/agent-123/commands","ttl_seconds":90}},
   {"method":"PUT","path":"/v1/agents/agent-123/heartbeat","status":204,"body":{}},
   {"method":"GET","path":"/v1/agents/agent-123/throttles","status":200,"body":{"workspaces":[]}},
@@ -199,7 +197,7 @@ OUT="$TMP/scenario1.out"
 SUMMARY="$TMP/scenario1.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -226,7 +224,7 @@ OUT="$TMP/scenario2.out"
 SUMMARY="$TMP/scenario2.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -238,56 +236,28 @@ check "summary calls out that surfaces failed" "$(contains "$SUMMARY" "One or mo
 
 stop_server
 
-# --- Scenario 3: a missing credential skips the signed-in tier only -------
-# Nobody provisions the token: production is smoke-tested with a license key
-# after every platform deploy, in the platform repository (#2425). An unset
-# token therefore skips the signed-in tier with a notice, and the anonymous
-# tier still runs and decides the exit code.
+# --- Scenario 3: a missing credential skips the whole run ----------------
+# The platform answers only credentialed requests (#4115), so there is no
+# anonymous tier: an unset key makes no request, says so, and exits 0.
 start_server "$(all_green_routes)"
 OUT="$TMP/scenario3.out"
 SUMMARY="$TMP/scenario3.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="" \
+PLATFORM_SMOKE_API_KEY="" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
-check "missing token with a healthy anonymous tier exits 0" "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
-check "missing token prints a ::notice:: that the signed-in probes were skipped" \
-  "$(contains "$OUT" "::notice title=Platform smoke: signed-in probes skipped::PLATFORM_SMOKE_SESSION_TOKEN is not set" && echo 0 || echo 1)"
-check "missing token: the summary says the signed-in probes were skipped" \
-  "$(contains "$SUMMARY" "Signed-in probes skipped." && echo 0 || echo 1)"
-check "missing token: the anonymous API health probe ran" \
-  "$(contains "$TMP/server.log" '"path": "/v1/health"' && echo 0 || echo 1)"
-check "missing token: user-scoped routes were probed anonymously" \
-  "$(contains "$OUT" "Analytics health refuses anonymous" && echo 0 || echo 1)"
-check "missing token: no signed-in surface was called" \
-  "$(not_contains "$TMP/server.log" "/v1/agents/register" && not_contains "$TMP/server.log" "/v1/attention/sync" && echo 0 || echo 1)"
-check "missing token: no request carried a bearer" \
-  "$(not_contains "$TMP/server.log" "Bearer" && echo 0 || echo 1)"
+check "missing key exits 0" "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "missing key prints a ::notice:: naming PLATFORM_SMOKE_API_KEY" \
+  "$(contains "$OUT" "::notice title=Platform smoke: probes skipped::PLATFORM_SMOKE_API_KEY is not set" && echo 0 || echo 1)"
+check "missing key: the summary says the probes were skipped" \
+  "$(contains "$SUMMARY" "Probes skipped." && echo 0 || echo 1)"
+check "missing key: no request was made at all" \
+  "$([ ! -s "$TMP/server.log" ] && echo 0 || echo 1)"
 stop_server
 
-# A user-scoped route that answers an anonymous caller is open to the world.
-ROUTES_OPEN=$(all_green_routes | python3 -c '
-import json, sys
-routes = json.load(sys.stdin)
-for r in routes:
-    if r["method"] == "GET" and r["path"] == "/v1/analytics/health":
-        r["anon"] = True
-print(json.dumps(routes))
-')
-start_server "$ROUTES_OPEN"
-OUT="$TMP/scenario3b.out"
-PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="" \
-  bash "$SCRIPT" > "$OUT" 2>&1
-RC=$?
-check "an anonymous 2xx on a user-scoped route exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
-check "an anonymous 2xx is reported as an open route" \
-  "$(contains "$OUT" "::error::OPEN ROUTE" && contains "$OUT" "FAIL (open)" && echo 0 || echo 1)"
-stop_server
-
-# API health down: the anonymous tier fails the run even with no token.
+# API health down with the key set fails the run.
 ROUTES_DOWN=$(all_green_routes | python3 -c '
 import json, sys
 routes = json.load(sys.stdin)
@@ -300,12 +270,38 @@ print(json.dumps(routes))
 start_server "$ROUTES_DOWN"
 OUT="$TMP/scenario3c.out"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
-check "API health 503 with no token exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
-check "API health 503 names the expected status" "$(contains "$OUT" "returned 503; expected 200" && echo 0 || echo 1)"
+check "API health 503 with the key set exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
+check "API health 503 is reported" "$(contains "$OUT" "API health (GET /v1/health) returned 503" && echo 0 || echo 1)"
 stop_server
+
+# A 200 health whose body is not status "ok" fails the run.
+ROUTES_DEGRADED=$(all_green_routes | python3 -c '
+import json, sys
+routes = json.load(sys.stdin)
+for r in routes:
+    if r["path"] == "/v1/health":
+        r["body"] = {"status": "degraded"}
+print(json.dumps(routes))
+')
+start_server "$ROUTES_DEGRADED"
+OUT="$TMP/scenario3d.out"
+PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+  bash "$SCRIPT" > "$OUT" 2>&1
+RC=$?
+check "API health 200 without status ok exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
+check "API health 200 without status ok is reported" \
+  "$(contains "$OUT" "API health returned 200 but its body does not carry status" && echo 0 || echo 1)"
+stop_server
+
+# No probe is anonymous and none expects a 401 (#4115).
+check "the script has no anonymous probe helper" \
+  "$(not_contains "$SCRIPT" "call_anon" && echo 0 || echo 1)"
+check "the script has no expected-401 probe" \
+  "$(grep -qE '^call[^ ]* .* 401$' "$SCRIPT" && echo 1 || echo 0)"
 
 # No base URL means the public API the daemon uses (#2401).
 check "the default target is the public API the daemon uses" \
@@ -319,7 +315,7 @@ OUT="$TMP/scenario4.out"
 SUMMARY="$TMP/scenario4.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 
@@ -328,6 +324,11 @@ GITHUB_STEP_SUMMARY="$SUMMARY" \
 check "the mock server actually received the bearer token" "$(contains "$TMP/server.log" "Bearer ${FAKE_TOKEN}" && echo 0 || echo 1)"
 
 cat "$OUT" "$SUMMARY" > "$TMP/scenario4.combined"
+check "every request carried the bearer, health included" \
+  "$(python3 -c 'import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1])]
+ok=rows and all(r["auth"]=="Bearer "+sys.argv[2] for r in rows) and any(r["path"]=="/v1/health" for r in rows)
+sys.exit(0 if ok else 1)' "$TMP/server.log" "$FAKE_TOKEN" && echo 0 || echo 1)"
 check "the token never appears in stdout/stderr/summary" "$(not_contains "$TMP/scenario4.combined" "$FAKE_TOKEN" && echo 0 || echo 1)"
 
 stop_server
@@ -357,7 +358,7 @@ OUT="$TMP/scenario5.out"
 SUMMARY="$TMP/scenario5.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -395,7 +396,7 @@ OUT="$TMP/scenario6.out"
 SUMMARY="$TMP/scenario6.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -423,7 +424,7 @@ OUT="$TMP/scenario7.out"
 SUMMARY="$TMP/scenario7.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -455,7 +456,7 @@ OUT="$TMP/scenario8.out"
 SUMMARY="$TMP/scenario8.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -490,7 +491,7 @@ OUT="$TMP/scenario9.out"
 SUMMARY="$TMP/scenario9.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -519,7 +520,7 @@ OUT="$TMP/scenario10.out"
 SUMMARY="$TMP/scenario10.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
-PLATFORM_SMOKE_SESSION_TOKEN="$FAKE_TOKEN" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -537,7 +538,7 @@ stop_server
 #
 # This asserts the trigger set directly, on the parsed YAML rather than on a
 # grep of the file, which cannot tell a comment from a trigger. Scenario 3
-# above proves a missing credential skips only the signed-in tier.
+# above proves a missing credential skips the run.
 WF=".github/workflows/platform-smoke.yml"
 TRIGGERS="$(python3 - "$WF" <<'PYEOF'
 import sys, json
@@ -566,8 +567,10 @@ check "the smoke workflow still has a workflow_dispatch trigger" \
 check "the smoke workflow has NO schedule trigger (#1087)" \
   "$(grep -qw schedule <<<"$TRIGGERS" && echo 1 || echo 0)"
 # shellcheck disable=SC2016 # a literal GitHub expression, not a shell one
-check "the workflow passes the production test account's token" \
-  "$(contains "$WF" 'PLATFORM_SMOKE_SESSION_TOKEN: ${{ secrets.PLATFORM_SMOKE_SESSION_TOKEN }}' && echo 0 || echo 1)"
+check "the workflow passes the production test account's API key" \
+  "$(contains "$WF" 'PLATFORM_SMOKE_API_KEY: ${{ secrets.PLATFORM_SMOKE_API_KEY }}' && echo 0 || echo 1)"
+check "the workflow no longer names the session-token secret" \
+  "$(not_contains "$WF" PLATFORM_SMOKE_SESSION_TOKEN && echo 0 || echo 1)"
 check "the workflow targets no other deployment (#2401)" \
   "$(grep -qi 'staging' "$WF" && echo 1 || echo 0)"
 

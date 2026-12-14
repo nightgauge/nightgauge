@@ -4597,13 +4597,14 @@ groups:
   AUTH:
     - { method: GET, path: /v1/auth/me }
     - { method: POST, path: /v1/auth/web/github }
-  HEALTH:
-    - { method: GET, path: /health, auth_mode: none } # per-entry override
+  WEBHOOKS:
+    - { method: POST, path: /v1/webhooks/github, auth_mode: none } # per-entry override
 ```
 
 `auth_mode` on an entry overrides the global `--auth-mode` for that endpoint
-only — useful for unauthenticated health probes when running with a JWT
-token.
+only. The platform API answers only credentialed requests, so `none` is
+reserved for webhook receivers, which authenticate by signature; a test fails
+any other entry that sets it (#4115).
 
 **Examples:**
 

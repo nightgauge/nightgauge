@@ -61,7 +61,7 @@ groups:
     - { method: GET, path: /v1/events }
     - { method: GET, path: /v1/users/me/notification-preferences }
   HEALTH:
-    - { method: GET, path: /health, auth_mode: none }
-    - { method: GET, path: /v1/health, auth_mode: none }
-    - { method: GET, path: /ready, auth_mode: none }
-    - { method: GET, path: /v1/health/report, auth_mode: none }
+    - { method: GET, path: /health }
+    - { method: GET, path: /v1/health }
+    - { method: GET, path: /ready }
+    - { method: GET, path: /v1/health/report }

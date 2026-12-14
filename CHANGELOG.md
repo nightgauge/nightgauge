@@ -16,6 +16,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **Platform smoke and the integration probe send a credential on every
+  request (#4115).** The platform API answers only credentialed requests.
+  `scripts/platform-smoke.sh` now has one tier keyed on the
+  `PLATFORM_SMOKE_API_KEY` secret, which replaces `PLATFORM_SMOKE_SESSION_TOKEN`:
+  `GET /v1/health` is probed with the key, the anonymous and expected-401
+  probes are gone, and an unset key skips the run with a notice and exit 0.
+  The endpoint manifests no longer mark the HEALTH entries `auth_mode: none`,
+  and a test fails any unauthenticated entry that is not a webhook receiver.
+
 - **`commands.test`, `lint`, `typecheck`, `format` and `build` now take effect
   (#3493).** They were documented but never read. Each replaces the detected
   command for its slot in `nightgauge ci discover-commands` when no workflow
