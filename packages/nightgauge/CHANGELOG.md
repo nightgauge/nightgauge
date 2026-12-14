@@ -21,6 +21,10 @@ and this project adheres to
   recover. A refused GitHub sign-in says "Could not sign in" instead of suggesting
   you check your connection.
 
+- **Nightgauge: Sign In works out of the box (#4124).** The bundled binary now
+  embeds Nightgauge's public GitHub OAuth client ID, so you no longer need to
+  export `NIGHTGAUGE_GITHUB_CLIENT_ID` to sign in.
+
 - **macOS banners show the Nightgauge icon (#4104).** `nightgauge-notifier.app`
   now ships `Contents/Resources/nightgauge.icns`, built from the extension icon,
   and names it in `CFBundleIconFile`, so Notification Center no longer shows a

@@ -57,9 +57,11 @@ builds:
     # the lowest-rate build of 86 measured (#3192). The shipped bytes come from
     # bin/ (hooks.post below); this keeps the two build paths the same. A test
     # fails if a strip flag returns or -compressdwarf=false goes. See
-    # docs/RELEASE_BINARIES.md.
+    # docs/RELEASE_BINARIES.md. The public GitHub OAuth client ID is embedded
+    # only when NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID is set, as in the Makefile
+    # (#4124); `index .Env` yields "" for an unset key instead of an error.
     ldflags:
-      - -compressdwarf=false -X main.version={{.Version}} -X "main.vendor=Edibu, LLC"
+      - -compressdwarf=false -X main.version={{.Version}} -X "main.vendor=Edibu, LLC"{{ with index .Env "NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID" }} -X github.com/nightgauge/nightgauge/internal/platform.GitHubOAuthClientID={{ . }}{{ end }}
     # #3064: the archives and the Homebrew cask must carry the SAME binaries the
     # VSIXs bundle: the ones `make build-all` produced and release.yml signed
     # with the Developer ID. GoReleaser's own build is unsigned, so it is

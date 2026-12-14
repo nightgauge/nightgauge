@@ -345,6 +345,7 @@ jobs:
       - name: Build all Go binaries (per-target VSIX bundling)
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID: ${{ vars.NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID }}
         run: make build-all VERSION="$VERSION"
 
       # Both darwin targets ship one universal (x86_64 + arm64) Mach-O: the
@@ -681,6 +682,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+          NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID: ${{ vars.NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID }}
 
       # #3064: the archives and the cask must carry the signed bin/ binaries,
       # byte for byte. The draft is not public yet, so failing here keeps an
