@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +58,14 @@ type queueServer struct {
 	// outside the PR, a merge-from-base commit (#3124).
 	totalCommits  int
 	mergeParentAt int
+	// mergeParents lists further commits given a second parent (several
+	// merge commits). The compare route serves mergeBase as
+	// merge_base_commit.sha; compareStatus, when non-zero, fails it, and
+	// compared records the requested path (#4099).
+	mergeParents  []int
+	mergeBase     string
+	compareStatus int
+	compared      string
 }
 
 func prNode(state string, queueEnabled, inQueue bool, entry map[string]any, mergeOID string) map[string]any {
@@ -114,6 +123,17 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "collapsed1"})
 			return
 		}
+		if strings.Contains(r.URL.Path, "/compare/") && r.Method == http.MethodGet {
+			qs.compared = r.URL.Path
+			if qs.compareStatus != 0 {
+				w.WriteHeader(qs.compareStatus)
+				_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "diverged",
+				"merge_base_commit": map[string]any{"sha": qs.mergeBase}})
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/repos/") {
 			if r.Method == http.MethodPatch {
 				qs.patched++
@@ -145,7 +165,7 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 			for i, m := range msgs {
 				oid := fmt.Sprintf("c%d", i)
 				parents := []any{map[string]any{"oid": parent}}
-				if qs.mergeParentAt > 0 && i == qs.mergeParentAt {
+				if (qs.mergeParentAt > 0 && i == qs.mergeParentAt) || slices.Contains(qs.mergeParents, i) {
 					parents = append(parents, map[string]any{"oid": "mainX"})
 				}
 				nodes = append(nodes, map[string]any{"commit": map[string]any{"oid": oid, "message": m,
@@ -154,7 +174,7 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 				parent = oid
 			}
 			data = map[string]any{"node": map[string]any{"number": 42, "title": "fix the thing",
-				"headRefName": "feat/42-x", "headRefOid": parent, "isCrossRepository": qs.crossRepo,
+				"baseRefName": "main", "headRefName": "feat/42-x", "headRefOid": parent, "isCrossRepository": qs.crossRepo,
 				"baseRepository": map[string]any{"id": "R_1", "name": "r", "owner": map[string]any{"login": "o"}},
 				"commits":        map[string]any{"totalCount": max(qs.totalCommits, len(msgs)), "nodes": nodes}}}
 		case strings.Contains(req.Query, "updateRefs"):

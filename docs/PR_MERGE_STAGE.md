@@ -228,11 +228,15 @@ creates a commit with the head's tree on the fork point whose message is the PR
 title plus the non-WIP commits' messages (the same body the direct squash
 uses, with no `Nightgauge-WIP` trailer), moves the head ref to it by
 compare-and-swap (`updateRefs` with `beforeOid`), waits for checks on the new
-head, then enqueues. It lands as `<PR title> (#N)`. Only a complete, linear,
-same-repository history is collapsed: a fork head, a merge commit in the PR
-(for example a merge from the base), a commit list longer than the 250 read, a
-failed commit create or a lost swap is refused with `squash_defaults`, the PR
-number and the cause; PRs without a WIP commit enqueue. To cover those refused
+head, then enqueues. It lands as `<PR title> (#N)`. Only a complete,
+same-repository history is collapsed. A history with one merge commit (for
+example a merge from the base) collapses onto the merge base of the base branch
+and the head, read from the REST compare endpoint's `merge_base_commit`, the
+same base GitHub's squash diff uses (#4099). A fork head, more than one merge
+commit, a commit with more than two parents, a merge base that cannot be read,
+a commit list longer than the 250 read, a failed commit create or a lost swap
+is refused with `squash_defaults`, the PR number and the cause; PRs without a
+WIP commit enqueue. To cover those refused
 shapes, a repository admin sets the defaults once:
 
 ```bash

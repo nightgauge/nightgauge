@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **The merge queue collapses a WIP-carrying PR that merged its base once
+  (#4099).** Under non-`PR_TITLE` squash defaults, such a PR was refused with
+  `squash_defaults`. It now collapses onto the merge base read from the REST
+  compare endpoint. Several merge commits or an unreadable merge base are still
+  refused, with the cause named.
 - **Hooks no longer fall back to VS Code extension bundles (#2929).** The
   Claude plugin's `guard.sh` and `nightgauge doctor` stop scanning
   `~/.vscode/extensions` and reading `extensions.json`; the signed per-user

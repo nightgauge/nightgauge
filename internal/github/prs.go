@@ -407,6 +407,9 @@ func (s *PRService) MergePRWithStrategy(ctx context.Context, prID string, strate
 		if opts.CreateCommit == nil {
 			opts.CreateCommit = s.createCommit
 		}
+		if opts.MergeBase == nil {
+			opts.MergeBase = s.mergeBase
+		}
 		final, err := mq.EnqueueAndWait(ctx, st, opts)
 		if err != nil {
 			return "", fmt.Errorf("merge PR #%d via merge queue: %w", st.Number, err)
@@ -706,4 +709,23 @@ func (s *PRService) createCommit(ctx context.Context, owner, repo, message, tree
 		return "", fmt.Errorf("parse created commit: %w", err)
 	}
 	return out.SHA, nil
+}
+
+// mergeBase implements MergeQueueWaitOptions.MergeBase over the REST compare
+// endpoint (#4099): merge_base_commit.sha of base...head. It reads only.
+func (s *PRService) mergeBase(ctx context.Context, owner, repo, base, head string) (string, error) {
+	body, err := s.client.restGet(ctx, fmt.Sprintf("/repos/%s/%s/compare/%s...%s?per_page=1",
+		url.PathEscape(owner), url.PathEscape(repo), base, head))
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		MergeBaseCommit struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", fmt.Errorf("parse compare: %w", err)
+	}
+	return out.MergeBaseCommit.SHA, nil
 }

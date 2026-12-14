@@ -151,6 +151,11 @@ type MergeQueueWaitOptions struct {
 	// PR head branch by compare-and-swap. It writes the PR branch only, never
 	// repository settings. Nil keeps the refusal.
 	CreateCommit func(ctx context.Context, owner, repo, message, tree string, parents []string) (oid string, err error)
+	// MergeBase, when set, returns the merge base of base and head in
+	// owner/repo, read from the REST compare endpoint's merge_base_commit
+	// (#4099). The guard collapses a WIP-carrying PR with one merge commit
+	// onto it. It reads only. Nil keeps the refusal for merge histories.
+	MergeBase func(ctx context.Context, owner, repo, base, head string) (sha string, err error)
 }
 
 // onQueuedOnce wraps o.OnQueued so it fires at most once.

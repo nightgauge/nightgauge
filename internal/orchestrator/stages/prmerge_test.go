@@ -734,3 +734,13 @@ func TestCreateCommitArgs(t *testing.T) {
 		t.Errorf("args = %q\nwant   %q", got, want)
 	}
 }
+
+// TestMergeBaseArgs pins the gh read of the merge base a merge-from-base
+// collapse lands on (#4099): the REST compare endpoint's merge_base_commit.
+func TestMergeBaseArgs(t *testing.T) {
+	got := strings.Join(mergeBaseArgs("o", "r", "epic/7", "head1"), " ")
+	want := "api repos/o/r/compare/epic/7...head1?per_page=1 --jq .merge_base_commit.sha"
+	if got != want {
+		t.Errorf("args = %q\nwant   %q", got, want)
+	}
+}
