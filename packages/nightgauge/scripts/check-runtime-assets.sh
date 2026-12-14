@@ -42,6 +42,11 @@ if [[ "$TARGET" == *.vsix ]]; then
   [ "$resource_failure" = "0" ] || exit 1
   grep -qx "extension/dist/bin/nightgauge" <<<"$CONTENTS" \
     || { echo "ERROR: $TARGET is missing extension/dist/bin/nightgauge" >&2; exit 1; }
+  # Darwin VSIXs carry the notifier app that posts banners as Nightgauge (#3249).
+  if grep -q 'TargetPlatform="darwin-' < <(unzip -p "$TARGET" extension.vsixmanifest 2>/dev/null); then
+    grep -qx "extension/dist/nightgauge-notifier.app/Contents/MacOS/nightgauge-notifier" <<<"$CONTENTS" \
+      || { echo "ERROR: $TARGET is missing extension/dist/nightgauge-notifier.app" >&2; exit 1; }
+  fi
   grep -qx "extension/dist/sdk-cli.cjs" <<<"$CONTENTS" \
     || { echo "ERROR: $TARGET is missing extension/dist/sdk-cli.cjs" >&2; exit 1; }
   # Webviews load marked from the package, never a CDN. A VSIX without the

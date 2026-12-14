@@ -5390,6 +5390,12 @@ generic "Nightgauge" title (#3137). Set `NIGHTGAUGE_NOTIFY_DISABLE=1` to send
 nothing: the command reports `sent: false` with the reason. The real-binary
 tests set it so a gate run never posts a desktop banner.
 
+On macOS the banner posts through `nightgauge-notifier.app` (#3249), found
+beside the binary like other shipped files: `dist/nightgauge-notifier.app` in
+the VSIX, `bin/` in a checkout, or `$NIGHTGAUGE_SHIPPED_FILES_DIR`. Without it
+the command reports `sent: false` with `nightgauge notifier not found`; run
+`make darwin-notifier` and set `NIGHTGAUGE_SHIPPED_FILES_DIR` to the checkout.
+
 #### `claude-statusline` — the Claude Max usage feed (Issue #730)
 
 The one hook verb that is not a Claude Code _hook_. It is wired into the

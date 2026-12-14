@@ -26,18 +26,19 @@ before:
   hooks:
     - go mod tidy
 
+# One build per OS (#3249) so each archive below can select its own OS: only
+# the darwin archives carry nightgauge-notifier.app. The linux build reuses
+# every darwin setting through the YAML merge key.
 builds:
-  - env:
+  - &nightgauge-build
+    id: darwin
+    env:
       - CGO_ENABLED=0
     goos:
       - darwin
-      - linux
     goarch:
       - amd64
       - arm64
-    ignore:
-      - goos: linux
-        goarch: arm64
     main: ./cmd/nightgauge
     binary: nightgauge
     # Stated explicitly rather than relying on GoReleaser's default, so this
@@ -69,11 +70,20 @@ builds:
     hooks:
       post:
         - cmd: cp "bin/nightgauge-{{ .Os }}-{{ .Arch }}" "{{ .Path }}"
+  - <<: *nightgauge-build
+    id: linux
+    goos:
+      - linux
+    goarch:
+      - amd64
 
 archives:
   # `format` (singular) is deprecated in GoReleaser v2; `formats` is the
   # replacement and takes a list.
-  - formats: [tar.gz]
+  - &nightgauge-archive
+    id: linux
+    ids: [linux]
+    formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     # Ship the license and attribution files inside every binary archive.
     # Specifying `files` REPLACES GoReleaser's default globs, so list the
@@ -102,6 +112,30 @@ archives:
         strip_parent: true
         info:
           mode: 0755
+  # The darwin archives add the Developer ID signed notifier app (#3249), which
+  # release.yml signs into bin/ before GoReleaser runs. internal/shippedfiles
+  # finds it at <exe dir>/nightgauge-notifier.app.
+  - <<: *nightgauge-archive
+    id: darwin
+    ids: [darwin]
+    files:
+      - LICENSE
+      - NOTICE
+      - THIRD_PARTY_NOTICES
+      - README.md
+      - src: internal/execution/opencodeplugin/plugin/*.js*
+        dst: opencode-plugin
+        strip_parent: true
+      - src: internal/execution/opencodeplugin/plugin/nightgauge/*.js
+        dst: opencode-plugin/nightgauge
+        strip_parent: true
+      - src: scripts/git-hooks/pre-push
+        dst: git-hooks
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: bin/nightgauge-notifier.app
+        dst: nightgauge-notifier.app
 
 checksum:
   name_template: checksums.txt
@@ -175,6 +209,8 @@ homebrew_casks:
         install: |
           if OS.mac?
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/nightgauge"]
+            # The notifier app ships beside the binary (#3249) and is signed the same way.
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/nightgauge-notifier.app"]
           end
     commit_author:
       name: nightgauge-bot

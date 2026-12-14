@@ -1,7 +1,9 @@
 // Package shippedfiles finds the files a release ships beside the
-// nightgauge binary instead of inside it (#3383): the OpenCode plugin tree
-// and the git pre-push hook. Keeping script payloads out of the binary's
-// bytes keeps them out of the content a malware scanner's script model reads.
+// nightgauge binary instead of inside it (#3383): the OpenCode plugin tree,
+// the git pre-push hook, and the macOS notifier app (#3249). Keeping script
+// payloads out of the binary's bytes keeps them out of the content a malware
+// scanner's script model reads; the notifier ships apart because it needs its
+// own bundle identity.
 //
 // Locate tries, for an entry <name> with checkout-relative source <devRel>:
 //
@@ -40,6 +42,11 @@ const (
 	OpenCodePluginSource = "internal/execution/opencodeplugin/plugin"
 	PrePushHook          = "git-hooks/pre-push"
 	PrePushHookSource    = "scripts/git-hooks/pre-push"
+	// MacNotifier is the signed helper app that posts macOS banners under
+	// the Nightgauge bundle identity (#3249). Only darwin builds ship it;
+	// `make darwin-notifier` builds the development copy into bin/.
+	MacNotifier       = "nightgauge-notifier.app"
+	MacNotifierSource = "bin/nightgauge-notifier.app"
 )
 
 // executable is os.Executable, replaceable by tests.

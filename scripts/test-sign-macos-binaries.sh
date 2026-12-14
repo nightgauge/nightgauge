@@ -61,6 +61,7 @@ dst="${@: -1}"
 S
 cat > "$WORK/bin/xcrun" <<'S'
 #!/usr/bin/env bash
+if [[ "${1:-}" == stapler ]]; then echo "stapler stub $*"; exit "${STAPLE_RC:-0}"; fi
 echo "notarytool stub"; exit "${NOTARY_RC:-0}"
 S
 chmod +x "$WORK"/bin/*
@@ -210,6 +211,51 @@ if [[ "$rc" == 1 ]] && grep -q 'needs a team identifier' "$WORK/out"; then
   ok "--require-team without a value -> exit 1"
 else
   bad "--require-team without a value -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 17-20. An .app bundle (#3249): signed as a directory, stapled when notarized.
+APP="$WORK/nightgauge-notifier.app"
+mkdir -p "$APP/Contents/MacOS"
+run_app() { ( unset APPLE_CERT_P12 APPLE_CERT_PASSWORD APPLE_SIGNING_IDENTITY \
+                    APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD
+              "$@" bash "$SUT" --require-team RZJPN7Y7BG "$APP" ) > "$WORK/out" 2>&1; echo $?; }
+rc=$(run_app "${signing_env[@]}")
+if [[ "$rc" == 0 ]] && grep -q 'Authority=Developer ID' "$WORK/out"; then
+  ok "app bundle -> signed in required mode"
+else
+  bad "app bundle -> signed (got $rc)"; cat "$WORK/out" >&2
+fi
+rc=$(run_app "${notary_env[@]}")
+if [[ "$rc" == 0 ]] && grep -q "stapler stub stapler staple $APP" "$WORK/out" \
+   && grep -q 'notarized and stapled' "$WORK/out"; then
+  ok "app bundle notarized -> stapled"
+else
+  bad "app bundle notarized -> stapled (got $rc)"; cat "$WORK/out" >&2
+fi
+rc=$(run_app "${notary_env[@]}" STAPLE_RC=1)
+if [[ "$rc" == 0 ]] && grep -q "stapling $APP failed" "$WORK/out"; then
+  ok "app bundle staple failure -> warning, exit 0"
+else
+  bad "app bundle staple failure -> non-fatal (got $rc)"; cat "$WORK/out" >&2
+fi
+rc=$(run "${notary_env[@]}")
+if [[ "$rc" == 0 ]] && ! grep -q 'stapler stub' "$WORK/out"; then
+  ok "bare Mach-O -> never stapled"
+else
+  bad "bare Mach-O -> not stapled (got $rc)"; cat "$WORK/out" >&2
+fi
+rc=$(run_app "${signing_env[@]}" FAKE_FLAGS=0x0)
+if [[ "$rc" == 1 ]] && grep -q "$APP lacks the hardened runtime flag" "$WORK/out"; then
+  ok "app bundle without runtime -> exit 1"
+else
+  bad "app bundle without runtime -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+fi
+rm -rf "$APP"
+rc=$(run_app "${signing_env[@]}")
+if [[ "$rc" == 1 ]] && grep -q "$APP does not exist" "$WORK/out"; then
+  ok "missing app bundle -> exit 1"
+else
+  bad "missing app bundle -> exit 1 (got $rc)"; cat "$WORK/out" >&2
 fi
 
 echo

@@ -1,6 +1,6 @@
 .PHONY: generate generate-go generate-ts install-codegen \
 	build-cli test-go test-integration vet lint-go build-all build-release-targets \
-	darwin-universal \
+	darwin-universal darwin-notifier \
 	generate-ipc-client \
 	generate-platform-operations check-platform-operations require-openapi-spec \
 	generate-terminal-kind-table check-terminal-kind-table \
@@ -148,6 +148,12 @@ darwin-universal:
 	@archs="$$(lipo -archs $(BIN_DIR)/nightgauge-darwin-universal)"; \
 		[ "$$archs" = "x86_64 arm64" ] || \
 		{ echo "ERROR: universal archs are '$$archs', want 'x86_64 arm64'" >&2; exit 1; }
+
+# Build bin/nightgauge-notifier.app, the universal helper that posts macOS
+# banners under the Nightgauge bundle identity (#3249). Needs swiftc, so like
+# darwin-universal it is its own target and build-all stays portable.
+darwin-notifier:
+	bash scripts/build-darwin-notifier.sh $(BIN_DIR) $(VERSION)
 
 # Run Go tests
 test-go:
