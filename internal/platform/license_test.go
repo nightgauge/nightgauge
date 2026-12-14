@@ -605,3 +605,48 @@ func TestLicenseService_StartTrial_EmptyToken(t *testing.T) {
 		t.Errorf("code = %q, want UNAUTHORIZED", te.Code)
 	}
 }
+
+// TestLicenseService_ValidateKey_BearsTheActivatedKey pins #4049: activation
+// sends the key being activated as `Authorization: Bearer <key>`. The server
+// refuses any other credential, and the client holds both a session token and
+// a different configured license key, either of which the default editor
+// would otherwise present.
+func TestLicenseService_ValidateKey_BearsTheActivatedKey(t *testing.T) {
+	const entered = "ng_live_ENTERED_KEY"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/license/validate" {
+			w.WriteHeader(404)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+entered {
+			w.WriteHeader(http.StatusUnauthorized)
+			jsonResponse(w, map[string]interface{}{"error": "unauthorized", "message": "missing credential"})
+			return
+		}
+		jsonResponse(w, map[string]interface{}{
+			"valid": true, "status": "active", "tier": "pro",
+			"machineBound": false, "machineCount": 0,
+			"features": map[string]interface{}{
+				"concurrentPipelines":    2,
+				"pipelineRunsPerDay":     nil,
+				"skillResolveRatePerMin": 60,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(Config{BaseURL: srv.URL, LicenseKey: "ng_live_CONFIGURED_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetSessionToken("session.jwt.token")
+	c.setMode(ModeOnline)
+
+	info, err := NewLicenseService(c).ValidateKey(context.Background(), entered, MachineInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Valid || info.Tier != "pro" {
+		t.Fatalf("activation: valid=%v tier=%q, want a valid pro license — the request did not bear the entered key", info.Valid, info.Tier)
+	}
+}

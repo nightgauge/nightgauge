@@ -129,7 +129,9 @@ func mockPlatformHandler() http.Handler {
 				"variant":       "default",
 			})
 
-		// Auth: GitHub exchange
+		// Auth: GitHub exchange. The platform authorises the exchange with the
+		// GitHub token itself (#4049): any other bearer — the harness's API key
+		// included — is refused.
 		case r.URL.Path == "/v1/auth/github" && r.Method == "POST":
 			body, _ := io.ReadAll(r.Body)
 			var req struct {
@@ -137,7 +139,8 @@ func mockPlatformHandler() http.Handler {
 			}
 			json.Unmarshal(body, &req)
 
-			if req.GithubAccessToken == "bad-token" {
+			if req.GithubAccessToken == "bad-token" || req.GithubAccessToken == "" ||
+				r.Header.Get("Authorization") != "Bearer "+req.GithubAccessToken {
 				w.WriteHeader(401)
 				json.NewEncoder(w).Encode(map[string]interface{}{
 					"error":   "unauthorized",
@@ -153,36 +156,34 @@ func mockPlatformHandler() http.Handler {
 				"status":        "authorized",
 			})
 
-		// Auth: Device code
-		case r.URL.Path == "/v1/auth/device-code" && r.Method == "POST":
+		// The platform's device endpoints are retired for the Go client (#4049).
+		case r.URL.Path == "/v1/auth/device-code" || r.URL.Path == "/v1/auth/device-token":
+			w.WriteHeader(http.StatusGone)
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "retired"})
+
+		// GitHub: device code (NIGHTGAUGE_GITHUB_OAUTH_URL points here).
+		case r.URL.Path == "/login/device/code" && r.Method == "POST":
+			if r.FormValue("client_id") != mockGitHubClientID {
+				w.WriteHeader(401)
+				return
+			}
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"device_code":      "test-device-code",
 				"user_code":        "TEST-1234",
-				"verification_uri": "https://example.com/device",
+				"verification_uri": "https://github.com/login/device",
 				"expires_in":       900,
 				"interval":         5,
 			})
 
-		// Auth: Device token poll
-		case r.URL.Path == "/v1/auth/device-token" && r.Method == "POST":
-			body, _ := io.ReadAll(r.Body)
-			var req struct {
-				DeviceCode string `json:"device_code"`
-			}
-			json.Unmarshal(body, &req)
-
-			if req.DeviceCode == "pending-code" {
-				json.NewEncoder(w).Encode(map[string]interface{}{
-					"status": "authorization_pending",
-				})
+		// GitHub: device token poll
+		case r.URL.Path == "/login/oauth/access_token" && r.Method == "POST":
+			if r.FormValue("device_code") == "pending-code" {
+				json.NewEncoder(w).Encode(map[string]interface{}{"error": "authorization_pending"})
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]interface{}{
-				"access_token":  "device-jwt",
-				"refresh_token": "device-refresh",
-				"expires_in":    3600,
-				"token_type":    "Bearer",
-				"status":        "authorized",
+				"access_token": "gho_device_token",
+				"token_type":   "bearer",
 			})
 
 		// Auth: Token refresh
@@ -202,6 +203,9 @@ func mockPlatformHandler() http.Handler {
 	})
 }
 
+// mockGitHubClientID is the OAuth client ID the mock GitHub accepts.
+const mockGitHubClientID = "Iv1.mock-client-id"
+
 // startMockPlatform starts a mock platform server and returns its URL.
 func startMockPlatform(t *testing.T) string {
 	t.Helper()
@@ -218,6 +222,8 @@ func harnessWithPlatform(t *testing.T) (*ipcTestHarness, string) {
 		"NIGHTGAUGE_PLATFORM_URL=" + platformURL,
 		"NIGHTGAUGE_API_KEY=test-api-key",
 		"NIGHTGAUGE_LICENSE_KEY=IB-TEST-TEST-TEST",
+		"NIGHTGAUGE_GITHUB_OAUTH_URL=" + platformURL,
+		"NIGHTGAUGE_GITHUB_CLIENT_ID=" + mockGitHubClientID,
 	})
 	return h, platformURL
 }
@@ -508,8 +514,8 @@ func TestIPC_Auth_DeviceFlowPoll_Authorized(t *testing.T) {
 	if result["status"] != "authorized" {
 		t.Errorf("status = %v, want authorized", result["status"])
 	}
-	if result["access_token"] != "device-jwt" {
-		t.Errorf("access_token = %v, want device-jwt", result["access_token"])
+	if result["access_token"] != "platform-jwt-from-github" {
+		t.Errorf("access_token = %v, want platform-jwt-from-github", result["access_token"])
 	}
 }
 

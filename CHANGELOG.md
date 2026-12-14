@@ -16,6 +16,18 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **Sign-in runs GitHub's device flow directly, and sign-in and license
+  activation send a credential (#4049).** The daemon no longer calls the
+  platform's `/v1/auth/device-code` and `/v1/auth/device-token`: it asks GitHub
+  for the device code and token itself, with a public OAuth client ID and no
+  secret, then exchanges the GitHub token at `POST /v1/auth/github` with that
+  token as the `Authorization: Bearer` credential. Release builds embed no
+  client ID yet: set `NIGHTGAUGE_GITHUB_CLIENT_ID` for the daemon to sign in.
+  A refused exchange (no response, 401 or 403) now reports that your account
+  could not be signed in, never that the platform is offline. Activating a
+  license sends the key being activated as the bearer. The sign-in IPC methods
+  keep their names and result shapes.
+
 - **Platform smoke and the integration probe send a credential on every
   request (#4115).** The platform API answers only credentialed requests.
   `scripts/platform-smoke.sh` now has one tier keyed on the

@@ -210,7 +210,9 @@ func (s *LicenseService) ValidateKey(ctx context.Context, key string, machine Ma
 	body := api.LicenseValidateJSONRequestBody{Key: key}
 	machine.applyTo(&body)
 
-	resp, err := s.client.api.LicenseValidateWithResponse(ctx, body)
+	// The key being activated is the credential: the platform authorises the
+	// request with it, not with a session or the key this client already holds.
+	resp, err := s.client.api.LicenseValidateWithResponse(ctx, body, bearerEditor(key))
 	if err != nil {
 		return invalidInfo(), nil
 	}

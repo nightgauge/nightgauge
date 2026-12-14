@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -54,21 +55,103 @@ func callHandler(t *testing.T, s *Server, method string, params interface{}) (in
 	return handler(context.Background(), raw)
 }
 
+// --- fake GitHub + platform for the sign-in handlers (#4049) ---
+
+const (
+	fakeGitHubClientID = "Iv1.fake-client-id"
+	fakeGitHubToken    = "gho_fake_device_token"
+)
+
+// fakeSignInServer serves GitHub's device flow endpoints and the platform's
+// /v1/auth/github on one httptest server. /v1/auth/github answers 401 to any
+// request whose Authorization is not "Bearer <the GitHub token>" or whose body
+// carries another token, and any request to the platform's retired
+// /v1/auth/device-code|device-token endpoints fails the test. pollError is
+// the OAuth error the token endpoint answers ("" issues the token).
+func fakeSignInServer(t *testing.T, pollError string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/auth/device-code", "/v1/auth/device-token":
+			t.Errorf("request to the platform's retired %s endpoint", r.URL.Path)
+			w.WriteHeader(http.StatusGone)
+		case "/login/device/code":
+			if r.FormValue("client_id") != fakeGitHubClientID {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprint(w, `{"device_code":"abc123","expires_in":900,"interval":5,"user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device"}`)
+		case "/login/oauth/access_token":
+			if r.FormValue("client_id") != fakeGitHubClientID || r.FormValue("device_code") != "abc123" {
+				fmt.Fprint(w, `{"error":"incorrect_device_code"}`)
+				return
+			}
+			if pollError != "" {
+				fmt.Fprintf(w, `{"error":%q}`, pollError)
+				return
+			}
+			fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer","scope":"read:user,user:email"}`, fakeGitHubToken)
+		case "/v1/auth/github":
+			var body struct {
+				Token string `json:"github_access_token"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if r.Header.Get("Authorization") != "Bearer "+fakeGitHubToken || body.Token != fakeGitHubToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				fmt.Fprint(w, `{"error":"unauthorized","message":"missing credential"}`)
+				return
+			}
+			fmt.Fprint(w, `{"access_token":"at_gh","refresh_token":"rt_gh","expires_in":3600,"status":"authorized","token_type":"Bearer"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// signInOptions points the server's sign-in handlers at the fake GitHub.
+func signInOptions(githubURL string) ServerOption {
+	return WithAuthServiceOptions(
+		platform.WithGitHubBaseURL(githubURL),
+		platform.WithGitHubClientID(fakeGitHubClientID),
+	)
+}
+
+// newTestSignInServer is newTestPlatformServer whose platform client holds a
+// stale session, so a request that does not attach the GitHub token itself
+// presents the wrong credential.
+func newTestSignInServer(t *testing.T, mockURL string) *Server {
+	t.Helper()
+	pc, err := platform.NewClient(platform.Config{BaseURL: mockURL, LicenseKey: "ng_live_other_key"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	pc.SetSessionToken("stale.session.jwt")
+	s := NewServer(nil, WithPlatformClient(pc), signInOptions(mockURL))
+	s.writer = &bytes.Buffer{}
+	return s
+}
+
+func asJSONMap(t *testing.T, v interface{}) map[string]interface{} {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal result: %v", err)
+	}
+	return m
+}
+
 // --- platform.authDeviceCode ---
 
 func TestPlatformAuthDeviceCode_Success(t *testing.T) {
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth/device-code" && r.Method == http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(200)
-			fmt.Fprint(w, `{"device_code":"abc123","expires_in":900,"interval":5,"user_code":"ABCD-EFGH","verification_uri":"https://example.com/device"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer mock.Close()
-
-	s := newTestPlatformServer(t, mock.URL)
+	mock := fakeSignInServer(t, "")
+	s := newTestSignInServer(t, mock.URL)
 	result, err := callHandler(t, s, "platform.authDeviceCode", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -95,18 +178,9 @@ func TestPlatformAuthDeviceCode_Success(t *testing.T) {
 // off, so a stored license key gave it none at startup) builds one on demand,
 // at the endpoint it was told, instead of answering "not configured".
 func TestPlatformAuthDeviceCode_BuildsClientOnDemand(t *testing.T) {
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth/device-code" && r.Method == http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(200)
-			fmt.Fprint(w, `{"device_code":"abc123","expires_in":900,"interval":5,"user_code":"ABCD-EFGH","verification_uri":"https://example.com/device"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer mock.Close()
+	mock := fakeSignInServer(t, "")
 
-	s := NewServer(nil, WithPlatformEndpoint(mock.URL))
+	s := NewServer(nil, WithPlatformEndpoint(mock.URL), signInOptions(mock.URL))
 	s.writer = &bytes.Buffer{}
 	if s.getPlatformClient() != nil {
 		t.Fatal("precondition: the server must start with no platform client")
@@ -116,13 +190,8 @@ func TestPlatformAuthDeviceCode_BuildsClientOnDemand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authDeviceCode with no client: %v — an explicit sign-in must build one", err)
 	}
-	b, _ := json.Marshal(result)
-	var got platformapi.AuthDeviceCodeResult
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("unmarshal result: %v", err)
-	}
-	if got.DeviceCode != "abc123" {
-		t.Errorf("DeviceCode = %q, want abc123 from the configured endpoint", got.DeviceCode)
+	if got := asJSONMap(t, result)["device_code"]; got != "abc123" {
+		t.Errorf("device_code = %v, want abc123", got)
 	}
 	if s.getPlatformClient() == nil {
 		t.Error("the client built for the sign-in was not attached")
@@ -168,13 +237,12 @@ func TestPlatformValidateLicense_OnDemandClientIsOnline(t *testing.T) {
 
 func TestPlatformAuthDeviceCode_Non200(t *testing.T) {
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Return plain text to avoid oapi-codegen JSON parse errors.
 		w.WriteHeader(500)
 		fmt.Fprint(w, "internal server error")
 	}))
 	defer mock.Close()
 
-	s := newTestPlatformServer(t, mock.URL)
+	s := newTestSignInServer(t, mock.URL)
 	_, err := callHandler(t, s, "platform.authDeviceCode", nil)
 	if err == nil {
 		t.Fatal("expected error for 500 response, got nil")
@@ -186,19 +254,12 @@ func TestPlatformAuthDeviceCode_Non200(t *testing.T) {
 
 // --- platform.authDeviceToken ---
 
+// TestPlatformAuthDeviceToken_Success pins #4049: the poll goes to GitHub, and
+// the GitHub token is exchanged at /v1/auth/github as the bearer (the fake
+// refuses the stale session the client holds).
 func TestPlatformAuthDeviceToken_Success(t *testing.T) {
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth/device-token" && r.Method == http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(200)
-			fmt.Fprint(w, `{"access_token":"at_xxx","refresh_token":"rt_xxx","expires_in":3600,"status":"authorized","token_type":"bearer"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer mock.Close()
-
-	s := newTestPlatformServer(t, mock.URL)
+	mock := fakeSignInServer(t, "")
+	s := newTestSignInServer(t, mock.URL)
 	result, err := callHandler(t, s, "platform.authDeviceToken", PlatformAuthDeviceTokenParams{
 		DeviceCode: "abc123",
 	})
@@ -206,12 +267,12 @@ func TestPlatformAuthDeviceToken_Success(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	m, ok := result.(map[string]interface{})
-	if !ok {
-		t.Fatalf("result type = %T, want map[string]interface{}", result)
+	m := asJSONMap(t, result)
+	if m["access_token"] != "at_gh" {
+		t.Errorf("access_token = %v, want %q", m["access_token"], "at_gh")
 	}
-	if m["access_token"] != "at_xxx" {
-		t.Errorf("access_token = %v, want %q", m["access_token"], "at_xxx")
+	if m["refresh_token"] != "rt_gh" {
+		t.Errorf("refresh_token = %v, want %q", m["refresh_token"], "rt_gh")
 	}
 	if m["status"] != "authorized" {
 		t.Errorf("status = %v, want %q", m["status"], "authorized")
@@ -219,31 +280,55 @@ func TestPlatformAuthDeviceToken_Success(t *testing.T) {
 }
 
 func TestPlatformAuthDeviceToken_Pending(t *testing.T) {
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth/device-token" && r.Method == http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(200)
-			fmt.Fprint(w, `{"status":"authorization_pending"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer mock.Close()
-
-	s := newTestPlatformServer(t, mock.URL)
-	result, err := callHandler(t, s, "platform.authDeviceToken", PlatformAuthDeviceTokenParams{
-		DeviceCode: "abc123",
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for _, status := range []string{"authorization_pending", "slow_down"} {
+		t.Run(status, func(t *testing.T) {
+			mock := fakeSignInServer(t, status)
+			s := newTestSignInServer(t, mock.URL)
+			result, err := callHandler(t, s, "platform.authDeviceToken", PlatformAuthDeviceTokenParams{
+				DeviceCode: "abc123",
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			m := asJSONMap(t, result)
+			if m["status"] != status {
+				t.Errorf("status = %v, want %q", m["status"], status)
+			}
+			if _, ok := m["access_token"]; ok {
+				t.Error("a pending poll must not carry access_token")
+			}
+		})
 	}
+}
 
-	m, ok := result.(map[string]interface{})
-	if !ok {
-		t.Fatalf("result type = %T, want map[string]interface{}", result)
-	}
-	if m["status"] != "authorization_pending" {
-		t.Errorf("status = %v, want %q", m["status"], "authorization_pending")
+// TestPlatformAuthDeviceToken_RefusedSignIn pins AC3: a refused exchange says
+// the account could not be signed in, never "offline".
+func TestPlatformAuthDeviceToken_RefusedSignIn(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/login/oauth/access_token":
+					fmt.Fprintf(w, `{"access_token":%q}`, fakeGitHubToken)
+				case "/v1/auth/github":
+					w.WriteHeader(code)
+					fmt.Fprint(w, `{"error":"refused","message":"refused"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer mock.Close()
+
+			s := newTestSignInServer(t, mock.URL)
+			_, err := callHandler(t, s, "platform.authDeviceToken", PlatformAuthDeviceTokenParams{DeviceCode: "abc123"})
+			if !errors.Is(err, platform.ErrSignInRefused) {
+				t.Fatalf("err = %v, want ErrSignInRefused", err)
+			}
+			if !strings.Contains(err.Error(), "could not sign in") || strings.Contains(strings.ToLower(err.Error()), "offline") {
+				t.Fatalf("err = %q, want a could-not-sign-in message with no mention of offline", err)
+			}
+		})
 	}
 }
 
@@ -278,21 +363,13 @@ func TestPlatformAuthDeviceToken_InvalidParams(t *testing.T) {
 
 // --- platform.authGithub ---
 
+// TestPlatformAuthGithub_Success pins #4049: the exchange carries the GitHub
+// token as the bearer, not the session the client already holds.
 func TestPlatformAuthGithub_Success(t *testing.T) {
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth/github" && r.Method == http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(200)
-			fmt.Fprint(w, `{"access_token":"at_gh","refresh_token":"rt_gh","expires_in":3600,"status":"authorized","token_type":"bearer"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer mock.Close()
-
-	s := newTestPlatformServer(t, mock.URL)
+	mock := fakeSignInServer(t, "")
+	s := newTestSignInServer(t, mock.URL)
 	result, err := callHandler(t, s, "platform.authGithub", PlatformAuthGithubParams{
-		GithubAccessToken: "gho_xxx",
+		GithubAccessToken: fakeGitHubToken,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -323,19 +400,14 @@ func TestPlatformAuthGithub_MissingToken(t *testing.T) {
 	}
 }
 
-func TestPlatformAuthGithub_Non200(t *testing.T) {
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(401)
-		fmt.Fprint(w, "unauthorized")
-	}))
-	defer mock.Close()
-
-	s := newTestPlatformServer(t, mock.URL)
+func TestPlatformAuthGithub_Refused(t *testing.T) {
+	mock := fakeSignInServer(t, "")
+	s := newTestSignInServer(t, mock.URL)
 	_, err := callHandler(t, s, "platform.authGithub", PlatformAuthGithubParams{
-		GithubAccessToken: "bad_token",
+		GithubAccessToken: "gho_some_other_token",
 	})
-	if err == nil {
-		t.Fatal("expected error for 401 response, got nil")
+	if !errors.Is(err, platform.ErrSignInRefused) {
+		t.Fatalf("err = %v, want ErrSignInRefused", err)
 	}
 	if !strings.Contains(err.Error(), "authGithub") {
 		t.Fatalf("expected error prefixed with 'authGithub', got: %v", err)

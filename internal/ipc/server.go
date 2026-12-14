@@ -161,7 +161,10 @@ type Server struct {
 	editorStreams atomic.Pointer[map[string]bool]
 	licenseSvc    *platform.LicenseService
 	authSvc       *platform.AuthService
-	skillSvc      *platform.SkillService
+	// authOpts configure the AuthService the platform.auth* sign-in handlers
+	// build per request (WithAuthServiceOptions); set once, before Run().
+	authOpts []platform.AuthOption
+	skillSvc *platform.SkillService
 	// analyticsSvc is the EMISSION seam only — an interface so a test can count
 	// emissions (#472). It is nil exactly when no platform client is attached;
 	// see setPlatformServicesLocked for why the assignment is guarded.
@@ -813,6 +816,15 @@ func (s *Server) getBillingSvc() *platform.BillingService {
 	s.platformClientMu.RLock()
 	defer s.platformClientMu.RUnlock()
 	return s.billingSvc
+}
+
+// WithAuthServiceOptions configures the AuthService the platform.auth*
+// sign-in handlers build on demand (#4049) — in tests, a fake GitHub host and
+// client ID.
+func WithAuthServiceOptions(opts ...platform.AuthOption) ServerOption {
+	return func(s *Server) {
+		s.authOpts = append(s.authOpts, opts...)
+	}
 }
 
 // WithAuthService attaches an auth service to the IPC server.
@@ -2732,6 +2744,11 @@ func (s *Server) registerMethods() {
 		return resp.JSON200, nil
 	}
 
+	// The platform.auth* sign-in methods keep their IPC names and shapes, but
+	// run GitHub's device flow directly and exchange the GitHub token at
+	// POST /v1/auth/github with it as the bearer (#4049). They never call the
+	// platform's device-code / device-token endpoints.
+
 	//ipc:method platformAuthDeviceCode params:none result:{device_code:string;expires_in:number;interval:number;user_code:string;verification_uri:string}
 	s.methods["platform.authDeviceCode"] = func(ctx context.Context, _ json.RawMessage) (interface{}, error) {
 		// Sign-in is an explicit account action (#2398).
@@ -2739,14 +2756,11 @@ func (s *Server) registerMethods() {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := pc.API().AuthDeviceCodeWithResponse(ctx)
+		resp, err := platform.NewAuthService(pc, s.authOpts...).StartDeviceFlow(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("authDeviceCode: %w", err)
 		}
-		if resp.JSON200 == nil {
-			return nil, fmt.Errorf("authDeviceCode: unexpected status %d", resp.StatusCode())
-		}
-		return resp.JSON200, nil
+		return resp, nil
 	}
 
 	//ipc:method platformAuthDeviceToken params:PlatformAuthDeviceTokenParams result:unknown
@@ -2763,22 +2777,16 @@ func (s *Server) registerMethods() {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := pc.API().AuthDeviceTokenWithResponse(ctx, platformapi.AuthDeviceTokenJSONRequestBody{
-			DeviceCode: p.DeviceCode,
-		})
+		// The result stays the union the caller discriminates: the token
+		// response (with access_token) once signed in, else {status}.
+		tokenResp, pendingResp, err := platform.NewAuthService(pc, s.authOpts...).PollDeviceToken(ctx, p.DeviceCode)
 		if err != nil {
 			return nil, fmt.Errorf("authDeviceToken: %w", err)
 		}
-		// JSON200 is a union type (AuthTokenResponse | AuthPendingResponse);
-		// pass through the raw response body for the caller to discriminate.
-		if resp.StatusCode() != 200 {
-			return nil, fmt.Errorf("authDeviceToken: unexpected status %d", resp.StatusCode())
+		if tokenResp != nil {
+			return tokenResp, nil
 		}
-		var result interface{}
-		if err := json.Unmarshal(resp.Body, &result); err != nil {
-			return nil, fmt.Errorf("authDeviceToken: decode body: %w", err)
-		}
-		return result, nil
+		return pendingResp, nil
 	}
 
 	//ipc:method platformAuthGithub params:PlatformAuthGithubParams result:{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}
@@ -2795,16 +2803,11 @@ func (s *Server) registerMethods() {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := pc.API().AuthGithubWithResponse(ctx, platformapi.AuthGithubJSONRequestBody{
-			GithubAccessToken: p.GithubAccessToken,
-		})
+		resp, err := platform.NewAuthService(pc, s.authOpts...).ExchangeGitHubToken(ctx, p.GithubAccessToken)
 		if err != nil {
 			return nil, fmt.Errorf("authGithub: %w", err)
 		}
-		if resp.JSON200 == nil {
-			return nil, fmt.Errorf("authGithub: unexpected status %d", resp.StatusCode())
-		}
-		return resp.JSON200, nil
+		return resp, nil
 	}
 
 	//ipc:method platformAuthRefresh params:PlatformAuthRefreshParams result:{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}
