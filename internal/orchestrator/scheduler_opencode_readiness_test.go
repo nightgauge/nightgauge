@@ -3,6 +3,8 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,6 +43,40 @@ func newLMStudioStub(t *testing.T, models []openCodeReadinessLMStudioModel) *htt
 	}))
 }
 
+// newDownEndpoint returns the base URL of an endpoint that is down for the
+// whole test: a listener the test keeps bound on 127.0.0.1, which closes every
+// connection it accepts before reading a byte. The probe gets no HTTP
+// response, so it is classified network_unavailable as a refused connection
+// is, though the client error (EOF or reset) differs. Closing an httptest server and probing
+// its URL instead frees the port, so another listener can take it mid-test and
+// answer the probe (#3144).
+func newDownEndpoint(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for down endpoint: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				if !errors.Is(err, net.ErrClosed) {
+					t.Errorf("down endpoint accept: %v", err)
+				}
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	return "http://" + ln.Addr().String()
+}
+
 // withOpenCodeReadinessConfig points resolveOpenCodeReadiness's settings load
 // at cfg for the duration of the test, restoring the real loader after.
 func withOpenCodeReadinessConfig(t *testing.T, cfg config.OpenCodeConfig) {
@@ -56,23 +92,22 @@ const openCodeReadinessModel = "lmstudio/qwen/qwen3.8-27b"
 
 // Serial: swaps package var openCodeReadinessLoadSettings (via withOpenCodeReadinessConfig).
 func TestResolveOpenCodeReadiness_ServerDownIsNetworkUnavailable(t *testing.T) {
-	server := newLMStudioStub(t, nil)
-	server.Close() // closed before any request — connection refused
+	downURL := newDownEndpoint(t) // held listener that drops every connection
 
 	withOpenCodeReadinessConfig(t, config.OpenCodeConfig{
-		Provider: "lm-studio", BaseURL: server.URL,
+		Provider: "lm-studio", BaseURL: downURL,
 		Limit: config.OpenCodeLimit{Context: 8192},
 	})
 
 	got := resolveOpenCodeReadiness("/workspace", openCodeReadinessModel)
 	if got.Ready {
-		t.Fatal("expected a refusal for a closed server")
+		t.Fatal("expected a refusal for a down server")
 	}
 	if got.Kind != TerminalKindNetworkUnavailable {
 		t.Errorf("kind = %q, want %q", got.Kind, TerminalKindNetworkUnavailable)
 	}
-	if got.Reason == "" {
-		t.Error("expected a non-empty reason naming the fix")
+	if !strings.Contains(got.Reason, "not answering") {
+		t.Errorf("reason = %q, want the no-response (not answering) refusal", got.Reason)
 	}
 }
 
@@ -212,14 +247,13 @@ func newOpenAICompatibleStub(t *testing.T, ids ...string) *httptest.Server {
 //
 // Serial: swaps package var openCodeReadinessLoadSettings (via withOpenCodeReadinessConfig).
 func TestOpenCodeReadinessPerEndpoint(t *testing.T) {
-	down := newOpenAICompatibleStub(t, "qwen3-coder:30b")
-	down.Close()
+	downURL := newDownEndpoint(t)
 	up := newOpenAICompatibleStub(t, "qwen3-coder:30b")
 	t.Cleanup(up.Close)
 
 	cfg := config.OpenCodeConfig{
 		Endpoints: []config.OpenCodeEndpointConfig{
-			{ID: "lmstudio-a", Provider: "openai-compatible", BaseURL: down.URL, Limit: config.OpenCodeLimit{Context: 8192, Output: 4096}},
+			{ID: "lmstudio-a", Provider: "openai-compatible", BaseURL: downURL, Limit: config.OpenCodeLimit{Context: 8192, Output: 4096}},
 			{ID: "lmstudio-b", Provider: "openai-compatible", BaseURL: up.URL, Limit: config.OpenCodeLimit{Context: 8192, Output: 4096}},
 		},
 	}
@@ -258,17 +292,16 @@ func TestOpenCodeReadinessRefusesOllamaCloudModel(t *testing.T) {
 // other pre-dispatch refusals, never dispatches ──────────────────────────
 
 // TestOpenCodeReadinessRefusal_NeverDispatches proves the scheduler-level
-// wiring: a closed local server refuses the FIRST stage before the fake
+// wiring: a down local server refuses the FIRST stage before the fake
 // runner is ever called, with the network_unavailable kind and a booked
 // stage error — not the generic subagent_crash a spawned-and-then-failed
 // opencode process would have landed as.
 //
 // Serial: swaps package var openCodeReadinessLoadSettings (via withOpenCodeReadinessConfig).
 func TestOpenCodeReadinessRefusal_NeverDispatches(t *testing.T) {
-	server := newLMStudioStub(t, nil)
-	server.Close()
+	downURL := newDownEndpoint(t)
 	withOpenCodeReadinessConfig(t, config.OpenCodeConfig{
-		Provider: "lm-studio", BaseURL: server.URL,
+		Provider: "lm-studio", BaseURL: downURL,
 		Limit: config.OpenCodeLimit{Context: 8192},
 	})
 

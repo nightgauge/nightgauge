@@ -843,6 +843,11 @@ body, or any same-package function it calls or references, does any of these:
    fixed path or port outside `t.TempDir()`. Load stretches a parallel test
    many times over, so keep these serial (#2950).
 
+A test that needs a down endpoint must not close an `httptest` server and
+probe its URL: the freed port can be taken by a parallel test's listener,
+which then answers. Hold a listener that closes every connection it accepts
+instead, as `newDownEndpoint` in `scheduler_opencode_readiness_test.go` does.
+
 A serial test says why, in one of two forms:
 
 ```go

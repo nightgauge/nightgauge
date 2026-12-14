@@ -2021,6 +2021,15 @@ run_step "state-backstop.sh regression suite" bash scripts/test-state-backstop.s
 #   #3144: internal/orchestrator 187s -> 132s plain, 241s -> 281s race
 #   (unsharded); its 8 gate shard steps 4 at a time, 142s -> 133s.
 #
+#   2026-12-13, 30-core Apple M, unsharded `go test -count=1 ./...` from the
+#   root, load 4-11, e065268df^ -> after #3144: internal/orchestrator
+#   224s -> 243s plain, 291s -> 444s race. In the whole tree, unlike the
+#   one-package-alone figures above, the parallel tests make the package
+#   slower, by about half under -race: one package run spawns ~18,800 git processes, ~12 ms
+#   each through the fork lock, most from scheduler code paths (rev-parse
+#   --git-common-dir / --absolute-git-dir, diff --name-only, publication-
+#   boundary checks), not from test fixtures.
+#
 #   2026-09-29, 12-core Apple M, one package alone, load 25-130:
 #     internal/execution    124s plain, 146s race; 64-71s CPU incl. children,
 #                           ~3,460 git invocations
