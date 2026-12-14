@@ -8,6 +8,8 @@
 	<string>Nightgauge</string>
 	<key>CFBundleDisplayName</key>
 	<string>Nightgauge</string>
+	<key>CFBundleIconFile</key>
+	<string>nightgauge.icns</string>
 	<key>CFBundleExecutable</key>
 	<string>nightgauge-notifier</string>
 	<key>CFBundlePackageType</key>

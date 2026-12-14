@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **macOS banners show the Nightgauge icon (#4104).** `nightgauge-notifier.app`
+  now ships `Contents/Resources/nightgauge.icns`, built from the extension icon,
+  and names it in `CFBundleIconFile`, so Notification Center no longer shows a
+  generic app icon. A Mac that already registered the iconless helper may keep
+  the old icon until LaunchServices re-registers it.
+
 - **The release gate checks the whole signed notifier app (#4103).**
   `verify-archive-binaries.sh` used to compare only the notifier's executable,
   so a darwin archive that lost the bundle's `Info.plist` or signature seal

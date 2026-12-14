@@ -11,6 +11,12 @@ and this project adheres to
 
 ### Changed
 
+- **macOS banners show the Nightgauge icon (#4104).** `nightgauge-notifier.app`
+  now ships `Contents/Resources/nightgauge.icns`, built from the extension icon,
+  and names it in `CFBundleIconFile`, so Notification Center no longer shows a
+  generic app icon. A Mac that already registered the iconless helper may keep
+  the old icon until LaunchServices re-registers it.
+
 - **macOS notifications come from Nightgauge, not Script Editor (#3249).**
   The Notification hook posted banners with `osascript`, so macOS credited
   them to Script Editor and a click opened `Untitled.scpt`. Banners now post

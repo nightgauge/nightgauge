@@ -31,12 +31,19 @@ NOTIFIER_DIR=nightgauge-notifier.app/Contents/MacOS
 DARWIN=0
 [[ "$(uname -s)" == Darwin ]] && DARWIN=1
 
-# make_app DIR: a notifier bundle with Info.plist and a signature seal; on
-# macOS an ad-hoc signed copy of /usr/bin/true, elsewhere placeholder files.
+# make_app DIR: a notifier bundle with Info.plist, a Resources icon (#4104)
+# and a signature seal; on macOS an ad-hoc signed copy of /usr/bin/true,
+# signed after Resources is written, elsewhere placeholder files.
+GENERIC_ICNS=/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns
 make_app() {
-  mkdir -p "$1/Contents/MacOS"
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.nightgauge.notifier</string><key>CFBundleExecutable</key><string>nightgauge-notifier</string></dict></plist>\n' \
+  mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.nightgauge.notifier</string><key>CFBundleExecutable</key><string>nightgauge-notifier</string><key>CFBundleIconFile</key><string>nightgauge.icns</string></dict></plist>\n' \
     > "$1/Contents/Info.plist"
+  if [[ -f "$GENERIC_ICNS" ]]; then
+    cp "$GENERIC_ICNS" "$1/Contents/Resources/nightgauge.icns"
+  else
+    printf 'icns\n' > "$1/Contents/Resources/nightgauge.icns"
+  fi
   if [[ "$DARWIN" == 1 ]]; then
     cp /usr/bin/true "$1/Contents/MacOS/nightgauge-notifier"
     codesign --force --sign - "$1" 2>/dev/null \
