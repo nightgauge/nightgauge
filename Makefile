@@ -1,5 +1,5 @@
 .PHONY: generate generate-go generate-ts install-codegen \
-	build-cli test-go test-integration vet lint-go build-all build-release-targets \
+	build-cli test-go test-integration vet lint-go build-all build-release-targets check-release-client-id \
 	darwin-universal darwin-notifier \
 	generate-ipc-client \
 	generate-platform-operations check-platform-operations require-openapi-spec \
@@ -102,7 +102,14 @@ LDFLAGS := -ldflags "-X main.version=$(VERSION) -X 'main.vendor=$(VENDOR)'"
 # and scans three neighbouring version strings to prove the margin. A test
 # fails if a release target loses -compressdwarf=false. build-cli, the native
 # dev build, keeps LDFLAGS. See docs/RELEASE_BINARIES.md.
-RELEASE_LDFLAGS := -ldflags "-compressdwarf=false -X main.version=$(VERSION) -X 'main.vendor=$(VENDOR)'"
+# Release builds embed the public GitHub OAuth client ID (#4124) from
+# NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID, which the release and staging workflows
+# read from the Actions variable of the same name. Unset or empty adds no -X,
+# so dev builds embed none. check-release-client-id rejects a malformed value.
+NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID ?=
+export NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID
+GITHUB_CLIENT_ID_LDFLAG := $(if $(NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID),-X github.com/nightgauge/nightgauge/internal/platform.GitHubOAuthClientID=$(NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID))
+RELEASE_LDFLAGS := -ldflags "-compressdwarf=false -X main.version=$(VERSION) -X 'main.vendor=$(VENDOR)' $(GITHUB_CLIENT_ID_LDFLAG)"
 
 # -trimpath removes local filesystem paths from the binary, so a build of a
 # given commit is reproducible by anyone rather than carrying the builder's
@@ -133,10 +140,20 @@ build-all: build-cli build-release-targets
 
 # The three release binaries alone. scripts/release-margin-builds.sh calls this
 # with another VERSION and BIN_DIR, so the margin builds use these exact flags.
-build-release-targets:
+build-release-targets: check-release-client-id
 	GOOS=darwin GOARCH=arm64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-darwin-arm64 ./cmd/nightgauge
 	GOOS=darwin GOARCH=amd64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-darwin-amd64 ./cmd/nightgauge
 	GOOS=linux GOARCH=amd64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-linux-amd64 ./cmd/nightgauge
+
+# A GitHub client ID is Iv1.<hex> or Ov23li<alnum>. Anything else in the
+# variable could smuggle extra linker arguments into RELEASE_LDFLAGS. The
+# recipe reads the exported variable, never a make-expanded literal, so a
+# quote in the value cannot rewrite the check itself.
+check-release-client-id:
+	@case "$$NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID" in \
+	  '') ;; \
+	  *[!A-Za-z0-9._-]*) echo "ERROR: NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID has characters outside [A-Za-z0-9._-]" >&2; exit 1 ;; \
+	esac
 
 # Join the two darwin builds into one universal (fat) Mach-O. Both darwin VSIXs,
 # both darwin archives and the cask ship this one file: the workflows sign it

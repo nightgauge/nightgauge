@@ -11,6 +11,10 @@ and this project adheres to
 
 ### Changed
 
+- **Nightgauge: Sign In works out of the box (#4124).** The bundled binary now
+  embeds Nightgauge's public GitHub OAuth client ID, so you no longer need to
+  export `NIGHTGAUGE_GITHUB_CLIENT_ID` to sign in.
+
 - **macOS banners show the Nightgauge icon (#4104).** `nightgauge-notifier.app`
   now ships `Contents/Resources/nightgauge.icns`, built from the extension icon,
   and names it in `CFBundleIconFile`, so Notification Center no longer shows a

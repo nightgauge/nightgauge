@@ -7858,11 +7858,15 @@ never shown as the platform being offline.
 | `NIGHTGAUGE_GITHUB_CLIENT_ID` | none                 | GitHub OAuth client ID for the device flow      |
 | `NIGHTGAUGE_GITHUB_OAUTH_URL` | `https://github.com` | GitHub host for the device flow (e.g. GHE host) |
 
-Release builds do not embed a client ID yet, so set `NIGHTGAUGE_GITHUB_CLIENT_ID`
-in the daemon's environment to sign in from it. Without one, sign-in fails with
-"GitHub sign-in is not configured" and sends nothing. A build can embed an ID
-with `-ldflags "-X github.com/nightgauge/nightgauge/internal/platform.GitHubOAuthClientID=<id>"`,
-which the variable overrides. `NIGHTGAUGE_GITHUB_OAUTH_URL` must use `https`
+Release and staging builds embed the public client ID from the
+`NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID` GitHub Actions variable, so shipped
+binaries sign in with no extra setup. `NIGHTGAUGE_GITHUB_CLIENT_ID` overrides
+the embedded ID at run time. A build without that input (`go install`, a dev
+`make build`) embeds none: sign-in then fails with "GitHub sign-in is not
+configured" and sends nothing. To embed an ID in your own build, pass
+`NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID=<id>` to `make build-all`, or
+`-ldflags "-X github.com/nightgauge/nightgauge/internal/platform.GitHubOAuthClientID=<id>"`
+to `go build`. `NIGHTGAUGE_GITHUB_OAUTH_URL` must use `https`
 (plain `http` only for a loopback host).
 
 ### Environment Variables
