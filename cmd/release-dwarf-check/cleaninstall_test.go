@@ -12,6 +12,11 @@ import (
 // build the bundled binary the way the release does (#3114).
 const cleanInstallScript = "scripts/clean-install-e2e.sh"
 
+// clientIDShellFlag is the guarded -X the clean-install build carries, so a
+// VSIX it packages embeds the GitHub OAuth client ID exactly when the release
+// would (#4124).
+const clientIDShellFlag = "${NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID:+ -X " + clientIDSymbol + "=$NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID}"
+
 // logicalLines joins backslash-continued shell lines into one line each.
 func logicalLines(src string) []string {
 	var out []string
@@ -56,7 +61,7 @@ func releaseFlagProblems(line, vendor string) []string {
 	if f := stripFlagIn(line); f != "" {
 		p = append(p, "strip flag "+f)
 	}
-	for _, want := range []string{"-trimpath", "-compressdwarf=false", "main.vendor=" + vendor} {
+	for _, want := range []string{"-trimpath", "-compressdwarf=false", "main.vendor=" + vendor, clientIDShellFlag} {
 		if !strings.Contains(line, want) {
 			p = append(p, "missing "+want)
 		}
@@ -128,7 +133,8 @@ func TestCleanInstallBuildLineDetector(t *testing.T) {
 		ok       bool
 	}{
 		{"stripped continued line", "go build -ldflags \"-s -w -X main.version=$V\" \\\n  -o \"$PKG/dist/bin/nightgauge\" ./cmd/nightgauge", true, false},
-		{"release flags", "go build -trimpath \\\n  -ldflags \"-compressdwarf=false -X main.version=$V -X 'main.vendor=Edibu, LLC'\" \\\n  -o \"$PKG/dist/bin/nightgauge\" ./cmd/nightgauge", true, true},
+		{"release flags", "go build -trimpath \\\n  -ldflags \"-compressdwarf=false -X main.version=$V -X 'main.vendor=Edibu, LLC'" + clientIDShellFlag + "\" \\\n  -o \"$PKG/dist/bin/nightgauge\" ./cmd/nightgauge", true, true},
+		{"missing client id", "go build -trimpath -ldflags \"-compressdwarf=false -X 'main.vendor=Edibu, LLC'\" -o \"$PKG/dist/bin/nightgauge\" ./cmd/nightgauge", true, false},
 		{"missing trimpath", "go build -ldflags \"-compressdwarf=false -X 'main.vendor=Edibu, LLC'\" -o \"$PKG/dist/bin/nightgauge\" ./cmd/nightgauge", true, false},
 		{"missing vendor", "go build -trimpath -ldflags \"-compressdwarf=false\" -o \"$PKG/dist/bin/nightgauge\" ./cmd/nightgauge", true, false},
 		{"host binary", "go build -o \"$RUN_DIR/nightgauge-host\" ./cmd/nightgauge", false, false},

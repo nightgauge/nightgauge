@@ -1233,6 +1233,12 @@ Environments are configured in each repository's Settings → Environments:
   (single maintainer); add one when there is a second.
 - There is no `staging` environment. In `staging.yml` only `rc-scan` binds to
   `production`, to read `VT_API_KEY`; the dry-run job stays unbound.
+- The **repository variable** (Settings → Secrets and variables → Actions →
+  Variables, not an environment variable) `NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID`
+  holds the public GitHub OAuth client ID that release and staging builds embed
+  (#4124). It is repository-level because `staging.yml`'s build job is not bound
+  to `production`. Nothing fails when it is unset: the binaries just ship with
+  no ID, and sign-in reports "GitHub sign-in is not configured".
 
 Benefits of environments even without upper-tier infrastructure:
 

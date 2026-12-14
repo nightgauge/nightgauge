@@ -133,6 +133,11 @@ scan needs no change.
   record, if either flag returns. `TestReleaseBuildsKeepDWARFUncompressed`
   fails if a release target in the Makefile, or the `.goreleaser.yml` ldflags,
   lose `-compressdwarf=false`.
+- `RELEASE_LDFLAGS`, the `.goreleaser.yml` ldflags and the clean-install build
+  also carry `-X …/internal/platform.GitHubOAuthClientID=<id>`, only when
+  `NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID` is set (#4124).
+  `make check-release-client-id` rejects a value outside `[A-Za-z0-9._-]`.
+  The tests in `cmd/release-dwarf-check/clientid_test.go` pin both and forbid a literal ID.
 - `TestReleaseBinaryCarriesNoScriptPayload` in `cmd/release-dwarf-check`
   builds the CLI with the release flags and fails if its bytes carry a bash
   shebang, `child_process` or a `curl -fsSL` download (#3383).

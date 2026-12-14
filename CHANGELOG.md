@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **Release binaries embed Nightgauge's public GitHub OAuth client ID
+  (#4124).** The release and staging builds read it from the
+  `NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID` Actions variable, so sign-in works
+  without exporting `NIGHTGAUGE_GITHUB_CLIENT_ID`, which still overrides it. A
+  build without the variable embeds no ID and fails sign-in as before.
+
 - **Sign-in runs GitHub's device flow directly, and sign-in and license
   activation send a credential (#4049).** The daemon no longer calls the
   platform's `/v1/auth/device-code` and `/v1/auth/device-token`: it asks GitHub

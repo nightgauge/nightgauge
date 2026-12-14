@@ -167,6 +167,7 @@ jobs:
       - name: Build all Go binaries (per-target VSIX bundling)
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID: ${{ vars.NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID }}
         run: make build-all VERSION="$VERSION"
 
       # Both darwin targets ship one universal (x86_64 + arm64) Mach-O: the
@@ -478,6 +479,7 @@ jobs:
           # A main build's synthetic tag exists in no clone; snapshot mode
           # only names the artifacts after it.
           GORELEASER_CURRENT_TAG: ${{ steps.version.outputs.tag }}
+          NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID: ${{ vars.NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID }}
 
       # #3064: the archives must carry the bin/ binaries the VSIXs bundle (the
       # signed ones when the Apple secrets exist), byte for byte. Mirrors the
