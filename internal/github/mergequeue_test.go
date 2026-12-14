@@ -34,7 +34,7 @@ type queueServer struct {
 	patchStatus                int
 	patched                    int
 	mergeInput                 map[string]any
-	// Reword fakes (#2988): crossRepo marks a fork head; createStatus fails
+	// Collapse fakes (#2988, #3124): crossRepo marks a fork head; createStatus fails
 	// the REST commit create; refsErr fails updateRefs. created/refUpdate
 	// record what was written and mutations every mutation name issued.
 	crossRepo    bool
@@ -43,15 +43,20 @@ type queueServer struct {
 	created      map[string]any
 	refUpdate    map[string]any
 	mutations    []string
-	// rewordedHead is the head reported once updateRefs succeeds; headLag
+	// collapsedHead is the head reported once updateRefs succeeds; headLag
 	// status reads after it still report the old head (#2988).
 	// pendingMessage replaces commitMessages once the lag is consumed.
-	rewordedHead   string
+	collapsedHead  string
 	headLag        int
 	pendingMessage string
 	// dequeued counts dequeuePullRequest mutations; dequeueErr fails them.
 	dequeued   int
 	dequeueErr string
+	// totalCommits overrides the reported commits.totalCount (truncation);
+	// mergeParentAt, when > 0, gives commit c<mergeParentAt> a second parent
+	// outside the PR, a merge-from-base commit (#3124).
+	totalCommits  int
+	mergeParentAt int
 }
 
 func prNode(state string, queueEnabled, inQueue bool, entry map[string]any, mergeOID string) map[string]any {
@@ -106,7 +111,7 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 				return
 			}
 			_ = json.NewDecoder(r.Body).Decode(&qs.created)
-			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "reworded1"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "collapsed1"})
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/repos/") {
@@ -139,15 +144,19 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 			parent := "base1"
 			for i, m := range msgs {
 				oid := fmt.Sprintf("c%d", i)
+				parents := []any{map[string]any{"oid": parent}}
+				if qs.mergeParentAt > 0 && i == qs.mergeParentAt {
+					parents = append(parents, map[string]any{"oid": "mainX"})
+				}
 				nodes = append(nodes, map[string]any{"commit": map[string]any{"oid": oid, "message": m,
 					"tree":    map[string]any{"oid": "tree" + oid},
-					"parents": map[string]any{"nodes": []any{map[string]any{"oid": parent}}}}})
+					"parents": map[string]any{"nodes": parents}}})
 				parent = oid
 			}
 			data = map[string]any{"node": map[string]any{"number": 42, "title": "fix the thing",
 				"headRefName": "feat/42-x", "headRefOid": parent, "isCrossRepository": qs.crossRepo,
 				"baseRepository": map[string]any{"id": "R_1", "name": "r", "owner": map[string]any{"login": "o"}},
-				"commits":        map[string]any{"nodes": nodes}}}
+				"commits":        map[string]any{"totalCount": max(qs.totalCommits, len(msgs)), "nodes": nodes}}}
 		case strings.Contains(req.Query, "updateRefs"):
 			qs.mutations = append(qs.mutations, "updateRefs")
 			qs.refUpdate = req.Variables
@@ -155,7 +164,7 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "errors": []any{map[string]any{"message": qs.refsErr}}})
 				return
 			}
-			qs.rewordedHead, _ = req.Variables["after"].(string)
+			qs.collapsedHead, _ = req.Variables["after"].(string)
 			if m, ok := qs.created["message"].(string); ok {
 				qs.pendingMessage = m
 				if qs.headLag == 0 {
@@ -198,7 +207,7 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 			}
 			qs.reads++
 			node := qs.statuses[i]
-			if qs.rewordedHead != "" {
+			if qs.collapsedHead != "" {
 				if qs.headLag > 0 {
 					qs.headLag--
 					if qs.headLag == 0 && qs.pendingMessage != "" {
@@ -209,7 +218,7 @@ func (qs *queueServer) handler(t *testing.T) http.HandlerFunc {
 					for k, v := range node {
 						cp[k] = v
 					}
-					cp["headRefOid"] = qs.rewordedHead
+					cp["headRefOid"] = qs.collapsedHead
 					node = cp
 				}
 			}

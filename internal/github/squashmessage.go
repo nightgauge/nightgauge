@@ -75,8 +75,9 @@ func stripWIPTrailer(body string) string {
 
 // PRSquashSource is what a squash message is built from: the PR's number and
 // title, its base repository, and its commits (first page of 250 — pipeline
-// PRs are far below it). The head and commit-graph fields let a sole WIP
-// commit be reworded before an enqueue (#2988).
+// PRs are far below it; TotalCommits says whether the page is complete). The
+// head and commit-graph fields let a WIP-carrying PR be collapsed to one
+// commit before an enqueue (#2988, #3124).
 type PRSquashSource struct {
 	Number   int
 	Title    string
@@ -90,6 +91,9 @@ type PRSquashSource struct {
 	HeadRefOid      string
 	CrossRepository bool
 	Commits         []PRSquashCommit
+	// TotalCommits is the PR's commit count as GitHub reports it; when it
+	// exceeds len(Commits) the history read is truncated.
+	TotalCommits int
 }
 
 // PRSquashCommit is one PR commit: its OID, tree, parents and message.
@@ -111,26 +115,61 @@ func (s PRSquashSource) HasWIPPreservation() bool {
 	return false
 }
 
-// SoleWIP returns the PR's only commit when it is a WIP-preservation commit
-// that sits at the head with exactly one parent, the one shape the merge
-// queue guard may reword (#2988). Mixed PRs and every other shape return false.
-func (s PRSquashSource) SoleWIP() (PRSquashCommit, bool) {
-	if len(s.Commits) != 1 {
-		return PRSquashCommit{}, false
-	}
-	c := s.Commits[0]
-	if !IsWIPPreservationMessage(c.Message) || c.OID == "" || c.OID != s.HeadRefOid ||
-		c.Tree == "" || len(c.Parents) != 1 {
-		return PRSquashCommit{}, false
-	}
-	return c, true
+// WIPCollapse is the one commit a WIP-carrying PR collapses to (#3124): the
+// head commit's tree on the fork point, replacing the PR history at HeadOID.
+type WIPCollapse struct {
+	Tree        string
+	Parent      string
+	HeadOID     string
+	CommitCount int
 }
 
-// RewordedWIPMessage is the message that replaces a sole WIP commit: the PR
-// title, then the SquashMessage body (empty for a sole WIP PR), with no
-// trailer. GitHub appends " (#N)" to a single commit's subject, so the queue
-// lands it as "<title> (#N)" under COMMIT_OR_PR_TITLE.
-func (s PRSquashSource) RewordedWIPMessage() string {
+// WIPCollapse validates that the PR's history can be collapsed to one commit
+// and returns its tree, parent and the head it replaces. Only a complete,
+// linear, same-repository chain from the fork point to HeadRefOid qualifies;
+// every other shape returns an error naming the cause, so the guard refuses
+// instead of guessing a fork point.
+func (s PRSquashSource) WIPCollapse() (WIPCollapse, error) {
+	if s.CrossRepository {
+		return WIPCollapse{}, fmt.Errorf("head branch is in a fork; the PR cannot be collapsed")
+	}
+	if len(s.Commits) == 0 {
+		return WIPCollapse{}, fmt.Errorf("no commits read; the PR cannot be collapsed")
+	}
+	if s.TotalCommits > len(s.Commits) {
+		return WIPCollapse{}, fmt.Errorf("PR has %d commits, only %d read; the history cannot be collapsed",
+			s.TotalCommits, len(s.Commits))
+	}
+	for i, c := range s.Commits {
+		if c.OID == "" {
+			return WIPCollapse{}, fmt.Errorf("commit %d has no OID; the history cannot be collapsed", i+1)
+		}
+		if len(c.Parents) != 1 {
+			return WIPCollapse{}, fmt.Errorf("commit %s has %d parents; only a linear history can be collapsed",
+				shortOID(c.OID), len(c.Parents))
+		}
+		if i > 0 && c.Parents[0] != s.Commits[i-1].OID {
+			return WIPCollapse{}, fmt.Errorf("commit %s does not follow %s; the history cannot be collapsed",
+				shortOID(c.OID), shortOID(s.Commits[i-1].OID))
+		}
+	}
+	head := s.Commits[len(s.Commits)-1]
+	if head.OID != s.HeadRefOid {
+		return WIPCollapse{}, fmt.Errorf("commit history does not reach head %s", shortOID(s.HeadRefOid))
+	}
+	if head.Tree == "" {
+		return WIPCollapse{}, fmt.Errorf("head %s has no tree; the PR cannot be collapsed", shortOID(head.OID))
+	}
+	return WIPCollapse{Tree: head.Tree, Parent: s.Commits[0].Parents[0], HeadOID: head.OID,
+		CommitCount: len(s.Commits)}, nil
+}
+
+// CollapsedMessage is the message of the collapsed commit: the PR title, then
+// the SquashMessage body (the non-WIP commits in COMMIT_MESSAGES shape, empty
+// for a sole WIP PR), with no trailer. GitHub appends " (#N)" to a single
+// commit's subject, so the queue lands it as "<title> (#N)" under
+// COMMIT_OR_PR_TITLE.
+func (s PRSquashSource) CollapsedMessage() string {
 	_, body := s.SquashMessage()
 	msg := strings.TrimSpace(s.Title)
 	if body != "" {
@@ -153,7 +192,7 @@ const prSquashSourceQuery = `query prSquashSource($id: ID!) {
       headRefOid
       isCrossRepository
       baseRepository { id name owner { login } }
-      commits(first: 250) { nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
+      commits(first: 250) { totalCount nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
     }
   }
 }`
@@ -179,7 +218,8 @@ func (q *MergeQueue) SquashSource(ctx context.Context, prID string) (PRSquashSou
 				} `json:"owner"`
 			} `json:"baseRepository"`
 			Commits struct {
-				Nodes []struct {
+				TotalCount int `json:"totalCount"`
+				Nodes      []struct {
 					Commit struct {
 						OID     string `json:"oid"`
 						Message string `json:"message"`
@@ -204,7 +244,8 @@ func (q *MergeQueue) SquashSource(ctx context.Context, prID string) (PRSquashSou
 	}
 	n := data.Node
 	src := PRSquashSource{Number: n.Number, Title: n.Title, HeadRefName: n.HeadRefName,
-		HeadRefOid: n.HeadRefOid, CrossRepository: n.IsCrossRepository}
+		HeadRefOid: n.HeadRefOid, CrossRepository: n.IsCrossRepository,
+		TotalCommits: n.Commits.TotalCount}
 	if br := n.BaseRepository; br != nil {
 		src.Owner, src.Repo, src.RepoID = br.Owner.Login, br.Name, br.ID
 	}
@@ -225,35 +266,32 @@ const updateRefCASMutation = `mutation updateRefCAS($repo: ID!, $name: GitRefnam
   updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, afterOid: $after, beforeOid: $before, force: true}]}) { clientMutationId }
 }`
 
-// rewordSoleWIP replaces the PR's sole WIP commit with one of the same tree
-// and parent whose message is RewordedWIPMessage, and moves the head ref to it
-// by compare-and-swap (#2988). It writes the PR branch only.
-func (q *MergeQueue) rewordSoleWIP(ctx context.Context, src PRSquashSource, wip PRSquashCommit, opts MergeQueueWaitOptions) (string, error) {
+// collapseWIP replaces the PR's history with one commit of the head tree on
+// the fork point whose message is CollapsedMessage, and moves the head ref to
+// it by compare-and-swap (#2988, #3124). It writes the PR branch only.
+func (q *MergeQueue) collapseWIP(ctx context.Context, src PRSquashSource, c WIPCollapse, opts MergeQueueWaitOptions) (string, error) {
 	if opts.CreateCommit == nil {
-		return "", fmt.Errorf("no commit writer configured to reword the WIP commit")
-	}
-	if src.CrossRepository {
-		return "", fmt.Errorf("head branch is in a fork; the WIP commit cannot be reworded")
+		return "", fmt.Errorf("no commit writer configured to collapse the PR")
 	}
 	if src.RepoID == "" || src.HeadRefName == "" {
-		return "", fmt.Errorf("head ref unknown; the WIP commit cannot be reworded")
+		return "", fmt.Errorf("head ref unknown; the PR cannot be collapsed")
 	}
-	oid, err := opts.CreateCommit(ctx, src.Owner, src.Repo, src.RewordedWIPMessage(), wip.Tree, wip.Parents)
+	oid, err := opts.CreateCommit(ctx, src.Owner, src.Repo, src.CollapsedMessage(), c.Tree, []string{c.Parent})
 	if err != nil {
-		return "", fmt.Errorf("create reworded commit: %w", err)
+		return "", fmt.Errorf("create collapsed commit: %w", err)
 	}
 	if oid == "" {
-		return "", fmt.Errorf("create reworded commit: no oid returned")
+		return "", fmt.Errorf("create collapsed commit: no oid returned")
 	}
 	body, err := q.do(ctx, updateRefCASMutation, map[string]any{"repo": src.RepoID,
-		"name": "refs/heads/" + src.HeadRefName, "after": oid, "before": wip.OID})
+		"name": "refs/heads/" + src.HeadRefName, "after": oid, "before": c.HeadOID})
 	if err == nil {
 		err = decodeGraphQL(body, &struct{}{})
 	}
 	if err != nil {
-		return "", fmt.Errorf("move %s from %s to %s: %w", src.HeadRefName, wip.OID, oid, err)
+		return "", fmt.Errorf("move %s from %s to %s: %w", src.HeadRefName, c.HeadOID, oid, err)
 	}
-	log.Printf("merge queue: PR #%d sole WIP commit %s reworded to %s", src.Number, wip.OID, oid)
+	log.Printf("merge queue: PR #%d collapsed %d commit(s) at %s to %s", src.Number, c.CommitCount, c.HeadOID, oid)
 	return oid, nil
 }
 
@@ -261,12 +299,13 @@ func (q *MergeQueue) rewordSoleWIP(ctx context.Context, src PRSquashSource, wip 
 // no headline, so the queue builds the squash commit from the repository's
 // squash defaults; opts.CheckSquashDefaults reads whether they are
 // PR_TITLE/PR_BODY. When they are not (or cannot be read), a PR without a
-// WIP-preservation commit is enqueued as before; a PR whose only commit is a
-// WIP commit is reworded in place (#2988) and its new OID is returned so the
-// caller waits for the PR to report it and for its checks; any other WIP-carrying PR (or one
-// whose commits cannot be read) is refused, so the trailer never reaches the
-// base branch. Repository settings are never changed here.
-func (q *MergeQueue) guardSquashDefaults(ctx context.Context, status MergeQueueStatus, opts MergeQueueWaitOptions) (rewordedOID string, err error) {
+// WIP-preservation commit is enqueued as before; a WIP-carrying PR with a
+// complete linear history is collapsed to one trailer-free commit (#2988,
+// #3124) and its new OID is returned so the caller waits for the PR to report
+// it and for its checks; any other WIP-carrying PR (fork, merge commit,
+// truncated history, or commits that cannot be read) is refused with the
+// cause, so the trailer never reaches the base branch. Repository settings are never changed here.
+func (q *MergeQueue) guardSquashDefaults(ctx context.Context, status MergeQueueStatus, opts MergeQueueWaitOptions) (collapsedOID string, err error) {
 	if opts.CheckSquashDefaults == nil {
 		return "", nil
 	}
@@ -285,14 +324,14 @@ func (q *MergeQueue) guardSquashDefaults(ctx context.Context, status MergeQueueS
 	cause := err
 	if probeErr != nil {
 		cause = fmt.Errorf("%v; commit probe: %w", err, probeErr)
-	} else if wip, ok := src.SoleWIP(); ok {
-		oid, rerr := q.rewordSoleWIP(ctx, src, wip, opts)
+	} else if c, cerr := src.WIPCollapse(); cerr != nil {
+		cause = fmt.Errorf("%v; collapse: %w", err, cerr)
+	} else {
+		oid, rerr := q.collapseWIP(ctx, src, c, opts)
 		if rerr == nil {
 			return oid, nil
 		}
-		cause = fmt.Errorf("%v; reword: %w", err, rerr)
-	} else {
-		cause = fmt.Errorf("%v; WIP commit is not the PR's sole head commit", err)
+		cause = fmt.Errorf("%v; collapse: %w", err, rerr)
 	}
 	return "", &MergeQueueError{PRNumber: status.Number, Kind: MergeQueueSquashDefaults, Cause: cause}
 }

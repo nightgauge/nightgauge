@@ -421,7 +421,7 @@ func (s *PRService) MergePRWithStrategy(ctx context.Context, prID string, strate
 	if strategy == "" || strategy == "SQUASH" {
 		// Supply the squash commit explicitly (#2728): left to the repository
 		// defaults, a sole WIP-preservation commit becomes the subject. The
-		// queue path takes no headline and rewords that commit instead (#2988).
+		// queue path takes no headline and collapses the PR instead (#3124).
 		src, err := mq.SquashSource(ctx, prID)
 		if err != nil {
 			return "", fmt.Errorf("merge PR (%s): %w", strategy, err)
