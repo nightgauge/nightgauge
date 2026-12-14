@@ -5,7 +5,8 @@
 # repository so GIT_REF resolves, and asserts the three outcomes: identical
 # binaries and no skills/ -> 0, a differing binary or an archive that ships
 # skills/ -> 1, a missing, incomplete or (on macOS) unverifiable notifier
-# bundle -> 1 (#3249, #4103), and a missing or ambiguous input or unresolvable ref -> 2
+# bundle -> 1 (#3249, #4103), a bundle without its CFBundleIconFile resource
+# -> 1 on every OS (#4110), and a missing or ambiguous input or unresolvable ref -> 2
 # (HARNESS ERROR, nothing asserted).
 
 set -uo pipefail
@@ -31,18 +32,21 @@ NOTIFIER_DIR=nightgauge-notifier.app/Contents/MacOS
 DARWIN=0
 [[ "$(uname -s)" == Darwin ]] && DARWIN=1
 
-# make_app DIR: a notifier bundle with Info.plist, a Resources icon (#4104)
-# and a signature seal; on macOS an ad-hoc signed copy of /usr/bin/true,
-# signed after Resources is written, elsewhere placeholder files.
+# make_app DIR [ICON]: a notifier bundle with Info.plist, a Resources icon
+# named ICON (default nightgauge.icns, #4104, #4110) and a signature seal; on
+# macOS an ad-hoc signed copy of /usr/bin/true, signed after Resources is
+# written, elsewhere placeholder files. The plist puts each <key> and <string>
+# on its own tab-indented line, as cmd/nightgauge-notifier/Info.plist does.
 GENERIC_ICNS=/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns
 make_app() {
+  local icon="${2:-nightgauge.icns}"
   mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.nightgauge.notifier</string><key>CFBundleExecutable</key><string>nightgauge-notifier</string><key>CFBundleIconFile</key><string>nightgauge.icns</string></dict></plist>\n' \
-    > "$1/Contents/Info.plist"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.nightgauge.notifier</string>\n\t<key>CFBundleExecutable</key>\n\t<string>nightgauge-notifier</string>\n\t<key>CFBundleIconFile</key>\n\t<string>%s</string>\n</dict>\n</plist>\n' \
+    "$icon" > "$1/Contents/Info.plist"
   if [[ -f "$GENERIC_ICNS" ]]; then
-    cp "$GENERIC_ICNS" "$1/Contents/Resources/nightgauge.icns"
+    cp "$GENERIC_ICNS" "$1/Contents/Resources/$icon"
   else
-    printf 'icns\n' > "$1/Contents/Resources/nightgauge.icns"
+    printf 'icns\n' > "$1/Contents/Resources/$icon"
   fi
   if [[ "$DARWIN" == 1 ]]; then
     cp /usr/bin/true "$1/Contents/MacOS/nightgauge-notifier"
@@ -65,12 +69,12 @@ pack() {
     || { echo "HARNESS ERROR: could not build fixture tarball" >&2; exit 2; }
 }
 
-# fixture NAME: a fresh repo/ with one commit, plus dist/ and bin/ whose
+# fixture NAME [ICON]: a fresh repo/ with one commit, plus dist/ and bin/ whose
 # archives carry the bin/ bytes and no skills/.
 fixture() {
   local root="$WORK/$1" t os arch
   mkdir -p "$root/dist" "$root/bin/$NOTIFIER_DIR" "$root/stage" "$root/repo"
-  make_app "$root/bin/nightgauge-notifier.app"
+  make_app "$root/bin/nightgauge-notifier.app" "${2:-}"
   printf 'readme\n' > "$root/repo/README"
   { g "$root/repo" init -q && g "$root/repo" add -A && g "$root/repo" commit -qm fixture; } \
     || { echo "HARNESS ERROR: could not build fixture repository" >&2; exit 2; }
@@ -92,6 +96,21 @@ fixture() {
     pack "$root" "$t"
   done
   echo "$root"
+}
+
+# path_without NAME DIR: fill DIR with symlinks to every PATH executable but
+# NAME, so PATH=DIR hides that one tool.
+path_without() {
+  local d f n pathdirs
+  mkdir -p "$2" || { echo "HARNESS ERROR: could not create $2" >&2; exit 2; }
+  IFS=: read -r -a pathdirs <<<"$PATH"
+  for d in "${pathdirs[@]}"; do
+    for f in "$d"/*; do
+      n="${f##*/}"
+      [[ -x "$f" && ! -d "$f" && "$n" != "$1" && ! -e "$2/$n" ]] || continue
+      ln -s "$f" "$2/$n" || { echo "HARNESS ERROR: could not link $f" >&2; exit 2; }
+    done
+  done
 }
 
 # run ROOT [REF]: the SUT from inside ROOT/repo, as the workflows run it.
@@ -173,14 +192,7 @@ fi
 # 3d. Without sha256sum on PATH the shasum fallback still verifies -> 0.
 if command -v shasum >/dev/null 2>&1; then
   nosum="$WORK/nosum-bin"
-  mkdir -p "$nosum"
-  IFS=: read -r -a pathdirs <<<"$PATH"
-  for d in "${pathdirs[@]}"; do
-    for f in "$d"/*; do
-      n="${f##*/}"
-      [[ -x "$f" && ! -d "$f" && "$n" != sha256sum && ! -e "$nosum/$n" ]] && ln -s "$f" "$nosum/$n"
-    done
-  done
+  path_without sha256sum "$nosum"
   root=$(fixture nosum)
   rc=$(PATH="$nosum" run "$root")
   if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match' "$WORK/out"; then
@@ -299,6 +311,95 @@ else
     bad "off macOS notice (got $rc)"; cat "$WORK/out" >&2
   fi
 fi
+
+# 6g. A darwin bundle without its CFBundleIconFile resource -> 1 on every OS,
+# ahead of any codesign verdict (#4110).
+root=$(fixture noicon)
+rm "$root/stage/darwin_arm64/nightgauge-notifier.app/Contents/Resources/nightgauge.icns"
+pack "$root" darwin_arm64
+rc=$(run "$root")
+if [[ "$rc" == 1 ]] \
+   && grep -q 'darwin_arm64.tar.gz carries nightgauge-notifier.app without its icon Contents/Resources/nightgauge.icns' "$WORK/out" \
+   && ! grep -q 'darwin_arm64.tar.gz: codesign' "$WORK/out"; then
+  ok "archived notifier without its icon -> exit 1"
+else
+  bad "archived notifier without its icon -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6h. The icon name comes from Info.plist, not a hardcoded file -> 0.
+root=$(fixture renamed brand.icns)
+rc=$(run "$root")
+if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match' "$WORK/out"; then
+  ok "renamed icon present -> exit 0"
+else
+  bad "renamed icon present -> exit 0 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6i. A renamed icon missing from one darwin archive -> 1, naming it.
+root=$(fixture renamedmissing brand.icns)
+rm "$root/stage/darwin_amd64/nightgauge-notifier.app/Contents/Resources/brand.icns"
+pack "$root" darwin_amd64
+rc=$(run "$root")
+if [[ "$rc" == 1 ]] && grep -q 'darwin_amd64.tar.gz carries nightgauge-notifier.app without its icon Contents/Resources/brand.icns' "$WORK/out"; then
+  ok "renamed icon missing -> exit 1, naming it"
+else
+  bad "renamed icon missing -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6j/6k. Without plutil on PATH the XML reader runs: a renamed icon still
+# passes, and a binary plist cannot be read -> 2. On Linux this is the only
+# reader; on macOS it hides plutil so both readers are tested on every host.
+noplutil="$WORK/noplutil-bin"
+path_without plutil "$noplutil"
+root=$(fixture noplutil brand.icns)
+rc=$(PATH="$noplutil" run "$root")
+if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match' "$WORK/out"; then
+  ok "no plutil on PATH, renamed icon -> exit 0 (XML reader)"
+else
+  bad "no plutil on PATH, renamed icon -> exit 0 (got $rc)"; cat "$WORK/out" >&2
+fi
+root=$(fixture bplist)
+printf 'bplist00junk' > "$root/stage/darwin_arm64/nightgauge-notifier.app/Contents/Info.plist"
+pack "$root" darwin_arm64
+rc=$(PATH="$noplutil" run "$root")
+if [[ "$rc" == 2 ]] && grep -q 'HARNESS ERROR: cannot read binary plist' "$WORK/out"; then
+  ok "binary Info.plist without plutil -> exit 2 (HARNESS ERROR)"
+else
+  bad "binary Info.plist without plutil -> exit 2 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6l. A zero-byte icon fails like a missing one (-s, not -e) -> 1.
+root=$(fixture emptyicon)
+: > "$root/stage/darwin_arm64/nightgauge-notifier.app/Contents/Resources/nightgauge.icns"
+pack "$root" darwin_arm64
+rc=$(run "$root")
+if [[ "$rc" == 1 ]] && grep -q 'darwin_arm64.tar.gz carries nightgauge-notifier.app without its icon' "$WORK/out"; then
+  ok "zero-byte icon -> exit 1"
+else
+  bad "zero-byte icon -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6m. An Info.plist without CFBundleIconFile, or naming a path, -> 1 under
+# both readers. '../Info.plist' exists, so only the name guard can catch it.
+for variant in nokey traversal; do
+  for reader in plutil xml; do
+    root=$(fixture "$variant-$reader")
+    plist="$root/stage/darwin_amd64/nightgauge-notifier.app/Contents/Info.plist"
+    if [[ "$variant" == nokey ]]; then
+      grep -v 'CFBundleIconFile\|nightgauge.icns' "$plist" > "$plist.new"
+    else
+      sed 's#<string>nightgauge.icns</string>#<string>../Info.plist</string>#' "$plist" > "$plist.new"
+    fi
+    mv "$plist.new" "$plist" || { echo "HARNESS ERROR: could not edit fixture plist" >&2; exit 2; }
+    pack "$root" darwin_amd64
+    if [[ "$reader" == xml ]]; then rc=$(PATH="$noplutil" run "$root"); else rc=$(run "$root"); fi
+    if [[ "$rc" == 1 ]] && grep -q 'darwin_amd64.tar.gz: nightgauge-notifier.app Info.plist names no usable CFBundleIconFile' "$WORK/out"; then
+      ok "Info.plist $variant ($reader reader) -> exit 1"
+    else
+      bad "Info.plist $variant ($reader reader) -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+    fi
+  done
+done
 
 # 7. An archive without a nightgauge binary -> 2.
 root=$(fixture empty)

@@ -19,8 +19,10 @@
 # archive must not carry it (#3249). Hook banners on macOS need that app. The
 # archived bundle must keep Contents/Info.plist and its _CodeSignature seal; on
 # macOS it must pass `codesign --verify --deep --strict` and carry the same
-# TeamIdentifier as the archived nightgauge (#4103). Off macOS the codesign
-# checks are skipped with a notice; the structural checks still run.
+# TeamIdentifier as the archived nightgauge (#4103). On every OS the bundle
+# must carry the non-empty Contents/Resources file its Info.plist names as
+# CFBundleIconFile (#4110). Off macOS the codesign checks are skipped with a
+# notice; the structural checks, the icon included, still run.
 #
 # No archive may carry skills/: VirusTotal's script analysis flagged the
 # rc.11 tarballs that did (#3798). Tarball and Homebrew installs resolve stage
@@ -31,11 +33,13 @@
 #      intact, verifying notifier app, and no archive ships skills/
 #   1  at least one archive binary differs (both digests are printed), an
 #      archive ships a skills/ path (the archive is named), or a darwin archive
-#      lacks the signed notifier app, its bundle is incomplete, fails
+#      lacks the signed notifier app, its bundle is incomplete or lacks its
+#      CFBundleIconFile resource or names no usable one, fails
 #      codesign verification or is signed by another team than nightgauge,
 #      or the linux archive carries one
 #   2  HARNESS ERROR: an archive or binary is missing, ambiguous or unreadable,
-#      an archive cannot be listed, codesign is missing on macOS, or
+#      an archive cannot be listed, codesign is missing on macOS, a binary
+#      Info.plist cannot be parsed (binary without plutil), or
 #      GIT_REF does not resolve to a commit,
 #      so nothing was asserted
 
@@ -65,6 +69,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 NOTIFIER_APP="nightgauge-notifier.app"
 TEAM_RE='^TeamIdentifier='
+BPLIST_MAGIC=bplist
 IS_DARWIN=0
 if [[ "$(uname -s)" == Darwin ]]; then
   IS_DARWIN=1
@@ -83,11 +88,29 @@ team_of() {
   sed -n "/${TEAM_RE}/{s///p;q;}" <<<"$out"
 }
 
+# bundle_icon_name PLIST: the CFBundleIconFile string, or nothing when the key
+# is absent. plutil when present (reads XML and binary); otherwise parse the
+# XML plist. A plist plutil cannot parse, or a binary plist without plutil,
+# cannot be read: HARNESS ERROR. Callers run it in $(...), so harness exits
+# only that subshell and the caller must propagate the status.
+bundle_icon_name() {
+  if command -v plutil >/dev/null 2>&1; then
+    plutil -lint -s -- "$1" >/dev/null 2>&1 || harness "plutil cannot parse $1"
+    plutil -extract CFBundleIconFile raw -o - -- "$1" 2>/dev/null || true
+    return
+  fi
+  [[ "$(head -c "${#BPLIST_MAGIC}" -- "$1")" == "$BPLIST_MAGIC" ]] &&
+    harness "cannot read binary plist $1 without plutil"
+  tr -d '\n\r' < "$1" |
+    sed -n 's#.*<key>CFBundleIconFile</key>[[:space:]]*<string>\([^<]*\)</string>.*#\1#p'
+}
+
 # check_notifier_bundle ARCHIVE DIR: the archived app is a whole signed bundle
-# (#4103): Info.plist and the seal are present, and on macOS it passes
+# (#4103): Info.plist, the seal and the CFBundleIconFile resource (#4110) are
+# present, and on macOS it passes
 # `codesign --verify --deep --strict` under the archived nightgauge's team.
 check_notifier_bundle() {
-  local archive="$1" dir="$2" name app f
+  local archive="$1" dir="$2" name app f icon
   name="$(basename "$archive")"
   app="$dir/$NOTIFIER_APP"
   tar -xzf "$archive" -C "$dir" "$NOTIFIER_APP" 2>/dev/null ||
@@ -99,7 +122,23 @@ check_notifier_bundle() {
       return
     fi
   done
-  (( IS_DARWIN )) || return
+  icon="$(bundle_icon_name "$app/Contents/Info.plist")" || exit $?
+  # The value comes from the archive: never echo a rejected one into the
+  # ::error:: command channel.
+  if [[ -z "$icon" || "$icon" == */* || "$icon" == .* || "$icon" == *[[:cntrl:]]* ]]; then
+    echo "::error::$name: $NOTIFIER_APP Info.plist names no usable CFBundleIconFile (absent, a path, a dotfile or control characters) (#4110)"
+    NOTIFIER_BAD=1
+    return
+  fi
+  if [[ ! -s "$app/Contents/Resources/$icon" ]]; then
+    echo "::error::$name carries $NOTIFIER_APP without its icon Contents/Resources/$icon (CFBundleIconFile) (#4110)"
+    NOTIFIER_BAD=1
+    return
+  fi
+  if (( ! IS_DARWIN )); then
+    echo "ok   $name notifier bundle is intact (icon $icon)"
+    return
+  fi
   local out app_team bin_team
   if ! out="$(codesign --verify --deep --strict -- "$app" 2>&1)"; then
     echo "::error::$name: codesign --verify --deep --strict failed on $NOTIFIER_APP: $out"

@@ -479,7 +479,12 @@ release ships a small helper app instead:
   archive whose bundle lacks `Contents/Info.plist` or its `_CodeSignature`
   seal, and, on macOS, one that fails `codesign --verify --deep --strict` or
   whose `TeamIdentifier` differs from the archived `nightgauge` (#4103); off
-  macOS it prints a notice and skips the codesign checks.
+  macOS it prints a notice and skips the codesign checks. On every OS it
+  fails a bundle whose `Info.plist` names no usable `CFBundleIconFile`
+  (absent, a path or a dotfile), or whose named icon is missing or empty in
+  `Contents/Resources` (#4110). It reads the plist with `plutil` where
+  present and parses the XML otherwise; a plist it cannot parse (a binary
+  plist without `plutil`) is a `HARNESS ERROR`.
   `TestNotifierShipsOnlyInDarwinArchivesAndCask` pins the per-OS builds, the
   darwin-only archive entry and the cask's quarantine clear. A `go install` build has no
   helper and reports `notifier not found` on macOS.

@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **The release gate checks the notifier icon off macOS too (#4110).**
+  `verify-archive-binaries.sh` now fails a darwin archive whose
+  `nightgauge-notifier.app` lacks the `Contents/Resources` file its
+  `Info.plist` names as `CFBundleIconFile`, on every OS. Before, only
+  macOS caught a dropped icon (through `codesign --deep`), so a Linux run
+  passed the archive.
 - **The extension tells "not signed in" and "could not sign in" apart from
   "offline" (#4114).** The online check reads the stored credential (the
   platform access token, else the license key): with none it reports
