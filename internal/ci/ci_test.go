@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/detect"
 )
 
 func TestDiscoverCommands_NoWorkflow_NodeFallback(t *testing.T) {
@@ -14,7 +16,7 @@ func TestDiscoverCommands_NoWorkflow_NodeFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -38,7 +40,7 @@ func TestDiscoverCommands_NoWorkflow_NodeFallback(t *testing.T) {
 
 func TestDiscoverCommands_NoFiles_EmptyFallback(t *testing.T) {
 	dir := t.TempDir()
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +57,7 @@ func TestDiscoverCommands_GoMod_Fallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com\ngo 1.21\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -102,7 +104,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -207,7 +209,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -242,7 +244,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	result, err := DiscoverCommands(context.Background(), dir, wfPath)
+	result, err := DiscoverCommands(context.Background(), dir, wfPath, detect.CommandOverrides{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -356,7 +358,7 @@ func TestDiscoverCommands_MultipleWorkflowsAndTriggers(t *testing.T) {
 	writeTestWorkflow(t, dir, "lint.yaml", "on:\n  merge_group:\n    types: [checks_requested]\njobs:\n  l:\n    steps:\n      - name: Prettier\n        run: npm run format:check\n")
 	writeTestWorkflow(t, dir, "release.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  r:\n    steps:\n      - name: Publish\n        run: npm publish\n")
 
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +400,7 @@ jobs:
       - name: Real
         run: npm run lint
 `)
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +423,7 @@ jobs:
             exit 1
           fi
 `)
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +469,7 @@ jobs:
       - name: Tags
         run: git fetch --tags --force --quiet origin
 `)
-	result, err := DiscoverCommands(context.Background(), dir, "")
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,8 +596,9 @@ func TestListWorkflowSteps_KeepsEveryStepOfPRWorkflows(t *testing.T) {
 }
 
 func TestFallbackCommands_FlutterAnalyze(t *testing.T) {
+	none := detect.CommandOverrides{}
 	bare := t.TempDir()
-	if got := fallbackCommands(bare, "flutter"); got[1] != "flutter analyze" {
+	if got := fallbackCommands(bare, "flutter", none); got[1] != "flutter analyze" {
 		t.Errorf("neither: got %v", got)
 	}
 	withScript := t.TempDir()
@@ -605,16 +608,83 @@ func TestFallbackCommands_FlutterAnalyze(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(withScript, "scripts", "flutter-analyze.sh"), []byte("exit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := fallbackCommands(withScript, "flutter"); got[1] != "bash scripts/flutter-analyze.sh" {
+	if got := fallbackCommands(withScript, "flutter", none); got[1] != "bash scripts/flutter-analyze.sh" {
 		t.Errorf("script: got %v", got)
 	}
-	if err := os.MkdirAll(filepath.Join(withScript, ".nightgauge"), 0o755); err != nil {
+	if got := fallbackCommands(withScript, "flutter", detect.CommandOverrides{Analyze: "make analyze"}); got[1] != "make analyze" {
+		t.Errorf("override: got %v", got)
+	}
+}
+
+// TestFallbackCommands_Overrides pins the slot rule (#3493): an override
+// replaces the detected command for its slot, fills a slot the framework
+// lacks, and every command lands in format, lint, typecheck, analyze, build,
+// test order.
+func TestFallbackCommands_Overrides(t *testing.T) {
+	node := t.TempDir()
+	pkgJSON := `{"scripts":{"format:check":"x","lint":"x","typecheck":"x","build":"x","test":"x"}}`
+	if err := os.WriteFile(filepath.Join(node, "package.json"), []byte(pkgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(withScript, ".nightgauge", "config.yaml"), []byte("commands:\n  analyze: make analyze\n"), 0o644); err != nil {
+	empty := t.TempDir()
+
+	cases := []struct {
+		name      string
+		dir       string
+		framework string
+		overrides detect.CommandOverrides
+		want      []string
+	}{
+		{"node detected", node, "node", detect.CommandOverrides{},
+			[]string{"npm run format:check", "npm run lint", "npm run typecheck", "npm run build", "npm run test"}},
+		{"node every slot replaced", node, "node",
+			detect.CommandOverrides{Format: "f", Lint: "l", Typecheck: "tc", Build: "b", Test: "t"},
+			[]string{"f", "l", "tc", "b", "t"}},
+		{"go detected", empty, "go", detect.CommandOverrides{},
+			[]string{"go build ./...", "go test ./..."}},
+		{"go test replaced, lint added", empty, "go",
+			detect.CommandOverrides{Test: "go test -race ./...", Lint: "golangci-lint run"},
+			[]string{"golangci-lint run", "go build ./...", "go test -race ./..."}},
+		{"flutter test replaced", empty, "flutter",
+			detect.CommandOverrides{Test: "flutter test --coverage", Format: "dart format --set-exit-if-changed ."},
+			[]string{"dart fix --apply", "dart format --set-exit-if-changed .", "flutter analyze", "flutter test --coverage"}},
+		{"unknown framework, overrides only", empty, "unknown",
+			detect.CommandOverrides{Build: "make", Test: "make check"},
+			[]string{"make", "make check"}},
+		{"unknown framework, nothing", empty, "unknown", detect.CommandOverrides{}, []string{}},
+		{"blank override keeps detected", empty, "go", detect.CommandOverrides{Build: "  "},
+			[]string{"go build ./...", "go test ./..."}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := fallbackCommands(tc.dir, tc.framework, tc.overrides)
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") || got == nil {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDiscoverCommands_OverridesLeaveWorkflowChecks pins the boundary: a
+// command parsed from the repository's own workflow is never rewritten.
+func TestDiscoverCommands_OverridesLeaveWorkflowChecks(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := fallbackCommands(withScript, "flutter"); got[1] != "make analyze" {
-		t.Errorf("config: got %v", got)
+	wfDir := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wf := "on: pull_request\njobs:\n  t:\n    steps:\n      - run: go test ./...\n"
+	if err := os.WriteFile(filepath.Join(wfDir, "ci.yml"), []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := DiscoverCommands(context.Background(), dir, "", detect.CommandOverrides{Test: "make test", Lint: "make lint"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(result.Commands, "|") != "go test ./..." {
+		t.Errorf("commands = %q, want the workflow's own check only", result.Commands)
 	}
 }

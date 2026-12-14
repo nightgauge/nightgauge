@@ -9,6 +9,7 @@ import (
 )
 
 func TestRunBuild_NoFiles_Skipped(t *testing.T) {
+	isolatedTiers(t)
 	dir := t.TempDir()
 	result, err := RunBuild(context.Background(), dir)
 	if err != nil {
@@ -26,6 +27,7 @@ func TestRunBuild_NoFiles_Skipped(t *testing.T) {
 }
 
 func TestRunBuild_GoMod_Detected(t *testing.T) {
+	isolatedTiers(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\ngo 1.21\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -46,6 +48,7 @@ func TestRunBuild_GoMod_Detected(t *testing.T) {
 }
 
 func TestRunBuild_PackageJSON_WithBuildScript(t *testing.T) {
+	isolatedTiers(t)
 	dir := t.TempDir()
 	pkgJSON := `{"scripts":{"build":"echo built"}}`
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
@@ -64,6 +67,7 @@ func TestRunBuild_PackageJSON_WithBuildScript(t *testing.T) {
 }
 
 func TestRunBuild_PackageJSON_NoBuildScript_Skipped(t *testing.T) {
+	isolatedTiers(t)
 	dir := t.TempDir()
 	pkgJSON := `{"scripts":{"test":"echo test"}}`
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
@@ -120,6 +124,7 @@ func TestHasBuildScript(t *testing.T) {
 }
 
 func TestRunBuild_Pubspec_FlutterAnalyze(t *testing.T) {
+	isolatedTiers(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "pubspec.yaml"), []byte("name: demo\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -142,6 +147,7 @@ func TestRunBuild_Pubspec_FlutterAnalyze(t *testing.T) {
 }
 
 func TestRunBuild_PubspecTakesPrecedenceOverPackageJSON(t *testing.T) {
+	isolatedTiers(t)
 	// A Flutter repo with tooling package.json (e.g. for husky) is a Flutter
 	// repo — detection order matches internal/ci via the shared detector.
 	dir := t.TempDir()
@@ -161,6 +167,7 @@ func TestRunBuild_PubspecTakesPrecedenceOverPackageJSON(t *testing.T) {
 }
 
 func TestGoModTakesPrecedenceOverPackageJSON(t *testing.T) {
+	isolatedTiers(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\ngo 1.21\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -185,7 +192,7 @@ func flutterDir(t *testing.T, script, configYAML string) string {
 
 func flutterDirMode(t *testing.T, script, configYAML string, mode os.FileMode) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	isolatedTiers(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "pubspec.yaml"), []byte("name: demo\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -264,5 +271,91 @@ func TestRunBuild_Flutter_BrokenConfigFails(t *testing.T) {
 	}
 	if result.Status != "failed" {
 		t.Errorf("status = %s, want failed on broken config", result.Status)
+	}
+}
+
+// isolatedTiers points the machine tier at an empty directory so a
+// developer's ~/.nightgauge/config.yaml cannot reach these tests.
+func isolatedTiers(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+}
+
+func writeTier(t *testing.T, dir, name, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".nightgauge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".nightgauge", name), []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRunBuild_CommandsBuildOverride pins #3493: a configured commands.build
+// replaces the detected build command, and runs where none was detected.
+func TestRunBuild_CommandsBuildOverride(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+	}{
+		{"go", map[string]string{"go.mod": "module example.com/x\n", "broken.go": "package x\nfunc {\n"}},
+		{"node without build script", map[string]string{"package.json": `{"scripts":{"test":"x"}}`}},
+		{"flutter", map[string]string{"pubspec.yaml": "name: demo\n"}},
+		{"unknown", map[string]string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedTiers(t)
+			dir := t.TempDir()
+			for name, body := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeTier(t, dir, "config.yaml", "owner: demo\ncommands:\n  build: echo override-ran\n")
+			result, err := RunBuild(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.Ran || result.Status != "passed" || len(result.Commands) != 1 ||
+				result.Commands[0] != "echo override-ran" || !strings.Contains(result.Output, "override-ran") {
+				t.Fatalf("got ran=%v status=%s commands=%v output=%q", result.Ran, result.Status, result.Commands, result.Output)
+			}
+		})
+	}
+}
+
+// TestRunBuild_Flutter_LocalTierAnalyze pins Part K of #3493: a
+// config.local.yaml commands.analyze reaches build run, as it reaches ci
+// discovery through config.LoadCommandOverrides.
+func TestRunBuild_Flutter_LocalTierAnalyze(t *testing.T) {
+	dir := flutterDir(t, "#!/bin/sh\nexit 3\n", "owner: demo\n")
+	writeTier(t, dir, "config.local.yaml", "commands:\n  analyze: echo local-ran\n")
+	result, err := RunBuild(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "passed" || len(result.Commands) != 1 || result.Commands[0] != "echo local-ran" {
+		t.Fatalf("got status=%s commands=%v output=%q", result.Status, result.Commands, result.Output)
+	}
+}
+
+// TestRunBuild_Go_BrokenConfigFails: a config that cannot load fails the
+// check for every framework, not only Flutter (#3493).
+func TestRunBuild_Go_BrokenConfigFails(t *testing.T) {
+	isolatedTiers(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTier(t, dir, "config.yaml", "commands: [unterminated\n")
+	result, err := RunBuild(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "failed" || !strings.Contains(result.Output, "load config for build command") {
+		t.Fatalf("got status=%s output=%q", result.Status, result.Output)
 	}
 }

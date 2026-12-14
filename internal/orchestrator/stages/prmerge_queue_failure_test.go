@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/ci"
+	"github.com/nightgauge/nightgauge/internal/detect"
 	"github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 )
@@ -21,7 +22,7 @@ import (
 func stepKinds(t *testing.T) func(StepRef) ci.StepKind {
 	t.Helper()
 	root := repoRoot(t)
-	disc, err := ci.DiscoverCommands(context.Background(), root, "")
+	disc, err := ci.DiscoverCommands(context.Background(), root, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ func TestClassifyMergeGroupFailure_NoOwnStepsIsUnclassified(t *testing.T) {
 // classified as infrastructure (#3463, #3483).
 func TestClassifyMergeGroupFailure_SetupGoRefBump(t *testing.T) {
 	root := repoRoot(t)
-	disc, err := ci.DiscoverCommands(context.Background(), root, "")
+	disc, err := ci.DiscoverCommands(context.Background(), root, "", detect.CommandOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}

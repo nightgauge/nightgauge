@@ -225,15 +225,16 @@ users to tune. At minimum, add `default_mode` and `max_turns`.
 
 **UI Settings Rendered:**
 
-| Setting              | Runtime Consumed | Consumer                   |
-| -------------------- | ---------------- | -------------------------- |
-| `commands.test`      | YES              | Feature-dev/validate tests |
-| `commands.lint`      | YES              | Feature-dev/validate lint  |
-| `commands.typecheck` | YES              | Feature-validate typecheck |
-| `commands.format`    | YES              | Feature-dev format         |
-| `commands.build`     | YES              | Feature-dev/validate build |
+| Setting              | Runtime Consumed | Consumer                                 |
+| -------------------- | ---------------- | ---------------------------------------- |
+| `commands.test`      | YES              | ci discover-commands fallback            |
+| `commands.lint`      | YES              | ci discover-commands fallback            |
+| `commands.typecheck` | YES              | ci discover-commands fallback            |
+| `commands.format`    | YES              | ci discover-commands fallback            |
+| `commands.build`     | YES              | ci discover-commands fallback, build run |
 
-**Verdict: CORRECT** — All 5 settings are rendered and consumed at runtime. 100%
+**Verdict: CORRECT** — All 5 settings are rendered and consumed at runtime by
+the Go layer since #3493 (before it, only `commands.analyze` was read). 100%
 coverage.
 
 ---
