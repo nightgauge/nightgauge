@@ -446,7 +446,10 @@ release ships a small helper app instead:
   which builds `bin/nightgauge-notifier.app` universal (x86_64 + arm64),
   macOS 12+, `LSUIElement` (no Dock icon). The bundle id
   `com.nightgauge.notifier` is permanent: macOS keys notification permission
-  on it.
+  on it. The banner icon is `Contents/Resources/nightgauge.icns`, named by
+  `CFBundleIconFile` and built with `sips` and `iconutil` from
+  `packages/nightgauge/resources/nightgauge-icon.png` (#4104); a missing or
+  unreadable icon source fails the build.
 - **Delivery.** `notifyMacOS` finds the bundle with `internal/shippedfiles`
   (`dist/nightgauge-notifier.app` in the VSIX, beside the binary in an archive,
   `bin/` in a checkout) and runs

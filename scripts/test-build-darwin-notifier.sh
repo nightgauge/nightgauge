@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Self-test for scripts/build-darwin-notifier.sh (#3249). Builds the notifier
 # app into a temp dir and asserts its layout, universal executable, plist keys,
+# the sealed Resources icon (#4104), the missing-icon failure,
 # and that a call without --title exits 2 without posting a banner. Without
 # macOS or swiftc nothing can be asserted: HARNESS ERROR, exit 2.
 
@@ -44,6 +45,12 @@ expect "bundle id" eq "$(key CFBundleIdentifier)" com.nightgauge.notifier
 expect "display name" eq "$(key CFBundleDisplayName)" Nightgauge
 expect "LSUIElement" eq "$(key LSUIElement)" true
 expect "version stamped" eq "$(key CFBundleShortVersionString)" 0.8.13
+expect "icon key" eq "$(key CFBundleIconFile)" nightgauge.icns
+expect "icon in Resources" test -f "$APP/Contents/Resources/nightgauge.icns" -a \
+  -s "$APP/Contents/Resources/nightgauge.icns"
+is_icns() { [[ "$(file -b "$1")" == *'Mac OS X icon'* ]]; }
+expect "icon is a valid icns" is_icns "$APP/Contents/Resources/nightgauge.icns"
+expect "signature seals Resources" codesign --verify --deep --strict "$APP"
 
 # Bad argv exits 2 before Notification Center is asked anything.
 for argv in "--message only" "--title only" "--message m --title"; do
@@ -56,6 +63,29 @@ for argv in "--message only" "--title only" "--message m --title"; do
     bad "argv '$argv' -> exit 2 (got $rc)"; cat "$WORK/out" >&2
   fi
 done
+
+# A missing icon source fails the build and leaves no bundle behind (#4104).
+mkdir -p "$WORK/noicon"
+rc=$(NIGHTGAUGE_NOTIFIER_ICON_SRC="$WORK/none.png" bash "$SUT" "$WORK/noicon" \
+  > "$WORK/out" 2>&1; echo $?)
+if [[ "$rc" == 1 ]] && grep -q 'notifier icon source missing' "$WORK/out" \
+   && [[ ! -e "$WORK/noicon/nightgauge-notifier.app" ]]; then
+  ok "missing icon source -> exit 1, no bundle"
+else
+  bad "missing icon source -> exit 1, no bundle (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# An icon source that is not an image fails in sips, again leaving no bundle.
+printf 'not an image\n' > "$WORK/text.png"
+mkdir -p "$WORK/badicon"
+rc=$(NIGHTGAUGE_NOTIFIER_ICON_SRC="$WORK/text.png" bash "$SUT" "$WORK/badicon" \
+  > "$WORK/out" 2>&1; echo $?)
+if [[ "$rc" == 1 ]] && grep -q 'sips could not resize' "$WORK/out" \
+   && [[ ! -e "$WORK/badicon/nightgauge-notifier.app" ]]; then
+  ok "non-image icon source -> exit 1, no bundle"
+else
+  bad "non-image icon source -> exit 1, no bundle (got $rc)"; cat "$WORK/out" >&2
+fi
 
 rc=$(bash "$SUT" > /dev/null 2>&1; echo $?)
 expect "no OUT_DIR -> exit 2" eq "$rc" 2
