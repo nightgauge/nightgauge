@@ -21,21 +21,28 @@ import type { TrialStateStore, TrialStatus } from "./TrialState";
 import type { PlatformConfig } from "../config/schema";
 import { describePlatformEndpoint } from "./platformUrlSetting";
 
-/** Operational connection state (formerly from PlatformApiClient). */
-type ConnectionState = "connected" | "disconnected" | "degraded";
+/**
+ * Operational connection state fed by the OfflineManager adapter.
+ * `signed_out` and `sign_in_refused` are credential states, not network ones
+ * (#4114): they never render as "Offline".
+ */
+export type PlatformClientConnectionState =
+  "connected" | "disconnected" | "degraded" | "signed_out" | "sign_in_refused";
 
 /** Minimal interface for connection state eventing (decoupled from PlatformApiClient). */
 interface ConnectionStateEmitter {
-  getConnectionState(): ConnectionState;
-  onConnectionStateChanged: vscode.Event<ConnectionState>;
+  getConnectionState(): PlatformClientConnectionState;
+  onConnectionStateChanged: vscode.Event<PlatformClientConnectionState>;
   onRateLimitRetry: vscode.Event<{ retryInSeconds: number; attempt: number }>;
 }
 
 /**
- * The four display states for the platform status bar item.
+ * The display states for the platform status bar item.
  * 'disabled' is shown when platform.enabled = false in config.
+ * 'signedOut' / 'signInRefused' mean no credential / a refused one (#4114).
  */
-export type PlatformDisplayState = "connected" | "degraded" | "offline" | "disabled";
+export type PlatformDisplayState =
+  "connected" | "degraded" | "offline" | "disabled" | "signedOut" | "signInRefused";
 
 /** Visual configuration per display state. */
 interface StateDisplay {
@@ -65,7 +72,38 @@ const STATE_DISPLAY: Record<PlatformDisplayState, StateDisplay> = {
     label: "Platform: Disabled",
     backgroundColor: undefined,
   },
+  signedOut: {
+    icon: "$(sign-in)",
+    label: "Platform: Not signed in",
+    backgroundColor: undefined,
+  },
+  signInRefused: {
+    icon: "$(warning)",
+    label: "Platform: Could not sign in",
+    backgroundColor: new vscode.ThemeColor("statusBarItem.warningBackground"),
+  },
 };
+
+/** Map the adapter's connection state onto a display state. */
+function toDisplayState(state: PlatformClientConnectionState): PlatformDisplayState {
+  switch (state) {
+    case "disconnected":
+      return "offline";
+    case "degraded":
+      return "degraded";
+    case "signed_out":
+      return "signedOut";
+    case "sign_in_refused":
+      return "signInRefused";
+    case "connected":
+      return "connected";
+  }
+}
+
+/** Display states whose click should start a sign-in. */
+function wantsSignIn(state: PlatformDisplayState): boolean {
+  return state === "signedOut" || state === "signInRefused";
+}
 
 /**
  * Formats the auth-aware status bar label.
@@ -170,13 +208,7 @@ export class PlatformStatusBarItem implements vscode.Disposable {
     } else {
       // Start with actual connection state if available, otherwise assume connected
       if (client) {
-        const initial = client.getConnectionState();
-        this.displayState =
-          initial === "disconnected"
-            ? "offline"
-            : initial === "degraded"
-              ? "degraded"
-              : "connected";
+        this.displayState = toDisplayState(client.getConnectionState());
       } else {
         this.displayState = "connected";
       }
@@ -185,8 +217,7 @@ export class PlatformStatusBarItem implements vscode.Disposable {
       // Subscribe to connection state changes from OfflineManager adapter
       if (client) {
         const connSub = client.onConnectionStateChanged((state) => {
-          this.displayState =
-            state === "disconnected" ? "offline" : state === "degraded" ? "degraded" : "connected";
+          this.displayState = toDisplayState(state);
           this.render();
         });
         this.disposables.push(connSub);
@@ -279,8 +310,15 @@ export class PlatformStatusBarItem implements vscode.Disposable {
       buildLabel(this.displayState, this.sessionState, this.sessionData, trial);
     this.item.backgroundColor = STATE_DISPLAY[this.displayState].backgroundColor;
 
-    // When unauthenticated and connected, click should sign in directly
-    if (
+    // No credential, or a refused one (#4114): click signs in directly.
+    if (wantsSignIn(this.displayState)) {
+      this.item.command = "nightgauge.signIn";
+      this.item.tooltip =
+        this.displayState === "signInRefused"
+          ? "The platform refused your credential. Click to sign in to Nightgauge again."
+          : "Not signed in. Click to sign in to Nightgauge";
+    } else if (
+      // When unauthenticated and connected, click should sign in directly
       this.displayState === "connected" &&
       this.sessionState !== "authenticated" &&
       this.sessionState !== "authenticating"

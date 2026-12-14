@@ -636,3 +636,176 @@ describe("OfflineManager", () => {
     });
   });
 });
+
+// ===========================================================================
+// Credential on the online check (#4114)
+// ===========================================================================
+describe("OfflineManager credential (#4114)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function withCredential(
+    getCredential: () => Promise<string | null | undefined>,
+    checker?: {
+      checkHealth: () => Promise<{
+        reachable: boolean;
+        degraded?: boolean;
+        signInRefused?: boolean;
+      }>;
+    }
+  ) {
+    return new OfflineManager(
+      {
+        getBaseUrl: () => "https://api.test.com",
+        intervalMs: 60_000,
+        timeoutMs: 10_000,
+        failureThreshold: 3,
+        getCredential,
+      },
+      checker
+    );
+  }
+
+  it("sends the stored credential as Authorization: Bearer", async () => {
+    fetchMock.mockImplementation(okResponse);
+    const mgr = withCredential(async () => "ng_access_123");
+    await mgr.checkNow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.headers).toEqual({ Authorization: "Bearer ng_access_123" });
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("reports signed_out and makes no request when no credential is stored", async () => {
+    const checkHealth = vi.fn();
+    const mgr = withCredential(async () => null);
+    const mgrWithChecker = withCredential(async () => "", { checkHealth });
+    await mgr.checkNow();
+    await mgrWithChecker.checkNow();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(checkHealth).not.toHaveBeenCalled();
+    expect(mgr.state).toBe("signed_out");
+    expect(mgrWithChecker.state).toBe("signed_out");
+    mgr.dispose();
+    mgrWithChecker.dispose();
+  });
+
+  it.each([401, 403])("reports sign_in_refused, not offline, on HTTP %i", async (status) => {
+    fetchMock.mockImplementation(() => Promise.resolve({ ok: false, status } as Response));
+    const mgr = withCredential(async () => "bad");
+    for (let i = 0; i < 5; i++) await mgr.checkNow();
+    expect(mgr.state).toBe("sign_in_refused");
+    mgr.dispose();
+  });
+
+  it("reports sign_in_refused when the checker flags a refusal", async () => {
+    const mgr = withCredential(async () => "bad", {
+      checkHealth: async () => ({ reachable: false, signInRefused: true }),
+    });
+    await mgr.checkNow();
+    expect(mgr.state).toBe("sign_in_refused");
+    mgr.dispose();
+  });
+
+  it("reports sign_in_refused when the checker throws Go's refusal text", async () => {
+    const mgr = withCredential(async () => "bad", {
+      checkHealth: async () => {
+        throw new Error("unexpected health response: 401");
+      },
+    });
+    await mgr.checkNow();
+    expect(mgr.state).toBe("sign_in_refused");
+    mgr.dispose();
+  });
+
+  it("goes online on the first success after sign-in", async () => {
+    let cred: string | null = null;
+    fetchMock.mockImplementation(okResponse);
+    const mgr = withCredential(async () => cred);
+    await mgr.checkNow();
+    expect(mgr.state).toBe("signed_out");
+    cred = "ng_access_123";
+    await mgr.checkNow();
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("a network failure after a refusal goes degraded, then offline", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve({ ok: false, status: 401 } as Response));
+    const mgr = withCredential(async () => "tok");
+    const events: ConnectionStateEvent[] = [];
+    mgr.onStateChanged((e) => events.push(e));
+    await mgr.checkNow();
+    expect(mgr.state).toBe("sign_in_refused");
+
+    fetchMock.mockImplementation(failResponse);
+    await mgr.checkNow();
+    expect(mgr.state).toBe("degraded");
+    expect(events.at(-1)?.reason).toBe("1 failure from sign_in_refused");
+    await mgr.checkNow();
+    await mgr.checkNow();
+    expect(mgr.state).toBe("offline");
+    mgr.dispose();
+  });
+
+  it("recovers from sign_in_refused to online on one success", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve({ ok: false, status: 403 } as Response));
+    const mgr = withCredential(async () => "tok");
+    await mgr.checkNow();
+    expect(mgr.state).toBe("sign_in_refused");
+    fetchMock.mockImplementation(okResponse);
+    await mgr.checkNow();
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("fires onStateChanged for the credential states", async () => {
+    const mgr = withCredential(async () => null);
+    const events: ConnectionStateEvent[] = [];
+    mgr.onStateChanged((e) => events.push(e));
+    await mgr.checkNow();
+    expect(events).toEqual([
+      expect.objectContaining({ previous: "offline", current: "signed_out" }),
+    ]);
+    mgr.dispose();
+  });
+
+  it("a throwing credential read reports signed_out and logs it", async () => {
+    const warn = vi.fn();
+    const mgr = new OfflineManager(
+      {
+        getBaseUrl: () => "https://api.test.com",
+        getCredential: async () => {
+          throw new Error("keychain locked");
+        },
+      },
+      undefined,
+      { debug: vi.fn(), warn }
+    );
+    await mgr.checkNow();
+    expect(mgr.state).toBe("signed_out");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("keychain locked"));
+    mgr.dispose();
+  });
+
+  it("joins a check already in flight instead of starting a second one", async () => {
+    let release!: (r: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((r) => (release = r)));
+    const mgr = withCredential(async () => "tok");
+    const a = mgr.checkNow();
+    const b = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    release({ ok: true } as Response);
+    await Promise.all([a, b]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    mgr.dispose();
+  });
+});

@@ -16,6 +16,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **The extension tells "not signed in" and "could not sign in" apart from
+  "offline" (#4114).** The online check reads the stored credential (the
+  platform access token, else the license key): with none it reports
+  "Platform: Not signed in" and sends no request, and with one the direct
+  check sends it as `Authorization: Bearer`. A 401 or 403 now reads as
+  "Platform: Could not sign in" instead of "Offline", so it no longer pauses
+  running pipelines, and token refresh keeps running so an expired session can
+  recover. A refused GitHub sign-in says "Could not sign in" instead of suggesting
+  you check your connection.
+
 - **Sign-in runs GitHub's device flow directly, and sign-in and license
   activation send a credential (#4049).** The daemon no longer calls the
   platform's `/v1/auth/device-code` and `/v1/auth/device-token`: it asks GitHub

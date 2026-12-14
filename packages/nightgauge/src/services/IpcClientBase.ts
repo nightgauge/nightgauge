@@ -2871,6 +2871,15 @@ export abstract class IpcClientBase implements vscode.Disposable {
    * and regresses silently. Each start() re-syncs, since a restarted daemon has
    * forgotten what it was told.
    */
+  /**
+   * Resolve once the daemon holds the extension's current session token, so a
+   * check that Go bears runs with the new credential, not the one it replaced
+   * (#4114). Resolves at once when no bridge exists (platform disabled).
+   */
+  async platformCredentialSynced(): Promise<void> {
+    await this.credentialBridge?.sync();
+  }
+
   private syncPlatformSessionToken(): void {
     const tokenStorage = TokenStorage.getInstance();
     if (!tokenStorage) return; // Platform disabled, or tests without bootstrap.

@@ -6,6 +6,8 @@
  * Visibility rules:
  *   - Hidden when ConnectivityStateBus.state === "online", regardless of
  *     pipeline activity.
+ *   - Hidden for the credential states "signed_out" / "sign_in_refused"
+ *     (#4114): they do not pause pipelines.
  *   - Visible when state is "degraded" or "offline" AND a pipeline process
  *     is active (`hasActiveProcess()` returns true). This avoids cluttering
  *     the status bar when the user is idle.
@@ -28,6 +30,14 @@ import { hasActiveProcess, killAllActiveProcesses } from "../utils/skillRunner";
 import type { ConnectionState } from "../platform/types";
 
 const POLL_INTERVAL_MS = 1_000;
+
+/**
+ * Only network states concern the pipeline. `signed_out` / `sign_in_refused`
+ * are credential states (#4114): the pipeline is not paused, so say nothing.
+ */
+function isNetworkTrouble(state: ConnectionState): boolean {
+  return state === "degraded" || state === "offline";
+}
 
 interface StateDisplay {
   icon: string;
@@ -76,7 +86,7 @@ export class PipelineConnectivityStatusItem implements vscode.Disposable {
   }
 
   private updatePolling(): void {
-    const shouldPoll = this.currentState !== "online";
+    const shouldPoll = isNetworkTrouble(this.currentState);
     if (shouldPoll && this.pollTimer === null) {
       this.pollTimer = setInterval(() => this.render(), POLL_INTERVAL_MS);
     } else if (!shouldPoll && this.pollTimer !== null) {
@@ -86,7 +96,7 @@ export class PipelineConnectivityStatusItem implements vscode.Disposable {
   }
 
   private render(): void {
-    const visible = this.currentState !== "online" && hasActiveProcess();
+    const visible = isNetworkTrouble(this.currentState) && hasActiveProcess();
     if (!visible) {
       this.item.hide();
       return;

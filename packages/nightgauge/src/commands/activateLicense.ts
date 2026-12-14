@@ -117,6 +117,9 @@ export function registerActivateLicenseCommand(
         vscode.window.showErrorMessage(`Nightgauge: ${reason}`);
         return;
       }
+      // Go resolves a refused key (401/403) and an unreachable platform alike
+      // as `valid: false` with no error, so this copy names neither a refusal
+      // nor a connection problem: it cannot tell them apart (#4114).
       vscode.window.showErrorMessage(
         "Nightgauge: That license key was not accepted (invalid, expired, or revoked). Double-check the key and try again."
       );

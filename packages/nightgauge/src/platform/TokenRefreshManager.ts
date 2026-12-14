@@ -114,14 +114,19 @@ export class TokenRefreshManager implements vscode.Disposable, IOnDemandTokenRef
       );
     }
 
-    // Subscribe to offline state changes
+    // Subscribe to offline state changes. Only network trouble pauses the
+    // scheduler: a refused credential (`sign_in_refused`, #4114) is exactly
+    // what a refresh can fix, so refreshing must keep running through it.
     this._disposables.push(
       offlineManager.onStateChanged((evt) => {
-        if (evt.current === "online" && this._paused) {
+        const networkTrouble = evt.current === "offline" || evt.current === "degraded";
+        if (!networkTrouble && this._paused) {
           this._paused = false;
-          this.logger.info("[TokenRefreshManager] Platform online — resuming refresh scheduler");
+          this.logger.info(
+            `[TokenRefreshManager] Platform ${evt.current} — resuming refresh scheduler`
+          );
           void this._scheduleNext();
-        } else if (evt.current !== "online" && !this._paused) {
+        } else if (networkTrouble && !this._paused) {
           this._paused = true;
           this.logger.info("[TokenRefreshManager] Platform offline — pausing refresh scheduler");
           this._clearTimer();
@@ -153,9 +158,10 @@ export class TokenRefreshManager implements vscode.Disposable, IOnDemandTokenRef
   /** Start the refresh scheduler. Call once after construction. */
   async start(): Promise<void> {
     // Check initial offline state
-    if (this.offlineManager.state !== "online") {
+    const initial = this.offlineManager.state;
+    if (initial === "offline" || initial === "degraded") {
       this._paused = true;
-      this.logger.info("[TokenRefreshManager] Started in paused state (platform not online)");
+      this.logger.info("[TokenRefreshManager] Started in paused state (platform not reachable)");
       return;
     }
     await this._scheduleNext();

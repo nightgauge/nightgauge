@@ -197,6 +197,32 @@ describe("GitHubAuthService", () => {
       );
     });
 
+    it.each([401, 403])(
+      "a refused exchange (HTTP %i) says could not sign in, never offline (#4114)",
+      async (code) => {
+        vi.mocked(vscode.authentication.getSession).mockResolvedValue({
+          accessToken: "gh_token_abc",
+        } as vscode.AuthenticationSession);
+        // The exact text Go's ErrSignInRefused wrapper sends over IPC (#4049).
+        vi.mocked(ipcClient.platformAuthGithub as Mock).mockRejectedValue(
+          new Error(
+            `could not sign in to your Nightgauge account: the platform refused the GitHub credential (HTTP ${code})`
+          )
+        );
+
+        const result = await service.signInWithGitHub();
+
+        expect(result).toBe(false);
+        // The GitHub token is the credential Go bears on the exchange.
+        expect(ipcClient.platformAuthGithub).toHaveBeenCalledWith("gh_token_abc");
+        const shown = vi.mocked(vscode.window.showErrorMessage).mock.calls[0][0] as string;
+        expect(shown).toBe(
+          "Nightgauge: Could not sign in to your Nightgauge account — the platform refused the GitHub credential. Try signing in again."
+        );
+        expect(shown).not.toMatch(/offline|connection/i);
+      }
+    );
+
     it("TokenStorage returns null instance: logs error, does not crash", async () => {
       const mockSession = { accessToken: "gh_token_abc" };
       vi.mocked(vscode.authentication.getSession).mockResolvedValue(

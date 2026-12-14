@@ -12,6 +12,7 @@
 
 import * as vscode from "vscode";
 import { TokenStorage } from "../platform/TokenStorage";
+import { isRefusalText, isSignInRefusal, SIGN_IN_REFUSED_MESSAGE } from "../platform/signInRefusal";
 import type { IpcClient } from "./IpcClient";
 import type { Logger } from "../utils/logger";
 
@@ -71,7 +72,17 @@ export class GitHubAuthService implements vscode.Disposable {
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      vscode.window.showErrorMessage(`Nightgauge: GitHub sign-in failed — ${message}`);
+      // A refused credential is not a connection problem (#4114): say so.
+      // The daemon's detail stays in the log, not the toast.
+      vscode.window.showErrorMessage(
+        isSignInRefusal(err)
+          ? `Nightgauge: ${SIGN_IN_REFUSED_MESSAGE} — ${
+              isRefusalText(message)
+                ? "the platform refused the GitHub credential. Try signing in again."
+                : "the platform did not respond. Try again shortly."
+            }`
+          : `Nightgauge: GitHub sign-in failed — ${message}`
+      );
       this.logger.error("GitHub Sign-in: platform token exchange failed", err as Error);
       return false;
     }

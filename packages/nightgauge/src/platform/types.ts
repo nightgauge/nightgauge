@@ -445,8 +445,14 @@ export interface PlatformHealthResponse {
 // Section 10 — Offline / Connection State
 // ============================================================================
 
-/** Connection state of the extension to the Nightgauge platform. */
-export type ConnectionState = "online" | "degraded" | "offline";
+/**
+ * Connection state of the extension to the Nightgauge platform.
+ *
+ * `signed_out`: no credential is stored, so no check was made (#4114).
+ * `sign_in_refused`: the platform answered 401/403 to the stored credential.
+ * Neither is a network failure, so neither reads as `offline`.
+ */
+export type ConnectionState = "online" | "degraded" | "offline" | "signed_out" | "sign_in_refused";
 
 /** Event emitted when connection state transitions. */
 export interface ConnectionStateEvent {
@@ -462,7 +468,8 @@ export type FallbackStrategy<T = unknown> = () => T | Promise<T>;
 
 /** Abstraction for the health check — allows injection. */
 export interface IHealthChecker {
-  checkHealth(): Promise<{ reachable: boolean; degraded?: boolean }>;
+  /** `signInRefused`: the platform refused the credential (401/403), see #4114. */
+  checkHealth(): Promise<{ reachable: boolean; degraded?: boolean; signInRefused?: boolean }>;
 }
 
 /** Configuration for OfflineManager. */
@@ -472,6 +479,12 @@ export interface OfflineManagerConfig {
   intervalMs: number;
   timeoutMs: number;
   failureThreshold: number;
+  /**
+   * Returns the stored platform credential, or null/empty when none is stored.
+   * When set, an empty credential reports `signed_out` and makes no request,
+   * and the direct fetch sends it as `Authorization: Bearer` (#4114).
+   */
+  getCredential?: () => Promise<string | null | undefined>;
 }
 
 // ============================================================================
