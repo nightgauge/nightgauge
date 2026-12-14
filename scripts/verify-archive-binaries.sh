@@ -16,19 +16,27 @@
 #
 # Each darwin archive must carry nightgauge-notifier.app whose executable is
 # byte-identical to the signed BIN_DIR/nightgauge-notifier.app; the linux
-# archive must not carry it (#3249). Hook banners on macOS need that app.
+# archive must not carry it (#3249). Hook banners on macOS need that app. The
+# archived bundle must keep Contents/Info.plist and its _CodeSignature seal; on
+# macOS it must pass `codesign --verify --deep --strict` and carry the same
+# TeamIdentifier as the archived nightgauge (#4103). Off macOS the codesign
+# checks are skipped with a notice; the structural checks still run.
 #
 # No archive may carry skills/: VirusTotal's script analysis flagged the
 # rc.11 tarballs that did (#3798). Tarball and Homebrew installs resolve stage
 # skills from the Claude plugin instead.
 #
 # Exit codes:
-#   0  every archive binary matches bin/ and no archive ships skills/
+#   0  every archive binary matches bin/, each darwin archive carries an
+#      intact, verifying notifier app, and no archive ships skills/
 #   1  at least one archive binary differs (both digests are printed), an
 #      archive ships a skills/ path (the archive is named), or a darwin archive
-#      lacks the signed notifier app or the linux archive carries one
+#      lacks the signed notifier app, its bundle is incomplete, fails
+#      codesign verification or is signed by another team than nightgauge,
+#      or the linux archive carries one
 #   2  HARNESS ERROR: an archive or binary is missing, ambiguous or unreadable,
-#      an archive cannot be listed, or GIT_REF does not resolve to a commit,
+#      an archive cannot be listed, codesign is missing on macOS, or
+#      GIT_REF does not resolve to a commit,
 #      so nothing was asserted
 
 set -uo pipefail
@@ -55,11 +63,64 @@ sha256() {
 WORK="$(mktemp -d)" || harness "mktemp failed"
 trap 'rm -rf "$WORK"' EXIT
 
+NOTIFIER_APP="nightgauge-notifier.app"
+TEAM_RE='^TeamIdentifier='
+IS_DARWIN=0
+if [[ "$(uname -s)" == Darwin ]]; then
+  IS_DARWIN=1
+  command -v codesign >/dev/null 2>&1 || harness "codesign not found on macOS; cannot verify the notifier signature"
+else
+  echo "notice: codesign checks skipped (not macOS); bundle structure is still checked"
+fi
+
+# team_of PATH: the TeamIdentifier codesign reports ("not set" when ad-hoc),
+# or nothing when PATH is unsigned. An ad-hoc pair compares equal on purpose:
+# staging without credentials signs ad-hoc, and release.yml's
+# `sign-macos-binaries.sh --require-team` already asserts which team signed.
+team_of() {
+  local out
+  out="$(codesign -dv -- "$1" 2>&1)" || return 0
+  sed -n "/${TEAM_RE}/{s///p;q;}" <<<"$out"
+}
+
+# check_notifier_bundle ARCHIVE DIR: the archived app is a whole signed bundle
+# (#4103): Info.plist and the seal are present, and on macOS it passes
+# `codesign --verify --deep --strict` under the archived nightgauge's team.
+check_notifier_bundle() {
+  local archive="$1" dir="$2" name app f
+  name="$(basename "$archive")"
+  app="$dir/$NOTIFIER_APP"
+  tar -xzf "$archive" -C "$dir" "$NOTIFIER_APP" 2>/dev/null ||
+    harness "could not extract $NOTIFIER_APP from $archive"
+  for f in Contents/Info.plist Contents/_CodeSignature/CodeResources; do
+    if [[ ! -f "$app/$f" ]]; then
+      echo "::error::$name carries $NOTIFIER_APP without $f; the bundle is not intact (#4103)"
+      NOTIFIER_BAD=1
+      return
+    fi
+  done
+  (( IS_DARWIN )) || return
+  local out app_team bin_team
+  if ! out="$(codesign --verify --deep --strict -- "$app" 2>&1)"; then
+    echo "::error::$name: codesign --verify --deep --strict failed on $NOTIFIER_APP: $out"
+    NOTIFIER_BAD=1
+    return
+  fi
+  app_team="$(team_of "$app")"
+  bin_team="$(team_of "$dir/nightgauge")"
+  if [[ -z "$app_team" || "$app_team" != "$bin_team" ]]; then
+    echo "::error::$name: $NOTIFIER_APP is signed by team '${app_team:-none}', nightgauge by '${bin_team:-none}'; they must match (#4103)"
+    NOTIFIER_BAD=1
+    return
+  fi
+  echo "ok   $name notifier bundle verifies (--deep --strict), team $app_team matches nightgauge"
+}
+
 TARGETS=(darwin_arm64 darwin_amd64 linux_amd64)
 BIN_MISMATCH=0
 SKILLS_PRESENT=0
 NOTIFIER_BAD=0
-NOTIFIER_EXE="nightgauge-notifier.app/Contents/MacOS/nightgauge-notifier"
+NOTIFIER_EXE="$NOTIFIER_APP/Contents/MacOS/nightgauge-notifier"
 shopt -s nullglob
 for target in "${TARGETS[@]}"; do
   os="${target%_*}"
@@ -104,6 +165,7 @@ for target in "${TARGETS[@]}"; do
         echo "::error::$(basename "$archive") carries a notifier other than $BIN_DIR/$NOTIFIER_EXE: archive $got, bin $want"
         NOTIFIER_BAD=1
       fi
+      check_notifier_bundle "$archive" "$WORK/$target"
     else
       echo "::error::$(basename "$archive") lacks $NOTIFIER_EXE; macOS hook banners need it (#3249)"
       NOTIFIER_BAD=1
@@ -120,4 +182,4 @@ fi
 if (( BIN_MISMATCH || SKILLS_PRESENT || NOTIFIER_BAD )); then
   exit 1
 fi
-echo "All archive binaries match bin/, darwin archives carry the signed notifier, and no archive ships skills/."
+echo "All archive binaries match bin/, darwin archives carry the signed, intact notifier, and no archive ships skills/."

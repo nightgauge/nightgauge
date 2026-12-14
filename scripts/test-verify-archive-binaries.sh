@@ -4,7 +4,8 @@
 # Builds fixture tarballs laid out like GoReleaser's dist/, run from a temp git
 # repository so GIT_REF resolves, and asserts the three outcomes: identical
 # binaries and no skills/ -> 0, a differing binary or an archive that ships
-# skills/ -> 1, and a missing or ambiguous input or unresolvable ref -> 2
+# skills/ -> 1, a missing, incomplete or (on macOS) unverifiable notifier
+# bundle -> 1 (#3249, #4103), and a missing or ambiguous input or unresolvable ref -> 2
 # (HARNESS ERROR, nothing asserted).
 
 set -uo pipefail
@@ -26,6 +27,27 @@ g() { git -C "$1" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsi
 TARGETS=(darwin_arm64 darwin_amd64 linux_amd64)
 NOTIFIER_DIR=nightgauge-notifier.app/Contents/MacOS
 
+# On macOS the fixtures are real ad-hoc signed Mach-Os so the codesign arm runs.
+DARWIN=0
+[[ "$(uname -s)" == Darwin ]] && DARWIN=1
+
+# make_app DIR: a notifier bundle with Info.plist and a signature seal; on
+# macOS an ad-hoc signed copy of /usr/bin/true, elsewhere placeholder files.
+make_app() {
+  mkdir -p "$1/Contents/MacOS"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.nightgauge.notifier</string><key>CFBundleExecutable</key><string>nightgauge-notifier</string></dict></plist>\n' \
+    > "$1/Contents/Info.plist"
+  if [[ "$DARWIN" == 1 ]]; then
+    cp /usr/bin/true "$1/Contents/MacOS/nightgauge-notifier"
+    codesign --force --sign - "$1" 2>/dev/null \
+      || { echo "HARNESS ERROR: could not sign fixture app" >&2; exit 2; }
+  else
+    printf 'notifier\n' > "$1/Contents/MacOS/nightgauge-notifier"
+    mkdir -p "$1/Contents/_CodeSignature"
+    printf 'seal\n' > "$1/Contents/_CodeSignature/CodeResources"
+  fi
+}
+
 # pack ROOT TARGET [ENTRY...]: tar ROOT/stage/TARGET as that target's archive,
 # carrying nightgauge, LICENSE, the staged notifier app (darwin) and any extra ENTRY.
 pack() {
@@ -41,19 +63,24 @@ pack() {
 fixture() {
   local root="$WORK/$1" t os arch
   mkdir -p "$root/dist" "$root/bin/$NOTIFIER_DIR" "$root/stage" "$root/repo"
-  printf 'notifier\n' > "$root/bin/$NOTIFIER_DIR/nightgauge-notifier"
+  make_app "$root/bin/nightgauge-notifier.app"
   printf 'readme\n' > "$root/repo/README"
   { g "$root/repo" init -q && g "$root/repo" add -A && g "$root/repo" commit -qm fixture; } \
     || { echo "HARNESS ERROR: could not build fixture repository" >&2; exit 2; }
   for t in "${TARGETS[@]}"; do
     os="${t%_*}"; arch="${t#*_}"
-    printf 'binary %s\n' "$t" > "$root/bin/nightgauge-$os-$arch"
+    if [[ "$os" == darwin && "$DARWIN" == 1 ]]; then
+      cp /usr/bin/true "$root/bin/nightgauge-$os-$arch"
+      codesign --force --sign - "$root/bin/nightgauge-$os-$arch" 2>/dev/null \
+        || { echo "HARNESS ERROR: could not sign fixture binary" >&2; exit 2; }
+    else
+      printf 'binary %s\n' "$t" > "$root/bin/nightgauge-$os-$arch"
+    fi
     mkdir -p "$root/stage/$t"
     cp "$root/bin/nightgauge-$os-$arch" "$root/stage/$t/nightgauge"
     printf 'license\n' > "$root/stage/$t/LICENSE"
     if [[ "$os" == darwin ]]; then
-      mkdir -p "$root/stage/$t/$NOTIFIER_DIR"
-      cp "$root/bin/$NOTIFIER_DIR/nightgauge-notifier" "$root/stage/$t/$NOTIFIER_DIR/"
+      cp -R "$root/bin/nightgauge-notifier.app" "$root/stage/$t/"
     fi
     pack "$root" "$t"
   done
@@ -68,7 +95,7 @@ echo "verify-archive-binaries self-test"
 # 1. Archives carry the bin/ bytes and no skills/ -> 0.
 root=$(fixture same)
 rc=$(run "$root")
-if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match bin/, darwin archives carry the signed notifier, and no archive ships skills/' "$WORK/out"; then
+if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match bin/, darwin archives carry the signed, intact notifier, and no archive ships skills/' "$WORK/out"; then
   ok "identical binaries, no skills/ -> exit 0"
 else
   bad "identical binaries, no skills/ -> exit 0 (got $rc)"; cat "$WORK/out" >&2
@@ -214,6 +241,56 @@ if [[ "$rc" == 2 ]] && grep -q 'HARNESS ERROR: missing .*nightgauge-notifier' "$
   ok "missing bin/ notifier app -> exit 2 (HARNESS ERROR)"
 else
   bad "missing bin/ notifier app -> exit 2 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6d. An archived bundle without Info.plist or its seal -> 1 (#4103).
+for part in Info.plist _CodeSignature; do
+  root=$(fixture "no-$part")
+  rm -r "$root/stage/darwin_amd64/nightgauge-notifier.app/Contents/$part"
+  pack "$root" darwin_amd64
+  rc=$(run "$root")
+  if [[ "$rc" == 1 ]] && grep -q "darwin_amd64.tar.gz carries nightgauge-notifier.app without Contents/$part" "$WORK/out"; then
+    ok "archived notifier without $part -> exit 1"
+  else
+    bad "archived notifier without $part -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+  fi
+done
+
+# 6e. (macOS) a bundle tampered after signing fails codesign -> 1 (#4103).
+if [[ "$DARWIN" == 1 ]]; then
+  root=$(fixture tampered)
+  printf '<!-- tampered -->\n' >> "$root/stage/darwin_arm64/nightgauge-notifier.app/Contents/Info.plist"
+  pack "$root" darwin_arm64
+  rc=$(run "$root")
+  if [[ "$rc" == 1 ]] && grep -q 'darwin_arm64.tar.gz: codesign --verify --deep --strict failed' "$WORK/out" \
+     && grep -q 'darwin_amd64.tar.gz notifier bundle verifies' "$WORK/out"; then
+    ok "tampered notifier bundle -> exit 1 (codesign verify)"
+  else
+    bad "tampered notifier bundle -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+  fi
+
+  # 6f. (macOS) an unsigned archived nightgauge beside a signed app -> 1.
+  root=$(fixture team)
+  for b in "$root/bin/nightgauge-darwin-amd64" "$root/stage/darwin_amd64/nightgauge"; do
+    codesign --remove-signature "$b" || { echo "HARNESS ERROR: could not unsign fixture" >&2; exit 2; }
+  done
+  pack "$root" darwin_amd64
+  rc=$(run "$root")
+  if [[ "$rc" == 1 ]] \
+     && grep -q "darwin_amd64.tar.gz: nightgauge-notifier.app is signed by team 'not set', nightgauge by 'none'" "$WORK/out"; then
+    ok "notifier and nightgauge signed by different teams -> exit 1"
+  else
+    bad "team mismatch -> exit 1 (got $rc)"; cat "$WORK/out" >&2
+  fi
+else
+  echo "  skip codesign cases (not macOS)"
+  root=$(fixture notice)
+  rc=$(run "$root")
+  if [[ "$rc" == 0 ]] && grep -q 'notice: codesign checks skipped (not macOS)' "$WORK/out"; then
+    ok "off macOS -> codesign skipped with a notice"
+  else
+    bad "off macOS notice (got $rc)"; cat "$WORK/out" >&2
+  fi
 fi
 
 # 7. An archive without a nightgauge binary -> 2.
