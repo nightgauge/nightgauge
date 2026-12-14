@@ -7844,6 +7844,27 @@ non-default, and its tooltip names the URL and the variable or setting that set
 it. `nightgauge doctor` prints the URL the daemon would use in its
 `platform_url` check ([DOCTOR.md § NGD047](DOCTOR.md#ngd047)).
 
+### Signing in with GitHub
+
+The daemon signs you in with GitHub's device flow, run directly against GitHub
+with Nightgauge's public OAuth client ID and no client secret. It then exchanges
+the GitHub token at the platform's `POST /v1/auth/github`, presenting that token
+as the `Authorization: Bearer` credential (#4049). A refused exchange (no
+response, 401 or 403) reports that your account could not be signed in; it is
+never shown as the platform being offline.
+
+| Variable                      | Default              | Description                                     |
+| ----------------------------- | -------------------- | ----------------------------------------------- |
+| `NIGHTGAUGE_GITHUB_CLIENT_ID` | none                 | GitHub OAuth client ID for the device flow      |
+| `NIGHTGAUGE_GITHUB_OAUTH_URL` | `https://github.com` | GitHub host for the device flow (e.g. GHE host) |
+
+Release builds do not embed a client ID yet, so set `NIGHTGAUGE_GITHUB_CLIENT_ID`
+in the daemon's environment to sign in from it. Without one, sign-in fails with
+"GitHub sign-in is not configured" and sends nothing. A build can embed an ID
+with `-ldflags "-X github.com/nightgauge/nightgauge/internal/platform.GitHubOAuthClientID=<id>"`,
+which the variable overrides. `NIGHTGAUGE_GITHUB_OAUTH_URL` must use `https`
+(plain `http` only for a loopback host).
+
 ### Environment Variables
 
 | Variable                                      | Default                      | Description                                              |
