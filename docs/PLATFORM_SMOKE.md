@@ -1,22 +1,16 @@
 # Platform Smoke
 
 `.github/workflows/platform-smoke.yml` runs `scripts/platform-smoke.sh` on
-`workflow_dispatch` against the **real** production platform API, in two tiers:
-
-- **Anonymous, always.** `GET /v1/health` must answer `200` with
-  `status: "ok"`, and the user-scoped routes `GET /v1/analytics/health` and
-  `GET /v1/audit/reports` must refuse a caller with no credential (`401`). A
-  `2xx` there is a route open to the world and fails the run as `FAIL (open)`.
-  The hosted API no longer answers a caller with no credential, so this tier
-  fails against production until
-  [#4049](https://github.com/nightgauge/nightgauge/issues/4049) replaces it
-  with credentialed checks.
-- **Signed-in, when `PLATFORM_SMOKE_SESSION_TOKEN` is set.** It authenticates
-  as a dedicated test account and calls every platform-backed surface the Go
-  daemon talks to, asserting on HTTP status codes and — for Health — that the 200
-  body is a `PipelineHealthScore` (`compositeScore`, `compositeGrade`,
-  `computedAt`, `periodDays`, `totalRunsAnalyzed`). A 200 whose body is some other
-  contract still blanks the VSCode Health tab.
+`workflow_dispatch` against the **real** production platform API, as one
+credentialed tier (#4115). The platform API answers only credentialed
+requests, so every probe, `GET /v1/health` included, sends
+`PLATFORM_SMOKE_API_KEY` as `Authorization: Bearer`. It authenticates as a
+dedicated test account and calls every platform-backed surface the Go daemon
+talks to, asserting on HTTP status codes, on `GET /v1/health` answering
+`status: "ok"`, and — for Health — that the 200 body is a `PipelineHealthScore`
+(`compositeScore`, `compositeGrade`, `computedAt`, `periodDays`,
+`totalRunsAnalyzed`). A 200 whose body is some other contract still blanks the
+VSCode Health tab. No probe is anonymous and none expects a `401`.
 
 **When to run it.** The project keeps no hosted pre-production deployment of
 the platform. Pre-release verification is the Docker E2E stack plus smoke tests
@@ -31,11 +25,8 @@ provisioned, and because a scheduled run attaches its check-run to `main`'s HEAD
 commit, it made the post-merge verification `AGENTS.md` mandates report a
 failure against unrelated merges.
 
-**The token is optional and not provisioned (#2425).** Production is
-smoke-tested with a license key after every platform deploy, in the platform
-repository, so nobody keeps a session JWT for a dedicated production account
-here. A dispatch without it runs the anonymous tier and skips the signed-in
-one, saying so (see [below](#an-unset-token-skips-the-signed-in-tier)).
+**The key is optional.** A dispatch without it makes no request and says so
+(see [below](#an-unset-key-skips-the-run)).
 
 This exists because every other test tier for the platform integration (unit
 tests, the Go/vitest mocks) runs against a stub, and the defect that epic
@@ -47,7 +38,7 @@ for the full rationale.
 
 ## What it exercises
 
-The signed-in tier, sourced directly from `internal/platform/*.go` (the Go daemon's own platform
+The probe set, sourced directly from `internal/platform/*.go` (the Go daemon's own platform
 client) — not guessed:
 
 | Surface                             | Method + path                  | Source                                               |
@@ -101,9 +92,9 @@ that is real signal, not noise.
 
 ## Optional secret
 
-| Name                           | Kind                  | Purpose                                                                                                                                                                                                                                                                                                      |
-| ------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PLATFORM_SMOKE_SESSION_TOKEN` | Repository **secret** | A signed-in session JWT for a **dedicated production test account** — never a maintainer's personal credential. This is the same credential shape the Go daemon receives via `platform.setSessionToken` (#742) and prefers over `NIGHTGAUGE_API_KEY`/license key (`internal/platform/client.go` `bearer()`). |
+| Name                     | Kind                  | Purpose                                                                                                                                                                                                                                      |
+| ------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLATFORM_SMOKE_API_KEY` | Repository **secret** | An API key for a **dedicated production test account** — never a maintainer's personal credential. It is sent as `Authorization: Bearer`, the shape the Go daemon sends for `NIGHTGAUGE_API_KEY` (`internal/platform/client.go` `bearer()`). |
 
 The target is the public API the daemon uses (`DefaultConfig` in
 `internal/platform/client.go`), so the workflow needs no base-URL variable. A
@@ -114,31 +105,29 @@ Set the secret under **Settings → Secrets and variables → Actions**, or via
 `gh`:
 
 ```bash
-gh secret set PLATFORM_SMOKE_SESSION_TOKEN --repo nightgauge/nightgauge
+gh secret set PLATFORM_SMOKE_API_KEY --repo nightgauge/nightgauge
 ```
 
-### An unset token skips the signed-in tier
+### An unset key skips the run
 
-`scripts/platform-smoke.sh` checks the token before making any network call.
+`scripts/platform-smoke.sh` checks the key before making any network call.
 When it is empty, the script prints a `::notice::` titled "Platform smoke:
-signed-in probes skipped", adds a "Signed-in probes skipped." line to the job
-summary, runs only the anonymous tier, and exits on that tier's result. The
-skip is never silent: a canary that reads as green while proving nothing is
-worse than none (see nightgauge/nightgauge#732 and #744), so the notice says
-exactly what did not run. A set token runs both tiers, and any `401`/`403` on
-the signed-in tier still fails loudly.
+probes skipped" naming `PLATFORM_SMOKE_API_KEY`, adds a "Probes skipped." line
+to the job summary, makes no request, and exits `0`. The skip is never silent:
+a canary that reads as green while proving nothing is worse than none (see
+nightgauge/nightgauge#732 and #744), so the notice says exactly what did not
+run. A set key runs every probe, and any `401`/`403` fails loudly.
 
-### Rotating `PLATFORM_SMOKE_SESSION_TOKEN`
+### Rotating `PLATFORM_SMOKE_API_KEY`
 
-Session JWTs expire. When the token stops working (the workflow starts
-failing every endpoint with 401, not just the plan-gated pair above):
+When the key is revoked or expires (the workflow starts failing every endpoint
+with 401, not just the plan-gated pair above):
 
 1. Sign in to the platform as the dedicated test account (never a
    personal/maintainer account — this credential lives in a shared CI secret).
-2. Capture the session JWT the sign-in flow issues (the same value VSCode
-   stores in `platform.accessToken` on sign-in).
-3. `gh secret set PLATFORM_SMOKE_SESSION_TOKEN --repo nightgauge/nightgauge`,
-   pasting the new token when prompted (or via `--body`, sourced from a local
+2. Issue a new API key for that account and revoke the old one.
+3. `gh secret set PLATFORM_SMOKE_API_KEY --repo nightgauge/nightgauge`,
+   pasting the new key when prompted (or via `--body`, sourced from a local
    environment variable — never a literal on the command line, which would
    land in shell history).
 4. `gh workflow run platform-smoke.yml --repo nightgauge/nightgauge` and
@@ -221,13 +210,12 @@ dimensions}` the Health tab used to decode) fails the run as
   section); against the mock, an unmapped path answers an empty `200`, which a
   status-only probe called `PASS`. The shape assertion is what makes it red.
 
-- A missing `PLATFORM_SMOKE_SESSION_TOKEN` skips the signed-in tier: the run
-  prints the notice and the summary line, calls no signed-in surface, sends no
-  bearer, and exits `0` when the anonymous tier passes. With no token, a
-  user-scoped route that answers an anonymous caller with `2xx` fails the run
-  as `FAIL (open)`, and an API health that answers `503` fails it too. An
-  unset base URL is not a failure: it means the public API.
-- The workflow is dispatch-only, passes the production test account's token,
+- A missing `PLATFORM_SMOKE_API_KEY` skips the run: the script prints the
+  notice and the summary line, makes no request at all, and exits `0`. With the
+  key set, every request carries the bearer, and an API health that answers
+  `503` fails the run. An unset base URL is not a failure: it means the public
+  API.
+- The workflow is dispatch-only, passes the production test account's API key,
   and names no other deployment.
 - The credential is actually sent as the bearer (so masking isn't silently
   hiding a broken auth header) and never appears in the script's own output.
@@ -236,7 +224,7 @@ dimensions}` the Health tab used to decode) fails the run as
 supplying the real secret and dispatching the workflow**: that the production
 API is reachable, that every endpoint's response _shape_ matches what
 `internal/platform/*.go` expects (the mock returns `{}` except for the shapes
-asserted above), that the `PLATFORM_SMOKE_SESSION_TOKEN` a maintainer
+asserted above), that the `PLATFORM_SMOKE_API_KEY` a maintainer
 provisions actually carries the right scopes/role for every route (in
 particular the audit endpoints' owner/admin role requirement), and that the
 dedicated test account is on the enterprise plan tier the retention/integrity

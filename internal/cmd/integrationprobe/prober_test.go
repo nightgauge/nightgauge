@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -231,7 +232,8 @@ func TestProbe_AuthHeaderInjection(t *testing.T) {
 }
 
 func TestProbe_PerEntryAuthOverride(t *testing.T) {
-	// HEALTH endpoints carry auth_mode: none and must NOT receive the global token.
+	// A webhook receiver authenticates by signature, so an auth_mode: none
+	// override on one must NOT receive the global token.
 	var sawAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawAuth = r.Header.Get("Authorization")
@@ -243,7 +245,7 @@ func TestProbe_PerEntryAuthOverride(t *testing.T) {
 	manifest := &EndpointManifest{
 		Version: 1,
 		Groups: map[string][]EndpointEntry{
-			"HEALTH": {{Method: "GET", Path: "/health", AuthMode: AuthModeNone}},
+			"WEBHOOKS": {{Method: "POST", Path: "/v1/webhooks/github", AuthMode: AuthModeNone}},
 		},
 	}
 	_, err := Probe(context.Background(), &http.Client{Timeout: 2 * time.Second},
@@ -253,6 +255,92 @@ func TestProbe_PerEntryAuthOverride(t *testing.T) {
 	}
 	if sawAuth != "" {
 		t.Errorf("Authorization header leaked to AuthModeNone endpoint: %q", sawAuth)
+	}
+}
+
+// isWebhookReceiver reports whether e is an inbound webhook receiver: a POST
+// whose path has a "webhooks" segment followed by at least one more segment.
+// It is the only kind of entry allowed to probe without a credential (#4115).
+func isWebhookReceiver(e EndpointEntry) bool {
+	if !strings.EqualFold(e.Method, http.MethodPost) {
+		return false
+	}
+	segs := strings.Split(strings.Trim(e.Path, "/"), "/")
+	for i, s := range segs {
+		if s == "webhooks" && i+1 < len(segs) && segs[i+1] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIsWebhookReceiver(t *testing.T) {
+	cases := []struct {
+		e    EndpointEntry
+		want bool
+	}{
+		{EndpointEntry{Method: "POST", Path: "/v1/webhooks/github"}, true},
+		{EndpointEntry{Method: "GET", Path: "/health"}, false},
+		{EndpointEntry{Method: "GET", Path: "/v1/webhooks"}, false},
+		{EndpointEntry{Method: "POST", Path: "/v1/webhooks"}, false},
+		{EndpointEntry{Method: "GET", Path: "/v1/webhooks/github"}, false},
+		{EndpointEntry{Method: "post", Path: "/v1/webhooks/github"}, true},
+		{EndpointEntry{Method: "POST", Path: "/v1/webhooks/"}, false},
+		{EndpointEntry{Method: "POST", Path: "/v1/my-webhooks/x"}, false},
+	}
+	for _, c := range cases {
+		if got := isWebhookReceiver(c.e); got != c.want {
+			t.Errorf("isWebhookReceiver(%s %s) = %v, want %v", c.e.Method, c.e.Path, got, c.want)
+		}
+	}
+}
+
+// unauthenticatedNonReceivers names every entry that opts out of the
+// credential without being a webhook receiver.
+func unauthenticatedNonReceivers(m *EndpointManifest) []string {
+	var bad []string
+	for group, entries := range m.Groups {
+		for _, e := range entries {
+			if e.AuthMode == AuthModeNone && !isWebhookReceiver(e) {
+				bad = append(bad, group+" "+e.Method+" "+e.Path)
+			}
+		}
+	}
+	return bad
+}
+
+func TestUnauthenticatedNonReceivers_FlagsNonReceiver(t *testing.T) {
+	m := &EndpointManifest{Groups: map[string][]EndpointEntry{
+		"HEALTH":   {{Method: "GET", Path: "/health", AuthMode: AuthModeNone}},
+		"WEBHOOKS": {{Method: "POST", Path: "/v1/webhooks/github", AuthMode: AuthModeNone}},
+	}}
+	got := unauthenticatedNonReceivers(m)
+	if len(got) != 1 || got[0] != "HEALTH GET /health" {
+		t.Errorf("unauthenticatedNonReceivers = %v, want [HEALTH GET /health]", got)
+	}
+}
+
+// repoManifestPath is the on-disk copy of the embedded default.yaml.
+const repoManifestPath = "../../../configs/integration-platform-endpoints.yaml"
+
+// The platform API answers only credentialed requests (#4115): no manifest
+// entry may opt out of the credential unless it is a webhook receiver.
+func TestManifests_NoUnauthenticatedEntriesExceptWebhookReceivers(t *testing.T) {
+	embedded, err := DefaultManifest()
+	if err != nil {
+		t.Fatalf("DefaultManifest: %v", err)
+	}
+	onDisk, err := LoadManifest(repoManifestPath)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	for name, m := range map[string]*EndpointManifest{"embedded": embedded, "configs": onDisk} {
+		for _, b := range unauthenticatedNonReceivers(m) {
+			t.Errorf("%s manifest: %s has auth_mode: none but is not a webhook receiver", name, b)
+		}
+	}
+	if !reflect.DeepEqual(embedded, onDisk) {
+		t.Errorf("embedded default.yaml and %s differ", repoManifestPath)
 	}
 }
 

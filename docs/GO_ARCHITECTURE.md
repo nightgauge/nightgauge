@@ -224,7 +224,7 @@ internally. `oapi-codegen` generates a typed Go client from the platform's
 
 ```text
 internal/platform/
-├── client.go     — platform.Client: wraps generated OpenAPI client, health polling,
+├── client.go     — platform.Client: wraps generated OpenAPI client, credentialed health polling,
 │                   connectivity state machine (online → degraded → offline)
 ├── license.go    — LicenseService: validate + cache (24h TTL, 7-day grace period)
 ├── skills.go     — SkillService: resolve + LRU cache
@@ -246,7 +246,7 @@ internal/platform/
 | `platform.getUsageSummary`     | `GET /v1/dashboard/usage/summary` | Usage dashboard data        |
 | `platform.getTeamMembers`      | `GET /v1/team/{teamId}/members`   | Team roster                 |
 | `platform.createPortalSession` | `POST /v1/auth/session`           | Billing portal redirect URL |
-| `platform.healthCheck`         | `GET /v1/health`                  | Platform API health         |
+| `platform.healthCheck`         | `GET /v1/health` (credentialed)   | Platform API health         |
 
 **Offline fallback:**
 
