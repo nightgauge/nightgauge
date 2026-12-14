@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A recheck after a credential change no longer returns a stale answer
+  (#4131).** `OfflineManager.checkNow()` used to join a health check already
+  in flight, which had read the old credential. It now starts a fresh check,
+  and a check that resolves late can no longer overwrite a newer result.
+
 ### Changed
 
 - **The release gate checks the notifier icon off macOS too (#4110).**

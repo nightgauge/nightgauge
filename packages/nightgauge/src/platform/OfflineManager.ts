@@ -49,6 +49,10 @@ export class OfflineManager implements vscode.Disposable {
   private _consecutiveFailures = 0;
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _inFlight: Promise<void> | null = null;
+  /** Sequence of the most recently started check. */
+  private _startedSeq = 0;
+  /** Sequence of the check whose result was last applied to the state. */
+  private _appliedSeq = 0;
 
   // Config
   private readonly _config: Required<Omit<OfflineManagerConfig, "getCredential">>;
@@ -126,9 +130,14 @@ export class OfflineManager implements vscode.Disposable {
   /**
    * Run one health check now, outside the timer — e.g. right after a sign-in
    * or sign-out, so the state does not wait a full interval to catch up.
+   *
+   * Always starts a fresh check, even when one is in flight: a check that began
+   * before the request read the old credential, so joining it would resolve
+   * with a stale answer (#4131). The returned promise settles after this
+   * request's own check.
    */
   checkNow(): Promise<void> {
-    return this._tick();
+    return this._startCheck();
   }
 
   dispose(): void {
@@ -139,17 +148,39 @@ export class OfflineManager implements vscode.Disposable {
 
   // --- State machine (private) ---
 
-  /** One check at a time: a trigger during a check joins the pending one. */
+  /**
+   * Periodic trigger: joins a check already in flight instead of piling slow
+   * checks up on the interval. `checkNow()` starts a fresh check instead.
+   */
   private _tick(): Promise<void> {
-    if (!this._inFlight) {
-      this._inFlight = this._runCheck().finally(() => {
-        this._inFlight = null;
-      });
-    }
-    return this._inFlight;
+    return this._inFlight ?? this._startCheck();
   }
 
-  private async _runCheck(): Promise<void> {
+  /** Start a new check; it becomes the in-flight one until it settles. */
+  private _startCheck(): Promise<void> {
+    const seq = ++this._startedSeq;
+    const run: Promise<void> = this._runCheck(seq).finally(() => {
+      // A newer check may have replaced this one; leave that one in place.
+      if (this._inFlight === run) this._inFlight = null;
+    });
+    this._inFlight = run;
+    return run;
+  }
+
+  /**
+   * Apply a check's result only when no newer check has applied one, so an
+   * older check that resolves late never overwrites a newer answer (#4131).
+   */
+  private _applyIfCurrent(seq: number, apply: () => void): void {
+    if (seq <= this._appliedSeq) {
+      this._logger?.debug(`[OfflineManager] discarding stale result of check ${seq}`);
+      return;
+    }
+    this._appliedSeq = seq;
+    apply();
+  }
+
+  private async _runCheck(seq: number): Promise<void> {
     let credential: string | null = null;
     if (this._getCredential) {
       try {
@@ -165,12 +196,15 @@ export class OfflineManager implements vscode.Disposable {
       }
       if (!credential) {
         // No credential: say so, and send nothing (#4114).
-        this._consecutiveFailures = 0;
-        this._transition("signed_out", "no stored credential — no check made");
+        this._applyIfCurrent(seq, () => {
+          this._consecutiveFailures = 0;
+          this._transition("signed_out", "no stored credential — no check made");
+        });
         return;
       }
     }
-    this._handleResult(await this._performCheck(credential));
+    const outcome = await this._performCheck(credential);
+    this._applyIfCurrent(seq, () => this._handleResult(outcome));
   }
 
   private async _performCheck(credential: string | null): Promise<CheckOutcome> {
