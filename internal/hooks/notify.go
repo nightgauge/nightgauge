@@ -1,11 +1,15 @@
 package hooks
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/nightgauge/nightgauge/internal/shippedfiles"
 )
 
 // NotifyResult is the output of the notification hook.
@@ -43,7 +47,7 @@ var defaultTitles = map[NotifyEvent]string{
 const NotifyDisableEnv = "NIGHTGAUGE_NOTIFY_DISABLE"
 
 // deliverNotification posts the notification. Tests replace it to count
-// deliveries without starting osascript, notify-send or PowerShell.
+// deliveries without starting the notifier app, notify-send or PowerShell.
 var deliverNotification = deliverForPlatform
 
 // NotifyTitle returns the banner title for event, or the generic "Nightgauge"
@@ -104,16 +108,39 @@ func EvaluateNotifyJSON(event NotifyEvent, message string) ([]byte, error) {
 	return json.Marshal(result)
 }
 
-// notifyMacOS sends a notification via osascript on macOS.
-func notifyMacOS(title, message string) NotifyResult {
-	// Escape for AppleScript
-	safeTitle := escapeAppleScript(title)
-	safeMsg := escapeAppleScript(message)
+// runNotifyCommand starts a notifier process and waits for it. Tests replace
+// it to capture the command without running it.
+var runNotifyCommand = (*exec.Cmd).Run
 
-	script := `display notification "` + safeMsg + `" with title "` + safeTitle + `"`
-	cmd := exec.Command("osascript", "-e", script)
-	if err := cmd.Run(); err != nil {
-		return NotifyResult{Sent: false, Platform: "darwin", Error: err.Error()}
+// macOSNotifyCommand builds the notifier invocation. Title and message travel
+// as argv elements, never through a shell or a script, so nothing is escaped.
+func macOSNotifyCommand(appPath, title, message string) *exec.Cmd {
+	exe := filepath.Join(appPath, "Contents", "MacOS", "nightgauge-notifier")
+	return exec.Command(exe, "--title", title, "--message", message)
+}
+
+// notifyMacOS posts the banner through the signed nightgauge-notifier.app
+// (#3249). Notification Center attributes a banner to the bundle that posts
+// it: osascript credited Script Editor, and a click opened Untitled.scpt.
+// The helper carries the Nightgauge bundle identity, and a click on its
+// banner only relaunches it, which exits.
+func notifyMacOS(title, message string) NotifyResult {
+	// Located, not digest-pinned like the script payloads: the bundle is
+	// Developer ID signed per release, so its bytes cannot be pinned in the
+	// binary, and it sits beside the binary at the binary's own trust level.
+	app, err := shippedfiles.Locate(shippedfiles.MacNotifier, shippedfiles.MacNotifierSource)
+	if err != nil {
+		return NotifyResult{Sent: false, Platform: "darwin", Error: "nightgauge notifier not found: " + err.Error()}
+	}
+	cmd := macOSNotifyCommand(app, title, message)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := runNotifyCommand(cmd); err != nil {
+		msg := err.Error()
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			msg += ": " + detail
+		}
+		return NotifyResult{Sent: false, Platform: "darwin", Error: msg}
 	}
 	return NotifyResult{Sent: true, Platform: "darwin"}
 }
@@ -163,13 +190,6 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($template)
 		return NotifyResult{Sent: false, Platform: "windows", Error: err.Error()}
 	}
 	return NotifyResult{Sent: true, Platform: "windows"}
-}
-
-// escapeAppleScript escapes special characters for AppleScript strings.
-func escapeAppleScript(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return s
 }
 
 // escapeLinuxNotifyCommand escapes special characters for Linux notification commands.

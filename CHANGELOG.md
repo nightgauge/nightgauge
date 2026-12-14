@@ -16,6 +16,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **macOS notifications come from Nightgauge, not Script Editor (#3249).**
+  The Notification hook posted banners with `osascript`, so macOS credited
+  them to Script Editor and a click opened `Untitled.scpt`. Banners now post
+  through `nightgauge-notifier.app` (bundle id `com.nightgauge.notifier`), a
+  Developer ID signed, notarized and stapled helper that ships in both darwin
+  VSIXs, the darwin release archives and the Homebrew cask. A click opens
+  nothing. The first banner asks for notification permission. A `go install`
+  build has no helper and reports `notifier not found` instead of posting;
+  build it with `make darwin-notifier` and point
+  `NIGHTGAUGE_SHIPPED_FILES_DIR` at the checkout to restore banners.
+
 - **The merge queue collapses a WIP-carrying PR that merged its base once
   (#4099).** Under non-`PR_TITLE` squash defaults, such a PR was refused with
   `squash_defaults`. It now collapses onto the merge base read from the REST

@@ -11,6 +11,14 @@ and this project adheres to
 
 ### Changed
 
+- **macOS notifications come from Nightgauge, not Script Editor (#3249).**
+  The Notification hook posted banners with `osascript`, so macOS credited
+  them to Script Editor and a click opened `Untitled.scpt`. Banners now post
+  through `nightgauge-notifier.app` (bundle id `com.nightgauge.notifier`), a
+  Developer ID signed, notarized and stapled helper that ships in both darwin
+  VSIXs, the darwin release archives and the Homebrew cask. A click opens
+  nothing. The first banner asks for notification permission.
+
 - **The dashboard stops recomputing analytics on every pipeline event (#4001).**
   Token-usage and tool-call updates reuse the per-mode cost rollup, the
   budget-vs-actual stats and the cost-cap rows until the run history or the

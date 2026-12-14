@@ -584,6 +584,8 @@ REQUIRED_FILES=(
   scripts/verify-archive-binaries.sh
   scripts/test-verify-darwin-universal.sh
   scripts/verify-darwin-universal.sh
+  scripts/test-build-darwin-notifier.sh
+  scripts/build-darwin-notifier.sh
   scripts/test-check-shipped-code.sh
   packages/nightgauge/scripts/check-shipped-code.sh
   scripts/test-scrub-evidence.sh
@@ -2306,6 +2308,12 @@ run_group "verify-archive-binaries.sh regression suite" \
 #       different binary (1) and a missing input (2, HARNESS ERROR).
 run_group "verify-darwin-universal.sh regression suite" \
   bash scripts/test-verify-darwin-universal.sh
+
+# 1b2c-notifier. build-darwin-notifier.sh regression suite (#3249): builds the
+#       notifier app and asserts its bundle id, universal executable, and that
+#       a bad invocation exits 2 without posting a banner.
+run_group "build-darwin-notifier.sh regression suite" \
+  bash scripts/test-build-darwin-notifier.sh
 
 # 1b2d. check-shipped-code.sh regression suite (#2320, #2321) — the scan of
 #       what the VSIX ships for the shapes a static malware scanner matches on

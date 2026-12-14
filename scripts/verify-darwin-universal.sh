@@ -22,6 +22,12 @@
 # exactly `x86_64 arm64` and that its sha256 equals the universal file's. Both
 # darwin bin/ binaries must equal it too.
 #
+# The notifier app (#3249): BIN_DIR/nightgauge-notifier.app must exist, its
+# executable must be universal, and each darwin VSIX must carry
+# extension/dist/nightgauge-notifier.app/Contents/MacOS/nightgauge-notifier and
+# .../Contents/Info.plist byte-identical to BIN_DIR's. A missing bundle is a
+# HARNESS ERROR (exit 2); a thin or differing one fails (exit 1).
+#
 # Exit codes:
 #   0  every darwin VSIX binary and darwin bin/ binary is the universal file
 #   1  at least one is thin or differs (each is named)
@@ -75,6 +81,30 @@ check() {
   fi
 }
 
+NOTIFIER="$BIN_DIR/nightgauge-notifier.app"
+NOTIFIER_EXE="Contents/MacOS/nightgauge-notifier"
+NOTIFIER_PLIST="Contents/Info.plist"
+[[ -f "$NOTIFIER/$NOTIFIER_EXE" && -f "$NOTIFIER/$NOTIFIER_PLIST" ]] ||
+  harness "missing $NOTIFIER (did 'make darwin-notifier' run?)"
+NOTIFIER_ARCHS="$(lipo -archs "$NOTIFIER/$NOTIFIER_EXE" 2>/dev/null)"
+if [[ "$NOTIFIER_ARCHS" != "x86_64 arm64" ]]; then
+  echo "::error::$NOTIFIER is not universal: lipo -archs gives '${NOTIFIER_ARCHS:-not a Mach-O}', want 'x86_64 arm64'"
+  BAD=1
+fi
+
+# check_notifier LABEL ROOT: ROOT/nightgauge-notifier.app must match $NOTIFIER.
+check_notifier() {
+  local label="$1" root="$2" f
+  for f in "$NOTIFIER_EXE" "$NOTIFIER_PLIST"; do
+    if [[ "$(sha256 "$root/nightgauge-notifier.app/$f")" != "$(sha256 "$NOTIFIER/$f")" ]]; then
+      echo "::error::$label carries a nightgauge-notifier.app/$f other than $NOTIFIER's"
+      BAD=1
+    else
+      echo "ok   $label nightgauge-notifier.app/$f"
+    fi
+  done
+}
+
 for arch in amd64 arm64; do
   bin="$BIN_DIR/nightgauge-darwin-$arch"
   [[ -f "$bin" ]] || harness "missing $bin (did 'make build-all' run?)"
@@ -126,10 +156,14 @@ for target in darwin-arm64 darwin-x64; do
   unzip -q -o "$vsix" extension/dist/bin/nightgauge -d "$WORK/$target" 2>/dev/null ||
     harness "no extension/dist/bin/nightgauge inside $vsix"
   check "$(basename "$vsix")" "$WORK/$target/extension/dist/bin/nightgauge"
+  unzip -q -o "$vsix" "extension/dist/nightgauge-notifier.app/$NOTIFIER_EXE" \
+    "extension/dist/nightgauge-notifier.app/$NOTIFIER_PLIST" -d "$WORK/$target" 2>/dev/null ||
+    harness "no extension/dist/nightgauge-notifier.app inside $vsix"
+  check_notifier "$(basename "$vsix")" "$WORK/$target/extension/dist"
 done
 
 if (( BAD )); then
   echo "::error::a darwin VSIX or bin/ binary is not the signed universal file (#3161)"
   exit 1
 fi
-echo "Both darwin VSIXs and bin/ binaries carry the universal file."
+echo "Both darwin VSIXs and bin/ binaries carry the universal file and the notifier app."

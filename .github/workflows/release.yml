@@ -354,6 +354,14 @@ jobs:
       - name: Join the darwin binaries into one universal Mach-O
         run: make darwin-universal
 
+      # The helper app that posts macOS banners as Nightgauge rather than
+      # Script Editor (#3249). Signed with the binaries below and shipped in
+      # both darwin VSIXs as dist/nightgauge-notifier.app.
+      - name: Build the macOS notifier app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make darwin-notifier VERSION="$VERSION"
+
       # Sign before anything packages these binaries. The VSIX freezes whatever
       # is in dist/bin/, and GoReleaser copies bin/ into the archives and the
       # cask (.goreleaser.yml hooks.post), so signing afterwards would ship an
@@ -373,7 +381,8 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           bash scripts/sign-macos-binaries.sh --require-team RZJPN7Y7BG \
-            bin/nightgauge-darwin-universal
+            bin/nightgauge-darwin-universal \
+            bin/nightgauge-notifier.app
           cp bin/nightgauge-darwin-universal bin/nightgauge-darwin-amd64
           cp bin/nightgauge-darwin-universal bin/nightgauge-darwin-arm64
 
@@ -480,8 +489,14 @@ jobs:
             [[ -f "$SRC" ]] || { echo "ERROR: missing $SRC (did 'make build-all' run?)"; exit 1; }
             cp "$SRC" dist/bin/nightgauge
             chmod +x dist/bin/nightgauge
+            # Only darwin VSIXs ship the notifier app (#3249); ditto keeps its signature.
+            rm -rf dist/nightgauge-notifier.app
+            case "$T" in
+              darwin-*) ditto ../../bin/nightgauge-notifier.app dist/nightgauge-notifier.app ;;
+            esac
             npx @vscode/vsce@3.9.2 package --no-dependencies --target "$T" ${CHANNEL[@]+"${CHANNEL[@]}"}
           done
+          rm -rf dist/nightgauge-notifier.app
           echo "Packaged:"; ls -1 *.vsix
 
       # The VSIX binaries are cross-compiled, so the bundle check below needs one
@@ -533,6 +548,30 @@ jobs:
             # the only check that speaks for what a user installs -- and the
             # 0.4.2 Open VSX publish is the standing reminder that a step's own
             # success line is not evidence.
+            # The notifier app (#3249): in darwin VSIXs, Developer ID signed
+            # with the hardened runtime when signing is expected; never in linux.
+            NOTIFIER_EXE='extension/dist/nightgauge-notifier.app/Contents/MacOS/nightgauge-notifier'
+            case "$VSIX" in
+              *darwin*)
+                grep -q "$NOTIFIER_EXE" <<<"$LISTING" \
+                  || { echo "ERROR: $VSIX missing nightgauge-notifier.app"; exit 1; }
+                if [[ -n "${APPLE_SIGNING_EXPECTED:-}" ]]; then
+                  NOTIFIER_TMP="$(mktemp -d "$RUNNER_TEMP/vsix-notifier.XXXXXX")"
+                  unzip -q "$VSIX" 'extension/dist/nightgauge-notifier.app/*' -d "$NOTIFIER_TMP"
+                  SIGNATURE="$(codesign -dvvv "$NOTIFIER_TMP/extension/dist/nightgauge-notifier.app" 2>&1 || true)"
+                  grep -q 'Authority=Developer ID Application' <<<"$SIGNATURE" \
+                    || { echo "ERROR: $VSIX ships a notifier app that is not Developer ID signed"; exit 1; }
+                  grep -q 'flags=0x10000(runtime)' <<<"$SIGNATURE" \
+                    || { echo "ERROR: $VSIX notifier app lacks the hardened runtime"; exit 1; }
+                  rm -rf "$NOTIFIER_TMP"
+                fi
+                ;;
+              *)
+                if grep -q 'nightgauge-notifier.app' <<<"$LISTING"; then
+                  echo "ERROR: $VSIX is not a darwin VSIX but ships nightgauge-notifier.app"; exit 1
+                fi
+                ;;
+            esac
             case "$VSIX" in
               *darwin*)
                 unzip -p "$VSIX" extension/dist/bin/nightgauge > "$RUNNER_TEMP/packaged-bin"

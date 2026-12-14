@@ -123,6 +123,16 @@ cp "$REPO_ROOT/bin/nightgauge" "$DIST_BIN/nightgauge"
 chmod +x "$DIST_BIN/nightgauge"
 echo "    Copied to dist/bin/nightgauge"
 
+# macOS banners post through the notifier app (#3249); without it the
+# Notification hook reports "nightgauge notifier not found".
+if [[ "$(uname -s)" == Darwin ]] && command -v swiftc >/dev/null 2>&1; then
+  echo "==> Building macOS notifier app into extension dist/..."
+  bash "$REPO_ROOT/scripts/build-darwin-notifier.sh" "$PKG_DIR/dist" \
+    || echo "WARNING: notifier app build failed; macOS banners will not post" >&2
+elif [[ "$(uname -s)" == Darwin ]]; then
+  echo "WARNING: swiftc not found; skipping the notifier app, macOS banners will not post" >&2
+fi
+
 echo "==> Building Nightgauge SDK CLI (required by Codex stage runner)..."
 npm run -w @nightgauge/sdk build
 

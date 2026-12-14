@@ -6,6 +6,10 @@
 # Usage:
 #   sign-macos-binaries.sh [--require-team TEAMID] BINARY...
 #
+#   A BINARY may also be an app bundle directory ending in .app, such as
+#   bin/nightgauge-notifier.app (#3249). codesign signs the bundle as a unit,
+#   and a notarized bundle is stapled.
+#
 #   --require-team TEAMID  Required mode, used by release.yml (#3064). Missing
 #                          credentials are fatal, and after signing every binary
 #                          must report TeamIdentifier=TEAMID and the hardened
@@ -55,6 +59,8 @@
 # Apple, which Gatekeeper checks online, so notarization is worth doing even
 # though the ticket cannot be attached to the file. This script therefore
 # notarizes when it can and never treats an unstaplable binary as a failure.
+# An .app bundle is stapled after notarization; a staple failure is a warning,
+# like a notarization failure.
 
 set -uo pipefail
 
@@ -131,7 +137,9 @@ echo "::endgroup::"
 FAILED=()
 for BIN in "${BINARIES[@]}"; do
   echo "::group::Signing $BIN"
-  if [[ ! -f "$BIN" ]]; then
+  if [[ "$BIN" == *.app ]]; then
+    [[ -d "$BIN" ]] || { echo "::error::$BIN does not exist"; FAILED+=("$BIN"); echo "::endgroup::"; continue; }
+  elif [[ ! -f "$BIN" ]]; then
     echo "::error::$BIN does not exist"; FAILED+=("$BIN"); echo "::endgroup::"; continue
   fi
 
@@ -183,7 +191,15 @@ for BIN in "${BINARIES[@]}"; do
   if xcrun notarytool submit "$ZIP" \
        --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
        --password "$APPLE_APP_PASSWORD" --wait --timeout 30m; then
-    echo "::notice::$BIN notarized. A bare Mach-O cannot be stapled; Gatekeeper checks the ticket online."
+    if [[ "$BIN" == *.app ]]; then
+      if xcrun stapler staple "$BIN"; then
+        echo "::notice::$BIN notarized and stapled."
+      else
+        echo "::warning::stapling $BIN failed; Gatekeeper checks the ticket online."
+      fi
+    else
+      echo "::notice::$BIN notarized. A bare Mach-O cannot be stapled; Gatekeeper checks the ticket online."
+    fi
   else
     # Deliberately non-fatal. The signature is the load-bearing part, and a
     # notary service outage must not fail a release.

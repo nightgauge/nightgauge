@@ -2,24 +2,110 @@ package hooks
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/shippedfiles"
 )
 
-func TestEscapeAppleScript(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"simple", "simple"},
-		{`has "quotes"`, `has \"quotes\"`},
-		{`back\slash`, `back\\slash`},
+func TestMacOSNotifyCommand(t *testing.T) {
+	title, msg := `has "quotes"`, `back\slash 'single' $HOME`
+	cmd := macOSNotifyCommand("/x/nightgauge-notifier.app", title, msg)
+	want := []string{
+		filepath.Join("/x/nightgauge-notifier.app", "Contents", "MacOS", "nightgauge-notifier"),
+		"--title", title, "--message", msg,
 	}
-
-	for _, tt := range tests {
-		got := escapeAppleScript(tt.input)
-		if got != tt.want {
-			t.Errorf("escapeAppleScript(%q) = %q, want %q", tt.input, got, tt.want)
+	if cmd.Path != want[0] || !reflect.DeepEqual(cmd.Args, want) {
+		t.Fatalf("cmd = %q %q, want %q", cmd.Path, cmd.Args, want)
+	}
+	for _, a := range cmd.Args {
+		if strings.Contains(a, "osascript") {
+			t.Fatalf("argv mentions osascript: %q", cmd.Args)
 		}
+	}
+}
+
+func stubNotifyRunner(t *testing.T) *[]*exec.Cmd {
+	t.Helper()
+	var ran []*exec.Cmd
+	orig := runNotifyCommand
+	runNotifyCommand = func(c *exec.Cmd) error { ran = append(ran, c); return nil }
+	t.Cleanup(func() { runNotifyCommand = orig })
+	return &ran
+}
+
+func TestNotifyMacOSUsesNotifier(t *testing.T) {
+	ran := stubNotifyRunner(t)
+	dir := t.TempDir()
+	app := filepath.Join(dir, shippedfiles.MacNotifier)
+	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(shippedfiles.EnvDir, dir)
+	got := notifyMacOS("T", "M")
+	if !got.Sent || got.Platform != "darwin" || got.Error != "" {
+		t.Fatalf("got %+v", got)
+	}
+	if len(*ran) != 1 {
+		t.Fatalf("ran %d commands, want 1", len(*ran))
+	}
+	if want := filepath.Join(app, "Contents", "MacOS", "nightgauge-notifier"); (*ran)[0].Path != want {
+		t.Fatalf("path = %q, want %q", (*ran)[0].Path, want)
+	}
+}
+
+func fakeNotifierDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, shippedfiles.MacNotifier, "Contents", "MacOS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The real deliverer, not stubDeliverer: the disable switch must stop the
+// notifier process from starting at all (AC4).
+func TestEvaluateNotifyDisabledStartsNoNotifier(t *testing.T) {
+	ran := stubNotifyRunner(t)
+	t.Setenv(shippedfiles.EnvDir, fakeNotifierDir(t))
+	t.Setenv(NotifyDisableEnv, "1")
+	if got := EvaluateNotify(EventPermissionPrompt, "x"); got.Sent {
+		t.Fatalf("disabled: got %+v", got)
+	}
+	if len(*ran) != 0 {
+		t.Fatalf("disabled: started %d notifier processes", len(*ran))
+	}
+}
+
+func TestNotifyMacOSRunnerError(t *testing.T) {
+	orig := runNotifyCommand
+	runNotifyCommand = func(c *exec.Cmd) error {
+		_, _ = c.Stderr.Write([]byte("notifications not authorized for Nightgauge\n"))
+		return errors.New("exit status 3")
+	}
+	t.Cleanup(func() { runNotifyCommand = orig })
+	t.Setenv(shippedfiles.EnvDir, fakeNotifierDir(t))
+	got := notifyMacOS("T", "M")
+	want := "exit status 3: notifications not authorized for Nightgauge"
+	if got.Sent || got.Platform != "darwin" || got.Error != want {
+		t.Fatalf("got %+v, want error %q", got, want)
+	}
+}
+
+func TestNotifyMacOSMissingNotifier(t *testing.T) {
+	ran := stubNotifyRunner(t)
+	t.Setenv(shippedfiles.EnvDir, t.TempDir())
+	got := notifyMacOS("T", "M")
+	if got.Sent || !strings.HasPrefix(got.Error, "nightgauge notifier not found: ") {
+		t.Fatalf("got %+v", got)
+	}
+	if len(*ran) != 0 {
+		t.Fatalf("ran %d commands, want 0", len(*ran))
 	}
 }
 

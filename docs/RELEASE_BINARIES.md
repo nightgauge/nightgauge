@@ -434,6 +434,42 @@ or more version strings, `0.8.6-rc.3` among them. Shipping a thin darwin binary
 again is such a change. Nothing here is allowlisted or reported as a false
 positive. A flagged darwin binary holds the release.
 
+## macOS notifier app (#3249)
+
+Notification Center attributes a banner to the bundle that posts it. The
+Notification hook used `osascript`, so every banner read "Script Editor" and a
+click opened `Untitled.scpt`. A bare Mach-O has no bundle identity, so the
+release ships a small helper app instead:
+
+- **Source and build.** `cmd/nightgauge-notifier/` (`main.swift`,
+  `Info.plist`); `make darwin-notifier` runs `scripts/build-darwin-notifier.sh`,
+  which builds `bin/nightgauge-notifier.app` universal (x86_64 + arm64),
+  macOS 12+, `LSUIElement` (no Dock icon). The bundle id
+  `com.nightgauge.notifier` is permanent: macOS keys notification permission
+  on it.
+- **Delivery.** `notifyMacOS` finds the bundle with `internal/shippedfiles`
+  (`dist/nightgauge-notifier.app` in the VSIX, beside the binary in an archive,
+  `bin/` in a checkout) and runs
+  its executable with `--title`/`--message` argv, no shell. There is no
+  `osascript` fallback. A banner click relaunches the helper, which exits.
+- **Signing.** `sign-macos-binaries.sh` signs the bundle with the same
+  Developer ID and hardened runtime as the CLI, notarizes it, and staples the
+  ticket (an `.app` can be stapled; a bare Mach-O cannot).
+- **Verification.** `verify-darwin-universal.sh` requires the bundle in
+  `bin/`, a universal executable, and byte-identical copies in both darwin
+  VSIXs. "Verify VSIX contents" checks its signature and that the linux VSIX
+  does not carry it.
+- **Not pinned.** Unlike the script payloads, the bundle is located without a
+  sha256 check: it is re-signed every release, so the binary cannot pin its
+  bytes, and it sits beside the binary at the binary's own trust level.
+- **Archives and cask.** `.goreleaser.yml` builds and archives darwin and
+  linux separately, so only the darwin archives carry the signed
+  `bin/nightgauge-notifier.app` at `<exe dir>/nightgauge-notifier.app`. The
+  cask clears its quarantine with the binary's. `verify-archive-binaries.sh`
+  fails a darwin archive whose notifier executable differs from `bin/` or is
+  absent, and a linux archive that carries one. A `go install` build has no
+  helper and reports `notifier not found` on macOS.
+
 ## Linux amd64 margin and the margin scan (#3192)
 
 v0.8.6-rc.3's Linux amd64 binary was flagged (`Trojan:Script/Wacatac.B!ml`,
@@ -766,5 +802,7 @@ three payloads is in the binary now:
 (a checkout's `bin/`). A miss names every path tried. A `go install` binary
 has nothing beside it: set `NIGHTGAUGE_SHIPPED_FILES_DIR` to a checkout.
 `.goreleaser.yml` `archives.files` and `bundle-marketplace.sh` ship both. Each
-located file must match the sha256 the binary pins for it, so a file found on
-any path cannot replace the gate or the hook.
+of these two must match the sha256 the binary pins for it, so a file found on
+any path cannot replace the gate or the hook. The macOS notifier app is
+located the same way but not pinned; see
+[macOS notifier app](#macos-notifier-app-3249).

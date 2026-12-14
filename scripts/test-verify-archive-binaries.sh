@@ -24,12 +24,14 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 g() { git -C "$1" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "${@:2}"; }
 
 TARGETS=(darwin_arm64 darwin_amd64 linux_amd64)
+NOTIFIER_DIR=nightgauge-notifier.app/Contents/MacOS
 
 # pack ROOT TARGET [ENTRY...]: tar ROOT/stage/TARGET as that target's archive,
-# carrying nightgauge, LICENSE and any extra ENTRY.
+# carrying nightgauge, LICENSE, the staged notifier app (darwin) and any extra ENTRY.
 pack() {
   local root="$1" t="$2" os="${2%_*}" arch="${2#*_}"
   shift 2
+  [[ -d "$root/stage/$t/nightgauge-notifier.app" ]] && set -- nightgauge-notifier.app "$@"
   tar -czf "$root/dist/nightgauge_1.2.3_${os}_${arch}.tar.gz" -C "$root/stage/$t" nightgauge LICENSE "$@" \
     || { echo "HARNESS ERROR: could not build fixture tarball" >&2; exit 2; }
 }
@@ -38,7 +40,8 @@ pack() {
 # archives carry the bin/ bytes and no skills/.
 fixture() {
   local root="$WORK/$1" t os arch
-  mkdir -p "$root/dist" "$root/bin" "$root/stage" "$root/repo"
+  mkdir -p "$root/dist" "$root/bin/$NOTIFIER_DIR" "$root/stage" "$root/repo"
+  printf 'notifier\n' > "$root/bin/$NOTIFIER_DIR/nightgauge-notifier"
   printf 'readme\n' > "$root/repo/README"
   { g "$root/repo" init -q && g "$root/repo" add -A && g "$root/repo" commit -qm fixture; } \
     || { echo "HARNESS ERROR: could not build fixture repository" >&2; exit 2; }
@@ -48,6 +51,10 @@ fixture() {
     mkdir -p "$root/stage/$t"
     cp "$root/bin/nightgauge-$os-$arch" "$root/stage/$t/nightgauge"
     printf 'license\n' > "$root/stage/$t/LICENSE"
+    if [[ "$os" == darwin ]]; then
+      mkdir -p "$root/stage/$t/$NOTIFIER_DIR"
+      cp "$root/bin/$NOTIFIER_DIR/nightgauge-notifier" "$root/stage/$t/$NOTIFIER_DIR/"
+    fi
     pack "$root" "$t"
   done
   echo "$root"
@@ -61,7 +68,7 @@ echo "verify-archive-binaries self-test"
 # 1. Archives carry the bin/ bytes and no skills/ -> 0.
 root=$(fixture same)
 rc=$(run "$root")
-if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match bin/ and no archive ships skills/' "$WORK/out"; then
+if [[ "$rc" == 0 ]] && grep -q 'All archive binaries match bin/, darwin archives carry the signed notifier, and no archive ships skills/' "$WORK/out"; then
   ok "identical binaries, no skills/ -> exit 0"
 else
   bad "identical binaries, no skills/ -> exit 0 (got $rc)"; cat "$WORK/out" >&2
@@ -179,6 +186,34 @@ if [[ "$rc" == 2 ]] && grep -q 'HARNESS ERROR: missing .*nightgauge-darwin-arm64
   ok "missing bin/ binary -> exit 2 (HARNESS ERROR)"
 else
   bad "missing bin/ binary -> exit 2 (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6b. Notifier app (#3249): absent from a darwin archive, re-signed after
+# packaging, or present in the linux archive -> 1, each named.
+root=$(fixture notifier)
+rm -r "$root/stage/darwin_arm64/nightgauge-notifier.app"
+pack "$root" darwin_arm64
+printf 'resigned\n' >> "$root/bin/$NOTIFIER_DIR/nightgauge-notifier"
+mkdir -p "$root/stage/linux_amd64/$NOTIFIER_DIR"
+cp "$root/stage/darwin_amd64/$NOTIFIER_DIR/nightgauge-notifier" "$root/stage/linux_amd64/$NOTIFIER_DIR/"
+pack "$root" linux_amd64
+rc=$(run "$root")
+if [[ "$rc" == 1 ]] && grep -q 'darwin_arm64.tar.gz lacks nightgauge-notifier.app' "$WORK/out" \
+   && grep -q 'darwin_amd64.tar.gz carries a notifier other than' "$WORK/out" \
+   && grep -q 'linux_amd64.tar.gz ships nightgauge-notifier.app' "$WORK/out"; then
+  ok "missing, stale or misplaced notifier app -> exit 1, each named"
+else
+  bad "notifier app checks (got $rc)"; cat "$WORK/out" >&2
+fi
+
+# 6c. A missing bin/ notifier app -> 2.
+root=$(fixture nonotifier)
+rm -r "$root/bin/nightgauge-notifier.app"
+rc=$(run "$root")
+if [[ "$rc" == 2 ]] && grep -q 'HARNESS ERROR: missing .*nightgauge-notifier' "$WORK/out"; then
+  ok "missing bin/ notifier app -> exit 2 (HARNESS ERROR)"
+else
+  bad "missing bin/ notifier app -> exit 2 (got $rc)"; cat "$WORK/out" >&2
 fi
 
 # 7. An archive without a nightgauge binary -> 2.
