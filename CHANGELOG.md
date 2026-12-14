@@ -65,6 +65,13 @@ roots` and `skill render` print `plugin refused: <reason>`, the scheduler
 
 ### Fixed
 
+- **The merge queue enqueues a PR that mixes a WIP-preservation commit with
+  real commits (#3124).** Under squash defaults other than PR_TITLE/PR_BODY,
+  such a PR used to be refused; it is now collapsed to one commit titled with
+  the PR title and carrying the real commits' messages, so it lands as
+  `<title> (#N)` with no `Nightgauge-WIP` trailer. Forks, merge commits and
+  histories over 250 commits are still refused, with the cause named.
+
 - **Dashboard cost analytics load their calculators statically (#4087).** The
   per-mode cost rollup, the budget-vs-actual stats and the cost history import
   `CostSummaryCalculator` and `budgetEnforcer` at the top of the module instead

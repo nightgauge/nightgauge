@@ -222,15 +222,18 @@ never becomes the subject, and no `Nightgauge-WIP` trailer reaches the base.
 `enqueuePullRequest` takes no headline, so the queue uses the repository's
 squash defaults. Before an enqueue the runner reads them; it never changes
 them. Unless they are `squash_merge_commit_title=PR_TITLE` and
-`squash_merge_commit_message=PR_BODY`, a PR whose only commit is a
-WIP-preservation commit is reworded before the enqueue (#2988): the runner
-creates a commit with the same tree and parent whose message is the PR title,
-moves the head ref to it by compare-and-swap (`updateRefs` with `beforeOid`),
-waits for checks on the new head, then enqueues. It lands as `<PR title> (#N)`.
-A PR that mixes a WIP commit with other commits, a fork head, or a failed
-reword or lost swap is refused with `squash_defaults` and the cause; PRs
-without a WIP commit enqueue. To cover mixed PRs, a repository admin sets the
-defaults once:
+`squash_merge_commit_message=PR_BODY`, a PR carrying a WIP-preservation
+commit is collapsed to one commit before the enqueue (#2988, #3124): the runner
+creates a commit with the head's tree on the fork point whose message is the PR
+title plus the non-WIP commits' messages (the same body the direct squash
+uses, with no `Nightgauge-WIP` trailer), moves the head ref to it by
+compare-and-swap (`updateRefs` with `beforeOid`), waits for checks on the new
+head, then enqueues. It lands as `<PR title> (#N)`. Only a complete, linear,
+same-repository history is collapsed: a fork head, a merge commit in the PR
+(for example a merge from the base), a commit list longer than the 250 read, a
+failed commit create or a lost swap is refused with `squash_defaults`, the PR
+number and the cause; PRs without a WIP commit enqueue. To cover those refused
+shapes, a repository admin sets the defaults once:
 
 ```bash
 gh api -X PATCH repos/{owner}/{repo} \

@@ -147,7 +147,7 @@ type MergeQueueWaitOptions struct {
 	CheckSquashDefaults func(ctx context.Context) (prTitled bool, err error)
 	// CreateCommit, when set, creates a commit object in owner/repo with the
 	// given message, tree and parents and returns its OID (#2988). The guard
-	// uses it to reword a sole WIP commit; the commit is then moved onto the
+	// uses it to collapse a WIP-carrying PR to one commit (#3124); the commit is then moved onto the
 	// PR head branch by compare-and-swap. It writes the PR branch only, never
 	// repository settings. Nil keeps the refusal.
 	CreateCommit func(ctx context.Context, owner, repo, message, tree string, parents []string) (oid string, err error)
@@ -232,8 +232,8 @@ const (
 	// enqueued (#2584).
 	MergeQueueChecksFailed = "checks_failed"
 	// MergeQueueSquashDefaults: the repository's squash defaults are not
-	// PR_TITLE/PR_BODY (or could not be read) and the PR carries a WIP-preservation commit, so
-	// it was not enqueued (#2728).
+	// PR_TITLE/PR_BODY (or could not be read) and the PR carries a WIP-preservation commit
+	// that could not be collapsed, so it was not enqueued (#2728, #3124).
 	MergeQueueSquashDefaults = "squash_defaults"
 	// MergeQueueHeld: the wait's OnPoll hook held the merge and the PR was
 	// dequeued (#2834). The hook's reason is the error's Cause.
@@ -268,8 +268,8 @@ func (e *MergeQueueError) Error() string {
 	case MergeQueueChecksFailed:
 		fmt.Fprintf(&b, "merge queue: PR #%d checks failed; not enqueued", e.PRNumber)
 	case MergeQueueSquashDefaults:
-		fmt.Fprintf(&b, "merge queue: PR #%d carries a WIP-preservation commit and the repository squash defaults "+
-			"are not PR_TITLE/PR_BODY; not enqueued (an admin sets squash_merge_commit_title=PR_TITLE and "+
+		fmt.Fprintf(&b, "merge queue: PR #%d carries a WIP-preservation commit that could not be collapsed and the "+
+			"repository squash defaults are not PR_TITLE/PR_BODY; not enqueued (an admin sets squash_merge_commit_title=PR_TITLE and "+
 			"squash_merge_commit_message=PR_BODY: gh api -X PATCH repos/{owner}/{repo} "+
 			"-f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY)", e.PRNumber)
 	case MergeQueueHeld:
@@ -976,12 +976,12 @@ func (q *MergeQueue) failure(ctx context.Context, prID string, number int, kind,
 	return e
 }
 
-// rewordedReady re-reads a PR whose head was reworded to oid until the PR
+// collapsedReady re-reads a PR whose head was collapsed to oid until the PR
 // reports oid as its head, waits for it to be ready again and re-runs the
 // squash guard once (#2988). GitHub syncs a PR's head after a ref move
-// asynchronously; guarding or waiting on the stale head would retry a reword
+// asynchronously; guarding or waiting on the stale head would retry a collapse
 // whose compare-and-swap must fail, or accept the old head's checks.
-func (q *MergeQueue) rewordedReady(ctx context.Context, status MergeQueueStatus, oid string, opts MergeQueueWaitOptions) (MergeQueueStatus, error) {
+func (q *MergeQueue) collapsedReady(ctx context.Context, status MergeQueueStatus, oid string, opts MergeQueueWaitOptions) (MergeQueueStatus, error) {
 	opts = opts.withDefaults()
 	deadline := time.Now().Add(opts.ReadyTimeout)
 	var cur MergeQueueStatus
@@ -989,14 +989,14 @@ func (q *MergeQueue) rewordedReady(ctx context.Context, status MergeQueueStatus,
 		var err error
 		cur, err = q.StatusByID(ctx, status.PRID)
 		if err != nil {
-			return status, fmt.Errorf("re-read PR #%d after reword: %w", status.Number, err)
+			return status, fmt.Errorf("re-read PR #%d after collapse: %w", status.Number, err)
 		}
 		if cur.InQueue || cur.State != "OPEN" || cur.HeadOID == oid {
 			break
 		}
 		if !time.Now().Before(deadline) {
 			return cur, &MergeQueueError{PRNumber: cur.Number, Kind: MergeQueueSquashDefaults,
-				Cause: fmt.Errorf("PR head is %s, not reworded commit %s, after %s", cur.HeadOID, oid, opts.ReadyTimeout)}
+				Cause: fmt.Errorf("PR head is %s, not collapsed commit %s, after %s", cur.HeadOID, oid, opts.ReadyTimeout)}
 		}
 		if err := q.sleep(ctx, opts.ReadyPollInterval); err != nil {
 			return cur, err
@@ -1015,7 +1015,7 @@ func (q *MergeQueue) rewordedReady(ctx context.Context, status MergeQueueStatus,
 	}
 	if again != "" {
 		return ready, &MergeQueueError{PRNumber: ready.Number, Kind: MergeQueueSquashDefaults,
-			Cause: fmt.Errorf("WIP commit still present after reword")}
+			Cause: fmt.Errorf("WIP commit still present after collapse")}
 	}
 	return ready, nil
 }
@@ -1041,15 +1041,15 @@ func (q *MergeQueue) EnqueueAndWait(ctx context.Context, status MergeQueueStatus
 		}
 	}
 	if !status.InQueue && status.State == "OPEN" {
-		rewordedOID, err := q.guardSquashDefaults(ctx, status, opts)
+		collapsedOID, err := q.guardSquashDefaults(ctx, status, opts)
 		if err != nil {
 			return status, err
 		}
-		if rewordedOID != "" {
-			// The head moved to the reworded commit (#2988): wait for the PR to
+		if collapsedOID != "" {
+			// The head moved to the collapsed commit (#2988, #3124): wait for the PR to
 			// report it and for its
 			// checks, then guard again, which now passes through.
-			if status, err = q.rewordedReady(ctx, status, rewordedOID, opts); err != nil || status.State == "MERGED" {
+			if status, err = q.collapsedReady(ctx, status, collapsedOID, opts); err != nil || status.State == "MERGED" {
 				return status, err
 			}
 			if status.InQueue || status.State != "OPEN" {
