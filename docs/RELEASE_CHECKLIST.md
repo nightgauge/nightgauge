@@ -395,12 +395,12 @@ An isolated `--extensions-dir` / `--user-data-dir` is a good approximation and
 worth running first — it is cheap and it catches most of it. It does **not**
 isolate:
 
-| Leaks through a clean profile | Why it matters                                                                                                                        |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `gh` keyring credentials      | The maintainer is already authenticated; a new user is not. Scrubbing `PATH` simulates absence but not a fresh login flow.            |
-| `~/.vscode/extensions`        | The binary-resolution cascade scans it, so a dev bundle can be resolved instead of the one just installed — with a different version. |
-| `~/.claude`, `~/.codex`, etc. | Adapter config and auth the user will not have.                                                                                       |
-| Homebrew / toolchain state    | `git`, `gh`, `node` and the agent CLI are all present on a developer machine by definition.                                           |
+| Leaks through a clean profile | Why it matters                                                                                                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `gh` keyring credentials      | The maintainer is already authenticated; a new user is not. Scrubbing `PATH` simulates absence but not a fresh login flow.               |
+| `~/.nightgauge/bin`           | The per-user shim may still point at a dev bundle, so hooks can resolve it instead of the one just installed — with a different version. |
+| `~/.claude`, `~/.codex`, etc. | Adapter config and auth the user will not have.                                                                                          |
+| Homebrew / toolchain state    | `git`, `gh`, `node` and the agent CLI are all present on a developer machine by definition.                                              |
 
 So: run the clean-profile pass on every release candidate, and a genuine
 second-machine pass before the first public release.

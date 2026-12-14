@@ -70,13 +70,13 @@ core checkout, so a foreign repository can never supply the binary (#2758).
 
 No VSCode-extension path appears anywhere in `skills/`.
 
-### guard.sh is the one intentional divergence
+### guard.sh shares the rungs
 
 `claude-plugins/nightgauge/hooks/lib/guard.sh` is a **Claude-Code-only**
-hook (not a skill). It keeps the same shared order **plus** a trailing
-`~/.vscode/extensions/...` glob to serve the _standalone-terminal-Claude_ case
-where no host exports `NIGHTGAUGE_BIN`. The shared steps stay mirrored
-between guard.sh and PREFLIGHT.md (#3262); only the vscode glob is guard.sh-only.
+hook (not a skill). It carries the same rungs as PREFLIGHT.md (#3262); its
+`~/.vscode/extensions/...` fallback was retired in #2929, since the signed
+per-user shim serves the standalone-terminal case. The one difference is
+order: guard.sh tries the development-only repo bins before the shim.
 guard.sh is **not** scanned by the portability gate.
 
 ## 2. Model-tier frontmatter is advisory; the resolved model is not

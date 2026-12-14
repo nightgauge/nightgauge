@@ -88,9 +88,14 @@ describe("resolveExtensionBundleRoot", () => {
     expect(resolveExtensionBundleRoot(stale)).toBe(recorded);
   });
 
-  it("shares the captured fixture selection with Go ResolveBinary", () => {
-    // Go's TestScanVSCodeBundles_CapturedRealLayout consumes these same two
-    // files. A changed expected record therefore fails both implementations.
+  it("selects the recorded bundle in the captured real layout", () => {
+    // The captures are redacted before they land in this public repository;
+    // a re-capture that leaked a home path fails here (#2929 moved this check
+    // from the retired Go bundle scan).
+    for (const name of ["bundle-layout.json", "extensions-index.json"]) {
+      const text = readFileSync(join(FIXTURE_DIR, name), "utf8");
+      expect(text).not.toMatch(/\/Users\/|\/home\/|C:\\\\Users/);
+    }
     const layout = JSON.parse(readFileSync(join(FIXTURE_DIR, "bundle-layout.json"), "utf8")) as {
       recorded_relative_location: string;
       bundles: Array<{ dir: string }>;

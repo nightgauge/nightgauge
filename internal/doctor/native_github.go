@@ -173,17 +173,17 @@ var errNoClient = fmt.Errorf("GitHub client could not be created — check GITHU
 
 // binaryProbe is what probeBinary observed at check time.
 type binaryProbe struct {
-	resolved        ResolvedBinary
-	found           bool
-	detail          string
-	resolvedVersion string
-	recordedPath    string
-	recordedVersion string
-	stale           string // non-empty: the resolved binary diverges now
+	resolved          ResolvedBinary
+	found             bool
+	detail            string
+	resolvedVersion   string
+	shimTargetPath    string
+	shimTargetVersion string
+	stale             string // non-empty: the resolved binary diverges now
 }
 
 // binaryFindings reports a missing binary (blocker) or one that diverges from
-// the recorded install right now (warning). The stale remedy rebuilds with
+// the per-user shim target right now (warning). The stale remedy rebuilds with
 // `make build-cli` when a repo step resolved the binary inside the source
 // checkout, else names the install command.
 func binaryFindings(p binaryProbe, checkout string) ([]Finding, string) {
@@ -195,8 +195,7 @@ func binaryFindings(p binaryProbe, checkout string) ([]Finding, string) {
 	install.Links = []string{"https://github.com/nightgauge/nightgauge/releases"}
 	if !p.found {
 		ev := map[string]string{
-			"searched": "NIGHTGAUGE_BIN, PATH, dev-gated repo bin/, dev-gated canonical-repo bin/, VSCode extension bundle, ~/go/bin",
-			"bundles":  strings.TrimPrefix(bundleInventory(p.resolved.Bundles), "; "),
+			"searched": "NIGHTGAUGE_BIN, PATH, dev-gated repo bin/, dev-gated canonical-repo bin/, signed per-user shim, ~/go/bin",
 		}
 		if p.stale != "" {
 			ev["signature_rejected"] = p.stale
@@ -210,13 +209,13 @@ func binaryFindings(p binaryProbe, checkout string) ([]Finding, string) {
 		return nil, p.detail
 	}
 	ev := map[string]string{
-		"resolved_path":    p.resolved.Path,
-		"resolved_step":    string(p.resolved.Step),
-		"resolved_version": p.resolvedVersion,
-		"recorded_version": p.recordedVersion,
+		"resolved_path":       p.resolved.Path,
+		"resolved_step":       string(p.resolved.Step),
+		"resolved_version":    p.resolvedVersion,
+		"shim_target_version": p.shimTargetVersion,
 	}
-	if p.recordedPath != "" {
-		ev["recorded_path"] = p.recordedPath
+	if p.shimTargetPath != "" {
+		ev["shim_target_path"] = p.shimTargetPath
 	}
 	remedy := install
 	remedy.ID, remedy.Summary = "reinstall", "Reinstall nightgauge so the hooks resolve the current build"
@@ -230,7 +229,7 @@ func binaryFindings(p binaryProbe, checkout string) ([]Finding, string) {
 			Preview: "make build-cli in " + checkout + " (rewrites " + filepath.Join(checkout, "bin", "nightgauge") + ")"}
 	}
 	return []Finding{newFinding(check, code, SeverityWarning, p.stale,
-		"the binary the hooks resolve from here reports a different version than the recorded install, so hooks run a different build",
+		"the binary the hooks resolve from here reports a different version than the per-user shim target, so hooks run a different build than the installed extension",
 		ev, []string{p.resolved.Path}, remedy)}, p.detail
 }
 
@@ -632,14 +631,14 @@ const installMsg = "nightgauge is not in PATH.\n" +
 // probeBinary reports which binary the HOOKS would resolve from the current
 // working directory, via the six-step cascade documented in ResolveBinary
 // (mirroring guard.sh): $NIGHTGAUGE_BIN, PATH, repo bin/, canonical-repo bin/,
-// VSCode extension bundle, or ~/go/bin.
+// the signed per-user shim, or ~/go/bin.
 //
 // The cascade is cwd-dependent — steps 2 and 3 run `git rev-parse` in the
 // caller's directory — so the same hook script legitimately runs different
 // binaries in different repos. #356: that was invisible, which let a merged
 // hook fix sit inert everywhere except the repo it was built in. Reporting the
-// resolved path, the resolving step, the binary's own version, and the
-// extension-bundle inventory makes it inspectable from wherever the operator
+// resolved path, the resolving step and the binary's own version makes it
+// inspectable from wherever the operator
 // is standing.
 //
 // found distinguishes "not installed" (a blocker; install instructions apply)
@@ -647,7 +646,7 @@ const installMsg = "nightgauge is not in PATH.\n" +
 // a hook that hard-fails).
 //
 // binaryIsolatedEnv declares that the PATH-resolved binary deliberately
-// differs from the VSCode extension bundle (for example an isolated dogfood
+// differs from the per-user shim target (for example an isolated dogfood
 // build), downgrading the cross-step version mismatch to info (#2201).
 const binaryIsolatedEnv = "NIGHTGAUGE_BINARY_ISOLATED"
 
@@ -717,14 +716,8 @@ func probeBinary() binaryProbe {
 	resolved := ResolveBinary()
 	p := binaryProbe{resolved: resolved}
 	if resolved.Path == "" {
-		// The bundle inventory is at its MOST actionable here — "N bundles
-		// installed, none runnable" is a different problem from "nothing
-		// installed" — so it is reported rather than discarded.
-		p.detail = "nightgauge not found via NIGHTGAUGE_BIN, PATH, repo bin/, canonical-repo bin/, VSCode extension bundle, or ~/go/bin" + bundleInventory(resolved.Bundles)
-		if resolved.Bundles.Divergence == DivergenceSignatureRejected {
-			p.stale = divergenceMessage(resolved)
-		}
-		p.stale = withShimRejection(resolved, p.stale)
+		p.detail = "nightgauge not found via NIGHTGAUGE_BIN, PATH, repo bin/, canonical-repo bin/, the per-user shim, or ~/go/bin"
+		p.stale = withShimRejection(resolved)
 		return p
 	}
 	p.found = true
@@ -736,128 +729,61 @@ func probeBinary() binaryProbe {
 	}
 
 	// An earlier cascade step can resolve successfully while silently running
-	// a different build from the extension VS Code records. Doctor is on-demand,
-	// so it can afford the second exec that guard.sh must not pay on every tool
-	// call. RecordedUsed guarantees SelectedPath is the runnable recorded binary,
-	// rather than an unrecorded fallback. Versions are compared now, at check
-	// time, never read from a cache.
-	if scan := resolved.Bundles; scan.RecordedUsed && scan.SelectedPath != "" && scan.SelectedPath != resolved.Path {
-		recordedVersion := binaryVersion(scan.SelectedPath)
-		if recordedVersion != "" {
-			detail += fmt.Sprintf("; recorded VSCode bundle binary %s reports version %s", scan.SelectedPath, recordedVersion)
-			switch {
-			case p.resolvedVersion == "" || p.resolvedVersion == recordedVersion:
-			case sameBuild(p.resolvedVersion, recordedVersion):
-				detail += fmt.Sprintf("; same commit as the recorded bundle (%s)", buildCommit(p.resolvedVersion))
-			case isUnversionedBuild(p.resolvedVersion) || isUnversionedBuild(recordedVersion):
-				// #2201: a plain `go build` stamps no release version, so
-				// "stale" is a claim nothing here can back. Say so, as detail.
-				detail += "; unversioned build (cannot compare with the recorded bundle)"
-			case os.Getenv(binaryIsolatedEnv) != "":
-				detail += fmt.Sprintf("; differs from the recorded bundle, intentionally isolated (%s set)", binaryIsolatedEnv)
-			default:
-				p.recordedPath, p.recordedVersion = scan.SelectedPath, recordedVersion
-				p.stale = fmt.Sprintf(
-					"stale binary: hooks resolve %s via %s, reporting version %s; the recorded VSCode extension bundle binary %s reports version %s",
-					resolved.Path, resolved.Step, p.resolvedVersion, scan.SelectedPath, recordedVersion,
-				)
+	// a different build from the installed extension, which the per-user shim
+	// links to (#356, #2201, #2929). Doctor is on-demand, so it can afford the
+	// second exec that guard.sh must not pay on every tool call. Versions are
+	// compared now, at check time, never read from a cache.
+	home, _ := os.UserHomeDir()
+	if resolved.Step != StepUserShim {
+		if target := VerifiedShimTarget(home); target != "" && target != resolved.Path {
+			targetVersion := binaryVersion(target)
+			if targetVersion != "" {
+				detail += fmt.Sprintf("; per-user shim target %s reports version %s", target, targetVersion)
+				switch {
+				case p.resolvedVersion == "" || p.resolvedVersion == targetVersion:
+				case sameBuild(p.resolvedVersion, targetVersion):
+					detail += fmt.Sprintf("; same commit as the per-user shim target (%s)", buildCommit(p.resolvedVersion))
+				case isUnversionedBuild(p.resolvedVersion) || isUnversionedBuild(targetVersion):
+					// #2201: a plain `go build` stamps no release version, so
+					// "stale" is a claim nothing here can back. Say so, as detail.
+					detail += "; unversioned build (cannot compare with the per-user shim target)"
+				case os.Getenv(binaryIsolatedEnv) != "":
+					detail += fmt.Sprintf("; differs from the per-user shim target, intentionally isolated (%s set)", binaryIsolatedEnv)
+				default:
+					p.shimTargetPath, p.shimTargetVersion = target, targetVersion
+					p.stale = fmt.Sprintf(
+						"stale binary: hooks resolve %s via %s, reporting version %s; the per-user shim target %s reports version %s",
+						resolved.Path, resolved.Step, p.resolvedVersion, target, targetVersion,
+					)
+				}
 			}
 		}
 	}
-	p.detail = detail + bundleInventory(resolved.Bundles)
-
-	if scan := resolved.Bundles; scan.Divergence == DivergenceSignatureRejected ||
-		(resolved.Step == StepVSCodeExtension && scan.Divergence != DivergenceNone) {
-		// The detail is kept: the resolving step and the resolved binary's own
-		// version are the two facts that answer "is this actually an old
-		// build?" (#356 AC3 — report on EVERY outcome).
-		p.recordedPath, p.recordedVersion = "", resolved.Bundles.RecordedVersion
-		p.stale = divergenceMessage(resolved)
-	}
+	p.detail = detail
 	if resolved.ShimRejected {
-		p.recordedPath, p.recordedVersion = "", resolved.Bundles.RecordedVersion
+		p.stale = withShimRejection(resolved)
 	}
-	p.stale = withShimRejection(resolved, p.stale)
 	return p
 }
 
-// withShimRejection prefixes stale with the step-3a shim refusal (#3286),
-// mirroring guard.sh, which joins both refusals into one [stale-binary] line.
-func withShimRejection(resolved ResolvedBinary, stale string) string {
+// withShimRejection explains a step-3a shim refusal (#3286), worded like
+// guard.sh's [stale-binary] line; "" when the shim was not refused.
+func withShimRejection(resolved ResolvedBinary) string {
 	if !resolved.ShimRejected {
-		return stale
+		return ""
 	}
 	reason := "its code signature did not verify against the Nightgauge Developer ID requirement"
 	target := resolved.ShimTarget
 	if target == "" {
 		reason, target = "its target could not be resolved", "unresolved"
 	}
-	outcome := "no bundle"
+	outcome := "no binary"
 	if resolved.Path != "" {
-		outcome = fmt.Sprintf("%s (via %s)", resolved.Path, resolved.Step)
+		outcome = fmt.Sprintf("running %s (via %s)", resolved.Path, resolved.Step)
 	}
 	home, _ := os.UserHomeDir()
-	msg := fmt.Sprintf("stale binary: per-user shim %s (target %s) was not run: %s; resolution fell through to %s",
+	return fmt.Sprintf("stale binary: per-user shim %s (target %s) was not run: %s; resolution fell through to %s",
 		UserShimPath(home), target, reason, outcome)
-	if stale == "" {
-		return msg
-	}
-	return msg + "; " + strings.TrimPrefix(stale, "stale binary: ")
-}
-
-// bundleInventory renders the step-4 VSCode-extension inventory: how many
-// bundle directories are on disk and which one VS Code RECORDS as installed.
-// It is appended on every outcome, including when an earlier cascade step
-// wins — that is the exact confusion #356 describes, since an earlier step
-// short-circuits the cascade and the bundles other repos will run are invisible.
-//
-// Versions here are opaque display strings. Nothing in this file orders them.
-func bundleInventory(scan VSCodeBundleScan) string {
-	n := len(scan.Bundles)
-	if n == 0 && scan.RecordedDir == "" {
-		return ""
-	}
-	out := fmt.Sprintf("; %d VSCode extension bundle dir(s) on disk", n)
-	switch {
-	case scan.RecordedVersion == "":
-		out += ", no usable VSCode install record"
-	case scan.RecordedUsed:
-		out += fmt.Sprintf(", VSCode records %s as installed (step-4 selection)", scan.RecordedVersion)
-	default:
-		out += fmt.Sprintf(", VSCode records %s as installed (not step-4 selection)", scan.RecordedVersion)
-	}
-	return out
-}
-
-// divergenceMessage explains a step-4 resolution the install record does not
-// confirm, naming the recorded version, the resolved version and the resolved
-// path — the same three facts guard.sh writes to its side-channel log.
-func divergenceMessage(resolved ResolvedBinary) string {
-	scan := resolved.Bundles
-	if scan.Divergence == DivergenceSignatureRejected {
-		outcome := "no bundle"
-		if scan.SelectedPath != "" {
-			outcome = "bundle " + scan.SelectedVersion
-		}
-		running := "nothing"
-		if resolved.Path != "" {
-			running = fmt.Sprintf("%s (via %s)", resolved.Path, resolved.Step)
-		}
-		return fmt.Sprintf(
-			"stale binary: VSCode extension bundle %s was not run: its code signature did not verify against the Nightgauge Developer ID requirement; step 4 resolved %s, running %s",
-			strings.Join(scan.Rejected, ", "), outcome, running,
-		)
-	}
-	if scan.Divergence == DivergenceRecordUnusable {
-		return fmt.Sprintf(
-			"stale binary: VSCode records extension bundle %s as installed, but its bundled binary is missing or not executable; hooks resolve bundle %s from this directory, running %s",
-			scan.RecordedVersion, scan.SelectedVersion, resolved.Path,
-		)
-	}
-	return fmt.Sprintf(
-		"stale binary: no usable VSCode install record for the nightgauge extension (~/.vscode/extensions/extensions.json); %d bundle dir(s) on disk, hooks resolve bundle %s from this directory, running %s",
-		len(scan.Bundles), scan.SelectedVersion, resolved.Path,
-	)
 }
 
 // binaryVersion runs `<path> version` and returns its first line, or "" when

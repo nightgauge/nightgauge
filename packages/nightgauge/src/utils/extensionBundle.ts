@@ -83,10 +83,10 @@ function compareBundlePaths(a: string, b: string): number {
 }
 
 /**
- * Apply the same byte-oriented extraction contract as guard.sh and Go:
- * exactly one plain `relativeLocation` value is authoritative. This is a text
- * scan rather than JSON decoding so transient/truncated index files produce
- * the same answer in all three implementations.
+ * Byte-oriented extraction: exactly one plain `relativeLocation` value is
+ * authoritative. This is a text scan rather than JSON decoding so transient or
+ * truncated index files still yield the record. guard.sh and the Go doctor
+ * carried the same reader until #2929 retired their extensions-directory rung.
  */
 function readRecordedBundleDir(extensionsDir: string): string | undefined {
   let raw: string;

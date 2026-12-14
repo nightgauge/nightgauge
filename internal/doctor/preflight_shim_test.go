@@ -51,7 +51,7 @@ func writeExec(t *testing.T, path, body string) {
 
 // TestPreflightCascade_ShimRung runs the skill cascade itself (#2928): the
 // per-user shim is chosen after PATH and before ~/go/bin, and on Darwin only
-// when codesign verifies its target against bundleCodeRequirement.
+// when codesign verifies its target against shimCodeRequirement.
 func TestPreflightCascade_ShimRung(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -62,7 +62,7 @@ func TestPreflightCascade_ShimRung(t *testing.T) {
 	// without the NG_UNSIGNED marker; it records that it ran.
 	codesign := "#!/bin/sh\n" +
 		"echo ran >> \"$HOME/codesign.log\"\n" +
-		"[ \"$3\" = '-R=" + bundleCodeRequirement + "' ] || exit 3\n" +
+		"[ \"$3\" = '-R=" + shimCodeRequirement + "' ] || exit 3\n" +
 		"for last in \"$@\"; do :; done\n! grep -q NG_UNSIGNED \"$last\"\n"
 
 	cases := []struct {
@@ -140,12 +140,12 @@ func linkShim(t *testing.T, home, target string) {
 	}
 }
 
-// TestSkillShimRungs_CarryBundleRequirement pins every shim rung under
-// skills/, not only PREFLIGHT.md, to bundleCodeRequirement (#2928).
-func TestSkillShimRungs_CarryBundleRequirement(t *testing.T) {
+// TestSkillShimRungs_CarryShimRequirement pins every shim rung under
+// skills/, not only PREFLIGHT.md, to shimCodeRequirement (#2928).
+func TestSkillShimRungs_CarryShimRequirement(t *testing.T) {
 	root := filepath.Join(repoRootForTest(t), "skills")
 	reqRE := regexp.MustCompile(`'-R=([^']*)'`)
-	pinned := "'-R=" + bundleCodeRequirement + "'"
+	pinned := "'-R=" + shimCodeRequirement + "'"
 	rungs := 0
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
@@ -162,12 +162,12 @@ func TestSkillShimRungs_CarryBundleRequirement(t *testing.T) {
 			}
 			rungs++
 			if i+2 >= len(lines) || !strings.Contains(lines[i+2], pinned) {
-				t.Errorf("%s:%d: shim rung does not carry bundleCodeRequirement verbatim", path, i+1)
+				t.Errorf("%s:%d: shim rung does not carry shimCodeRequirement verbatim", path, i+1)
 			}
 		}
 		for i, line := range lines {
-			if m := reqRE.FindStringSubmatch(line); m != nil && m[1] != bundleCodeRequirement {
-				t.Errorf("%s:%d: codesign requirement drifted from bundleCodeRequirement", path, i+1)
+			if m := reqRE.FindStringSubmatch(line); m != nil && m[1] != shimCodeRequirement {
+				t.Errorf("%s:%d: codesign requirement drifted from shimCodeRequirement", path, i+1)
 			}
 		}
 		return nil

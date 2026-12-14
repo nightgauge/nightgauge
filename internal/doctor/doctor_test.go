@@ -758,7 +758,7 @@ func TestGitHubFindings(t *testing.T) {
 	})
 	t.Run("stale binary remedy", func(t *testing.T) {
 		p := binaryProbe{found: true, resolved: ResolvedBinary{Path: "/a/bin/nightgauge", Step: StepRepoBin},
-			resolvedVersion: "nightgauge v0.1.0-3-gabc1234", recordedPath: "/b/nightgauge", recordedVersion: "nightgauge v0.2.0",
+			resolvedVersion: "nightgauge v0.1.0-3-gabc1234", shimTargetPath: "/b/nightgauge", shimTargetVersion: "nightgauge v0.2.0",
 			stale: "stale binary: diverges"}
 		checkout := t.TempDir()
 		writeFile := func(name, body string) {
@@ -777,7 +777,7 @@ func TestGitHubFindings(t *testing.T) {
 		}
 		fs, _ := binaryFindings(p, root)
 		f := onlyFinding(t, fs, "NGD001", SeverityWarning)
-		for _, k := range []string{"resolved_path", "resolved_version", "recorded_path", "recorded_version"} {
+		for _, k := range []string{"resolved_path", "resolved_version", "shim_target_path", "shim_target_version"} {
 			if f.Evidence[k] == "" {
 				t.Errorf("evidence lacks %s: %v", k, f.Evidence)
 			}
@@ -792,10 +792,10 @@ func TestGitHubFindings(t *testing.T) {
 			t.Errorf("a release binary is never rebuilt from the checkout (#2721), got %+v", r)
 		}
 		bundled := p
-		bundled.resolved.Step = StepVSCodeExtension
+		bundled.resolved.Step = StepUserShim
 		fs, _ = binaryFindings(bundled, root)
 		if r := fs[0].Remedies[0]; r.Kind != RemedyManual {
-			t.Errorf("a rebuild cannot change a bundle-resolved hook binary, got %+v", r)
+			t.Errorf("a rebuild cannot change a shim-resolved hook binary, got %+v", r)
 		}
 		fs, _ = binaryFindings(p, sourceCheckoutRoot(t.TempDir()))
 		if r := fs[0].Remedies[0]; r.Kind != RemedyManual || !strings.Contains(strings.Join(r.Steps, " "), installCommand) {

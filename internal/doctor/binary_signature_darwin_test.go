@@ -9,17 +9,17 @@ import (
 	"testing"
 )
 
-// TestBundleCodeRequirement_RealCodesign runs the real codesign against the
+// TestShimCodeRequirement_RealCodesign runs the real codesign against the
 // pinned requirement (#2776). The stub-based tests cannot tell a malformed or
 // over-permissive requirement from a correct one; this test can: the
 // requirement must compile, and both an ad-hoc signed binary (which passes a
 // bare --verify) and an Apple platform binary must be refused.
-func TestBundleCodeRequirement_RealCodesign(t *testing.T) {
+func TestShimCodeRequirement_RealCodesign(t *testing.T) {
 	codesign, err := exec.LookPath("codesign")
 	if err != nil {
 		t.Skip("codesign not available")
 	}
-	if out, err := exec.Command("csreq", "-r="+bundleCodeRequirement, "-t").CombinedOutput(); err != nil {
+	if out, err := exec.Command("csreq", "-r="+shimCodeRequirement, "-t").CombinedOutput(); err != nil {
 		t.Fatalf("requirement does not compile: %v\n%s", err, out)
 	}
 
@@ -38,12 +38,12 @@ func TestBundleCodeRequirement_RealCodesign(t *testing.T) {
 		t.Fatalf("precondition: bare --verify should accept the ad-hoc copy: %v", err)
 	}
 
-	prev := bundleSignatureGOOS
-	bundleSignatureGOOS = "darwin"
-	t.Cleanup(func() { bundleSignatureGOOS = prev })
+	prev := shimSignatureGOOS
+	shimSignatureGOOS = "darwin"
+	t.Cleanup(func() { shimSignatureGOOS = prev })
 	for name, path := range map[string]string{"ad-hoc signed": adhoc, "apple platform": "/bin/ls"} {
-		if verifyBundleSignature(path) {
-			t.Errorf("%s binary %s satisfied the bundle requirement; it must be refused", name, path)
+		if verifyShimSignature(path) {
+			t.Errorf("%s binary %s satisfied the shim requirement; it must be refused", name, path)
 		}
 	}
 }

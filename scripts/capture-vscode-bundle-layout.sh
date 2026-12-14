@@ -1,6 +1,7 @@
 #!/bin/bash
-# Capture the machine-local VSCode extension state that guard.sh's step-4
-# fallback depends on, redact anything private, and emit JSON on stdout.
+# Capture the machine-local VSCode extension state (once guard.sh's step-4
+# fallback, retired in #2929; now fixtures for extensionBundle.test.ts),
+# redact anything private, and emit JSON on stdout.
 #
 # Why this exists (#356): step 4 used to resolve the LEXICOGRAPHICALLY FIRST
 # `~/.vscode/extensions/nightgauge.nightgauge-[0-9]*/dist/bin/nightgauge`

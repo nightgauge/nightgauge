@@ -402,7 +402,7 @@ func TestGuardShellMissingBinaryPolicy(t *testing.T) {
 }
 
 // TestGuardShellUserShim pins step 3a (#2765): ~/.nightgauge/bin/nightgauge
-// resolves ahead of the VS Code bundle glob and behind PATH.
+// resolves behind PATH and ahead of ~/go/bin.
 func TestGuardShellUserShim(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("guard.sh is bash-only")
@@ -425,14 +425,14 @@ func TestGuardShellUserShim(t *testing.T) {
 	home := t.TempDir()
 	shim := filepath.Join(home, ".nightgauge", "bin", "nightgauge")
 	writeExe(shim)
-	writeExe(filepath.Join(home, ".vscode", "extensions", "nightgauge.nightgauge-0.8.0", "dist", "bin", "nightgauge"))
+	writeExe(filepath.Join(home, "go", "bin", "nightgauge"))
 
 	// The signature stub makes step 3a's code-signature gate (#3286) behave
 	// identically on every host; the real codesign would reject these stubs.
 	stubs := signatureStubDir(t)
 	stdout, _, code := runGuard(t, guardPath, map[string]string{"PATH": stubs, "HOME": home}, t.TempDir())
 	if code != 0 || strings.TrimSpace(stdout) != shim {
-		t.Fatalf("shim must win over the VS Code bundle, got code=%d stdout=%q", code, stdout)
+		t.Fatalf("shim must win over ~/go/bin, got code=%d stdout=%q", code, stdout)
 	}
 
 	pathDir := t.TempDir()
@@ -445,7 +445,8 @@ func TestGuardShellUserShim(t *testing.T) {
 }
 
 // TestGuardShellUserShimSignature covers #3286: step 3a verifies the shim's
-// symlink target against the step-4 code-signature requirement.
+// symlink target against the pinned code-signature requirement, and a refused
+// shim falls through to ~/go/bin with a [stale-binary] line naming it.
 func TestGuardShellUserShimSignature(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("guard.sh is bash-only")
@@ -464,7 +465,7 @@ func TestGuardShellUserShimSignature(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	setup := func(t *testing.T, unsigned bool) (home, shim, target, bundle string) {
+	setup := func(t *testing.T, unsigned bool) (home, shim, target, goBin string) {
 		home = t.TempDir()
 		target = filepath.Join(home, "elsewhere", "nightgauge")
 		writeExe(target)
@@ -479,24 +480,41 @@ func TestGuardShellUserShimSignature(t *testing.T) {
 		if err := os.Symlink("../../elsewhere/nightgauge", shim); err != nil {
 			t.Fatal(err)
 		}
-		bundle = filepath.Join(home, ".vscode", "extensions", "nightgauge.nightgauge-0.8.0", "dist", "bin", "nightgauge")
-		writeExe(bundle)
+		goBin = filepath.Join(home, "go", "bin", "nightgauge")
+		writeExe(goBin)
 		return
 	}
 
-	t.Run("unsigned target refused, bundle selected", func(t *testing.T) {
-		home, shim, _, bundle := setup(t, true)
+	t.Run("unsigned target refused, go-bin selected", func(t *testing.T) {
+		home, shim, _, goBin := setup(t, true)
 		stdout, stderr, code := runGuard(t, guardPath, map[string]string{
 			"PATH": signatureStubDir(t), "HOME": home, "NIGHTGAUGE_HOOK_SILENT": "false",
 		}, t.TempDir())
-		if code != 0 || strings.TrimSpace(stdout) != bundle {
-			t.Fatalf("want bundle %q, got code=%d stdout=%q", bundle, code, stdout)
+		if code != 0 || strings.TrimSpace(stdout) != goBin {
+			t.Fatalf("want go-bin %q, got code=%d stdout=%q", goBin, code, stdout)
 		}
 		for _, want := range []string{"[stale-binary] per-user shim " + shim, "elsewhere/nightgauge",
-			"its code signature did not verify", "resolution fell through to bundle 0.8.0, running " + bundle} {
+			"its code signature did not verify", "resolution fell through to running " + goBin} {
 			if !strings.Contains(stderr, want) {
 				t.Errorf("stderr %q missing %q", stderr, want)
 			}
+		}
+	})
+
+	t.Run("unsigned target with nothing later reports no binary", func(t *testing.T) {
+		home, shim, _, goBin := setup(t, true)
+		if err := os.Remove(goBin); err != nil {
+			t.Fatal(err)
+		}
+		stdout, stderr, code := runGuard(t, guardPath, map[string]string{
+			"PATH": signatureStubDir(t), "HOME": home, "NIGHTGAUGE_HOOK_SILENT": "false",
+		}, t.TempDir())
+		if code != 0 || stdout != "" || !strings.Contains(stderr, "[hook-skipped]") {
+			t.Fatalf("want the missing-binary skip, got code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		want := "[stale-binary] per-user shim " + shim
+		if !strings.Contains(stderr, want) || !strings.Contains(stderr, "resolution fell through to no binary") {
+			t.Fatalf("stderr %q missing the no-binary rejection line", stderr)
 		}
 	})
 
@@ -523,4 +541,300 @@ func TestGuardShellUserShimSignature(t *testing.T) {
 			t.Fatalf("stdout=%q", stdout)
 		}
 	})
+}
+
+// hookBash returns /bin/bash when present: the interpreter the wrappers run
+// under, and what Claude Code hooks actually execute under — bash 3.2.57 on macOS, where
+// PATH would otherwise hand us Homebrew's bash 5.x. A bash-4ism in guard.sh
+// (arrays, `mapfile`, `${var,,}`) would pass CI against 5.x and break every
+// macOS hook silently.
+func hookBash(t *testing.T) string {
+	t.Helper()
+	if _, err := os.Stat("/bin/bash"); err == nil {
+		return "/bin/bash"
+	}
+	path, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skipf("bash not available: %v", err)
+	}
+	return path
+}
+
+// signatureStubDir writes stub `uname` (Darwin) and `codesign` scripts so
+// guard.sh's code-signature gate (#2776) runs its darwin branch identically
+// on every host. The stub codesign accepts a file unless it contains the
+// NG_UNSIGNED marker, so ordinary bundle stubs count as signed.
+func signatureStubDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	stubs := map[string]string{
+		"uname":    "#!/bin/sh\necho Darwin\n",
+		"codesign": "#!/bin/sh\nfor last in \"$@\"; do :; done\n! grep -q NG_UNSIGNED \"$last\"\n",
+	}
+	for name, body := range stubs {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatalf("write %s stub: %v", name, err)
+		}
+	}
+	return dir
+}
+
+// unsign appends the NG_UNSIGNED marker so the stub codesign rejects binary.
+func unsign(t *testing.T, binary string) {
+	t.Helper()
+	f, err := os.OpenFile(binary, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open %s: %v", binary, err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("# NG_UNSIGNED\n"); err != nil {
+		t.Fatalf("unsign %s: %v", binary, err)
+	}
+}
+
+// TestGuardShellIgnoresVSCodeBundle pins #2929: the VS Code extensions glob and
+// its extensions.json record are gone. An executable, recorded bundle with no
+// shim, no PATH binary and no ~/go/bin hits the missing-binary policy.
+func TestGuardShellIgnoresVSCodeBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guard.sh is bash-only")
+	}
+	repoRoot, err := findRepoRoot()
+	if err != nil {
+		t.Fatalf("findRepoRoot: %v", err)
+	}
+	guardPath := filepath.Join(repoRoot, "claude-plugins", "nightgauge", "hooks", "lib", "guard.sh")
+	home := t.TempDir()
+	ext := filepath.Join(home, ".vscode", "extensions")
+	bundle := filepath.Join(ext, "nightgauge.nightgauge-0.8.0", "dist", "bin", "nightgauge")
+	if err := os.MkdirAll(filepath.Dir(bundle), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundle, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	index := `[{"identifier":{"id":"nightgauge.nightgauge"},"relativeLocation":"nightgauge.nightgauge-0.8.0"}]`
+	if err := os.WriteFile(filepath.Join(ext, "extensions.json"), []byte(index), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runGuard(t, guardPath, map[string]string{
+		"PATH": signatureStubDir(t) + ":/bin:/usr/bin", "HOME": home, "NIGHTGAUGE_HOOK_SILENT": "false",
+	}, t.TempDir())
+	if strings.Contains(stdout, bundle) {
+		t.Fatalf("a VS Code bundle must never resolve, got stdout=%q", stdout)
+	}
+	if code != 0 || !strings.Contains(stderr, "[hook-skipped]") {
+		t.Fatalf("want the missing-binary skip, got code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if strings.Contains(stderr, "install record") || strings.Contains(stderr, "[stale-binary]") {
+		t.Fatalf("no install-record or divergence line may be emitted, got stderr=%q", stderr)
+	}
+}
+
+// TestGuardShellShimRejectionIsNotRepeated pins the side-channel dedupe: a
+// refused shim is a standing condition, so repeated hook runs append its
+// [stale-binary] line once, not once per tool call.
+func TestGuardShellShimRejectionIsNotRepeated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guard.sh is bash-only")
+	}
+	repoRoot, err := findRepoRoot()
+	if err != nil {
+		t.Fatalf("findRepoRoot: %v", err)
+	}
+	guardPath := filepath.Join(repoRoot, "claude-plugins", "nightgauge", "hooks", "lib", "guard.sh")
+	home := t.TempDir()
+	target := filepath.Join(home, "elsewhere", "nightgauge")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n# NG_UNSIGNED\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(home, ".nightgauge", "bin", "nightgauge")
+	if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, shim); err != nil {
+		t.Fatal(err)
+	}
+	goBin := filepath.Join(home, "go", "bin", "nightgauge")
+	if err := os.MkdirAll(filepath.Dir(goBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(t.TempDir(), "hook-warnings.log")
+	for i := 0; i < 3; i++ {
+		runGuard(t, guardPath, map[string]string{
+			"PATH": signatureStubDir(t), "HOME": home, "NIGHTGAUGE_HOOK_LOG": logFile,
+		}, t.TempDir())
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	if n := strings.Count(string(raw), "[stale-binary] per-user shim"); n != 1 {
+		t.Fatalf("want one [stale-binary] line across three runs, got %d:\n%s", n, raw)
+	}
+}
+
+const (
+	// preToolUsePayload is a realistic PreToolUse response (#354/#355) — the
+	// shape whose first byte must be `{`.
+	preToolUsePayload = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"stub"}}`
+	// stopPayload is a realistic Stop response.
+	stopPayload = `{"decision":"block","reason":"stub"}`
+)
+
+type wrapperRun struct {
+	stdout   string
+	stderr   string
+	exitCode int
+	log      string
+}
+
+// runWrapper executes one of the real hook wrapper scripts through bash from a
+// cwd with no git repo and no binary on PATH, so only HOME-relative rungs
+// (the shim and ~/go/bin) can resolve.
+func runWrapper(t *testing.T, repoRoot, wrapper, home, stdin string, extraEnv map[string]string) wrapperRun {
+	t.Helper()
+	logFile := filepath.Join(t.TempDir(), "hook-warnings.log")
+
+	env := map[string]string{
+		"HOME":                filepath.Clean(home),
+		"PATH":                signatureStubDir(t) + ":" + lookupGitDir(t) + ":/bin:/usr/bin",
+		"LC_ALL":              "C",
+		"NIGHTGAUGE_BIN":      "",
+		"NIGHTGAUGE_HOOK_LOG": logFile,
+	}
+	for k, v := range extraEnv {
+		env[k] = v
+	}
+
+	cmd := exec.Command(hookBash(t), filepath.Join(repoRoot, "claude-plugins", "nightgauge", "hooks", wrapper))
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Env = []string{}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var out, errBuf strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+	code := 0
+	if err := cmd.Run(); err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("wrapper %s failed to run: %v", wrapper, err)
+		}
+		code = exitErr.ExitCode()
+	}
+	logContent, _ := readFileIfExists(t, logFile)
+	return wrapperRun{stdout: out.String(), stderr: errBuf.String(), exitCode: code, log: logContent}
+}
+
+// binaryStub writes an executable stand-in for the binary at path. It exits 0
+// for the `forge auth token` call guard.sh makes and otherwise prints payload.
+func binaryStub(t *testing.T, path, payload string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/sh\nif [ \"$1\" = \"forge\" ]; then exit 0; fi\n"
+	if payload != "" {
+		body += "printf '%s\\n' '" + payload + "'\n"
+	}
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestGuardShellStaleBinaryStdoutContract covers #356 AC2 on the surviving
+// [stale-binary] path (a refused shim, #3286): the signal must not put a
+// single byte on hook stdout, for any hook event shape.
+// Each case asserts stdout is EXACTLY what the binary produced — not "starts
+// with", not "contains".
+func TestGuardShellStaleBinaryStdoutContract(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guard.sh is bash-only")
+	}
+	repoRoot, err := findRepoRoot()
+	if err != nil {
+		t.Fatalf("findRepoRoot: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		wrapper string
+		stdin   string
+		payload string // what the resolved binary prints; "" = prints nothing
+	}{
+		{
+			name:    "PreToolUse hookSpecificOutput",
+			wrapper: "workflow-gate.sh",
+			stdin:   `{"tool_name":"Write","tool_input":{"file_path":"x.go"}}`,
+			payload: preToolUsePayload,
+		},
+		{
+			name:    "PostToolUse silent allow",
+			wrapper: "format-on-save.sh",
+			stdin:   `{"tool_name":"Write","tool_input":{"file_path":"x.go"}}`,
+			payload: "",
+		},
+		{
+			name:    "Stop decision",
+			wrapper: "stop-verification.sh",
+			stdin:   `{"stop_hook_active":false}`,
+			payload: stopPayload,
+		},
+	}
+
+	for _, tc := range cases {
+		for _, silent := range []string{"true", "false"} {
+			t.Run(tc.name+"/silent="+silent, func(t *testing.T) {
+				home := t.TempDir()
+				target := binaryStub(t, filepath.Join(home, "elsewhere", "nightgauge"), tc.payload)
+				unsign(t, target)
+				shim := filepath.Join(home, ".nightgauge", "bin", "nightgauge")
+				if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, shim); err != nil {
+					t.Fatal(err)
+				}
+				binaryStub(t, filepath.Join(home, "go", "bin", "nightgauge"), tc.payload)
+
+				run := runWrapper(t, repoRoot, tc.wrapper, home, tc.stdin, map[string]string{
+					"NIGHTGAUGE_HOOK_SILENT": silent,
+				})
+
+				// The shim refusal must actually be active, or this
+				// case proves nothing about the signal's stdout discipline.
+				signalled := strings.Contains(run.log, "[stale-binary]") || strings.Contains(run.stderr, "[stale-binary]")
+				if !signalled {
+					t.Fatalf("stale-binary signal never fired; log=%q stderr=%q", run.log, run.stderr)
+				}
+
+				want := ""
+				if tc.payload != "" {
+					want = tc.payload + "\n"
+				}
+				if run.stdout != want {
+					t.Errorf("stdout must be byte-identical to the binary's output.\n  got  %q\n  want %q", run.stdout, want)
+				}
+				if want != "" {
+					var doc map[string]any
+					if err := json.Unmarshal([]byte(run.stdout), &doc); err != nil {
+						t.Fatalf("stdout is not a single valid JSON document: %v (stdout=%q)", err, run.stdout)
+					}
+					if len(doc) == 0 {
+						t.Errorf("decoded hook output is empty, got %q", run.stdout)
+					}
+				}
+			})
+		}
+	}
 }

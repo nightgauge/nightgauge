@@ -342,14 +342,12 @@ invocation. The shim is written by the extension on activation (#2765); on
 Darwin it runs only when `codesign`, which follows its symlinks, verifies it against the
 Nightgauge Developer ID requirement, exactly as guard.sh step 3a does (#2928).
 
-This intentionally **diverges** from
-`claude-plugins/nightgauge/hooks/lib/guard.sh` (issue 3262 → issue 4029): guard.sh is
-Claude-Code-only and retains a trailing `~/.vscode/extensions/...` glob to serve
-the standalone-terminal-Claude case (where no host exports `NIGHTGAUGE_BIN`).
-Skills must stay portable Markdown and cannot reference that VSCode-only path —
-so the shared rungs (`NIGHTGAUGE_BIN`, PATH, signature-gated shim, gated repo,
-gated canonical, `~/go/bin`) stay in sync and only guard.sh carries the extra Claude-only
-fallback. The order differs in one place: skills try the shim before the repo bins,
+This cascade shares every rung with
+`claude-plugins/nightgauge/hooks/lib/guard.sh` (issue 3262 → issue 4029 → issue 2929):
+`NIGHTGAUGE_BIN`, PATH, signature-gated shim, gated repo, gated canonical and
+`~/go/bin`. Neither carries an editor-specific path; guard.sh's VSCode
+extensions-directory fallback was retired once the shim became the established
+path (issue 2929). The order differs in one place: skills try the shim before the repo bins,
 which are development-only here, while guard.sh tries the repo bins first. The `nightgauge preflight skill-portability` gate enforces that
 no skill reintroduces a `.vscode/extensions` path, that every cascade carries
 its rungs in that order, including the shim and its signature gate, and that it keeps
