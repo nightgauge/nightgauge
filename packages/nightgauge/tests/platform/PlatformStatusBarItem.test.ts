@@ -62,7 +62,8 @@ import { PlatformStatusBarItem } from "../../src/platform/PlatformStatusBarItem"
 import type { PlatformConfig } from "../../src/config/schema";
 
 /** Matches the ConnectionState type defined locally in PlatformStatusBarItem.ts */
-type ConnectionState = "connected" | "disconnected" | "degraded";
+type ConnectionState =
+  import("../../src/platform/PlatformStatusBarItem").PlatformClientConnectionState;
 
 /** Matches the ConnectionStateEmitter interface in PlatformStatusBarItem.ts */
 interface ConnectionStateEmitter {
@@ -183,6 +184,27 @@ describe("PlatformStatusBarItem", () => {
       expect(sbi.getDisplayState()).toBe("offline");
       expect(currentMockItem.text).toContain("Platform: Offline");
       sbi.dispose();
+    });
+
+    it.each([
+      ["signed_out", "signedOut", "Platform: Not signed in"],
+      ["sign_in_refused", "signInRefused", "Platform: Could not sign in"],
+    ] as const)("renders %s as its own state, never Offline (#4114)", (state, display, label) => {
+      const { client, emitter } = createMockClient("connected");
+      const sbi = new PlatformStatusBarItem(client, { enabled: true });
+
+      emitter.fire(state);
+      expect(sbi.getDisplayState()).toBe(display);
+      expect(currentMockItem.text).toContain(label);
+      expect(currentMockItem.text).not.toContain("Offline");
+      expect(currentMockItem.command).toBe("nightgauge.signIn");
+      sbi.dispose();
+
+      // The initial state maps the same way.
+      const { client: c2 } = createMockClient(state);
+      const sbi2 = new PlatformStatusBarItem(c2, { enabled: true });
+      expect(sbi2.getDisplayState()).toBe(display);
+      sbi2.dispose();
     });
 
     it("updates display state on connection state change", () => {

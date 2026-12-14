@@ -160,6 +160,19 @@ describe("PipelineConnectivityStatusItem (#3203)", () => {
     sut.dispose();
   });
 
+  it.each(["signed_out", "sign_in_refused"] as const)(
+    "stays hidden for the credential state %s (not a network problem, #4114)",
+    (state) => {
+      hasActiveProcessMock.mockReturnValue(true);
+      const sut = new PipelineConnectivityStatusItem();
+      ConnectivityStateBus.set(state);
+      const item = lastCreatedItem();
+
+      expect(item.show).not.toHaveBeenCalled();
+      sut.dispose();
+    }
+  );
+
   it("kills active pipelines when the user picks 'Cancel running pipelines'", async () => {
     hasActiveProcessMock.mockReturnValue(true);
     const sut = new PipelineConnectivityStatusItem();

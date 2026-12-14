@@ -115,14 +115,15 @@ function createMockIpcClient(): Pick<IpcClient, "platformAuthRefresh"> {
 }
 
 /** Create a minimal mock OfflineManager */
-function createMockOfflineManager(initialState: "online" | "degraded" | "offline" = "online"): {
-  state: "online" | "degraded" | "offline";
+type MockConnState = ConnectionStateEvent["current"];
+function createMockOfflineManager(initialState: MockConnState = "online"): {
+  state: MockConnState;
   onStateChanged: vscode.Event<ConnectionStateEvent>;
   _fire: (evt: ConnectionStateEvent) => void;
   dispose: () => void;
 } {
   const emitter = new vscode.EventEmitter<ConnectionStateEvent>();
-  let state: "online" | "degraded" | "offline" = initialState;
+  let state: MockConnState = initialState;
   return {
     get state() {
       return state;
@@ -649,6 +650,43 @@ describe("TokenRefreshManager", () => {
       // Refresh should NOT have been called
       expect(ipcClient.platformAuthRefresh).not.toHaveBeenCalled();
 
+      mgr.dispose();
+    });
+
+    it("keeps refreshing through sign_in_refused: a refresh is what fixes a 401 (#4114)", async () => {
+      const tokenStorage = createMockTokenStorage({
+        expiresAt: expiresInMs(30 * MINUTE),
+        refreshToken: "ref-token",
+      });
+      const ipcClient = createMockIpcClient();
+      const offlineManager = createMockOfflineManager("online");
+      const onSignOut = vi.fn().mockResolvedValue(undefined);
+      const logger = createMockLogger();
+      (ipcClient.platformAuthRefresh as Mock).mockResolvedValue({
+        access_token: "new-access",
+        refresh_token: "new-refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+      });
+
+      const mgr = new TokenRefreshManager(
+        tokenStorage as unknown as ITokenStorage,
+        ipcClient as unknown as IpcClient,
+        offlineManager as unknown as OfflineManager,
+        onSignOut,
+        logger
+      );
+
+      await mgr.start();
+      offlineManager._fire({
+        previous: "online",
+        current: "sign_in_refused",
+        at: new Date().toISOString(),
+        reason: "test",
+      });
+      await vi.advanceTimersByTimeAsync(30 * MINUTE);
+
+      expect(ipcClient.platformAuthRefresh).toHaveBeenCalled();
       mgr.dispose();
     });
 

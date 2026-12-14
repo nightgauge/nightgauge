@@ -184,4 +184,21 @@ describe("activateLicense", () => {
     );
     expect(logger.error).toHaveBeenCalled();
   });
+
+  it("Go's {valid:false} for a key is reported as not accepted, not as a connection problem (#4114)", async () => {
+    (vscode.window.showInputBox as Mock).mockResolvedValue("IB-KEY");
+    // Go's ValidateKey resolves a 401/403 through rejectedInfo as
+    // {valid:false, tier:""}; it never rejects the IPC call.
+    platformValidateLicense.mockResolvedValue({ valid: false, tier: "", status: "" });
+
+    await handlerFor()();
+
+    // The key is the credential: it is the first argument Go bears (#4049);
+    // the Authorization header is asserted in internal/platform/license_test.go.
+    expect(platformValidateLicense.mock.calls[0]![0]).toBe("IB-KEY");
+    expect(setSecret).not.toHaveBeenCalled();
+    const shown = (vscode.window.showErrorMessage as Mock).mock.calls[0]![0] as string;
+    expect(shown).toContain("not accepted");
+    expect(shown).not.toContain("Check your connection");
+  });
 });

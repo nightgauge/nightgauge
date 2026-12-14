@@ -9,6 +9,11 @@
  * Hysteresis: 1 failure to enter degraded, `failureThreshold` consecutive
  * failures to enter offline, and 1 success to recover to online.
  *
+ * Two states sit outside the hysteresis (#4114). With no stored credential the
+ * manager reports `signed_out` and makes no request. A 401/403 reports
+ * `sign_in_refused` at once: a refused credential is not a network failure, so
+ * it never reads as `offline` (which pauses running pipelines).
+ *
  * Consumers register fallback strategies for named operations (e.g.
  * 'skillResolve') and subscribe to `onStateChanged` events to adapt their
  * behavior when the platform is unreachable.
@@ -25,6 +30,10 @@ import type {
   IHealthChecker,
   OfflineManagerConfig,
 } from "./types";
+import { isRefusalStatus, isSignInRefusal } from "./signInRefusal";
+
+/** Outcome of one health check. */
+type CheckOutcome = "ok" | "refused" | "unreachable";
 
 const DEFAULTS: Required<
   Pick<OfflineManagerConfig, "intervalMs" | "timeoutMs" | "failureThreshold">
@@ -39,9 +48,11 @@ export class OfflineManager implements vscode.Disposable {
   private _state: ConnectionState = "offline";
   private _consecutiveFailures = 0;
   private _timer: ReturnType<typeof setInterval> | null = null;
+  private _inFlight: Promise<void> | null = null;
 
   // Config
-  private readonly _config: Required<OfflineManagerConfig>;
+  private readonly _config: Required<Omit<OfflineManagerConfig, "getCredential">>;
+  private readonly _getCredential: OfflineManagerConfig["getCredential"];
 
   // EventEmitter for state change notifications
   private readonly _onStateChanged = new vscode.EventEmitter<ConnectionStateEvent>();
@@ -67,6 +78,7 @@ export class OfflineManager implements vscode.Disposable {
       timeoutMs: config.timeoutMs ?? DEFAULTS.timeoutMs,
       failureThreshold: config.failureThreshold ?? DEFAULTS.failureThreshold,
     };
+    this._getCredential = config.getCredential;
     this._checker = checker ?? null;
   }
 
@@ -111,6 +123,14 @@ export class OfflineManager implements vscode.Disposable {
     }
   }
 
+  /**
+   * Run one health check now, outside the timer — e.g. right after a sign-in
+   * or sign-out, so the state does not wait a full interval to catch up.
+   */
+  checkNow(): Promise<void> {
+    return this._tick();
+  }
+
   dispose(): void {
     this.stop();
     this._onStateChanged.dispose();
@@ -119,32 +139,67 @@ export class OfflineManager implements vscode.Disposable {
 
   // --- State machine (private) ---
 
-  private async _tick(): Promise<void> {
-    const reachable = await this._performCheck();
-    this._handleResult(reachable);
+  /** One check at a time: a trigger during a check joins the pending one. */
+  private _tick(): Promise<void> {
+    if (!this._inFlight) {
+      this._inFlight = this._runCheck().finally(() => {
+        this._inFlight = null;
+      });
+    }
+    return this._inFlight;
   }
 
-  private async _performCheck(): Promise<boolean> {
+  private async _runCheck(): Promise<void> {
+    let credential: string | null = null;
+    if (this._getCredential) {
+      try {
+        credential = (await this._getCredential()) || null;
+      } catch (err) {
+        // A storage fault reads as signed out; log it so it can be told apart.
+        this._logger?.warn(
+          `[OfflineManager] could not read the stored credential: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+        credential = null;
+      }
+      if (!credential) {
+        // No credential: say so, and send nothing (#4114).
+        this._consecutiveFailures = 0;
+        this._transition("signed_out", "no stored credential — no check made");
+        return;
+      }
+    }
+    this._handleResult(await this._performCheck(credential));
+  }
+
+  private async _performCheck(credential: string | null): Promise<CheckOutcome> {
     if (this._checker) {
       try {
         const result = await this._checker.checkHealth();
-        return result.reachable;
-      } catch {
-        return false;
+        if (result.signInRefused) return "refused";
+        return result.reachable ? "ok" : "unreachable";
+      } catch (err) {
+        return isSignInRefusal(err) ? "refused" : "unreachable";
       }
     }
-    return this._fetchHealth();
+    return this._fetchHealth(credential);
   }
 
-  private async _fetchHealth(): Promise<boolean> {
+  private async _fetchHealth(credential: string | null): Promise<CheckOutcome> {
     const url = `${this._config.getBaseUrl()}/v1/health`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this._config.timeoutMs);
     try {
-      const res = await fetch(url, { signal: controller.signal });
-      return res.ok;
+      const init: RequestInit = { signal: controller.signal };
+      if (credential) {
+        init.headers = { Authorization: `Bearer ${credential}` };
+      }
+      const res = await fetch(url, init);
+      if (res.ok) return "ok";
+      return isRefusalStatus(res.status) ? "refused" : "unreachable";
     } catch {
-      return false;
+      return "unreachable";
     } finally {
       clearTimeout(timeout);
     }
@@ -159,9 +214,18 @@ export class OfflineManager implements vscode.Disposable {
    * Offline → Online: 1 success (via degraded intermediate)
    *
    * Hysteresis: failureThreshold failures to go offline, 1 success to come back.
+   *
+   * Refused (401/403) → sign_in_refused at once, from any state.
+   * signed_out / sign_in_refused → online: 1 success.
+   * signed_out / sign_in_refused → degraded: 1 failure.
    */
-  private _handleResult(reachable: boolean): void {
-    if (reachable) {
+  private _handleResult(outcome: CheckOutcome): void {
+    if (outcome === "refused") {
+      this._consecutiveFailures = 0;
+      this._transition("sign_in_refused", "the platform refused the credential (401/403)");
+      return;
+    }
+    if (outcome === "ok") {
       this._consecutiveFailures = 0;
       if (this._state !== "online") {
         if (this._state === "offline") {
@@ -174,8 +238,12 @@ export class OfflineManager implements vscode.Disposable {
 
     // Not reachable
     this._consecutiveFailures++;
-    if (this._state === "online") {
-      this._transition("degraded", "1 failure from online");
+    if (
+      this._state === "online" ||
+      this._state === "signed_out" ||
+      this._state === "sign_in_refused"
+    ) {
+      this._transition("degraded", `1 failure from ${this._state}`);
     } else if (
       this._state === "degraded" &&
       this._consecutiveFailures >= this._config.failureThreshold

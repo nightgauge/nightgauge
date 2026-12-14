@@ -163,6 +163,9 @@ import {
   vscodeLicenseKeychainBridge,
 } from "../services/licenseKeychainBridge";
 import { DeviceKeyService } from "../platform/DeviceKeyService";
+import { isSignInRefusal } from "../platform/signInRefusal";
+import type { ConnectionState as OfflineConnectionState } from "../platform/types";
+import type { PlatformClientConnectionState } from "../platform/PlatformStatusBarItem";
 import { registerLinkMachineCommand } from "../commands/linkMachine";
 import { buildAccountUrl } from "../commands/auditCommands";
 import * as nodeOs from "node:os";
@@ -560,6 +563,10 @@ export async function initializeServices(
   //      reconciles SecretStorage with the keychain entry (#2027).
   // Cache the resolved key for sync consumers (LicensePreflight, TelemetryUploader).
   let cachedLicenseKey: string | undefined;
+  // Declared before the SecretStorage listener below reads it (#4114).
+  let offlineManager: OfflineManager | null = null;
+  // Settles once the startup license reconciliation has set cachedLicenseKey.
+  let licenseKeyReady: Promise<unknown> = Promise.resolve();
 
   const primaryWorkspaceForMigration = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (secretService) {
@@ -598,6 +605,7 @@ export async function initializeServices(
     // The daemon spawn waits (bounded) for this, so it is never handed a
     // SecretStorage key that reconciliation drops (IpcClientBase).
     setLicenseReconciliation(reconciliation);
+    licenseKeyReady = reconciliation.catch(() => undefined);
     reconciliation.catch((err) =>
       console.warn(
         "[services] license key migration failed:",
@@ -612,6 +620,8 @@ export async function initializeServices(
       if (e.key === SECRET_KEYS.platformLicenseKey) {
         void secretService?.getSecret(SECRET_KEYS.platformLicenseKey).then((k) => {
           cachedLicenseKey = k;
+          // The key is a credential for the online check (#4114).
+          void offlineManager?.checkNow();
         });
       }
     })
@@ -857,7 +867,6 @@ export async function initializeServices(
   let configBridge: ConfigBridge = ConfigBridge.getInstance();
   let discordService: DiscordService | null = null;
   let notifier: NotificationDispatcher | null = null;
-  let offlineManager: OfflineManager | null = null;
   // RepositorySwitcher removed — multi-repo is now native to the pipeline
   let repositoriesTreeProvider: RepositoriesTreeProvider | null = null;
   let repositoriesDnDController: RepositoriesDragAndDropController | null = null;
@@ -1102,13 +1111,20 @@ export async function initializeServices(
     const healthCheckConfig = platformConfig?.health_check;
     // IPC-backed health checker adapter (#2090) — delegates to Go binary
     const ipcHealthChecker = {
-      async checkHealth(): Promise<{ reachable: boolean; degraded?: boolean }> {
+      async checkHealth(): Promise<{
+        reachable: boolean;
+        degraded?: boolean;
+        signInRefused?: boolean;
+      }> {
         try {
           const resp = await IpcClient.getInstance().platformHealthCheck();
           const degraded = resp.status !== "ok";
           return { reachable: true, degraded };
-        } catch {
-          return { reachable: false };
+        } catch (err) {
+          // A 401/403 is a refused credential, not an unreachable host (#4114).
+          return isSignInRefusal(err)
+            ? { reachable: false, signInRefused: true }
+            : { reachable: false };
         }
       },
     };
@@ -1119,6 +1135,20 @@ export async function initializeServices(
         intervalMs: healthCheckConfig?.interval_ms,
         timeoutMs: healthCheckConfig?.timeout_ms,
         failureThreshold: healthCheckConfig?.failure_threshold,
+        // The credential Go bears on the check: the platform access token, else
+        // the license key. None stored → `signed_out`, no request (#4114).
+        // Go also bears NIGHTGAUGE_API_KEY / NIGHTGAUGE_LICENSE_KEY from the
+        // environment, so those count as a stored credential too.
+        getCredential: async () => {
+          await licenseKeyReady;
+          return (
+            (await TokenStorage.getInstance()?.retrieve("accessToken")) ||
+            cachedLicenseKey ||
+            process.env.NIGHTGAUGE_API_KEY?.trim() ||
+            process.env.NIGHTGAUGE_LICENSE_KEY?.trim() ||
+            null
+          );
+        },
       },
       ipcHealthChecker,
       logger
@@ -4297,6 +4327,25 @@ export async function initializeServices(
   const gitHubAuthService = new GitHubAuthService(ipcClient, logger);
   context.subscriptions.push(oauthDeviceFlowService, gitHubAuthService);
   container.register("gitHubAuthService", gitHubAuthService);
+  // Re-check the platform as soon as the stored credential changes, so the
+  // status leaves `signed_out` / `sign_in_refused` without waiting a full
+  // interval (#4114). A license-key change re-checks from its own listener.
+  // Subscribe to the credential itself, not one sign-in service: the device
+  // flow, the GitHub exchange, sign-out and token refresh all write here.
+  const credentialStore = TokenStorage.getInstance();
+  if (offlineManager && credentialStore) {
+    const recheck = offlineManager;
+    context.subscriptions.push(
+      credentialStore.onTokenChanged((e) => {
+        if (e.key !== "accessToken" && e.key !== "all") return;
+        // Wait for the daemon to hold the new token: Go bears it on the check.
+        void ipcClient
+          .platformCredentialSynced()
+          .catch(() => undefined)
+          .then(() => recheck.checkNow());
+      })
+    );
+  }
 
   // Register pipeline services in container (Issue #2772)
   container.register("ipcClient", ipcClient);
@@ -4665,17 +4714,24 @@ export async function initializeServices(
   // Adapt OfflineManager → ConnectionStateEmitter for PlatformStatusBarItem
   const connectionStateEmitter = offlineManager
     ? (() => {
-        const _onConnectionStateChanged = new vscode.EventEmitter<
-          "connected" | "disconnected" | "degraded"
-        >();
+        const _onConnectionStateChanged = new vscode.EventEmitter<PlatformClientConnectionState>();
         const _onRateLimitRetry = new vscode.EventEmitter<{
           retryInSeconds: number;
           attempt: number;
         }>();
-        const mapState = (
-          s: "online" | "offline" | "degraded"
-        ): "connected" | "disconnected" | "degraded" =>
-          s === "online" ? "connected" : s === "offline" ? "disconnected" : "degraded";
+        const mapState = (s: OfflineConnectionState): PlatformClientConnectionState => {
+          switch (s) {
+            case "online":
+              return "connected";
+            case "offline":
+              return "disconnected";
+            case "degraded":
+              return "degraded";
+            case "signed_out":
+            case "sign_in_refused":
+              return s;
+          }
+        };
         offlineManager.onStateChanged((evt) => {
           _onConnectionStateChanged.fire(mapState(evt.current));
         });

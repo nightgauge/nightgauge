@@ -11,6 +11,16 @@ and this project adheres to
 
 ### Changed
 
+- **The extension tells "not signed in" and "could not sign in" apart from
+  "offline" (#4114).** The online check reads the stored credential (the
+  platform access token, else the license key): with none it reports
+  "Platform: Not signed in" and sends no request, and with one the direct
+  check sends it as `Authorization: Bearer`. A 401 or 403 now reads as
+  "Platform: Could not sign in" instead of "Offline", so it no longer pauses
+  running pipelines, and token refresh keeps running so an expired session can
+  recover. A refused GitHub sign-in says "Could not sign in" instead of suggesting
+  you check your connection.
+
 - **Nightgauge: Sign In works out of the box (#4124).** The bundled binary now
   embeds Nightgauge's public GitHub OAuth client ID, so you no longer need to
   export `NIGHTGAUGE_GITHUB_CLIENT_ID` to sign in.
