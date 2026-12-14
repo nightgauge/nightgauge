@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nightgauge/nightgauge/internal/cadence"
+	"github.com/nightgauge/nightgauge/internal/detect"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"os"
 	"path/filepath"
@@ -2994,9 +2995,44 @@ func (p *PipelineConfig) FeatureDevSubSessionsEnabled() bool {
 	return *p.FeatureDevSubSessions
 }
 
-// CommandsConfig holds command overrides read by the Go layer.
+// CommandsConfig holds command overrides read by the Go layer. Each key
+// replaces the framework-detected command for its slot in ci discovery's
+// fallback list; Build and Analyze also replace what `nightgauge build run`
+// runs (#3449, #3493).
 type CommandsConfig struct {
-	// Analyze replaces the Flutter analyze command run by `nightgauge build
-	// run` and listed by ci discovery (#3449).
+	Test      string `json:"test,omitempty" yaml:"test,omitempty"`
+	Lint      string `json:"lint,omitempty" yaml:"lint,omitempty"`
+	Typecheck string `json:"typecheck,omitempty" yaml:"typecheck,omitempty"`
+	Format    string `json:"format,omitempty" yaml:"format,omitempty"`
+	Build     string `json:"build,omitempty" yaml:"build,omitempty"`
+	// Analyze replaces the Flutter analyze command (#3449).
 	Analyze string `json:"analyze,omitempty" yaml:"analyze,omitempty"`
+}
+
+// Overrides converts the block to the value internal/ci and internal/build
+// consume. A nil block yields no overrides.
+func (c *CommandsConfig) Overrides() detect.CommandOverrides {
+	if c == nil {
+		return detect.CommandOverrides{}
+	}
+	return detect.CommandOverrides{
+		Test:      c.Test,
+		Lint:      c.Lint,
+		Typecheck: c.Typecheck,
+		Format:    c.Format,
+		Build:     c.Build,
+		Analyze:   c.Analyze,
+	}
+}
+
+// LoadCommandOverrides loads the merged config for workdir (machine, project
+// and local tiers) and returns its `commands.*` overrides. internal/ci cannot
+// import this package, so its callers load the overrides here and pass them
+// in (#3493).
+func LoadCommandOverrides(workdir string) (detect.CommandOverrides, error) {
+	cfg, err := Load(workdir)
+	if err != nil {
+		return detect.CommandOverrides{}, err
+	}
+	return cfg.Commands.Overrides(), nil
 }

@@ -8996,7 +8996,14 @@ func ciDiscoverCommandsCmd() *cobra.Command {
 				workdir = wd
 			}
 
-			result, err := cipkg.DiscoverCommands(cmd.Context(), workdir, workflowPath)
+			// commands.* overrides come from the merged config tiers; a
+			// config that fails to load fails discovery, as it fails
+			// `build run` (#3493).
+			overrides, err := config.LoadCommandOverrides(workdir)
+			if err != nil {
+				return fmt.Errorf("load config for command overrides: %w", err)
+			}
+			result, err := cipkg.DiscoverCommands(cmd.Context(), workdir, workflowPath, overrides)
 			if err != nil {
 				return fmt.Errorf("discover CI commands: %w", err)
 			}

@@ -36,15 +36,31 @@ var staleSDKMarkers = []string{
 // Framework detection is shared with internal/ci (internal/detect) so the
 // two layers cannot disagree about the same project (#195). Detection
 // order: pubspec.yaml → go.mod → package.json with "build" script → skipped.
+// The merged config's `commands.build` replaces the detected build, and runs
+// where none is detected, as ci discovery lists it; `commands.analyze`
+// replaces the Flutter analyze. A config that fails to load fails the check
+// (#3449, #3493).
 func RunBuild(ctx context.Context, workdir string) (BuildResult, error) {
-	result := BuildResult{
-		Ran:    false,
-		Status: "skipped",
+	overrides, err := config.LoadCommandOverrides(workdir)
+	if err != nil {
+		return BuildResult{
+			Ran:       true,
+			Status:    "failed",
+			Commands:  []string{},
+			Output:    fmt.Sprintf("load config for build command: %v", err),
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+		}, nil
 	}
+	return runBuild(ctx, workdir, overrides)
+}
 
+func runBuild(ctx context.Context, workdir string, overrides detect.CommandOverrides) (BuildResult, error) {
+	if c := overrides.For(detect.SlotBuild); c != "" {
+		return runShellBuild(ctx, workdir, c), nil
+	}
 	switch detect.Framework(workdir) {
 	case detect.FrameworkFlutter:
-		return runFlutterBuild(ctx, workdir)
+		return runShellBuild(ctx, workdir, detect.FlutterAnalyzeCommand(workdir, overrides.Analyze)), nil
 	case detect.FrameworkGo:
 		return runGoBuild(ctx, workdir)
 	case detect.FrameworkNode:
@@ -53,8 +69,11 @@ func RunBuild(ctx context.Context, workdir string) (BuildResult, error) {
 		}
 	}
 
-	result.Timestamp = time.Now().UTC().Format(time.RFC3339)
-	return result, nil
+	return BuildResult{
+		Ran:       false,
+		Status:    "skipped",
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }
 
 // RunBuildJSON is a convenience wrapper that returns JSON bytes.
@@ -66,29 +85,12 @@ func RunBuildJSON(ctx context.Context, workdir string) ([]byte, error) {
 	return json.Marshal(result)
 }
 
-// runFlutterBuild runs the repository's analyze entry point as the fast
-// compile-correctness gate: Dart has no separate build-only step. The command
-// comes from detect.FlutterAnalyzeCommand, shared with internal/ci (#195,
-// #3449). A config that fails to load fails the check rather than silently
-// falling back to the racy bare `flutter analyze`.
-func runFlutterBuild(ctx context.Context, workdir string) (BuildResult, error) {
-	ts := time.Now().UTC().Format(time.RFC3339)
-	cfg, err := config.Load(workdir)
-	if err != nil {
-		return BuildResult{
-			Ran:       true,
-			Status:    "failed",
-			Commands:  []string{},
-			Output:    fmt.Sprintf("load config for analyze command: %v", err),
-			Timestamp: ts,
-		}, nil
-	}
-	configured := ""
-	if cfg.Commands != nil {
-		configured = cfg.Commands.Analyze
-	}
-	cmd := detect.FlutterAnalyzeCommand(workdir, configured)
-	out, err := runCmd(ctx, workdir, "sh", "-c", cmd)
+// runShellBuild runs a configured or resolved command through sh -c. For
+// Flutter it is the analyze entry point, the fast compile-correctness gate:
+// Dart has no separate build-only step. The analyze command comes from
+// detect.FlutterAnalyzeCommand, shared with internal/ci (#195, #3449).
+func runShellBuild(ctx context.Context, workdir, command string) BuildResult {
+	out, err := runCmd(ctx, workdir, "sh", "-c", command)
 	status := "passed"
 	if err != nil {
 		status = "failed"
@@ -96,10 +98,10 @@ func runFlutterBuild(ctx context.Context, workdir string) (BuildResult, error) {
 	return BuildResult{
 		Ran:       true,
 		Status:    status,
-		Commands:  []string{cmd},
+		Commands:  []string{command},
 		Output:    out,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
-	}, nil
+	}
 }
 
 func runGoBuild(ctx context.Context, workdir string) (BuildResult, error) {

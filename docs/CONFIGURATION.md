@@ -5145,20 +5145,35 @@ Blocked issues are visually distinguished in the Ready Items tree:
 
 ### commands
 
-Override default commands used by skills.
+Override the commands the Go layer runs for each check. Every key is read
+through the merged machine, project and local tiers, so a
+`config.local.yaml` value reaches the same places as a project value.
 
 | Option      | Default       | Description             |
 | ----------- | ------------- | ----------------------- |
-| `test`      | auto-detected | Test command            |
+| `format`    | auto-detected | Format check command    |
 | `lint`      | auto-detected | Lint command            |
 | `typecheck` | auto-detected | Type check command      |
-| `format`    | auto-detected | Format command          |
-| `build`     | auto-detected | Build command           |
 | `analyze`   | auto-detected | Flutter analyze command |
+| `build`     | auto-detected | Build command           |
+| `test`      | auto-detected | Test command            |
 
-`analyze` is read by the Go build check (`nightgauge build run`) and ci command discovery.
-Unset, they run `bash scripts/flutter-analyze.sh` when the repository ships it, else `flutter analyze`.
-A project config that fails to load fails the build check.
+**ci command discovery** (`nightgauge ci discover-commands`) prefers the
+checks parsed from `.github/workflows`; those are the repository's own CI and
+no `commands.*` key rewrites them. When no workflow yields a check, discovery
+lists framework-detected fallbacks in slot order format, lint, typecheck,
+analyze, build, test. Each slot lists its configured command when one is set,
+else the detected command, else nothing, so a key for a slot the framework
+lacks (`lint` in a Go repository) adds that check. Flutter's
+`dart fix --apply` runs first and is not a slot.
+
+**The build check** (`nightgauge build run`) runs `build` through `sh -c` when
+it is set, in place of the detected build, and also where no build is
+detected. Otherwise a Flutter project runs `analyze`; unset, that is
+`bash scripts/flutter-analyze.sh` when the repository ships it, else
+`flutter analyze`.
+
+A config that fails to load fails both the build check and discovery.
 
 **Example:**
 
@@ -5167,7 +5182,7 @@ commands:
   test: pnpm test
   lint: pnpm lint
   typecheck: pnpm typecheck
-  format: pnpm format
+  format: pnpm format:check
   build: pnpm build
 ```
 
@@ -5178,8 +5193,14 @@ export NIGHTGAUGE_COMMANDS_TEST="pnpm test"
 export NIGHTGAUGE_COMMANDS_LINT="pnpm lint"
 ```
 
+The VS Code extension's config resolver maps `NIGHTGAUGE_COMMANDS_*` onto
+these keys. The Go layer (`build run`, ci discovery, merge-queue failure
+classification) reads the config tiers only and ignores them.
+
 **Used by:**
 
+- `nightgauge ci discover-commands` - Fallback check list, per slot
+- `nightgauge build run` - `build`, and `analyze` for Flutter
 - `/nightgauge-feature-dev` - Runs tests
 - `/nightgauge-feature-validate` - Runs configured test/lint commands
 - `/nightgauge-pr-create` - Pre-flight test execution

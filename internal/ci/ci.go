@@ -80,8 +80,12 @@ var skipPatterns = []string{
 // commands. When workflowPath is empty, it scans every workflow under
 // .github/workflows/ that runs on pull_request or merge_group; an explicit
 // path is parsed regardless of its triggers. Falls back to standard commands
-// derived from project type when no workflow yields a command.
-func DiscoverCommands(_ context.Context, workdir, workflowPath string) (DiscoverResult, error) {
+// derived from project type when no workflow yields a command; overrides (the
+// merged `commands.*` config, loaded by the caller because this package cannot
+// import internal/config) replace or add to that fallback slot by slot.
+// Commands parsed from workflows are the repository's own CI and are never
+// rewritten (#3493).
+func DiscoverCommands(_ context.Context, workdir, workflowPath string, overrides detect.CommandOverrides) (DiscoverResult, error) {
 	ts := time.Now().UTC().Format(time.RFC3339)
 
 	var paths []string
@@ -120,7 +124,7 @@ func DiscoverCommands(_ context.Context, workdir, workflowPath string) (Discover
 		commands = append(commands, c.Command)
 	}
 	if len(commands) == 0 {
-		commands = fallbackCommands(workdir, framework)
+		commands = fallbackCommands(workdir, framework, overrides)
 	}
 
 	first := ""
@@ -147,8 +151,8 @@ func DiscoverCommands(_ context.Context, workdir, workflowPath string) (Discover
 }
 
 // DiscoverCommandsJSON is a convenience wrapper returning JSON bytes.
-func DiscoverCommandsJSON(ctx context.Context, workdir, workflowPath string) ([]byte, error) {
-	result, err := DiscoverCommands(ctx, workdir, workflowPath)
+func DiscoverCommandsJSON(ctx context.Context, workdir, workflowPath string, overrides detect.CommandOverrides) ([]byte, error) {
+	result, err := DiscoverCommands(ctx, workdir, workflowPath, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -604,35 +608,65 @@ func detectFramework(workdir string) string {
 	return detect.Framework(workdir)
 }
 
-func fallbackCommands(workdir, framework string) []string {
+// fallbackCommands lists the checks run when no workflow yields one, in slot
+// order format, lint, typecheck, analyze, build, test. Each slot runs its
+// override when one is configured, else the framework's detected command,
+// else nothing (#3493). Flutter's `dart fix --apply` is a fix-up step, not a
+// check slot, and stays first.
+func fallbackCommands(workdir, framework string, overrides detect.CommandOverrides) []string {
+	detected := map[detect.Slot]string{}
+	var commands []string
 	switch framework {
-	case "node":
-		return nodeCommands(workdir)
-	case "go":
-		return []string{"go build ./...", "go test ./..."}
-	case "flutter":
-		return []string{"dart fix --apply", detect.FlutterAnalyzeCommand(workdir, configuredAnalyze(workdir)), "flutter test"}
-	default:
+	case detect.FrameworkNode:
+		detected = nodeCommands(workdir)
+	case detect.FrameworkGo:
+		detected[detect.SlotBuild] = "go build ./..."
+		detected[detect.SlotTest] = "go test ./..."
+	case detect.FrameworkFlutter:
+		commands = append(commands, "dart fix --apply")
+		detected[detect.SlotAnalyze] = detect.FlutterAnalyzeCommand(workdir, "")
+		detected[detect.SlotTest] = "flutter test"
+	}
+	for _, slot := range detect.CommandSlots {
+		if c := overrides.For(slot); c != "" {
+			commands = append(commands, c)
+		} else if c := detected[slot]; c != "" {
+			commands = append(commands, c)
+		}
+	}
+	if commands == nil {
 		return []string{}
 	}
+	return commands
 }
 
-func nodeCommands(workdir string) []string {
+// nodeScriptSlots maps package.json scripts to the slot each one fills.
+var nodeScriptSlots = []struct {
+	script string
+	slot   detect.Slot
+}{
+	{"format:check", detect.SlotFormat},
+	{"lint", detect.SlotLint},
+	{"typecheck", detect.SlotTypecheck},
+	{"build", detect.SlotBuild},
+	{"test", detect.SlotTest},
+}
+
+func nodeCommands(workdir string) map[detect.Slot]string {
+	commands := map[detect.Slot]string{}
 	data, err := os.ReadFile(filepath.Join(workdir, "package.json"))
 	if err != nil {
-		return nil
+		return commands
 	}
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
 	}
 	if err := json.Unmarshal(data, &pkg); err != nil {
-		return nil
+		return commands
 	}
-
-	var commands []string
-	for _, script := range []string{"format:check", "lint", "typecheck", "build", "test"} {
-		if _, ok := pkg.Scripts[script]; ok {
-			commands = append(commands, "npm run "+script)
+	for _, s := range nodeScriptSlots {
+		if _, ok := pkg.Scripts[s.script]; ok {
+			commands[s.slot] = "npm run " + s.script
 		}
 	}
 	return commands
@@ -669,24 +703,4 @@ var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// configuredAnalyze reads commands.analyze from the project config. internal/ci
-// cannot import internal/config (config imports ci), so it reads the one key
-// directly. Discovery only lists commands: an unreadable config yields "" and
-// the build check, which loads the full config, reports the error (#3449).
-func configuredAnalyze(workdir string) string {
-	data, err := os.ReadFile(filepath.Join(workdir, ".nightgauge", "config.yaml"))
-	if err != nil {
-		return ""
-	}
-	var cfg struct {
-		Commands struct {
-			Analyze string `yaml:"analyze"`
-		} `yaml:"commands"`
-	}
-	if yaml.Unmarshal(data, &cfg) != nil {
-		return ""
-	}
-	return cfg.Commands.Analyze
 }

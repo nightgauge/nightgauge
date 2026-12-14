@@ -9,6 +9,7 @@ import (
 
 	"github.com/nightgauge/nightgauge/internal/ci"
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/detect"
 	"github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/layout"
 )
@@ -318,7 +319,10 @@ func discoverStepKinds(ctx context.Context, workdir string) (func(StepRef) ci.St
 	if workdir == "" {
 		return nil, fmt.Errorf("no workdir to read CI workflows in")
 	}
-	disc, err := ci.DiscoverCommands(ctx, workdir, "")
+	// The classifier reads workflow steps, which commands.* overrides never
+	// rewrite, so it takes no overrides: a broken config must not block
+	// classifying a merge-group failure (#3493).
+	disc, err := ci.DiscoverCommands(ctx, workdir, "", detect.CommandOverrides{})
 	if err != nil {
 		return nil, fmt.Errorf("discover CI commands: %w", err)
 	}

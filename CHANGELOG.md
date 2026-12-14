@@ -16,6 +16,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **`commands.test`, `lint`, `typecheck`, `format` and `build` now take effect
+  (#3493).** They were documented but never read. Each replaces the detected
+  command for its slot in `nightgauge ci discover-commands` when no workflow
+  check is found, and `commands.build` replaces what `nightgauge build run`
+  runs. Every `commands.*` key, including `analyze`, is now read through the
+  merged machine, project and local tiers, so a `config.local.yaml` override
+  reaches discovery as well as the build check. A config that fails to load
+  now fails discovery and the build check for every framework.
+
 - **macOS banners show the Nightgauge icon (#4104).** `nightgauge-notifier.app`
   now ships `Contents/Resources/nightgauge.icns`, built from the extension icon,
   and names it in `CFBundleIconFile`, so Notification Center no longer shows a
