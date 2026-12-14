@@ -16,6 +16,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **Hooks no longer fall back to VS Code extension bundles (#2929).** The
+  Claude plugin's `guard.sh` and `nightgauge doctor` stop scanning
+  `~/.vscode/extensions` and reading `extensions.json`; the signed per-user
+  shim `~/.nightgauge/bin/nightgauge` is the machine-local path. If hooks
+  report the binary missing, open a workspace with the extension so it links
+  the shim, or put `nightgauge` on PATH. `doctor` now compares the resolved
+  binary against the shim's target and no longer reports a bundle inventory.
 - **`project add --bulk` applies `project.custom_fields` label mappings
   (#4079).** Each added issue gets the same label-to-field writes as
   single-issue mode. An issue whose write fails counts as failed and the verb

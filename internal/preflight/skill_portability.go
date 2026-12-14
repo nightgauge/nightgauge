@@ -9,9 +9,9 @@
 // (skillRunner / the Go auto-CLI manager) and the PREFLIGHT cascade falls back
 // to PATH → per-user shim → repo bin → canonical-repo bin → ~/go/bin. A
 // `~/.vscode/extensions/...` path is VSCode-only and silently fails to resolve
-// under any other adapter, so it must never appear in a skill. The Claude-only
-// `claude-plugins/.../guard.sh` keeps that glob deliberately (it is NOT a skill
-// and is not scanned by this gate) — see #4029 / PREFLIGHT.md.
+// under any other adapter, so it must never appear in a skill (#4029). The
+// Claude-only `claude-plugins/.../guard.sh` is not a skill and is not scanned;
+// it dropped its own extensions glob in #2929 — see PREFLIGHT.md.
 //
 // Mirrors scripts/lint-skills/portability.sh — same scope, same pattern, same
 // exit-code semantics. The Go form is what CI runs (faster, no bash required);

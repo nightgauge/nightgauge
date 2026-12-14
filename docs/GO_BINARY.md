@@ -5508,163 +5508,52 @@ Two rules, and one test that enforces them:
   used only under `NIGHTGAUGE_HOOK_SILENT=false`, or for a blocking hook's
   hard failure, which the user must see.
 
-`internal/hooks/guard_stale_bundle_test.go` runs the **real wrapper scripts**
+`internal/hooks/guard_shell_test.go` runs the **real wrapper scripts**
 through bash — PreToolUse, PostToolUse and Stop shapes, silent and verbose —
 and asserts stdout is byte-identical to what the binary produced, including
 byte-empty for a silent allow. `hook_output_schema_test.go` cannot cover this:
 it invokes the cobra command in-process and never runs the shell.
 
-##### Which bundle the hooks run — VSCode's record, not the biggest number
+##### Which binary the hooks run — the signed per-user shim
 
-`guard.sh`'s VSCode-extension fallback globs
-`~/.vscode/extensions/nightgauge.nightgauge-*`. VSCode keeps superseded
-extension directories on disk until it restarts, so that glob routinely matches
-several. It used to take the **first** match; bash globs and `filepath.Glob`
-are both collation-sorted and the extension stamps an epoch-suffixed
-`0.1.<seconds>` version, so "first" meant "oldest" — hooks in every repo
-outside a nightgauge checkout silently ran a superseded binary.
+`guard.sh` resolves `$NIGHTGAUGE_BIN`, then PATH, then the development-only
+repo and canonical-repo `bin/nightgauge` (`NIGHTGAUGE_DEV_REPO_BIN=1` plus a
+verified core checkout, #2758), then the per-user shim
+`~/.nightgauge/bin/nightgauge` (#2765), then `~/go/bin/nightgauge`.
+`internal/doctor/binary_resolve.go` walks the same cascade, and
+`binary_resolve_test.go` pins both to the same order (#277).
 
-**"Highest version number on disk" is not the repair.** It is a different
-wrong answer, and this project reaches all three of its failure modes:
+No rung is editor-specific. The `~/.vscode/extensions/nightgauge.nightgauge-*`
+glob and its `extensions.json` install-record lookup (#356) were retired in
+#2929: the extension links the shim to its own bundle on every activation, in
+any editor, so the shim already names the installed build. A machine with the
+extension but no shim, no PATH binary and no `~/go/bin` gets the
+missing-binary policy, whose message says how to get the shim.
 
-| Shape                | What happens                                                                                                                                                                     |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Downgrade**        | `dev-install.sh` derives `0.1.<epoch>` from a `package.json` that stays `0.1.0` on `main` forever, so every maintainer dev-install loses to a leftover `0.2.x` release directory |
-| **Prerelease**       | `staging.yml` runs `npm version 0.2.0-rc.23` + `vsce package --target <t>`, so directories are `…-0.2.0-rc.23-darwin-arm64`; any dotted-numeric comparator ties rc.22 with rc.23 |
-| **Partial installs** | the glob also matches `….vsctmp` leftovers, which can out-parse the real install                                                                                                 |
-
-The authority is **`~/.vscode/extensions/extensions.json`** — VSCode's own
-record, a JSON array in which each installed extension carries a
-`relativeLocation` naming exactly one directory. If that directory's
-`dist/bin/nightgauge` is executable, it **is** the answer, even when a
-higher-numbered directory sits beside it. A recorded downgrade resolves to the
-older bundle, silently, because that is what is installed.
-
-Neither of these two implementations orders versions at all. Versions survive
-only as opaque display strings inside diagnostics. (A third selector still
-does: `packages/nightgauge/src/utils/extensionBundle.ts` ranks surviving
-sibling bundles by the last dotted component when the running `extensionPath`
-has been garbage-collected. It answers a different question, inside the
-extension process, and is outside the #277 parity contract — but it is not
-covered by the sentence above.)
-
-**Fallback.** No usable record — file absent, or zero/several nightgauge
-entries in it — or a recorded bundle that cannot be run: the first executable
-glob match, exactly as before #356. Deterministic, no ordering. Multiple
-nightgauge entries are not believed to be a state VS Code produces for one
-extension id, but profiles and pinned installs are plausible producers and
-nothing here depends on the premise: that case degrades to the pre-#356
-selection **plus** a `[stale-binary]` line, rather than to silence.
-
-**Code signature (#2776).** A bundle is selected only when its binary is
-executable **and** its code signature verifies. On macOS that means
-`codesign --verify --strict -R='<req>'` against one pinned requirement: Apple
-anchor, Developer ID intermediate, Developer ID Application leaf, team
-`RZJPN7Y7BG`. A bare `--verify` is not enough, because an ad-hoc re-signed
-tampered binary passes it. Candidates are verified lazily, in selection order:
-the recorded bundle, then glob order. A bundle that fails is never run. With
-no verified bundle, step 4 resolves nothing and the cascade continues to
-`~/go/bin`. The refusal is reported on every outcome: `guard.sh` writes a
-`[stale-binary] VSCode extension bundle <ver> was not run: its code signature
-did not verify …` line with the usual routing and dedupe, and `doctor` reports
-`signature_rejected`. Linux bundles carry no platform signature, so on other
-platforms selection is unchanged. Dev-install bundles (`0.1.<epoch>`) are not
-Developer ID signed and are refused on macOS; resolve them through PATH
-instead.
-
-The same check guards step 3a (#3286). The per-user shim
-`~/.nightgauge/bin/nightgauge` runs ahead of step 4, so its target (followed
-through symlinks) must verify against the same requirement; otherwise anyone
-able to write the shim would bypass the step-4 gate. A refused or unresolvable
-shim is skipped and the cascade continues to step 4. `guard.sh` reports it as
+**Code signature (#2776, #3286).** On macOS the shim's target, followed
+through symlinks, runs only when
+`codesign --verify --strict -R='<req>'` verifies it against one pinned
+requirement: Apple anchor, Developer ID intermediate, Developer ID Application
+leaf, team `RZJPN7Y7BG`. A bare `--verify` is not enough, because an ad-hoc
+re-signed tampered binary passes it. A refused or unresolvable shim is skipped
+and the cascade continues to `~/go/bin`. `guard.sh` reports it once as
 `[stale-binary] per-user shim <path> (target <target>) was not run: <reason>;
-resolution fell through to <outcome>`, joined into one line with a step-4
-refusal, and `doctor` reports the same in its stale-binary finding. On other
-platforms the shim is selected unchanged.
+resolution fell through to running <path>` (or `to no binary`), with the usual
+routing and last-line dedupe — see the Side-Channel Log Contract in
+[docs/STOP_HOOK_AUDIT.md](STOP_HOOK_AUDIT.md#side-channel-log-contract). `doctor`
+reports the same in its stale-binary finding. Other platforms carry no
+platform signature, so there the shim is selected unchanged. Dev-install
+builds are not Developer ID signed; resolve them through PATH instead.
 
-**Reading the record — one bounded fork, measured.** Both sides run the same
-extraction: find the ONE `"relativeLocation"` whose value is a plain
-`nightgauge.nightgauge-…` directory name (POSIX whitespace, including a
-bare carriage return, is tolerated around the colon), and treat zero or several
-matches as "no record". `guard.sh` uses one byte-oriented
-`LC_ALL=C grep -a -o -E`; `binary_resolve.go` mirrors that regular expression.
-This keeps NUL-containing and invalid-UTF-8 indexes deterministic under both C
-and UTF-8 caller locales. `guard.sh` reads the record only when step 4 is
-reached AND the glob already matched a bundle, so a machine without the
-extension pays nothing.
+##### The stale-build comparison
 
-The Go side deliberately does **not** decode the JSON, and the shell side
-deliberately does **not** avoid the fork. Both were tried:
-
-- _A JSON decode on one side only_ cannot hold the parity contract, because a
-  decoder and a text scan disagree in both directions. The decoder sees more (a
-  truncated index — the shape VS Code transiently leaves while rewriting the
-  file on install/uninstall — still carries a readable record; so do escaped
-  values and a newline between key and value); the scan sees more (a nested
-  `relativeLocation` is one match but not an entry). Each disagreement makes
-  `doctor` report a false stale-binary warning naming a binary the hooks are not
-  running. One algorithm, expressed twice, is the only shape that closes it.
-- _"No fork at all"_ — read the file with a builtin loop, walk it with `case` +
-  `${var#*pat}` — is **quadratic**: every step re-copies and re-glob-matches the
-  whole remaining text. Measured under `/bin/bash` 3.2.57, per record read:
-  11.7 ms at 14 entries, 109 ms at 60, 373 ms at 120 — against 3.2 / 3.4 / 3.9 ms
-  for the fork it was avoiding. End to end through the real `workflow-gate.sh`
-  wrapper that is +14 / +115 / +384 ms over `main`, versus a flat +4 ms now. Since
-  2-3 guard.sh-sourcing wrappers run per tool call, the "optimization" cost about
-  a second of CPU per tool call on an ordinary VS Code install.
-
-`TestGuardShParity_RecordedBundleDir` pins the two spellings against each other
-over the whole matrix — valid, truncated, escaped, adversarial, and a committed
-120-entry real-shaped index (#277).
-
-##### The divergence signal
-
-`guard.sh` writes ONE `[stale-binary]` line — naming the recorded version, the
-resolved version and the resolved path — when either:
-
-- the recorded bundle could not be used (its binary is missing or not
-  executable), or
-- there is no record and several bundles are on disk.
-
-A confirmed resolution stays silent, and so does a single unrecorded bundle:
-there is nothing else it could be, and this path runs on every tool call. Both
-signalled conditions are STANDING, so the line is not re-appended while it is
-already the log's last line — see the Side-Channel Log Contract in
-[docs/STOP_HOOK_AUDIT.md](STOP_HOOK_AUDIT.md#side-channel-log-contract).
-
-`nightgauge doctor` reports the same states, plus the bundle-directory count
-and the recorded version, on every outcome — including the diverging one, which
-keeps its full `detail` (resolved path, resolving step, the binary's own
-version, the inventory) alongside the error — see
-[docs/DOCTOR.md](DOCTOR.md#ngd001).
-
-When an earlier cascade step wins and the recorded extension bundle is
-runnable, `doctor` also executes that bundle's `version` command and compares
-the two complete version strings. A mismatch is a warning-only finding that
-names both versions, both binary paths, and the winning cascade step. Matching
-versions, an absent/ambiguous install record, and an unusable recorded bundle
-produce no cross-step finding. This second exec deliberately remains exclusive
-to the on-demand doctor command; `guard.sh` runs on every tool call and does not
-pay for it.
-
-##### Things that were tried and are wrong
-
-- **Compare the binary's build stamp to the plugin version.** The bundle dir
-  carries `0.1.<epoch>`, the binary carries a `git describe` string
-  (`v0.2.0-rc.23-103-g<sha>`), and the plugin carries a hand-maintained
-  `major.minor.patch` of its own, bumped per plugin release in
-  `claude-plugins/nightgauge/.claude-plugin/plugin.json` (the source of truth —
-  do not quote a literal here, it drifts). No two are comparable. (`nightgauge --version` also does not exist; the verb
-  is `nightgauge version`.)
-- **Rank by mtime.** The captured real layout in
-  `internal/doctor/testdata/vscode-bundles/` has the UNRECORDED bundle carrying
-  the LATER mtime — the `binary_mtime` field records both, so this is checkable
-  from the artifact rather than asserted.
-- **Trim the target-platform suffix and compare the dotted numeric prefix.**
-  This collapses `0.2.0-rc.22` and `0.2.0-rc.23` to `0.2.0`, ties them, and
-  falls back to first-glob-match — #356 verbatim on the channel this repo
-  ships. `vsce` accepts prerelease versions; `staging.yml` has shipped 19 of
-  them.
+When an earlier rung wins and the shim's target verifies, `nightgauge doctor`
+executes that target's `version` command and compares it with the resolved
+binary's. A mismatch is a warning-only finding that names both versions, both
+paths and the winning step. Matching versions, the same commit, an unversioned
+`dev` build (#2201) and `NIGHTGAUGE_BINARY_ISOLATED` produce no warning. This
+second exec stays in the on-demand doctor; `guard.sh` runs on every tool call
+and does not pay for it. See [docs/DOCTOR.md](DOCTOR.md#ngd001).
 
 #### `hook sanitize-prompt` — enforcement is opt-in
 

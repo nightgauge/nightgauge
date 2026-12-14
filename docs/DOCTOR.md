@@ -361,14 +361,14 @@ is never left running behind it.
 The hooks resolve `nightgauge` from the current directory in this order:
 `$NIGHTGAUGE_BIN`, `PATH`, `<repo root>/bin/nightgauge`, the canonical checkout's
 `bin/nightgauge` (worktrees; both repository steps need
-`NIGHTGAUGE_DEV_REPO_BIN=1` and a verified core checkout), the VS Code extension bundle VS Code records as
-installed, then `~/go/bin/nightgauge`. The result is cwd-dependent, so the same
+`NIGHTGAUGE_DEV_REPO_BIN=1` and a verified core checkout), the signed per-user
+shim `~/.nightgauge/bin/nightgauge`, then `~/go/bin/nightgauge`. The result is cwd-dependent, so the same
 hook runs different binaries in different repos; the evidence names the resolved
 path, the resolving step and the binary's version.
 
 - **Not found:** manual `install` (`go install` or the releases page).
-- **Stale** (the resolved binary reports a different version than the recorded
-  install): inside a nightgauge source checkout, `auto` `build` runs
+- **Stale** (the resolved binary reports a different version than the per-user
+  shim's target, or the shim was refused): inside a nightgauge source checkout, `auto` `build` runs
   `make build-cli`; elsewhere, or when the resolved binary reports a release
   version (`0.8.0`, `0.8.0-rc.3`, `0.8.1-main.g<sha>`), manual `reinstall`. A
   release binary was built by CI, not from the checkout, so a rebuild is never
@@ -380,8 +380,7 @@ path, the resolving step and the binary's version.
   pseudo-version) are compared by commit, so one commit in both forms is not
   stale.
 
-Which bundle counts as installed is VS Code's own record, not the highest version
-number: see [GO_BINARY.md](GO_BINARY.md#which-bundle-the-hooks-run--vscodes-record-not-the-biggest-number).
+The cascade and the shim's signature gate are described in [GO_BINARY.md](GO_BINARY.md#which-binary-the-hooks-run--the-signed-per-user-shim).
 
 #### NGD002
 

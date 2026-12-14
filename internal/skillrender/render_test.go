@@ -1341,6 +1341,8 @@ func TestGrokAdapterCarriesEverySentenceFromBeforeTheSplit(t *testing.T) {
 // All four captures were re-pinned for #2928: every changed line is the per-user
 // shim rung (#2765) inserted after the PATH rung of each discovery cascade, and
 // the PREFLIGHT.md prose naming it.
+// All four captures were re-pinned for #2929: every changed line is the
+// PREFLIGHT.md prose dropping guard.sh's retired VS Code extensions fallback.
 func TestClaudeCodexGeminiRendersUnchanged(t *testing.T) {
 	root := realSkillsRoot(t)
 	// Render resolves _includes paths to their absolute filesystem form, which

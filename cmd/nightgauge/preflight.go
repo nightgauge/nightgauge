@@ -970,7 +970,8 @@ hardcoded VSCode-extension binary path
 (.vscode/extensions/nightgauge…). Such paths break portability across
 the Codex, Gemini, Copilot and Cursor adapters, which never populate the
 VSCode extensions directory. Provider-neutral discovery
-($NIGHTGAUGE_BIN → PATH → repo bin → canonical-repo bin → ~/go/bin) is
+($NIGHTGAUGE_BIN → PATH → per-user shim → repo bin → canonical-repo bin →
+~/go/bin) is
 the contract — see skills/_shared/PREFLIGHT.md (#4029).
 
 It also fails a $HOOKS_DIR/<file> call naming a file the plugin's hooks
@@ -978,8 +979,8 @@ directory lacks, a packages/nightgauge[-sdk]/ path (absent from every
 repository but this one), and the nonexistent "claude --skill" flag (#2764).
 --skills-root scans a built bundle such as packages/nightgauge/dist/skills.
 
-The Claude-only claude-plugins/.../guard.sh intentionally keeps that glob
-(it is not a skill) and is NOT scanned by this gate.
+The Claude-only claude-plugins/.../guard.sh is not a skill and is NOT
+scanned by this gate; it carries no extensions-directory path either (#2929).
 
 Schema version 1 — field names (v, root, files_checked, findings, warnings)
 are stable and consumed by callers via fixed jq paths.

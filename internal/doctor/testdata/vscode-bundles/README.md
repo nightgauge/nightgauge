@@ -1,5 +1,10 @@
 # VSCode extension state fixtures (#356)
 
+> **Consumer since #2929:** `guard.sh` and `internal/doctor` no longer read the
+> VS Code extensions directory, so these captures now serve only the
+> extension's `packages/nightgauge/tests/utils/extensionBundle.test.ts`. The
+> sections below on guard.sh step 4 are the history of #356.
+
 Two **captured, redacted snapshots of a real machine**, not hand-authored
 examples, plus one synthetic file that exists purely to be **big**. Together
 they are the artifact that exposes the #356 defect and the input the regression
@@ -11,9 +16,10 @@ tests build their temporary `$HOME` from.
 | `extensions-index.json`       | what VSCode **records**: a redacted copy of `~/.vscode/extensions/extensions.json`  |
 | `extensions-index-large.json` | a **synthetic** 120-entry index in the same per-entry shape, minified onto one line |
 
-The second file is the one that matters most. Step 4 of the binary cascade
-selects the bundle VSCode records as installed — see
-[docs/GO_BINARY.md](../../../../docs/GO_BINARY.md#which-bundle-the-hooks-run--vscodes-record-not-the-biggest-number).
+The second file is the one that matters most. The extension's bundle-root
+self-heal selects the bundle VSCode records as installed. guard.sh's step 4
+did the same until #2929 retired it; see
+[docs/GO_BINARY.md](../../../../docs/GO_BINARY.md#which-binary-the-hooks-run--the-signed-per-user-shim).
 A fixture that only described the disk could not express that rule at all.
 
 ## What was captured
@@ -60,8 +66,7 @@ public repository. What survives from those entries is only their **shape and
 position** — which is exactly what the parsers must cope with, and which is not
 sensitive.
 
-`loadCapturedBundleLayout` and `writeCapturedExtensionsIndex` re-assert the
-redaction on every test run, so a careless re-capture cannot land a home path
+`extensionBundle.test.ts` re-asserts the redaction on every test run, so a careless re-capture cannot land a home path
 in the repository unnoticed.
 
 ## Why this layout matters
@@ -117,11 +122,8 @@ and structurally could not express the shipped shape.
 
 So: **a fixture-derived test is necessary but never sufficient here.** Cases
 that must hold for real users belong in the tests that construct
-`-rc.NN-darwin-arm64`, `-darwin-arm64` and `.vsctmp` directory names directly —
-`TestScanVSCodeBundles_RecordedRCBundleWins`,
-`TestScanVSCodeBundles_VsctmpOrphanNeverWins`, the record-authority parity
-cases in `TestResolveBinary_GuardShParity`, and
-`TestGuardShellRecordedBundleWins`.
+`-rc.NN-darwin-arm64`, `-darwin-arm64` and `.vsctmp` directory names directly,
+in `packages/nightgauge/tests/utils/extensionBundle.test.ts`.
 
 ## `extensions-index-large.json` — the size case
 

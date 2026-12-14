@@ -96,35 +96,26 @@ The skill preflight still `exit 1`s with a visible message when the binary
 remains unresolvable — that's the legitimate diagnostic AC3 requires
 preserving for genuine missing-binary cases.
 
-**Since then — two corrections to the list above.**
-
-- **Step 4 is no longer an unordered first-match glob (#356).** When several
-  bundle directories are on disk, `guard.sh` and
-  `internal/doctor/binary_resolve.go` both select the one VSCode **records** as
-  installed in `~/.vscode/extensions/extensions.json`, falling back to the
-  first executable glob match only when there is no usable record. Neither
-  implementation orders version numbers. See
-  [docs/GO_BINARY.md](GO_BINARY.md#which-bundle-the-hooks-run--vscodes-record-not-the-biggest-number).
-- **`skills/_shared/PREFLIGHT.md` no longer replicates step 4.** It dropped
-  the `~/.vscode/extensions` glob in #4029 because skills must stay portable
-  Markdown across Claude/Codex/Cursor/Gemini, and `nightgauge preflight
-skill-portability` enforces that. Step 4 is guard.sh-only.
+**Since then — step 4 is gone.** `$NIGHTGAUGE_BIN` was added ahead of PATH
+(#4029) and the signature-gated per-user shim `~/.nightgauge/bin/nightgauge`
+as step 3a (#2765, #3286). Skills dropped the `~/.vscode/extensions` glob in
+#4029, and `guard.sh` and `internal/doctor/binary_resolve.go` dropped it, with
+its `extensions.json` lookup, in #2929. No rung is editor-specific.
 
 **Drift risk**: The SHARED steps exist in two places (`guard.sh` and
 `PREFLIGHT.md`) and the whole cascade in a third
 (`internal/doctor/binary_resolve.go`, the #277 parity contract). All three
 carry header comments pointing at the others, and
 `internal/doctor/binary_resolve_test.go` fails CI when `guard.sh` and the Go
-resolver disagree — on step order, on step-4 selection, or on how the install
-record is parsed. Future changes to one require a matching change to the
+resolver disagree — on step order or on the shim's signature gate. Future changes to one require a matching change to the
 others.
 
 ## 3. Bare `nightgauge` Calls Inside Skill Bodies
 
 **Files**: ~30+ skill bodies contain bare `nightgauge ...` invocations
 (e.g. `nightgauge format run`, `nightgauge ci discover-commands`). When
-the binary is resolved via a fallback location (canonical-repo bin, VSCode
-extension bundle, `~/go/bin`) but is **not** on the user's `PATH`, these bare
+the binary is resolved via a fallback location (canonical-repo bin, per-user
+shim, `~/go/bin`) but is **not** on the user's `PATH`, these bare
 calls fail with "command not found" — surfacing as another
 `nightgauge not found` notification in the subagent transcript.
 
@@ -218,7 +209,7 @@ Producers, all in `claude-plugins/nightgauge/hooks/lib/guard.sh`:
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `[hook-skipped]` | the binary could not be resolved and the hook skipped (`skip`, `announce`, or `gate` outside an opted-in repository). It exits 0 without running |
 | `[hook-denied]`  | the binary could not be resolved and a `gate` hook denied the tool call in an opted-in repository (#2765)                                        |
-| `[stale-binary]` | step 4 resolved an extension bundle VSCode's install record does not confirm (#356)                                                              |
+| `[stale-binary]` | the per-user shim was refused because its target did not resolve or failed the signature gate (#3286); names the rung resolution fell through to |
 
 Nothing else writes to this file, and a healthy machine writes nothing at all
 — these hooks run on every tool call, so a per-call line would be noise. The
@@ -232,12 +223,11 @@ before a simple command's own later `2>/dev/null` takes effect, so the outer
 group is required to keep an unwritable log path silent too.
 
 **An UNHEALTHY machine is bounded too.** `[stale-binary]` reports a _standing_
-condition — a leftover bundle directory survives days, a lost exec bit never
-heals itself — while `hooks.json` fires 2-3 guard.sh-sourcing wrappers per tool
+condition — a refused shim stays refused until the extension relinks it — while `hooks.json` fires 2-3 guard.sh-sourcing wrappers per tool
 call. So the append is skipped when the identical message is already the log's
 last line: one line per condition per uninterrupted run of it, not one per tool
 call. A different condition, or the same one after something else was logged,
-still writes. `TestGuardShellDivergenceIsNotRepeatedPerToolCall` pins this.
+still writes. `TestGuardShellShimRejectionIsNotRepeated` pins this.
 `[hook-skipped]` is deliberately not deduped: its standing condition means the
 hooks are visibly dead, which the operator repairs.
 
