@@ -796,16 +796,144 @@ describe("OfflineManager credential (#4114)", () => {
     mgr.dispose();
   });
 
-  it("joins a check already in flight instead of starting a second one", async () => {
-    let release!: (r: Response) => void;
-    fetchMock.mockImplementation(() => new Promise<Response>((r) => (release = r)));
-    const mgr = withCredential(async () => "tok");
-    const a = mgr.checkNow();
-    const b = mgr.checkNow();
+  /**
+   * A health checker whose calls each return a promise the test settles, so
+   * checks can be made to resolve in any order (#4131).
+   */
+  function controllableChecker() {
+    const pending: ((r: { reachable: boolean; signInRefused?: boolean }) => void)[] = [];
+    const checker = {
+      checkHealth: vi.fn(
+        () => new Promise<{ reachable: boolean; signInRefused?: boolean }>((r) => pending.push(r))
+      ),
+    };
+    return { checker, pending };
+  }
+
+  it("checkNow during an in-flight check starts a fresh check and resolves with its result", async () => {
+    const { checker, pending } = controllableChecker();
+    let cred = "old";
+    const getCredential = vi.fn(async () => cred);
+    const mgr = withCredential(getCredential, checker);
+    const first = mgr.checkNow();
     await vi.advanceTimersByTimeAsync(0);
-    release({ ok: true } as Response);
-    await Promise.all([a, b]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(checker.checkHealth).toHaveBeenCalledTimes(1);
+
+    cred = "new";
+    let secondDone = false;
+    const second = mgr.checkNow().then(() => (secondDone = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checker.checkHealth).toHaveBeenCalledTimes(2);
+    expect(getCredential).toHaveBeenCalledTimes(2);
+    expect(await getCredential.mock.results[1].value).toBe("new");
+
+    // The first check settling does not settle the second request.
+    pending[0]({ reachable: false });
+    await first;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(secondDone).toBe(false);
+    pending[1]({ reachable: true });
+    await second;
+    expect(secondDone).toBe(true);
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("an older check that fails after a newer success leaves the state and failure count alone", async () => {
+    const { checker, pending } = controllableChecker();
+    const mgr = withCredential(async () => "tok", checker);
+    const events: ConnectionStateEvent[] = [];
+    mgr.onStateChanged((e) => events.push(e));
+    const older = mgr.checkNow();
+    const newer = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    pending[1]({ reachable: true });
+    await newer;
+    pending[0]({ reachable: false });
+    await older;
+    expect(mgr.state).toBe("online");
+    expect(events.map((e) => e.current)).toEqual(["degraded", "online"]);
+
+    // Hysteresis is intact: the stale failure did not count toward offline.
+    checker.checkHealth.mockImplementation(async () => ({ reachable: false }));
+    await mgr.checkNow();
+    expect(mgr.state).toBe("degraded");
+    await mgr.checkNow();
+    expect(mgr.state).toBe("degraded");
+    await mgr.checkNow();
+    expect(mgr.state).toBe("offline");
+    mgr.dispose();
+  });
+
+  it("an older check that succeeds after a newer refusal does not undo the refusal", async () => {
+    const { checker, pending } = controllableChecker();
+    const mgr = withCredential(async () => "tok", checker);
+    const older = mgr.checkNow();
+    const newer = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    pending[1]({ reachable: false, signInRefused: true });
+    await newer;
+    pending[0]({ reachable: true });
+    await older;
+    expect(mgr.state).toBe("sign_in_refused");
+    mgr.dispose();
+  });
+
+  it("a periodic tick during an in-flight check joins it", async () => {
+    const { checker, pending } = controllableChecker();
+    const mgr = withCredential(async () => "tok", checker);
+    mgr.start(); // immediate check
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checker.checkHealth).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000); // interval tick while still in flight
+    expect(checker.checkHealth).toHaveBeenCalledTimes(1);
+    pending[0]({ reachable: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+  it("a check started before sign-in that reads no credential late leaves online alone", async () => {
+    const creds: ((c: string | null) => void)[] = [];
+    const mgr = withCredential(() => new Promise<string | null>((r) => creds.push(r)), {
+      checkHealth: async () => ({ reachable: true }),
+    });
+    const older = mgr.checkNow();
+    const newer = mgr.checkNow();
+    creds[1]("tok");
+    await newer;
+    expect(mgr.state).toBe("online");
+    creds[0](null);
+    await older;
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("a check started before sign-out that succeeds late leaves signed_out alone", async () => {
+    const { checker, pending } = controllableChecker();
+    let cred: string | null = "tok";
+    const mgr = withCredential(async () => cred, checker);
+    const older = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    cred = null;
+    await mgr.checkNow();
+    expect(mgr.state).toBe("signed_out");
+    pending[0]({ reachable: true });
+    await older;
+    expect(mgr.state).toBe("signed_out");
+    mgr.dispose();
+  });
+
+  it("an older check settling first does not clear the newer in-flight check", async () => {
+    const { checker, pending } = controllableChecker();
+    const mgr = withCredential(async () => "tok", checker);
+    const older = mgr.checkNow();
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    pending[0]({ reachable: true });
+    await older;
+    mgr.start(); // its immediate tick must join the newer, still in-flight check
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checker.checkHealth).toHaveBeenCalledTimes(2);
     mgr.dispose();
   });
 });

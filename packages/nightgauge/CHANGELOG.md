@@ -47,6 +47,10 @@ and this project adheres to
 
 ### Fixed
 
+- **The connection status catches up right after you sign in or out
+  (#4131).** The recheck no longer reuses a check started with the old
+  credential, so the status no longer lags until the next minute's check.
+
 - **Dashboard cost analytics load their calculators statically (#4087).** The
   per-mode cost rollup and budget-vs-actual stats no longer use a lazy
   `require()` that came back empty under vitest.
