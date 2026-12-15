@@ -6172,6 +6172,9 @@ func serveCmd() *cobra.Command {
 
 						server.SetAutonomousScheduler(autoSched)
 						autoSched.SetDispatchThrottle(dispatchThrottle)
+						// Headless trigger runs share this pool, so the two
+						// together hold the workspace ceiling (#3708).
+						autoSched.SetSlotPool(daemonWorkspaceSlots.forWorkspace(workspaceRoot, dispatchThrottle))
 						fmt.Fprintf(os.Stderr, "[nightgauge] autonomous scheduler ready (%d repos)\n", len(repoConfigs))
 					}
 				}

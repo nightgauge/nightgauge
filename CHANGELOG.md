@@ -36,6 +36,12 @@ changelog, and the release workflow refuses a tag that does not.
   such as `cla`, was reported missing on every poll and the wait ran until its
   timeout. It now reads check runs and commit statuses together, as
   `ci checks-complete` does.
+- **Headless trigger runs and serve's autonomous scheduler now share one slot
+  pool (#3708).** Before, each side counted only its own runs, so together
+  they could run up to twice the workspace's `max_concurrent`. Now a trigger
+  waits while autonomous runs fill the workspace or its repository's cap, and
+  the scheduler counts slots that triggers hold against its global and
+  per-repo limits.
 
 - **Pipeline telemetry events reach the platform again instead of being
   refused and retried forever.** The daemon posted analytics events to

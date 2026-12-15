@@ -423,11 +423,14 @@ id is only the run's `remoteRunId`. Before running, the daemon posts a
 `stage_started` event (stage `issue-pickup`, `repo`, `issueNumber`, origin
 `local_cli`) for the ack's run id: the platform creates a run row only from a
 start event naming repo and issue, so without it the terminal report is
-dropped. A failed start is logged and the run still goes ahead (#3699). The
-daemon runs at most the workspace's resolved max-concurrent headless trigger
-runs at once, held to the workspace throttle; a further trigger is acked and its
-start event posted, then waits for a slot, re-reading both limits as slots free
-or the throttle changes. A trigger whose issue started running while it waited
+dropped. A failed start is logged and the run still goes ahead (#3699).
+Headless trigger runs share one slot pool with serve's autonomous scheduler
+(#3708): together they run at most the workspace's resolved max-concurrent,
+held to the workspace throttle, and at most each repository's per-repo cap. A
+further trigger is acked and its start event posted, then waits for a slot,
+re-reading the limits as trigger or autonomous runs free slots or the throttle
+changes; autonomous dispatch counts trigger-held slots against its own global
+and per-repo limits. A trigger whose issue started running while it waited
 never runs, and is reported as `success: false` (#3673). When
 the run ends the daemon posts one
 `pipeline_done` for the ack's run id: `success: true`, `success: false`, or no
