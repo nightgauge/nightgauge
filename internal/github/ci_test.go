@@ -465,6 +465,8 @@ func failureRolloutHandler() http.HandlerFunc {
 					{"name": "lint", "status": "queued", "conclusion": ""},
 				},
 			})
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"sha": "abc", "statuses": []interface{}{}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -724,5 +726,118 @@ func TestRequiredOnly_NoAdvisoryNoiseWhenEverythingPasses(t *testing.T) {
 	}
 	if len(status.AdvisoryFailedNames) != 0 {
 		t.Errorf("AdvisoryFailedNames = %v, want empty on an all-green PR", status.AdvisoryFailedNames)
+	}
+}
+
+// statusFailureHandler serves a FAILURE rollup whose only failing context is a
+// commit status (#4150). statusCode overrides the /status response when non-zero.
+func statusFailureHandler(state string, statusCode int) http.HandlerFunc {
+	base := failureRolloutHandler()
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			base(w, r)
+		case strings.Contains(r.URL.Path, "/check-runs"):
+			w.Header().Set("Content-Type", "application/json")
+			runs := []interface{}{}
+			if statusCode != 0 {
+				runs = append(runs, map[string]interface{}{"name": "build", "status": "completed", "conclusion": "failure"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"total_count": len(runs), "check_runs": runs})
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			if statusCode != 0 {
+				w.WriteHeader(statusCode)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"sha":      "abc",
+				"statuses": []map[string]interface{}{{"context": "cla", "state": state}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+}
+
+// TestGetCheckStatus_FailureIncludesFailingCommitStatus verifies #4150: a
+// failing commit status appears in checks[] and the failed count.
+func TestGetCheckStatus_FailureIncludesFailingCommitStatus(t *testing.T) {
+	for _, tc := range []struct{ state, conclusion string }{
+		{"failure", "FAILURE"},
+		{"error", "ERROR"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			srv := httptest.NewServer(statusFailureHandler(tc.state, 0))
+			defer srv.Close()
+			status, err := newCIServiceForCombinedTest(srv).GetCheckStatus(context.Background(), "owner", "repo", 293)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if status.Failed != 1 || status.Total != 1 || status.Completed != 1 {
+				t.Fatalf("want failed=1 total=1 completed=1, got failed=%d total=%d completed=%d",
+					status.Failed, status.Total, status.Completed)
+			}
+			found := false
+			for _, c := range status.Checks {
+				if c.Name == "cla" && c.Conclusion == tc.conclusion {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("want cla with conclusion %s in checks, got %+v", tc.conclusion, status.Checks)
+			}
+		})
+	}
+}
+
+// TestGetCheckStatus_FailureStatusesFetchErrorStaysTerminal verifies the
+// best-effort contract holds when the statuses fetch fails (#4150).
+func TestGetCheckStatus_FailureStatusesFetchErrorStaysTerminal(t *testing.T) {
+	srv := httptest.NewServer(statusFailureHandler("failure", http.StatusInternalServerError))
+	defer srv.Close()
+	status, err := newCIServiceForCombinedTest(srv).GetCheckStatus(context.Background(), "owner", "repo", 293)
+	if err != nil {
+		t.Fatalf("want nil error, got %v", err)
+	}
+	if status.State != "FAILURE" || !status.IsTerminal {
+		t.Fatalf("want terminal FAILURE, got state=%s isTerminal=%v", status.State, status.IsTerminal)
+	}
+	// Deliberate (#4150 plan): the shared reader is all-or-nothing, so the
+	// check-run evidence is dropped with the failed statuses fetch.
+	if len(status.Checks) != 0 {
+		t.Fatalf("want empty Checks when the statuses fetch fails, got %+v", status.Checks)
+	}
+}
+
+// TestGetCheckStatus_FailureMergesBothSurfaces verifies check runs and commit
+// statuses are counted together in one terminal-failure snapshot (#4150).
+func TestGetCheckStatus_FailureMergesBothSurfaces(t *testing.T) {
+	base := failureRolloutHandler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/status") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"sha":      "abc",
+				"statuses": []map[string]interface{}{{"context": "cla", "state": "failure"}},
+			})
+			return
+		}
+		base(w, r)
+	}))
+	defer srv.Close()
+	status, err := newCIServiceForCombinedTest(srv).GetCheckStatus(context.Background(), "owner", "repo", 293)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status.Total != 4 || status.Failed != 2 {
+		t.Fatalf("want total=4 failed=2, got total=%d failed=%d", status.Total, status.Failed)
+	}
+	names := map[string]bool{}
+	for _, c := range status.Checks {
+		names[c.Name] = true
+	}
+	if !names["build-and-test"] || !names["cla"] {
+		t.Fatalf("want build-and-test and cla in checks, got %+v", status.Checks)
 	}
 }
