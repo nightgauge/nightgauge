@@ -31,6 +31,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`ci wait --required-only` now sees required commit statuses** (#3872). It
+  read only check runs, so a required context published as a commit status,
+  such as `cla`, was reported missing on every poll and the wait ran until its
+  timeout. It now reads check runs and commit statuses together, as
+  `ci checks-complete` does.
+
 - **Pipeline telemetry events reach the platform again instead of being
   refused and retried forever.** The daemon posted analytics events to
   `POST /v1/analytics/events` as a `{run_id, issue_number, events: [...]}`
