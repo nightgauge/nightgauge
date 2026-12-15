@@ -468,8 +468,14 @@ export type FallbackStrategy<T = unknown> = () => T | Promise<T>;
 
 /** Abstraction for the health check — allows injection. */
 export interface IHealthChecker {
-  /** `signInRefused`: the platform refused the credential (401/403), see #4114. */
-  checkHealth(): Promise<{ reachable: boolean; degraded?: boolean; signInRefused?: boolean }>;
+  /**
+   * `signInRefused`: the platform refused the credential (401/403), see #4114.
+   * `signal` aborts when OfflineManager supersedes the check (#4135); the
+   * checker should release its request and reject.
+   */
+  checkHealth(
+    signal?: AbortSignal
+  ): Promise<{ reachable: boolean; degraded?: boolean; signInRefused?: boolean }>;
 }
 
 /** Configuration for OfflineManager. */

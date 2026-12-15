@@ -71,6 +71,7 @@ import type {
   HealthAnalysis,
   HealthResponse,
   IntegrityResult,
+  IpcCallOptions,
   IpcQueueItem,
   IpcQueueState,
   IssueDetail,
@@ -123,16 +124,16 @@ export class IpcClientGenerated extends IpcClientBase {
   // Config
   // -------------------------------------------------------------------------
 
-  async configGetProjectConfig(root?: string): Promise<ConfigGetProjectResult> {
-    return this.call<ConfigGetProjectResult>('config.getProjectConfig', { root });
+  async configGetProjectConfig(root?: string, callOptions?: IpcCallOptions): Promise<ConfigGetProjectResult> {
+    return this.call<ConfigGetProjectResult>('config.getProjectConfig', { root }, callOptions);
   }
 
-  async configGetHealthThresholds(): Promise<ConfigGetHealthThresholdsResult> {
-    return this.call<ConfigGetHealthThresholdsResult>('config.getHealthThresholds');
+  async configGetHealthThresholds(callOptions?: IpcCallOptions): Promise<ConfigGetHealthThresholdsResult> {
+    return this.call<ConfigGetHealthThresholdsResult>('config.getHealthThresholds', undefined, callOptions);
   }
 
-  async configTierAudit(root?: string): Promise<ConfigTierAuditResult> {
-    return this.call<ConfigTierAuditResult>('config.tierAudit', { root });
+  async configTierAudit(root?: string, callOptions?: IpcCallOptions): Promise<ConfigTierAuditResult> {
+    return this.call<ConfigTierAuditResult>('config.tierAudit', { root }, callOptions);
   }
 
 
@@ -140,26 +141,26 @@ export class IpcClientGenerated extends IpcClientBase {
   // Board
   // -------------------------------------------------------------------------
 
-  async boardList(owner: string, projectNumber: number, status?: string, ownerType?: string, githubUser?: string): Promise<BoardItem[]> {
-    const result = await this.call<BoardItem[] | null>('board.list', { owner, projectNumber, status, ownerType, githubUser });
+  async boardList(owner: string, projectNumber: number, status?: string, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<BoardItem[]> {
+    const result = await this.call<BoardItem[] | null>('board.list', { owner, projectNumber, status, ownerType, githubUser }, callOptions);
     return result ?? [];
   }
 
-  async boardListOpen(owner: string, projectNumber: number, ownerType?: string, githubUser?: string): Promise<BoardItem[]> {
-    const result = await this.call<BoardItem[] | null>('board.listOpen', { owner, projectNumber, ownerType, githubUser });
+  async boardListOpen(owner: string, projectNumber: number, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<BoardItem[]> {
+    const result = await this.call<BoardItem[] | null>('board.listOpen', { owner, projectNumber, ownerType, githubUser }, callOptions);
     return result ?? [];
   }
 
-  async boardCounts(owner: string, projectNumber: number, ownerType?: string, githubUser?: string): Promise<StatusCounts> {
-    return this.call<StatusCounts>('board.counts', { owner, projectNumber, ownerType, githubUser });
+  async boardCounts(owner: string, projectNumber: number, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<StatusCounts> {
+    return this.call<StatusCounts>('board.counts', { owner, projectNumber, ownerType, githubUser }, callOptions);
   }
 
-  async boardUpdateStatus(owner: string, projectNumber: number, itemId: string, status: string, ownerType?: string, githubUser?: string): Promise<void> {
-    await this.call<void>('board.updateStatus', { owner, projectNumber, itemId, status, ownerType, githubUser });
+  async boardUpdateStatus(owner: string, projectNumber: number, itemId: string, status: string, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('board.updateStatus', { owner, projectNumber, itemId, status, ownerType, githubUser }, callOptions);
   }
 
-  async boardChanged(repos?: string[], since?: string): Promise<BoardChangedResult> {
-    return this.call<BoardChangedResult>('board.changed', { repos, since });
+  async boardChanged(repos?: string[], since?: string, callOptions?: IpcCallOptions): Promise<BoardChangedResult> {
+    return this.call<BoardChangedResult>('board.changed', { repos, since }, callOptions);
   }
 
 
@@ -167,36 +168,36 @@ export class IpcClientGenerated extends IpcClientBase {
   // Issue
   // -------------------------------------------------------------------------
 
-  async issueView(owner: string, repo: string, number: number, githubUser?: string): Promise<IssueDetail> {
-    return this.call<IssueDetail>('issue.view', { owner, repo, number, githubUser });
+  async issueView(owner: string, repo: string, number: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<IssueDetail> {
+    return this.call<IssueDetail>('issue.view', { owner, repo, number, githubUser }, callOptions);
   }
 
-  async issueViewMany(owner: string, repo: string, numbers: number[], githubUser?: string): Promise<IssueSummary[]> {
-    return this.call<IssueSummary[]>('issue.viewMany', { owner, repo, numbers, githubUser });
+  async issueViewMany(owner: string, repo: string, numbers: number[], githubUser?: string, callOptions?: IpcCallOptions): Promise<IssueSummary[]> {
+    return this.call<IssueSummary[]>('issue.viewMany', { owner, repo, numbers, githubUser }, callOptions);
   }
 
-  async issueCreateSubIssue(owner: string, repo: string, epicNumber: number, title: string, body: string, githubUser?: string): Promise<IssueDetail> {
-    return this.call<IssueDetail>('issue.createSubIssue', { owner, repo, epicNumber, title, body, githubUser });
+  async issueCreateSubIssue(owner: string, repo: string, epicNumber: number, title: string, body: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<IssueDetail> {
+    return this.call<IssueDetail>('issue.createSubIssue', { owner, repo, epicNumber, title, body, githubUser }, callOptions);
   }
 
-  async issueLinkSubIssue(owner: string, repo: string, epicNumber: number, issueNumber: number, githubUser?: string): Promise<void> {
-    await this.call<void>('issue.linkSubIssue', { owner, repo, epicNumber, issueNumber, githubUser });
+  async issueLinkSubIssue(owner: string, repo: string, epicNumber: number, issueNumber: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('issue.linkSubIssue', { owner, repo, epicNumber, issueNumber, githubUser }, callOptions);
   }
 
-  async issueCreate(owner: string, repo: string, title: string, body: string, labels?: string[], githubUser?: string): Promise<IssueDetail> {
-    return this.call<IssueDetail>('issue.create', { owner, repo, title, body, labels, githubUser });
+  async issueCreate(owner: string, repo: string, title: string, body: string, labels?: string[], githubUser?: string, callOptions?: IpcCallOptions): Promise<IssueDetail> {
+    return this.call<IssueDetail>('issue.create', { owner, repo, title, body, labels, githubUser }, callOptions);
   }
 
-  async issueClose(owner: string, repo: string, number: number, githubUser?: string): Promise<void> {
-    await this.call<void>('issue.close', { owner, repo, number, githubUser });
+  async issueClose(owner: string, repo: string, number: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('issue.close', { owner, repo, number, githubUser }, callOptions);
   }
 
-  async issueReopen(owner: string, repo: string, number: number, githubUser?: string): Promise<void> {
-    await this.call<void>('issue.reopen', { owner, repo, number, githubUser });
+  async issueReopen(owner: string, repo: string, number: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('issue.reopen', { owner, repo, number, githubUser }, callOptions);
   }
 
-  async issueRemoveBlockedBy(owner: string, repo: string, blockedNumber: number, blockerNumber: number, githubUser?: string): Promise<void> {
-    await this.call<void>('issue.removeBlockedBy', { owner, repo, blockedNumber, blockerNumber, githubUser });
+  async issueRemoveBlockedBy(owner: string, repo: string, blockedNumber: number, blockerNumber: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('issue.removeBlockedBy', { owner, repo, blockedNumber, blockerNumber, githubUser }, callOptions);
   }
 
 
@@ -204,16 +205,16 @@ export class IpcClientGenerated extends IpcClientBase {
   // Pr
   // -------------------------------------------------------------------------
 
-  async prView(owner: string, repo: string, number: number, githubUser?: string): Promise<unknown> {
-    return this.call<unknown>('pr.view', { owner, repo, number, githubUser });
+  async prView(owner: string, repo: string, number: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<unknown> {
+    return this.call<unknown>('pr.view', { owner, repo, number, githubUser }, callOptions);
   }
 
-  async prCreate(owner: string, repo: string, title: string, body: string, headRef: string, baseRef: string, githubUser?: string): Promise<PullRequestDetail> {
-    return this.call<PullRequestDetail>('pr.create', { owner, repo, title, body, headRef, baseRef, githubUser });
+  async prCreate(owner: string, repo: string, title: string, body: string, headRef: string, baseRef: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<PullRequestDetail> {
+    return this.call<PullRequestDetail>('pr.create', { owner, repo, title, body, headRef, baseRef, githubUser }, callOptions);
   }
 
-  async prMerge(owner: string, repo: string, prNodeId: string, strategy?: string, githubUser?: string): Promise<void> {
-    await this.call<void>('pr.merge', { owner, repo, prNodeId, strategy, githubUser });
+  async prMerge(owner: string, repo: string, prNodeId: string, strategy?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('pr.merge', { owner, repo, prNodeId, strategy, githubUser }, callOptions);
   }
 
 
@@ -221,16 +222,16 @@ export class IpcClientGenerated extends IpcClientBase {
   // Epic
   // -------------------------------------------------------------------------
 
-  async epicProgress(owner: string, repo: string, number: number, githubUser?: string): Promise<EpicProgress> {
-    return this.call<EpicProgress>('epic.progress', { owner, repo, number, githubUser });
+  async epicProgress(owner: string, repo: string, number: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<EpicProgress> {
+    return this.call<EpicProgress>('epic.progress', { owner, repo, number, githubUser }, callOptions);
   }
 
-  async epicCheckCompletion(owner: string, repo: string, number: number, githubUser?: string): Promise<{complete:boolean;total:number;closed:number}> {
-    return this.call<{complete:boolean;total:number;closed:number}>('epic.checkCompletion', { owner, repo, number, githubUser });
+  async epicCheckCompletion(owner: string, repo: string, number: number, githubUser?: string, callOptions?: IpcCallOptions): Promise<{complete:boolean;total:number;closed:number}> {
+    return this.call<{complete:boolean;total:number;closed:number}>('epic.checkCompletion', { owner, repo, number, githubUser }, callOptions);
   }
 
-  async epicTransitionStatus(owner: string, repo: string, epicNumber: number, projectNumber: number, newStatus: string, githubUser?: string): Promise<{epicNumber:number;newStatus:string;epicSynced:boolean;subIssueTotal:number;subIssueMoved:number}> {
-    return this.call<{epicNumber:number;newStatus:string;epicSynced:boolean;subIssueTotal:number;subIssueMoved:number}>('epic.transitionStatus', { owner, repo, epicNumber, projectNumber, newStatus, githubUser });
+  async epicTransitionStatus(owner: string, repo: string, epicNumber: number, projectNumber: number, newStatus: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<{epicNumber:number;newStatus:string;epicSynced:boolean;subIssueTotal:number;subIssueMoved:number}> {
+    return this.call<{epicNumber:number;newStatus:string;epicSynced:boolean;subIssueTotal:number;subIssueMoved:number}>('epic.transitionStatus', { owner, repo, epicNumber, projectNumber, newStatus, githubUser }, callOptions);
   }
 
 
@@ -238,60 +239,60 @@ export class IpcClientGenerated extends IpcClientBase {
   // Pipeline
   // -------------------------------------------------------------------------
 
-  async pipelineRecoveryClaim(request: unknown): Promise<RecoveryClaimResult> {
-    return this.call<RecoveryClaimResult>('pipeline.recoveryClaim', { request });
+  async pipelineRecoveryClaim(request: unknown, callOptions?: IpcCallOptions): Promise<RecoveryClaimResult> {
+    return this.call<RecoveryClaimResult>('pipeline.recoveryClaim', { request }, callOptions);
   }
 
-  async pipelineRecoveryRelease(runId: string, token: string): Promise<void> {
-    await this.call<void>('pipeline.recoveryRelease', { runId, token });
+  async pipelineRecoveryRelease(runId: string, token: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('pipeline.recoveryRelease', { runId, token }, callOptions);
   }
 
-  async pipelineRecoveryExecute(runId: string, token: string, action: string): Promise<RecoveryExecuteResult> {
-    return this.call<RecoveryExecuteResult>('pipeline.recoveryExecute', { runId, token, action });
+  async pipelineRecoveryExecute(runId: string, token: string, action: string, callOptions?: IpcCallOptions): Promise<RecoveryExecuteResult> {
+    return this.call<RecoveryExecuteResult>('pipeline.recoveryExecute', { runId, token, action }, callOptions);
   }
 
-  async pipelineCancelActiveForNetworkOutage(): Promise<CancelActiveForNetworkOutageResult> {
-    return this.call<CancelActiveForNetworkOutageResult>('pipeline.cancelActiveForNetworkOutage');
+  async pipelineCancelActiveForNetworkOutage(callOptions?: IpcCallOptions): Promise<CancelActiveForNetworkOutageResult> {
+    return this.call<CancelActiveForNetworkOutageResult>('pipeline.cancelActiveForNetworkOutage', undefined, callOptions);
   }
 
-  async pipelineCancelForOperatorStop(repo?: string, issueNumber?: number): Promise<CancelForOperatorStopResult> {
-    return this.call<CancelForOperatorStopResult>('pipeline.cancelForOperatorStop', { repo, issueNumber });
+  async pipelineCancelForOperatorStop(repo?: string, issueNumber?: number, callOptions?: IpcCallOptions): Promise<CancelForOperatorStopResult> {
+    return this.call<CancelForOperatorStopResult>('pipeline.cancelForOperatorStop', { repo, issueNumber }, callOptions);
   }
 
-  async pipelineStatus(owner: string, projectNumber: number, itemId: string, ownerType?: string, githubUser?: string): Promise<PipelineStatus> {
-    return this.call<PipelineStatus>('pipeline.status', { owner, projectNumber, itemId, ownerType, githubUser });
+  async pipelineStatus(owner: string, projectNumber: number, itemId: string, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<PipelineStatus> {
+    return this.call<PipelineStatus>('pipeline.status', { owner, projectNumber, itemId, ownerType, githubUser }, callOptions);
   }
 
-  async pipelineRunningSummary(): Promise<RunningPipelinesResult> {
-    return this.call<RunningPipelinesResult>('pipeline.runningSummary');
+  async pipelineRunningSummary(callOptions?: IpcCallOptions): Promise<RunningPipelinesResult> {
+    return this.call<RunningPipelinesResult>('pipeline.runningSummary', undefined, callOptions);
   }
 
-  async pipelineStop(executionId: string): Promise<void> {
-    await this.call<void>('pipeline.stop', { executionId });
+  async pipelineStop(executionId: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('pipeline.stop', { executionId }, callOptions);
   }
 
-  async pipelinePause(executionId: string): Promise<void> {
-    await this.call<void>('pipeline.pause', { executionId });
+  async pipelinePause(executionId: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('pipeline.pause', { executionId }, callOptions);
   }
 
-  async pipelineResume(executionId: string): Promise<void> {
-    await this.call<void>('pipeline.resume', { executionId });
+  async pipelineResume(executionId: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('pipeline.resume', { executionId }, callOptions);
   }
 
-  async pipelineSetPaused(issueNumber: number, paused: boolean, repo?: string, runId?: string): Promise<void> {
-    await this.call<void>('pipeline.setPaused', { issueNumber, paused, repo, runId });
+  async pipelineSetPaused(issueNumber: number, paused: boolean, repo?: string, runId?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('pipeline.setPaused', { issueNumber, paused, repo, runId }, callOptions);
   }
 
-  async pipelineResolveStageBudgets(repo: string, stage: string, adapter: string, model?: string): Promise<PipelineResolveStageBudgetsResult> {
-    return this.call<PipelineResolveStageBudgetsResult>('pipeline.resolveStageBudgets', { repo, stage, adapter, model });
+  async pipelineResolveStageBudgets(repo: string, stage: string, adapter: string, model?: string, callOptions?: IpcCallOptions): Promise<PipelineResolveStageBudgetsResult> {
+    return this.call<PipelineResolveStageBudgetsResult>('pipeline.resolveStageBudgets', { repo, stage, adapter, model }, callOptions);
   }
 
-  async pipelineSetMaxConcurrent(maxConcurrent: number, persist: boolean): Promise<PipelineMaxConcurrentResult> {
-    return this.call<PipelineMaxConcurrentResult>('pipeline.setMaxConcurrent', { maxConcurrent, persist });
+  async pipelineSetMaxConcurrent(maxConcurrent: number, persist: boolean, callOptions?: IpcCallOptions): Promise<PipelineMaxConcurrentResult> {
+    return this.call<PipelineMaxConcurrentResult>('pipeline.setMaxConcurrent', { maxConcurrent, persist }, callOptions);
   }
 
-  async pipelineGetMaxConcurrent(): Promise<PipelineMaxConcurrentResult> {
-    return this.call<PipelineMaxConcurrentResult>('pipeline.getMaxConcurrent');
+  async pipelineGetMaxConcurrent(callOptions?: IpcCallOptions): Promise<PipelineMaxConcurrentResult> {
+    return this.call<PipelineMaxConcurrentResult>('pipeline.getMaxConcurrent', undefined, callOptions);
   }
 
 
@@ -299,8 +300,8 @@ export class IpcClientGenerated extends IpcClientBase {
   // Execution
   // -------------------------------------------------------------------------
 
-  async executionList(): Promise<ExecutionInfo[]> {
-    return this.call<ExecutionInfo[]>('execution.list');
+  async executionList(callOptions?: IpcCallOptions): Promise<ExecutionInfo[]> {
+    return this.call<ExecutionInfo[]>('execution.list', undefined, callOptions);
   }
 
 
@@ -308,44 +309,44 @@ export class IpcClientGenerated extends IpcClientBase {
   // Queue
   // -------------------------------------------------------------------------
 
-  async queueAdd(owner: string, repo: string, issueNumber: number, title?: string, labels?: string[], priority?: string, remoteRunId?: string, remoteRunAttached?: boolean, adapter?: string, model?: string, visibility?: string, openPrNumber?: number): Promise<void> {
-    await this.call<void>('queue.add', { owner, repo, issueNumber, title, labels, priority, remoteRunId, remoteRunAttached, adapter, model, visibility, openPrNumber });
+  async queueAdd(owner: string, repo: string, issueNumber: number, title?: string, labels?: string[], priority?: string, remoteRunId?: string, remoteRunAttached?: boolean, adapter?: string, model?: string, visibility?: string, openPrNumber?: number, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('queue.add', { owner, repo, issueNumber, title, labels, priority, remoteRunId, remoteRunAttached, adapter, model, visibility, openPrNumber }, callOptions);
   }
 
-  async queueValidatePin(adapter?: string, model?: string, owner?: string, repo?: string, issueNumber?: number): Promise<QueueValidatePinResult> {
-    return this.call<QueueValidatePinResult>('queue.validatePin', { adapter, model, owner, repo, issueNumber });
+  async queueValidatePin(adapter?: string, model?: string, owner?: string, repo?: string, issueNumber?: number, callOptions?: IpcCallOptions): Promise<QueueValidatePinResult> {
+    return this.call<QueueValidatePinResult>('queue.validatePin', { adapter, model, owner, repo, issueNumber }, callOptions);
   }
 
-  async queueList(): Promise<IpcQueueState> {
-    return this.call<IpcQueueState>('queue.list');
+  async queueList(callOptions?: IpcCallOptions): Promise<IpcQueueState> {
+    return this.call<IpcQueueState>('queue.list', undefined, callOptions);
   }
 
-  async queueRemove(issueNumber: number, repo?: string): Promise<void> {
-    await this.call<void>('queue.remove', { issueNumber, repo });
+  async queueRemove(issueNumber: number, repo?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('queue.remove', { issueNumber, repo }, callOptions);
   }
 
-  async queueRemoveRemoteRun(remoteRunId: string): Promise<QueueRemoveRemoteRunResult> {
-    return this.call<QueueRemoveRemoteRunResult>('queue.removeRemoteRun', { remoteRunId });
+  async queueRemoveRemoteRun(remoteRunId: string, callOptions?: IpcCallOptions): Promise<QueueRemoveRemoteRunResult> {
+    return this.call<QueueRemoveRemoteRunResult>('queue.removeRemoteRun', { remoteRunId }, callOptions);
   }
 
-  async queueClear(): Promise<void> {
-    await this.call<void>('queue.clear');
+  async queueClear(callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('queue.clear', undefined, callOptions);
   }
 
-  async queueDropProcessing(handBack?: unknown[], unanswered?: string[]): Promise<QueueDropProcessingResult> {
-    return this.call<QueueDropProcessingResult>('queue.dropProcessing', { handBack, unanswered });
+  async queueDropProcessing(handBack?: unknown[], unanswered?: string[], callOptions?: IpcCallOptions): Promise<QueueDropProcessingResult> {
+    return this.call<QueueDropProcessingResult>('queue.dropProcessing', { handBack, unanswered }, callOptions);
   }
 
-  async queueDequeueIndependent(maxSlots: number, runningItems: unknown[], dispatch?: string): Promise<IpcQueueItem[]> {
-    return this.call<IpcQueueItem[]>('queue.dequeueIndependent', { maxSlots, runningItems, dispatch });
+  async queueDequeueIndependent(maxSlots: number, runningItems: unknown[], dispatch?: string, callOptions?: IpcCallOptions): Promise<IpcQueueItem[]> {
+    return this.call<IpcQueueItem[]>('queue.dequeueIndependent', { maxSlots, runningItems, dispatch }, callOptions);
   }
 
-  async queueComplete(repo: string, issueNumber: number): Promise<void> {
-    await this.call<void>('queue.complete', { repo, issueNumber });
+  async queueComplete(repo: string, issueNumber: number, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('queue.complete', { repo, issueNumber }, callOptions);
   }
 
-  async queueEnqueueEpic(owner: string, repo: string, epicNumber: number, title?: string, labels?: string[], eligibleSubIssues?: unknown[], visibility?: string): Promise<void> {
-    await this.call<void>('queue.enqueueEpic', { owner, repo, epicNumber, title, labels, eligibleSubIssues, visibility });
+  async queueEnqueueEpic(owner: string, repo: string, epicNumber: number, title?: string, labels?: string[], eligibleSubIssues?: unknown[], visibility?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('queue.enqueueEpic', { owner, repo, epicNumber, title, labels, eligibleSubIssues, visibility }, callOptions);
   }
 
 
@@ -353,16 +354,16 @@ export class IpcClientGenerated extends IpcClientBase {
   // Intelligence
   // -------------------------------------------------------------------------
 
-  async intelligenceRoute(stage: string, complexityScore: number): Promise<ModelRouteResult> {
-    return this.call<ModelRouteResult>('intelligence.route', { stage, complexityScore });
+  async intelligenceRoute(stage: string, complexityScore: number, callOptions?: IpcCallOptions): Promise<ModelRouteResult> {
+    return this.call<ModelRouteResult>('intelligence.route', { stage, complexityScore }, callOptions);
   }
 
-  async intelligenceClassify(stage: string, exitCode: number, stderr: string): Promise<FailureClassification> {
-    return this.call<FailureClassification>('intelligence.classify', { stage, exitCode, stderr });
+  async intelligenceClassify(stage: string, exitCode: number, stderr: string, callOptions?: IpcCallOptions): Promise<FailureClassification> {
+    return this.call<FailureClassification>('intelligence.classify', { stage, exitCode, stderr }, callOptions);
   }
 
-  async healthAnalyze(workspaceRoot: string): Promise<HealthAnalysis> {
-    return this.call<HealthAnalysis>('intelligence.health', { workspaceRoot });
+  async healthAnalyze(workspaceRoot: string, callOptions?: IpcCallOptions): Promise<HealthAnalysis> {
+    return this.call<HealthAnalysis>('intelligence.health', { workspaceRoot }, callOptions);
   }
 
 
@@ -370,125 +371,125 @@ export class IpcClientGenerated extends IpcClientBase {
   // Platform
   // -------------------------------------------------------------------------
 
-  async platformStatus(): Promise<PlatformStatus> {
-    return this.call<PlatformStatus>('platform.status');
+  async platformStatus(callOptions?: IpcCallOptions): Promise<PlatformStatus> {
+    return this.call<PlatformStatus>('platform.status', undefined, callOptions);
   }
 
-  async platformLicense(): Promise<LicenseInfo> {
-    return this.call<LicenseInfo>('platform.license');
+  async platformLicense(callOptions?: IpcCallOptions): Promise<LicenseInfo> {
+    return this.call<LicenseInfo>('platform.license', undefined, callOptions);
   }
 
-  async platformResolveSkill(skillId: string, model?: string, complexityScore?: number, issueType?: string, sizeLabel?: string): Promise<CachedSkill> {
-    return this.call<CachedSkill>('platform.resolveSkill', { skillId, model, complexityScore, issueType, sizeLabel });
+  async platformResolveSkill(skillId: string, model?: string, complexityScore?: number, issueType?: string, sizeLabel?: string, callOptions?: IpcCallOptions): Promise<CachedSkill> {
+    return this.call<CachedSkill>('platform.resolveSkill', { skillId, model, complexityScore, issueType, sizeLabel }, callOptions);
   }
 
-  async platformValidateLicense(licenseKey: string, machineId?: string, hostname?: string, platform?: string): Promise<LicenseInfo> {
-    return this.call<LicenseInfo>('platform.validateLicense', { licenseKey, machineId, hostname, platform });
+  async platformValidateLicense(licenseKey: string, machineId?: string, hostname?: string, platform?: string, callOptions?: IpcCallOptions): Promise<LicenseInfo> {
+    return this.call<LicenseInfo>('platform.validateLicense', { licenseKey, machineId, hostname, platform }, callOptions);
   }
 
-  async platformStartTrial(accessToken: string): Promise<TrialResult> {
-    return this.call<TrialResult>('platform.startTrial', { accessToken });
+  async platformStartTrial(accessToken: string, callOptions?: IpcCallOptions): Promise<TrialResult> {
+    return this.call<TrialResult>('platform.startTrial', { accessToken }, callOptions);
   }
 
-  async platformRequestDeviceKey(accessToken: string, machineId?: string, hostname?: string, platform?: string): Promise<DeviceKeyResult> {
-    return this.call<DeviceKeyResult>('platform.requestDeviceKey', { accessToken, machineId, hostname, platform });
+  async platformRequestDeviceKey(accessToken: string, machineId?: string, hostname?: string, platform?: string, callOptions?: IpcCallOptions): Promise<DeviceKeyResult> {
+    return this.call<DeviceKeyResult>('platform.requestDeviceKey', { accessToken, machineId, hostname, platform }, callOptions);
   }
 
-  async platformReloadLicense(): Promise<PlatformReloadLicenseResult> {
-    return this.call<PlatformReloadLicenseResult>('platform.reloadLicense');
+  async platformReloadLicense(callOptions?: IpcCallOptions): Promise<PlatformReloadLicenseResult> {
+    return this.call<PlatformReloadLicenseResult>('platform.reloadLicense', undefined, callOptions);
   }
 
-  async platformSubmitAnalytics(eventType: string, payload?: unknown, timestamp?: string): Promise<StatusOK> {
-    return this.call<StatusOK>('platform.submitAnalytics', { eventType, payload, timestamp });
+  async platformSubmitAnalytics(eventType: string, payload?: unknown, timestamp?: string, callOptions?: IpcCallOptions): Promise<StatusOK> {
+    return this.call<StatusOK>('platform.submitAnalytics', { eventType, payload, timestamp }, callOptions);
   }
 
-  async platformGetUsageSummary(): Promise<UsageSummaryResult> {
-    return this.call<UsageSummaryResult>('platform.getUsageSummary');
+  async platformGetUsageSummary(callOptions?: IpcCallOptions): Promise<UsageSummaryResult> {
+    return this.call<UsageSummaryResult>('platform.getUsageSummary', undefined, callOptions);
   }
 
-  async platformGetInquiryScorecard(window?: string, floor?: unknown, minSample?: unknown): Promise<unknown> {
-    return this.call<unknown>('platform.getInquiryScorecard', { window, floor, minSample });
+  async platformGetInquiryScorecard(window?: string, floor?: unknown, minSample?: unknown, callOptions?: IpcCallOptions): Promise<unknown> {
+    return this.call<unknown>('platform.getInquiryScorecard', { window, floor, minSample }, callOptions);
   }
 
-  async platformGetCostAnalytics(startDate?: string, endDate?: string): Promise<CostAnalyticsResult> {
-    return this.call<CostAnalyticsResult>('platform.getCostAnalytics', { startDate, endDate });
+  async platformGetCostAnalytics(startDate?: string, endDate?: string, callOptions?: IpcCallOptions): Promise<CostAnalyticsResult> {
+    return this.call<CostAnalyticsResult>('platform.getCostAnalytics', { startDate, endDate }, callOptions);
   }
 
-  async platformGetAnalyticsHealth(): Promise<AnalyticsHealthResult> {
-    return this.call<AnalyticsHealthResult>('platform.getAnalyticsHealth');
+  async platformGetAnalyticsHealth(callOptions?: IpcCallOptions): Promise<AnalyticsHealthResult> {
+    return this.call<AnalyticsHealthResult>('platform.getAnalyticsHealth', undefined, callOptions);
   }
 
-  async platformGetRunVisibility(issueNumber: number, runId: string): Promise<RunVisibilityResult> {
-    return this.call<RunVisibilityResult>('platform.getRunVisibility', { issueNumber, runId });
+  async platformGetRunVisibility(issueNumber: number, runId: string, callOptions?: IpcCallOptions): Promise<RunVisibilityResult> {
+    return this.call<RunVisibilityResult>('platform.getRunVisibility', { issueNumber, runId }, callOptions);
   }
 
-  async platformGetAnalyticsRuns(cursor?: string, limit?: number): Promise<AnalyticsRunsResult> {
-    return this.call<AnalyticsRunsResult>('platform.getAnalyticsRuns', { cursor, limit });
+  async platformGetAnalyticsRuns(cursor?: string, limit?: number, callOptions?: IpcCallOptions): Promise<AnalyticsRunsResult> {
+    return this.call<AnalyticsRunsResult>('platform.getAnalyticsRuns', { cursor, limit }, callOptions);
   }
 
-  async platformGetAnalyticsTrends(period?: string): Promise<AnalyticsTrendsResult> {
-    return this.call<AnalyticsTrendsResult>('platform.getAnalyticsTrends', { period });
+  async platformGetAnalyticsTrends(period?: string, callOptions?: IpcCallOptions): Promise<AnalyticsTrendsResult> {
+    return this.call<AnalyticsTrendsResult>('platform.getAnalyticsTrends', { period }, callOptions);
   }
 
-  async platformAuditGenerateReport(reportType: string, startDate: string, endDate: string, format: string): Promise<ComplianceReportResult> {
-    return this.call<ComplianceReportResult>('platform.auditGenerateReport', { reportType, startDate, endDate, format });
+  async platformAuditGenerateReport(reportType: string, startDate: string, endDate: string, format: string, callOptions?: IpcCallOptions): Promise<ComplianceReportResult> {
+    return this.call<ComplianceReportResult>('platform.auditGenerateReport', { reportType, startDate, endDate, format }, callOptions);
   }
 
-  async platformAuditListReports(): Promise<ComplianceReportsResult> {
-    return this.call<ComplianceReportsResult>('platform.auditListReports');
+  async platformAuditListReports(callOptions?: IpcCallOptions): Promise<ComplianceReportsResult> {
+    return this.call<ComplianceReportsResult>('platform.auditListReports', undefined, callOptions);
   }
 
-  async platformAuditGetReport(reportId: string): Promise<ComplianceReportDetail> {
-    return this.call<ComplianceReportDetail>('platform.auditGetReport', { reportId });
+  async platformAuditGetReport(reportId: string, callOptions?: IpcCallOptions): Promise<ComplianceReportDetail> {
+    return this.call<ComplianceReportDetail>('platform.auditGetReport', { reportId }, callOptions);
   }
 
-  async platformAuditDownloadReport(reportId: string): Promise<ComplianceReportDownload> {
-    return this.call<ComplianceReportDownload>('platform.auditDownloadReport', { reportId });
+  async platformAuditDownloadReport(reportId: string, callOptions?: IpcCallOptions): Promise<ComplianceReportDownload> {
+    return this.call<ComplianceReportDownload>('platform.auditDownloadReport', { reportId }, callOptions);
   }
 
-  async platformSyncTelemetry(limit?: number, daysBack?: number, repo?: string): Promise<PlatformSyncTelemetryResult> {
-    return this.call<PlatformSyncTelemetryResult>('platform.syncTelemetry', { limit, daysBack, repo });
+  async platformSyncTelemetry(limit?: number, daysBack?: number, repo?: string, callOptions?: IpcCallOptions): Promise<PlatformSyncTelemetryResult> {
+    return this.call<PlatformSyncTelemetryResult>('platform.syncTelemetry', { limit, daysBack, repo }, callOptions);
   }
 
-  async platformGetTeamMembers(): Promise<TeamMemberResult[]> {
-    const result = await this.call<TeamMemberResult[] | null>('platform.getTeamMembers');
+  async platformGetTeamMembers(callOptions?: IpcCallOptions): Promise<TeamMemberResult[]> {
+    const result = await this.call<TeamMemberResult[] | null>('platform.getTeamMembers', undefined, callOptions);
     return result ?? [];
   }
 
-  async platformCreatePortalSession(): Promise<PortalSessionResult> {
-    return this.call<PortalSessionResult>('platform.createPortalSession');
+  async platformCreatePortalSession(callOptions?: IpcCallOptions): Promise<PortalSessionResult> {
+    return this.call<PortalSessionResult>('platform.createPortalSession', undefined, callOptions);
   }
 
-  async platformHealthCheck(): Promise<HealthResponse> {
-    return this.call<HealthResponse>('platform.healthCheck');
+  async platformHealthCheck(callOptions?: IpcCallOptions): Promise<HealthResponse> {
+    return this.call<HealthResponse>('platform.healthCheck', undefined, callOptions);
   }
 
-  async platformAuthDeviceCode(): Promise<{device_code:string;expires_in:number;interval:number;user_code:string;verification_uri:string}> {
-    return this.call<{device_code:string;expires_in:number;interval:number;user_code:string;verification_uri:string}>('platform.authDeviceCode');
+  async platformAuthDeviceCode(callOptions?: IpcCallOptions): Promise<{device_code:string;expires_in:number;interval:number;user_code:string;verification_uri:string}> {
+    return this.call<{device_code:string;expires_in:number;interval:number;user_code:string;verification_uri:string}>('platform.authDeviceCode', undefined, callOptions);
   }
 
-  async platformAuthDeviceToken(deviceCode: string): Promise<unknown> {
-    return this.call<unknown>('platform.authDeviceToken', { deviceCode });
+  async platformAuthDeviceToken(deviceCode: string, callOptions?: IpcCallOptions): Promise<unknown> {
+    return this.call<unknown>('platform.authDeviceToken', { deviceCode }, callOptions);
   }
 
-  async platformAuthGithub(githubAccessToken: string): Promise<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}> {
-    return this.call<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}>('platform.authGithub', { githubAccessToken });
+  async platformAuthGithub(githubAccessToken: string, callOptions?: IpcCallOptions): Promise<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}> {
+    return this.call<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}>('platform.authGithub', { githubAccessToken }, callOptions);
   }
 
-  async platformAuthRefresh(refreshToken: string): Promise<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}> {
-    return this.call<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}>('platform.authRefresh', { refreshToken });
+  async platformAuthRefresh(refreshToken: string, callOptions?: IpcCallOptions): Promise<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}> {
+    return this.call<{access_token:string;expires_in:number;refresh_token:string;status:string;token_type:string}>('platform.authRefresh', { refreshToken }, callOptions);
   }
 
-  async platformAuthSignout(refreshToken: string): Promise<{message:string;status:string}> {
-    return this.call<{message:string;status:string}>('platform.authSignout', { refreshToken });
+  async platformAuthSignout(refreshToken: string, callOptions?: IpcCallOptions): Promise<{message:string;status:string}> {
+    return this.call<{message:string;status:string}>('platform.authSignout', { refreshToken }, callOptions);
   }
 
-  async platformSetSessionToken(token: string): Promise<StatusOK> {
-    return this.call<StatusOK>('platform.setSessionToken', { token });
+  async platformSetSessionToken(token: string, callOptions?: IpcCallOptions): Promise<StatusOK> {
+    return this.call<StatusOK>('platform.setSessionToken', { token }, callOptions);
   }
 
-  async platformSetTelemetryConsent(enabled: boolean, streams?: string[]): Promise<StatusOK> {
-    return this.call<StatusOK>('platform.setTelemetryConsent', { enabled, streams });
+  async platformSetTelemetryConsent(enabled: boolean, streams?: string[], callOptions?: IpcCallOptions): Promise<StatusOK> {
+    return this.call<StatusOK>('platform.setTelemetryConsent', { enabled, streams }, callOptions);
   }
 
 
@@ -496,20 +497,20 @@ export class IpcClientGenerated extends IpcClientBase {
   // Project
   // -------------------------------------------------------------------------
 
-  async projectSyncStatus(owner: string, projectNumber: number, repo: string, issueNumber: number, status: string, ownerType?: string, githubUser?: string): Promise<void> {
-    await this.call<void>('project.syncStatus', { owner, projectNumber, repo, issueNumber, status, ownerType, githubUser });
+  async projectSyncStatus(owner: string, projectNumber: number, repo: string, issueNumber: number, status: string, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('project.syncStatus', { owner, projectNumber, repo, issueNumber, status, ownerType, githubUser }, callOptions);
   }
 
-  async projectSyncIteration(owner: string, projectNumber: number, repo: string, issueNumber: number, iteration: string, ownerType?: string, githubUser?: string): Promise<void> {
-    await this.call<void>('project.syncIteration', { owner, projectNumber, repo, issueNumber, iteration, ownerType, githubUser });
+  async projectSyncIteration(owner: string, projectNumber: number, repo: string, issueNumber: number, iteration: string, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('project.syncIteration', { owner, projectNumber, repo, issueNumber, iteration, ownerType, githubUser }, callOptions);
   }
 
-  async projectSetHours(owner: string, projectNumber: number, repo: string, issueNumber: number, hours: number, ownerType?: string, githubUser?: string): Promise<void> {
-    await this.call<void>('project.setHours', { owner, projectNumber, repo, issueNumber, hours, ownerType, githubUser });
+  async projectSetHours(owner: string, projectNumber: number, repo: string, issueNumber: number, hours: number, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('project.setHours', { owner, projectNumber, repo, issueNumber, hours, ownerType, githubUser }, callOptions);
   }
 
-  async projectAddItem(owner: string, projectNumber: number, repo: string, issueNumber: number, ownerType?: string, githubUser?: string): Promise<{itemId:string}> {
-    return this.call<{itemId:string}>('project.addItem', { owner, projectNumber, repo, issueNumber, ownerType, githubUser });
+  async projectAddItem(owner: string, projectNumber: number, repo: string, issueNumber: number, ownerType?: string, githubUser?: string, callOptions?: IpcCallOptions): Promise<{itemId:string}> {
+    return this.call<{itemId:string}>('project.addItem', { owner, projectNumber, repo, issueNumber, ownerType, githubUser }, callOptions);
   }
 
 
@@ -517,76 +518,76 @@ export class IpcClientGenerated extends IpcClientBase {
   // Git
   // -------------------------------------------------------------------------
 
-  async gitCurrentBranch(workDir?: string): Promise<string> {
-    const result = await this.call<{ branch: string }>('git.currentBranch', { workDir });
+  async gitCurrentBranch(workDir?: string, callOptions?: IpcCallOptions): Promise<string> {
+    const result = await this.call<{ branch: string }>('git.currentBranch', { workDir }, callOptions);
     return result.branch;
   }
 
-  async gitRoot(workDir?: string): Promise<string> {
-    const result = await this.call<{ root: string }>('git.root', { workDir });
+  async gitRoot(workDir?: string, callOptions?: IpcCallOptions): Promise<string> {
+    const result = await this.call<{ root: string }>('git.root', { workDir }, callOptions);
     return result.root;
   }
 
-  async gitCheckout(branch: string, workDir?: string): Promise<void> {
-    await this.call<void>('git.checkout', { branch, workDir });
+  async gitCheckout(branch: string, workDir?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.checkout', { branch, workDir }, callOptions);
   }
 
-  async gitComposeBranchName(issueNumber: number, title: string, labels?: string[]): Promise<GitComposeBranchNameResult> {
-    return this.call<GitComposeBranchNameResult>('git.composeBranchName', { issueNumber, title, labels });
+  async gitComposeBranchName(issueNumber: number, title: string, labels?: string[], callOptions?: IpcCallOptions): Promise<GitComposeBranchNameResult> {
+    return this.call<GitComposeBranchNameResult>('git.composeBranchName', { issueNumber, title, labels }, callOptions);
   }
 
-  async gitBranchCreate(name: string, workDir?: string): Promise<void> {
-    await this.call<void>('git.branchCreate', { name, workDir });
+  async gitBranchCreate(name: string, workDir?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.branchCreate', { name, workDir }, callOptions);
   }
 
-  async gitBranchDelete(name: string, workDir?: string): Promise<void> {
-    await this.call<void>('git.branchDelete', { name, workDir });
+  async gitBranchDelete(name: string, workDir?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.branchDelete', { name, workDir }, callOptions);
   }
 
-  async gitBranchCleanup(name: string, workDir?: string): Promise<void> {
-    await this.call<void>('git.branchCleanup', { name, workDir });
+  async gitBranchCleanup(name: string, workDir?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.branchCleanup', { name, workDir }, callOptions);
   }
 
-  async gitCleanupMergedBranches(workDir?: string): Promise<GitCleanupMergedBranchesResult> {
-    return this.call<GitCleanupMergedBranchesResult>('git.cleanupMergedBranches', { workDir });
+  async gitCleanupMergedBranches(workDir?: string, callOptions?: IpcCallOptions): Promise<GitCleanupMergedBranchesResult> {
+    return this.call<GitCleanupMergedBranchesResult>('git.cleanupMergedBranches', { workDir }, callOptions);
   }
 
-  async gitListRemoteBranches(workDir?: string): Promise<string[]> {
-    const result = await this.call<{ branches: string[] }>('git.listRemoteBranches', { workDir });
+  async gitListRemoteBranches(workDir?: string, callOptions?: IpcCallOptions): Promise<string[]> {
+    const result = await this.call<{ branches: string[] }>('git.listRemoteBranches', { workDir }, callOptions);
     return result?.branches ?? [];
   }
 
-  async gitStatus(workDir?: string): Promise<GitStatusResult> {
-    return this.call<GitStatusResult>('git.status', { workDir });
+  async gitStatus(workDir?: string, callOptions?: IpcCallOptions): Promise<GitStatusResult> {
+    return this.call<GitStatusResult>('git.status', { workDir }, callOptions);
   }
 
-  async gitCommit(message: string, workDir?: string): Promise<{hash:string}> {
-    return this.call<{hash:string}>('git.commit', { message, workDir });
+  async gitCommit(message: string, workDir?: string, callOptions?: IpcCallOptions): Promise<{hash:string}> {
+    return this.call<{hash:string}>('git.commit', { message, workDir }, callOptions);
   }
 
-  async gitLog(limit?: number, workDir?: string): Promise<GitLogEntry[]> {
-    return this.call<GitLogEntry[]>('git.log', { limit, workDir });
+  async gitLog(limit?: number, workDir?: string, callOptions?: IpcCallOptions): Promise<GitLogEntry[]> {
+    return this.call<GitLogEntry[]>('git.log', { limit, workDir }, callOptions);
   }
 
-  async gitDiff(workDir?: string): Promise<string> {
-    const result = await this.call<{ diff: string }>('git.diff', { workDir });
+  async gitDiff(workDir?: string, callOptions?: IpcCallOptions): Promise<string> {
+    const result = await this.call<{ diff: string }>('git.diff', { workDir }, callOptions);
     return result.diff;
   }
 
-  async gitFetch(prune?: boolean, workDir?: string): Promise<void> {
-    await this.call<void>('git.fetch', { prune, workDir });
+  async gitFetch(prune?: boolean, workDir?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.fetch', { prune, workDir }, callOptions);
   }
 
-  async gitPush(workDir?: string): Promise<void> {
-    await this.call<void>('git.push', { workDir });
+  async gitPush(workDir?: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.push', { workDir }, callOptions);
   }
 
-  async gitAbortPipeline(featureBranch: string, workDir: string): Promise<void> {
-    await this.call<void>('git.abortPipeline', { featureBranch, workDir });
+  async gitAbortPipeline(featureBranch: string, workDir: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.abortPipeline', { featureBranch, workDir }, callOptions);
   }
 
-  async gitResetPipeline(workDir: string): Promise<void> {
-    await this.call<void>('git.resetPipeline', { workDir });
+  async gitResetPipeline(workDir: string, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('git.resetPipeline', { workDir }, callOptions);
   }
 
 
@@ -594,20 +595,20 @@ export class IpcClientGenerated extends IpcClientBase {
   // Agent
   // -------------------------------------------------------------------------
 
-  async agentAcknowledgeCommand(agentId: string, commandId: string, outcome?: string, detail?: string): Promise<AgentAcknowledgeCommandResult> {
-    return this.call<AgentAcknowledgeCommandResult>('agent.acknowledgeCommand', { agentId, commandId, outcome, detail });
+  async agentAcknowledgeCommand(agentId: string, commandId: string, outcome?: string, detail?: string, callOptions?: IpcCallOptions): Promise<AgentAcknowledgeCommandResult> {
+    return this.call<AgentAcknowledgeCommandResult>('agent.acknowledgeCommand', { agentId, commandId, outcome, detail }, callOptions);
   }
 
-  async agentQueueAdd(agentId: string, commandId: string, payload: unknown): Promise<AgentQueueAddResult> {
-    return this.call<AgentQueueAddResult>('agent.queueAdd', { agentId, commandId, payload });
+  async agentQueueAdd(agentId: string, commandId: string, payload: unknown, callOptions?: IpcCallOptions): Promise<AgentQueueAddResult> {
+    return this.call<AgentQueueAddResult>('agent.queueAdd', { agentId, commandId, payload }, callOptions);
   }
 
-  async agentAttachExecutor(): Promise<AgentAttachExecutorResult> {
-    return this.call<AgentAttachExecutorResult>('agent.attachExecutor');
+  async agentAttachExecutor(callOptions?: IpcCallOptions): Promise<AgentAttachExecutorResult> {
+    return this.call<AgentAttachExecutorResult>('agent.attachExecutor', undefined, callOptions);
   }
 
-  async agentExecutionProfile(): Promise<AgentExecutionProfileResult> {
-    return this.call<AgentExecutionProfileResult>('agent.executionProfile');
+  async agentExecutionProfile(callOptions?: IpcCallOptions): Promise<AgentExecutionProfileResult> {
+    return this.call<AgentExecutionProfileResult>('agent.executionProfile', undefined, callOptions);
   }
 
 
@@ -615,32 +616,32 @@ export class IpcClientGenerated extends IpcClientBase {
   // Attention
   // -------------------------------------------------------------------------
 
-  async attentionList(includeTerminal?: boolean, repo?: string): Promise<AttentionListResult> {
-    return this.call<AttentionListResult>('attention.list', { includeTerminal, repo });
+  async attentionList(includeTerminal?: boolean, repo?: string, callOptions?: IpcCallOptions): Promise<AttentionListResult> {
+    return this.call<AttentionListResult>('attention.list', { includeTerminal, repo }, callOptions);
   }
 
-  async attentionResolve(id: string, optionId: string, actor?: string, steerText?: string, note?: string): Promise<AttentionResolveResult> {
-    return this.call<AttentionResolveResult>('attention.resolve', { id, optionId, actor, steerText, note });
+  async attentionResolve(id: string, optionId: string, actor?: string, steerText?: string, note?: string, callOptions?: IpcCallOptions): Promise<AttentionResolveResult> {
+    return this.call<AttentionResolveResult>('attention.resolve', { id, optionId, actor, steerText, note }, callOptions);
   }
 
-  async attentionAcknowledge(id: string, actor?: string): Promise<AttentionAcknowledgeResult> {
-    return this.call<AttentionAcknowledgeResult>('attention.acknowledge', { id, actor });
+  async attentionAcknowledge(id: string, actor?: string, callOptions?: IpcCallOptions): Promise<AttentionAcknowledgeResult> {
+    return this.call<AttentionAcknowledgeResult>('attention.acknowledge', { id, actor }, callOptions);
   }
 
-  async attentionRaise(producer: string, repo: string, issue: number, runId?: string, pr?: number, prState?: string, mergeable?: string, mergeStateStatus?: string, reviewDecision?: string, checks?: unknown[], stage?: string, situation?: string, credentials?: string[], legacyIdDetected?: boolean): Promise<AttentionRaiseResult> {
-    return this.call<AttentionRaiseResult>('attention.raise', { producer, repo, issue, runId, pr, prState, mergeable, mergeStateStatus, reviewDecision, checks, stage, situation, credentials, legacyIdDetected });
+  async attentionRaise(producer: string, repo: string, issue: number, runId?: string, pr?: number, prState?: string, mergeable?: string, mergeStateStatus?: string, reviewDecision?: string, checks?: unknown[], stage?: string, situation?: string, credentials?: string[], legacyIdDetected?: boolean, callOptions?: IpcCallOptions): Promise<AttentionRaiseResult> {
+    return this.call<AttentionRaiseResult>('attention.raise', { producer, repo, issue, runId, pr, prState, mergeable, mergeStateStatus, reviewDecision, checks, stage, situation, credentials, legacyIdDetected }, callOptions);
   }
 
-  async attentionMute(id: string, actor?: string): Promise<AttentionMuteResult> {
-    return this.call<AttentionMuteResult>('attention.mute', { id, actor });
+  async attentionMute(id: string, actor?: string, callOptions?: IpcCallOptions): Promise<AttentionMuteResult> {
+    return this.call<AttentionMuteResult>('attention.mute', { id, actor }, callOptions);
   }
 
-  async attentionUnmute(id: string, actor?: string): Promise<AttentionMuteResult> {
-    return this.call<AttentionMuteResult>('attention.unmute', { id, actor });
+  async attentionUnmute(id: string, actor?: string, callOptions?: IpcCallOptions): Promise<AttentionMuteResult> {
+    return this.call<AttentionMuteResult>('attention.unmute', { id, actor }, callOptions);
   }
 
-  async attentionSweep(repos?: string[], reason?: string): Promise<AttentionSweepResult> {
-    return this.call<AttentionSweepResult>('attention.sweep', { repos, reason });
+  async attentionSweep(repos?: string[], reason?: string, callOptions?: IpcCallOptions): Promise<AttentionSweepResult> {
+    return this.call<AttentionSweepResult>('attention.sweep', { repos, reason }, callOptions);
   }
 
 
@@ -648,16 +649,16 @@ export class IpcClientGenerated extends IpcClientBase {
   // Audit
   // -------------------------------------------------------------------------
 
-  async auditGetRetentionConfig(): Promise<RetentionConfig> {
-    return this.call<RetentionConfig>('audit.getRetentionConfig');
+  async auditGetRetentionConfig(callOptions?: IpcCallOptions): Promise<RetentionConfig> {
+    return this.call<RetentionConfig>('audit.getRetentionConfig', undefined, callOptions);
   }
 
-  async auditUpdateRetentionConfig(retentionDays: number): Promise<RetentionConfig> {
-    return this.call<RetentionConfig>('audit.updateRetentionConfig', { retentionDays });
+  async auditUpdateRetentionConfig(retentionDays: number, callOptions?: IpcCallOptions): Promise<RetentionConfig> {
+    return this.call<RetentionConfig>('audit.updateRetentionConfig', { retentionDays }, callOptions);
   }
 
-  async auditVerifyIntegrity(windowDays: number): Promise<IntegrityResult> {
-    return this.call<IntegrityResult>('audit.verifyIntegrity', { windowDays });
+  async auditVerifyIntegrity(windowDays: number, callOptions?: IpcCallOptions): Promise<IntegrityResult> {
+    return this.call<IntegrityResult>('audit.verifyIntegrity', { windowDays }, callOptions);
   }
 
 
@@ -665,20 +666,20 @@ export class IpcClientGenerated extends IpcClientBase {
   // Auth
   // -------------------------------------------------------------------------
 
-  async authExchangeGitHub(github_token: string): Promise<AuthTokenResponse> {
-    return this.call<AuthTokenResponse>('auth.exchangeGitHub', { github_token });
+  async authExchangeGitHub(github_token: string, callOptions?: IpcCallOptions): Promise<AuthTokenResponse> {
+    return this.call<AuthTokenResponse>('auth.exchangeGitHub', { github_token }, callOptions);
   }
 
-  async authDeviceFlowStart(): Promise<AuthDeviceCodeResult> {
-    return this.call<AuthDeviceCodeResult>('auth.deviceFlowStart');
+  async authDeviceFlowStart(callOptions?: IpcCallOptions): Promise<AuthDeviceCodeResult> {
+    return this.call<AuthDeviceCodeResult>('auth.deviceFlowStart', undefined, callOptions);
   }
 
-  async authDeviceFlowPoll(device_code: string): Promise<AuthDeviceFlowPollResult> {
-    return this.call<AuthDeviceFlowPollResult>('auth.deviceFlowPoll', { device_code });
+  async authDeviceFlowPoll(device_code: string, callOptions?: IpcCallOptions): Promise<AuthDeviceFlowPollResult> {
+    return this.call<AuthDeviceFlowPollResult>('auth.deviceFlowPoll', { device_code }, callOptions);
   }
 
-  async authRefresh(refresh_token: string): Promise<AuthTokenResponse> {
-    return this.call<AuthTokenResponse>('auth.refresh', { refresh_token });
+  async authRefresh(refresh_token: string, callOptions?: IpcCallOptions): Promise<AuthTokenResponse> {
+    return this.call<AuthTokenResponse>('auth.refresh', { refresh_token }, callOptions);
   }
 
 
@@ -686,56 +687,56 @@ export class IpcClientGenerated extends IpcClientBase {
   // Autonomous
   // -------------------------------------------------------------------------
 
-  async autonomousStart(workspaceRepos?: string[]): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.start', { workspaceRepos });
+  async autonomousStart(workspaceRepos?: string[], callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.start', { workspaceRepos }, callOptions);
   }
 
-  async autonomousPause(reason?: string, triggeredBy?: string, repo?: string, issueNumber?: number, stage?: string, terminalKind?: string, costUsd?: number): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.pause', { reason, triggeredBy, repo, issueNumber, stage, terminalKind, costUsd });
+  async autonomousPause(reason?: string, triggeredBy?: string, repo?: string, issueNumber?: number, stage?: string, terminalKind?: string, costUsd?: number, callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.pause', { reason, triggeredBy, repo, issueNumber, stage, terminalKind, costUsd }, callOptions);
   }
 
-  async autonomousPauseRepo(repo: string, reason?: string, triggeredBy?: string, issueNumber?: number, stage?: string, terminalKind?: string, costUsd?: number): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.pauseRepo', { repo, reason, triggeredBy, issueNumber, stage, terminalKind, costUsd });
+  async autonomousPauseRepo(repo: string, reason?: string, triggeredBy?: string, issueNumber?: number, stage?: string, terminalKind?: string, costUsd?: number, callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.pauseRepo', { repo, reason, triggeredBy, issueNumber, stage, terminalKind, costUsd }, callOptions);
   }
 
-  async autonomousResumeRepo(repo: string): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.resumeRepo', { repo });
+  async autonomousResumeRepo(repo: string, callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.resumeRepo', { repo }, callOptions);
   }
 
-  async autonomousResume(workspaceRepos?: string[]): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.resume', { workspaceRepos });
+  async autonomousResume(workspaceRepos?: string[], callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.resume', { workspaceRepos }, callOptions);
   }
 
-  async autonomousStop(): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.stop');
+  async autonomousStop(callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.stop', undefined, callOptions);
   }
 
-  async autonomousComplete(owner: string, repo: string, issueNumber: number, success: boolean, conflictRestart?: boolean, terminalFailureKind?: string, failureDetail?: string): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.complete', { owner, repo, issueNumber, success, conflictRestart, terminalFailureKind, failureDetail });
+  async autonomousComplete(owner: string, repo: string, issueNumber: number, success: boolean, conflictRestart?: boolean, terminalFailureKind?: string, failureDetail?: string, callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.complete', { owner, repo, issueNumber, success, conflictRestart, terminalFailureKind, failureDetail }, callOptions);
   }
 
-  async autonomousStatus(): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.status');
+  async autonomousStatus(callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.status', undefined, callOptions);
   }
 
-  async autonomousStuckEpics(): Promise<StuckEpicsResult> {
-    return this.call<StuckEpicsResult>('autonomous.stuckEpics');
+  async autonomousStuckEpics(callOptions?: IpcCallOptions): Promise<StuckEpicsResult> {
+    return this.call<StuckEpicsResult>('autonomous.stuckEpics', undefined, callOptions);
   }
 
-  async autonomousRescan(): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.rescan');
+  async autonomousRescan(callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.rescan', undefined, callOptions);
   }
 
-  async autonomousUpdateAllowlist(workspaceRepos?: string[]): Promise<AutonomousStatusResult> {
-    return this.call<AutonomousStatusResult>('autonomous.updateAllowlist', { workspaceRepos });
+  async autonomousUpdateAllowlist(workspaceRepos?: string[], callOptions?: IpcCallOptions): Promise<AutonomousStatusResult> {
+    return this.call<AutonomousStatusResult>('autonomous.updateAllowlist', { workspaceRepos }, callOptions);
   }
 
-  async autonomousClearIssueFailures(key?: string): Promise<AutonomousClearIssueFailuresResult> {
-    return this.call<AutonomousClearIssueFailuresResult>('autonomous.clearIssueFailures', { key });
+  async autonomousClearIssueFailures(key?: string, callOptions?: IpcCallOptions): Promise<AutonomousClearIssueFailuresResult> {
+    return this.call<AutonomousClearIssueFailuresResult>('autonomous.clearIssueFailures', { key }, callOptions);
   }
 
-  async autonomousClearQuotaCooldown(): Promise<AutonomousClearQuotaCooldownResult> {
-    return this.call<AutonomousClearQuotaCooldownResult>('autonomous.clearQuotaCooldown');
+  async autonomousClearQuotaCooldown(callOptions?: IpcCallOptions): Promise<AutonomousClearQuotaCooldownResult> {
+    return this.call<AutonomousClearQuotaCooldownResult>('autonomous.clearQuotaCooldown', undefined, callOptions);
   }
 
 
@@ -743,8 +744,8 @@ export class IpcClientGenerated extends IpcClientBase {
   // Diagnostics
   // -------------------------------------------------------------------------
 
-  async diagnosticsRecordStageExit(repo: string, issueNumber: number, stage: string, success: boolean, runId?: string, stageStartedAt?: string, model?: string, exitCode?: unknown, terminalKind?: string, errorText?: string, elapsedMs?: number, idleMsAtExit?: number, inputTokens?: number, outputTokens?: number, cacheReadTokens?: number, cacheCreationTokens?: number, costUsd?: number, signal?: string, signalSource?: string, sessionId?: string, lastBashCommand?: string, lastBashExit?: unknown, recentBash?: unknown[], stopHookErrored?: boolean, stderrTail?: string, gateKind?: string, gateReason?: string, killCeiling?: string, killCeilingValue?: string): Promise<RecordStageExitResult> {
-    return this.call<RecordStageExitResult>('diagnostics.recordStageExit', { repo, issueNumber, stage, success, runId, stageStartedAt, model, exitCode, terminalKind, errorText, elapsedMs, idleMsAtExit, inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, costUsd, signal, signalSource, sessionId, lastBashCommand, lastBashExit, recentBash, stopHookErrored, stderrTail, gateKind, gateReason, killCeiling, killCeilingValue });
+  async diagnosticsRecordStageExit(repo: string, issueNumber: number, stage: string, success: boolean, runId?: string, stageStartedAt?: string, model?: string, exitCode?: unknown, terminalKind?: string, errorText?: string, elapsedMs?: number, idleMsAtExit?: number, inputTokens?: number, outputTokens?: number, cacheReadTokens?: number, cacheCreationTokens?: number, costUsd?: number, signal?: string, signalSource?: string, sessionId?: string, lastBashCommand?: string, lastBashExit?: unknown, recentBash?: unknown[], stopHookErrored?: boolean, stderrTail?: string, gateKind?: string, gateReason?: string, killCeiling?: string, killCeilingValue?: string, callOptions?: IpcCallOptions): Promise<RecordStageExitResult> {
+    return this.call<RecordStageExitResult>('diagnostics.recordStageExit', { repo, issueNumber, stage, success, runId, stageStartedAt, model, exitCode, terminalKind, errorText, elapsedMs, idleMsAtExit, inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, costUsd, signal, signalSource, sessionId, lastBashCommand, lastBashExit, recentBash, stopHookErrored, stderrTail, gateKind, gateReason, killCeiling, killCeilingValue }, callOptions);
   }
 
 
@@ -752,20 +753,20 @@ export class IpcClientGenerated extends IpcClientBase {
   // Doctor
   // -------------------------------------------------------------------------
 
-  async doctorRun(only?: string[], severity?: string[], adapters?: string[]): Promise<DoctorRunResult> {
-    return this.call<DoctorRunResult>('doctor.run', { only, severity, adapters });
+  async doctorRun(only?: string[], severity?: string[], adapters?: string[], callOptions?: IpcCallOptions): Promise<DoctorRunResult> {
+    return this.call<DoctorRunResult>('doctor.run', { only, severity, adapters }, callOptions);
   }
 
-  async doctorApplyRemedy(fingerprint: string, remedyId: string, confirm?: boolean, dryRun?: boolean): Promise<DoctorApplyRemedyResult> {
-    return this.call<DoctorApplyRemedyResult>('doctor.applyRemedy', { fingerprint, remedyId, confirm, dryRun });
+  async doctorApplyRemedy(fingerprint: string, remedyId: string, confirm?: boolean, dryRun?: boolean, callOptions?: IpcCallOptions): Promise<DoctorApplyRemedyResult> {
+    return this.call<DoctorApplyRemedyResult>('doctor.applyRemedy', { fingerprint, remedyId, confirm, dryRun }, callOptions);
   }
 
-  async doctorRecheck(code?: string, check?: string): Promise<DoctorRecheckResult> {
-    return this.call<DoctorRecheckResult>('doctor.recheck', { code, check });
+  async doctorRecheck(code?: string, check?: string, callOptions?: IpcCallOptions): Promise<DoctorRecheckResult> {
+    return this.call<DoctorRecheckResult>('doctor.recheck', { code, check }, callOptions);
   }
 
-  async doctorHistory(limit?: number): Promise<DoctorHistoryResult> {
-    return this.call<DoctorHistoryResult>('doctor.history', { limit });
+  async doctorHistory(limit?: number, callOptions?: IpcCallOptions): Promise<DoctorHistoryResult> {
+    return this.call<DoctorHistoryResult>('doctor.history', { limit }, callOptions);
   }
 
 
@@ -773,20 +774,20 @@ export class IpcClientGenerated extends IpcClientBase {
   // Focus
   // -------------------------------------------------------------------------
 
-  async focusSet(lens: string): Promise<FocusShowResult> {
-    return this.call<FocusShowResult>('focus.set', { lens });
+  async focusSet(lens: string, callOptions?: IpcCallOptions): Promise<FocusShowResult> {
+    return this.call<FocusShowResult>('focus.set', { lens }, callOptions);
   }
 
-  async focusShow(): Promise<FocusShowResult> {
-    return this.call<FocusShowResult>('focus.show');
+  async focusShow(callOptions?: IpcCallOptions): Promise<FocusShowResult> {
+    return this.call<FocusShowResult>('focus.show', undefined, callOptions);
   }
 
-  async focusClear(): Promise<FocusShowResult> {
-    return this.call<FocusShowResult>('focus.clear');
+  async focusClear(callOptions?: IpcCallOptions): Promise<FocusShowResult> {
+    return this.call<FocusShowResult>('focus.clear', undefined, callOptions);
   }
 
-  async focusList(): Promise<FocusListResult> {
-    return this.call<FocusListResult>('focus.list');
+  async focusList(callOptions?: IpcCallOptions): Promise<FocusListResult> {
+    return this.call<FocusListResult>('focus.list', undefined, callOptions);
   }
 
 
@@ -794,12 +795,12 @@ export class IpcClientGenerated extends IpcClientBase {
   // Forge
   // -------------------------------------------------------------------------
 
-  async forgeList(): Promise<ForgeListResult> {
-    return this.call<ForgeListResult>('forge.list');
+  async forgeList(callOptions?: IpcCallOptions): Promise<ForgeListResult> {
+    return this.call<ForgeListResult>('forge.list', undefined, callOptions);
   }
 
-  async forgeConnectionTest(instance_id: string, token?: string, kind?: string, base_url?: string): Promise<ForgeConnectionTestResult> {
-    return this.call<ForgeConnectionTestResult>('forge.connectionTest', { instance_id, token, kind, base_url });
+  async forgeConnectionTest(instance_id: string, token?: string, kind?: string, base_url?: string, callOptions?: IpcCallOptions): Promise<ForgeConnectionTestResult> {
+    return this.call<ForgeConnectionTestResult>('forge.connectionTest', { instance_id, token, kind, base_url }, callOptions);
   }
 
 
@@ -807,16 +808,16 @@ export class IpcClientGenerated extends IpcClientBase {
   // Github
   // -------------------------------------------------------------------------
 
-  async githubRateLimit(githubUser?: string): Promise<RateLimitInfo> {
-    return this.call<RateLimitInfo>('github.rateLimit', { githubUser });
+  async githubRateLimit(githubUser?: string, callOptions?: IpcCallOptions): Promise<RateLimitInfo> {
+    return this.call<RateLimitInfo>('github.rateLimit', { githubUser }, callOptions);
   }
 
-  async githubAuthCheck(githubUser?: string): Promise<GitHubAuthCheckResult> {
-    return this.call<GitHubAuthCheckResult>('github.authCheck', { githubUser });
+  async githubAuthCheck(githubUser?: string, callOptions?: IpcCallOptions): Promise<GitHubAuthCheckResult> {
+    return this.call<GitHubAuthCheckResult>('github.authCheck', { githubUser }, callOptions);
   }
 
-  async githubGraphqlRaw(query: string, variables?: unknown, githubUser?: string): Promise<GitHubGraphQLRawResult> {
-    return this.call<GitHubGraphQLRawResult>('github.graphqlRaw', { query, variables, githubUser });
+  async githubGraphqlRaw(query: string, variables?: unknown, githubUser?: string, callOptions?: IpcCallOptions): Promise<GitHubGraphQLRawResult> {
+    return this.call<GitHubGraphQLRawResult>('github.graphqlRaw', { query, variables, githubUser }, callOptions);
   }
 
 
@@ -824,20 +825,20 @@ export class IpcClientGenerated extends IpcClientBase {
   // Knowledge
   // -------------------------------------------------------------------------
 
-  async knowledgeMetrics(windowDays?: number, staleDays?: number): Promise<KnowledgeMetricsResult> {
-    return this.call<KnowledgeMetricsResult>('knowledge.metrics', { windowDays, staleDays });
+  async knowledgeMetrics(windowDays?: number, staleDays?: number, callOptions?: IpcCallOptions): Promise<KnowledgeMetricsResult> {
+    return this.call<KnowledgeMetricsResult>('knowledge.metrics', { windowDays, staleDays }, callOptions);
   }
 
-  async knowledgeSearch(query: string, scope?: string[], tags?: string[], limit?: number): Promise<KnowledgeSearchResult> {
-    return this.call<KnowledgeSearchResult>('knowledge.search', { query, scope, tags, limit });
+  async knowledgeSearch(query: string, scope?: string[], tags?: string[], limit?: number, callOptions?: IpcCallOptions): Promise<KnowledgeSearchResult> {
+    return this.call<KnowledgeSearchResult>('knowledge.search', { query, scope, tags, limit }, callOptions);
   }
 
-  async knowledgeBacklinks(path: string): Promise<KnowledgeBacklinksResult> {
-    return this.call<KnowledgeBacklinksResult>('knowledge.backlinks', { path });
+  async knowledgeBacklinks(path: string, callOptions?: IpcCallOptions): Promise<KnowledgeBacklinksResult> {
+    return this.call<KnowledgeBacklinksResult>('knowledge.backlinks', { path }, callOptions);
   }
 
-  async knowledgeRelatedToIssue(issueNumber: number, limit?: number): Promise<KnowledgeRelatedToIssueResult> {
-    return this.call<KnowledgeRelatedToIssueResult>('knowledge.relatedToIssue', { issueNumber, limit });
+  async knowledgeRelatedToIssue(issueNumber: number, limit?: number, callOptions?: IpcCallOptions): Promise<KnowledgeRelatedToIssueResult> {
+    return this.call<KnowledgeRelatedToIssueResult>('knowledge.relatedToIssue', { issueNumber, limit }, callOptions);
   }
 
 
@@ -845,12 +846,12 @@ export class IpcClientGenerated extends IpcClientBase {
   // Notifications
   // -------------------------------------------------------------------------
 
-  async notificationsReloadTokens(): Promise<NotificationsReloadTokensResult> {
-    return this.call<NotificationsReloadTokensResult>('notifications.reloadTokens');
+  async notificationsReloadTokens(callOptions?: IpcCallOptions): Promise<NotificationsReloadTokensResult> {
+    return this.call<NotificationsReloadTokensResult>('notifications.reloadTokens', undefined, callOptions);
   }
 
-  async notificationsCheckAuthorization(mattermostUserId: string, commandType: string, repoSlug?: string, channelId?: string, args?: string): Promise<CheckAuthorizationResult> {
-    return this.call<CheckAuthorizationResult>('notifications.checkAuthorization', { mattermostUserId, commandType, repoSlug, channelId, args });
+  async notificationsCheckAuthorization(mattermostUserId: string, commandType: string, repoSlug?: string, channelId?: string, args?: string, callOptions?: IpcCallOptions): Promise<CheckAuthorizationResult> {
+    return this.call<CheckAuthorizationResult>('notifications.checkAuthorization', { mattermostUserId, commandType, repoSlug, channelId, args }, callOptions);
   }
 
 
@@ -858,8 +859,8 @@ export class IpcClientGenerated extends IpcClientBase {
   // Workflow
   // -------------------------------------------------------------------------
 
-  async workflowQuotaState(githubUser?: string): Promise<WorkflowQuotaStateResult> {
-    return this.call<WorkflowQuotaStateResult>('workflow.quotaState', { githubUser });
+  async workflowQuotaState(githubUser?: string, callOptions?: IpcCallOptions): Promise<WorkflowQuotaStateResult> {
+    return this.call<WorkflowQuotaStateResult>('workflow.quotaState', { githubUser }, callOptions);
   }
 
 
@@ -867,28 +868,28 @@ export class IpcClientGenerated extends IpcClientBase {
   // Workspace
   // -------------------------------------------------------------------------
 
-  async workspaceSetRoot(root: string): Promise<WorkspaceSetRootResult> {
-    return this.call<WorkspaceSetRootResult>('workspace.setRoot', { root });
+  async workspaceSetRoot(root: string, callOptions?: IpcCallOptions): Promise<WorkspaceSetRootResult> {
+    return this.call<WorkspaceSetRootResult>('workspace.setRoot', { root }, callOptions);
   }
 
-  async workspaceRegisterRepo(owner: string, repo: string, path: string): Promise<WorkspaceRegisterRepoResult> {
-    return this.call<WorkspaceRegisterRepoResult>('workspace.registerRepo', { owner, repo, path });
+  async workspaceRegisterRepo(owner: string, repo: string, path: string, callOptions?: IpcCallOptions): Promise<WorkspaceRegisterRepoResult> {
+    return this.call<WorkspaceRegisterRepoResult>('workspace.registerRepo', { owner, repo, path }, callOptions);
   }
 
-  async workspaceConfigureForgeInstance(owner: string, repo: string, kind: string, host?: string, token?: string): Promise<ConfigureForgeInstanceResult> {
-    return this.call<ConfigureForgeInstanceResult>('workspace.configureForgeInstance', { owner, repo, kind, host, token });
+  async workspaceConfigureForgeInstance(owner: string, repo: string, kind: string, host?: string, token?: string, callOptions?: IpcCallOptions): Promise<ConfigureForgeInstanceResult> {
+    return this.call<ConfigureForgeInstanceResult>('workspace.configureForgeInstance', { owner, repo, kind, host, token }, callOptions);
   }
 
-  async workspaceRepoList(folders: string[]): Promise<WorkspaceRepoListResult> {
-    return this.call<WorkspaceRepoListResult>('workspace.repoList', { folders });
+  async workspaceRepoList(folders: string[], callOptions?: IpcCallOptions): Promise<WorkspaceRepoListResult> {
+    return this.call<WorkspaceRepoListResult>('workspace.repoList', { folders }, callOptions);
   }
 
-  async workspaceRepoAdd(name: string, path: string, role: string, project: number): Promise<WorkspaceRepoAddResult> {
-    return this.call<WorkspaceRepoAddResult>('workspace.repoAdd', { name, path, role, project });
+  async workspaceRepoAdd(name: string, path: string, role: string, project: number, callOptions?: IpcCallOptions): Promise<WorkspaceRepoAddResult> {
+    return this.call<WorkspaceRepoAddResult>('workspace.repoAdd', { name, path, role, project }, callOptions);
   }
 
-  async workspaceRepoRemove(name: string, force: boolean): Promise<WorkspaceRepoRemoveResult> {
-    return this.call<WorkspaceRepoRemoveResult>('workspace.repoRemove', { name, force });
+  async workspaceRepoRemove(name: string, force: boolean, callOptions?: IpcCallOptions): Promise<WorkspaceRepoRemoveResult> {
+    return this.call<WorkspaceRepoRemoveResult>('workspace.repoRemove', { name, force }, callOptions);
   }
 
 }
