@@ -62,9 +62,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/nightgauge/nightgauge/internal/gitdirs"
 )
 
 // Session is the right to mutate one repository's worktree set. It is handed
@@ -157,7 +158,6 @@ func Prune(repoRoot string) (out []byte, err error) {
 var (
 	registryMu sync.Mutex
 	locks      = map[string]*sync.Mutex{}
-	keyCache   = map[string]string{}
 )
 
 // flockTimeout bounds the wait for the cross-process lock. A wedged holder
@@ -196,40 +196,19 @@ func acquire(repoRoot string) func() {
 // teardown that names a worktree and a creation that names the repo root would
 // take two different locks and serialise nothing.
 //
-// Results are memoised per input path: the mapping cannot change for a live
-// repository, and resolving it costs a git subprocess.
+// A successful resolution is cached per path by gitdirs.Resolve; a failed one
+// is not, so a path that becomes a repository later gets its real key.
 func lockKey(repoRoot string) string {
 	clean := repoRoot
 	if abs, err := filepath.Abs(repoRoot); err == nil {
 		clean = abs
 	}
-
-	registryMu.Lock()
-	cached, ok := keyCache[clean]
-	registryMu.Unlock()
-	if ok {
-		return cached
-	}
-
-	key := resolveCommonDir(clean)
-
-	registryMu.Lock()
-	keyCache[clean] = key
-	registryMu.Unlock()
-	return key
+	return resolveCommonDir(clean)
 }
 
 func resolveCommonDir(dir string) string {
-	cmd := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err == nil {
-		if p := strings.TrimSpace(string(out)); p != "" {
-			if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil {
-				return resolved
-			}
-			return filepath.Clean(p)
-		}
+	if d, err := gitdirs.Resolve(dir); err == nil {
+		return d.CommonDir
 	}
 	// Not a git repository, or a git too old for --path-format. Fall back to
 	// the path itself: a caller in that state cannot be racing a worktree

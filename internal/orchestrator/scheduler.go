@@ -38,6 +38,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/forge"
 	"github.com/nightgauge/nightgauge/internal/forge/boardcache"
 	"github.com/nightgauge/nightgauge/internal/git"
+	"github.com/nightgauge/nightgauge/internal/gitdirs"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	changeClassifier "github.com/nightgauge/nightgauge/internal/intelligence/changeClassifier"
@@ -5361,12 +5362,11 @@ func isGitWorkTree(dir string) bool {
 //   - a detached HEAD or the default branch. A recovery commit belongs on the
 //     run's feature branch; without one there is nowhere safe to put it.
 func recoveryCommitTargetRefusal(worktreePath string) error {
-	gitDir, errA := exec.Command("git", "-C", worktreePath, "rev-parse", "--path-format=absolute", "--git-dir").Output()
-	commonDir, errB := exec.Command("git", "-C", worktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
-	if errA != nil || errB != nil {
+	dirs, err := gitdirs.Resolve(worktreePath)
+	if err != nil {
 		return fmt.Errorf("cannot resolve the git directory of %s — refusing a recovery commit", worktreePath)
 	}
-	if filepath.Clean(strings.TrimSpace(string(gitDir))) == filepath.Clean(strings.TrimSpace(string(commonDir))) {
+	if dirs.GitDir == dirs.CommonDir {
 		return fmt.Errorf("%s is the repository's primary checkout, not a pipeline worktree — refusing a recovery commit that could absorb the operator's uncommitted changes; dirty paths left untouched: %s",
 			worktreePath, strings.Join(dirtyPaths(worktreePath), ", "))
 	}
