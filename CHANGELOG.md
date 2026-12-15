@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Activating a license while offline no longer says the key was refused
+  (#4130).** When the platform cannot be reached or answers with a server
+  error, Activate License now asks you to check your connection instead of
+  calling the key invalid. "Not accepted" is shown only when the platform
+  refuses the key.
+
 - **A recheck after a credential change no longer returns a stale answer
   (#4131).** `OfflineManager.checkNow()` used to join a health check already
   in flight, which had read the old credential. It now starts a fresh check,

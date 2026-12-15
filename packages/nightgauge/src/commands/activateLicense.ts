@@ -36,6 +36,13 @@ import { messageForBlockedStatus } from "../platform/LicensePreflight";
 import type { TrialStateStore } from "../platform/TrialState";
 import type { Logger } from "../utils/logger";
 
+/**
+ * Client-side status Go's ValidateKey reports when the platform could not be
+ * reached or answered unusably (Go `platform.LicenseStatusUnreachable`). Not a
+ * platform status, so it is not part of `LicenseStatus` (#4130).
+ */
+const UNREACHABLE_STATUS = "unreachable";
+
 export function registerActivateLicenseCommand(
   licensePreflight: LicensePreflight | null,
   logger: Logger,
@@ -107,6 +114,15 @@ export function registerActivateLicenseCommand(
     // A valid paid/trial license reports a non-community tier. `community` (or
     // an empty tier) means the platform did not accept the key as a paid one.
     if (!valid || tier === "" || tier === "community") {
+      // Go reports `unreachable` when it could not reach the platform or got
+      // an unusable answer (offline, transport error, 5xx): the key was
+      // neither accepted nor refused, so do not call it invalid (#4130).
+      if (status === UNREACHABLE_STATUS) {
+        vscode.window.showErrorMessage(
+          "Nightgauge: Couldn't reach the Nightgauge platform to verify the license. Check your connection and try again."
+        );
+        return;
+      }
       // A rejected key on a machine-limit status is not "invalid" — the key
       // itself is fine, this machine just didn't fit under the seat cap.
       // Name that specifically (reusing LicensePreflight's copy) instead of
@@ -117,9 +133,9 @@ export function registerActivateLicenseCommand(
         vscode.window.showErrorMessage(`Nightgauge: ${reason}`);
         return;
       }
-      // Go resolves a refused key (401/403) and an unreachable platform alike
-      // as `valid: false` with no error, so this copy names neither a refusal
-      // nor a connection problem: it cannot tell them apart (#4114).
+      // The platform answered but did not accept the key as a paid license:
+      // a refusal, a 4xx with no parseable code, or a community/empty tier
+      // (#4114, #4130).
       vscode.window.showErrorMessage(
         "Nightgauge: That license key was not accepted (invalid, expired, or revoked). Double-check the key and try again."
       );
