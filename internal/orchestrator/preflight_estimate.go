@@ -297,14 +297,32 @@ func completedRunCosts(root string) []completedRunCost {
 	return rows
 }
 
-// stampPreflightEstimate puts the run's pre-flight estimate on its first
-// stage_started event (#3455, #3496). A run whose cohort does not qualify
-// carries no estimate fields at all.
-func stampPreflightEstimate(event *platform.PipelineEvent, runs []completedRunCost, sizeLabel string) {
+// preflightBudgetEstimate is the run's pre-flight estimate as the history
+// record carries it (#4144): the whole-run historical p75, the provider it was
+// dispatched to and the ceiling in force. Nil when the cohort does not
+// qualify: an absent block means "not estimated", never a zero.
+func preflightBudgetEstimate(runs []completedRunCost, sizeLabel, provider string, ceilingUSD float64) *state.V2BudgetEstimate {
 	usd, ok := wholeRunEstimate(runs, sizeLabel)
 	if !ok {
+		return nil
+	}
+	return &state.V2BudgetEstimate{
+		USD:        usd,
+		Source:     estimateBasisHistoricalP75,
+		Provider:   provider,
+		CeilingUSD: ceilingUSD,
+	}
+}
+
+// stampPreflightEstimate puts the run's pre-flight estimate on its first
+// stage_started event (#3455, #3496). It takes the figure the run recorded at
+// dispatch, so telemetry and history carry the same number (#4144). A run
+// without an estimate carries no estimate fields at all.
+func stampPreflightEstimate(event *platform.PipelineEvent, est *state.V2BudgetEstimate) {
+	if est == nil {
 		return
 	}
+	usd := est.USD
 	event.EstimatedCostUsd = &usd
-	event.EstimateBasis = estimateBasisHistoricalP75
+	event.EstimateBasis = est.Source
 }

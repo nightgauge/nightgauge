@@ -446,11 +446,11 @@ func waitForChecksWith(ctx context.Context, cfg WaitConfig, requiredOnly bool, p
 	}
 }
 
-// getRequiredOnlyStatus polls individual check runs and computes terminal state
-// based only on required checks. Non-required checks contribute to counts but
-// do not affect terminal state.
+// getRequiredOnlyStatus polls check runs and commit statuses and computes
+// terminal state based only on required checks. Non-required checks contribute
+// to counts but do not affect terminal state.
 func (s *CIService) getRequiredOnlyStatus(ctx context.Context, owner, repo string, prNumber int, requiredNames []string) (*CheckStatus, error) {
-	// Get PR to find HeadRef for check-runs lookup
+	// Get PR to find HeadRef for the check-runs and commit-status lookup
 	prSvc := NewPRService(s.client)
 	pr, err := prSvc.GetPR(ctx, owner, repo, prNumber)
 	if err != nil {
@@ -468,7 +468,15 @@ func (s *CIService) getRequiredOnlyStatus(ctx context.Context, owner, repo strin
 		}, nil
 	}
 
-	checks, err := s.GetIndividualCheckRuns(ctx, owner, repo, pr.HeadRef)
+	return s.requiredOnlyStatusForRef(ctx, owner, repo, pr.HeadRef, prNumber, requiredNames)
+}
+
+// requiredOnlyStatusForRef reads ref's check runs and commit statuses through
+// the shared GetCommitChecks reader (#3872): a required context published as a
+// commit status (`cla`) is absent from the check-runs endpoint, so a check-runs
+// read alone reports it missing forever and the wait never terminates.
+func (s *CIService) requiredOnlyStatusForRef(ctx context.Context, owner, repo, ref string, prNumber int, requiredNames []string) (*CheckStatus, error) {
+	checks, err := s.GetCommitChecks(ctx, owner, repo, ref)
 	if err != nil {
 		return nil, err
 	}

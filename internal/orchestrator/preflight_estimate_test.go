@@ -227,13 +227,30 @@ func TestStampPreflightEstimate(t *testing.T) {
 	opus := map[string]string{"feature-dev": "opus"}
 	runs := []completedRunCost{costRun(1, "S", opus, 1), costRun(2, "S", opus, 2), costRun(3, "S", opus, 3)}
 	var ev platform.PipelineEvent
-	stampPreflightEstimate(&ev, runs, "S")
+	stampPreflightEstimate(&ev, preflightBudgetEstimate(runs, "S", "anthropic", 10))
 	if ev.EstimatedCostUsd == nil || *ev.EstimatedCostUsd != 3 || ev.EstimateBasis != "historical-p75" {
 		t.Fatalf("event = %v/%q, want 3/historical-p75", ptrStr(ev.EstimatedCostUsd), ev.EstimateBasis)
 	}
 	var none platform.PipelineEvent
-	stampPreflightEstimate(&none, runs, "M")
+	stampPreflightEstimate(&none, preflightBudgetEstimate(runs, "M", "anthropic", 10))
 	if none.EstimatedCostUsd != nil || none.EstimateBasis != "" {
 		t.Fatalf("no cohort still stamped %v/%q", ptrStr(none.EstimatedCostUsd), none.EstimateBasis)
+	}
+}
+
+func TestPreflightBudgetEstimate(t *testing.T) {
+	t.Parallel()
+
+	opus := map[string]string{"feature-dev": "opus"}
+	runs := []completedRunCost{costRun(1, "S", opus, 1), costRun(2, "S", opus, 2), costRun(3, "S", opus, 3)}
+	est := preflightBudgetEstimate(runs, "S", "anthropic", 25)
+	if est == nil || est.USD != 3 || est.Source != "historical-p75" || est.Provider != "anthropic" || est.CeilingUSD != 25 {
+		t.Fatalf("estimate = %+v, want 3/historical-p75/anthropic/25", est)
+	}
+	if got := preflightBudgetEstimate(runs, "M", "anthropic", 25); got != nil {
+		t.Errorf("non-qualifying cohort = %+v, want nil", got)
+	}
+	if got := preflightBudgetEstimate(runs, "", "anthropic", 25); got != nil {
+		t.Errorf("unsized run = %+v, want nil", got)
 	}
 }
