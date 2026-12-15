@@ -235,4 +235,40 @@ describe("ConcurrentPipelineManager — blockedBy deferral (#305)", () => {
     expect(result.deferred).toBe(true);
     expect(result.failedStage).toBeUndefined();
   });
+
+  it("fill pass: a deferred item is not started while a non-deferred item takes the freed slot (#4151)", async () => {
+    // One slot. Pass 1 dispatches 304, which defers on its open blockers.
+    // Pass 2: the queue offers 305 (non-deferred) while 304 is held. The
+    // deferral must free the slot for 305 and must not re-dispatch 304.
+    const { manager, controllable, queueService, onSlotDeferred } = buildManager([304]);
+    (manager as any).maxConcurrent = 1;
+    queueService.dequeueIndependent.mockReset();
+    queueService.dequeueIndependent
+      .mockResolvedValueOnce([makeQueueItem(304)])
+      .mockResolvedValueOnce([makeQueueItem(305)])
+      .mockResolvedValue([]);
+
+    expect(await manager.fillSlots()).toBe(1);
+    controllable.finishWith(304, {
+      success: false,
+      deferred: true,
+      completedStages: [],
+      skippedStages: [],
+      deferredStages: ["issue-pickup"],
+      outcomeType: "deferred",
+      totalDurationMs: 10,
+    });
+    await manager.settleForTest(304);
+    expect(onSlotDeferred).toHaveBeenCalledTimes(1);
+
+    await manager.fillSlots();
+
+    const started = controllable.factory.mock.calls.map((c: any[]) => c[1]);
+    expect(started.filter((n: number) => n === 305)).toHaveLength(1);
+    expect(started.filter((n: number) => n === 304)).toHaveLength(1);
+    // The deferred item is never handed back to the queue by the manager.
+    expect(
+      queueService.enqueue.mock.calls.some((c: any[]) => c[0]?.issueNumber === 304 || c[0] === 304)
+    ).toBe(false);
+  });
 });
