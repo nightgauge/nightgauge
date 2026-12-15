@@ -129,7 +129,7 @@ vi.mock("../../src/utils/nightgaugeConfig", () => ({
 // ─── Import under test ───────────────────────────────────────────────────────
 
 import * as vscode from "vscode";
-import { IpcClientBase } from "../../src/services/IpcClientBase";
+import { IpcClientBase, isIpcAbortError } from "../../src/services/IpcClientBase";
 import { getGitHubAuthToken, getGitHubAuthTokens } from "../../src/utils/nightgaugeConfig";
 import { TokenStorage, type TokenChangeEvent } from "../../src/platform/TokenStorage";
 
@@ -485,6 +485,96 @@ describe("IpcClientBase", () => {
       const result = await callPromise;
       expect(result).toBe("auto-started");
       expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── call() cancellation (#4135) ─────────────────────────────────────────
+
+  describe("call() cancellation (#4135)", () => {
+    const pendingSize = (c: TestableIpcClient): number =>
+      (c as unknown as { pending: Map<number, unknown> }).pending.size;
+
+    it("aborting mid-flight rejects with AbortError and releases the request", async () => {
+      await startTestClient(client);
+      const controller = new AbortController();
+      const p = client.call<string>("abort.method", undefined, { signal: controller.signal });
+      const settled = p.catch((e: unknown) => e);
+      await flushPromises();
+      expect(pendingSize(client)).toBe(1);
+
+      controller.abort();
+      const err = (await settled) as Error;
+      expect(err.name).toBe("AbortError");
+      expect(isIpcAbortError(err)).toBe(true);
+      expect(pendingSize(client)).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // A late response for the aborted id is ignored: no throw, no re-settle.
+      expect(() => simulateResponse({ id: 1, result: "late" })).not.toThrow();
+      await expect(p).rejects.toMatchObject({ name: "AbortError" });
+    });
+
+    it("a timed-out call drops its abort listener and a later abort is a no-op", async () => {
+      await startTestClient(client);
+      const controller = new AbortController();
+      const remove = vi.spyOn(controller.signal, "removeEventListener");
+      const p = client.call("slow.method", undefined, { signal: controller.signal });
+      const settled = p.catch((e: unknown) => e);
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(31_000);
+      const err = (await settled) as Error;
+      expect(err.message).toContain("timed out");
+      expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+      controller.abort();
+      expect(pendingSize(client)).toBe(0);
+    });
+
+    it("a generated method forwards callOptions to call()", async () => {
+      const { IpcClientGenerated } = await import("../../src/services/IpcClient.generated");
+      const spy = vi
+        .spyOn(IpcClientBase.prototype, "call")
+        .mockResolvedValue({ status: "ok" } as never);
+      try {
+        const signal = new AbortController().signal;
+        await (IpcClientGenerated.prototype as any).platformHealthCheck.call(client, { signal });
+        expect(spy).toHaveBeenCalledWith("platform.healthCheck", undefined, { signal });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("a pre-aborted signal writes nothing to stdin", async () => {
+      await startTestClient(client);
+      const controller = new AbortController();
+      controller.abort();
+      await expect(
+        client.call("pre.aborted", undefined, { signal: controller.signal })
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(capturedStdinWrites).toHaveLength(0);
+      expect(pendingSize(client)).toBe(0);
+    });
+
+    it("an aborted call is not recorded as a transport error", async () => {
+      await startTestClient(client);
+      const controller = new AbortController();
+      const p = client
+        .call("abort.notrecorded", undefined, { signal: controller.signal })
+        .catch(() => undefined);
+      await flushPromises();
+      controller.abort();
+      await p;
+      expect(IpcClientBase.getLastTransportErrors().has("abort.notrecorded")).toBe(false);
+    });
+
+    it("a call that settles normally drops its abort listener", async () => {
+      await startTestClient(client);
+      const controller = new AbortController();
+      const remove = vi.spyOn(controller.signal, "removeEventListener");
+      const p = client.call<string>("settle.method", undefined, { signal: controller.signal });
+      await flushPromises();
+      simulateResponse({ id: 1, result: "ok" });
+      await expect(p).resolves.toBe("ok");
+      expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
     });
   });
 

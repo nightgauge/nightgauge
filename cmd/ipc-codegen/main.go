@@ -444,6 +444,9 @@ func collectImportTypes(methods []MethodDef) []string {
 		}
 	}
 
+	// Every generated method takes a trailing callOptions (#4135).
+	typeSet["IpcCallOptions"] = true
+
 	var types []string
 	for t := range typeSet {
 		types = append(types, t)
@@ -546,6 +549,8 @@ func renderMethod(m MethodDef) string {
 			params = append(params, fmt.Sprintf("%s%s: %s", f.JSONName, opt, f.TSType))
 		}
 	}
+	// Every method accepts per-call options, so any caller can cancel (#4135).
+	params = append(params, "callOptions?: IpcCallOptions")
 	paramStr := strings.Join(params, ", ")
 
 	// Build return type
@@ -583,7 +588,9 @@ func renderMethod(m MethodDef) string {
 		for _, f := range m.Fields {
 			fieldNames = append(fieldNames, f.JSONName)
 		}
-		callParams = fmt.Sprintf(", { %s }", strings.Join(fieldNames, ", "))
+		callParams = fmt.Sprintf(", { %s }, callOptions", strings.Join(fieldNames, ", "))
+	} else {
+		callParams = ", undefined, callOptions"
 	}
 
 	// Method body

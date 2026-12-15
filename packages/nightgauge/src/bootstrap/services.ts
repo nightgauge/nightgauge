@@ -163,7 +163,7 @@ import {
   vscodeLicenseKeychainBridge,
 } from "../services/licenseKeychainBridge";
 import { DeviceKeyService } from "../platform/DeviceKeyService";
-import { isSignInRefusal } from "../platform/signInRefusal";
+import { createIpcHealthChecker } from "../platform/ipcHealthChecker";
 import type { ConnectionState as OfflineConnectionState } from "../platform/types";
 import type { PlatformClientConnectionState } from "../platform/PlatformStatusBarItem";
 import { registerLinkMachineCommand } from "../commands/linkMachine";
@@ -1109,25 +1109,8 @@ export async function initializeServices(
     // Initialize OfflineManager for platform health monitoring (Issue #1459)
     const platformConfig = configBridge.getEffectiveConfig()?.config?.platform;
     const healthCheckConfig = platformConfig?.health_check;
-    // IPC-backed health checker adapter (#2090) — delegates to Go binary
-    const ipcHealthChecker = {
-      async checkHealth(): Promise<{
-        reachable: boolean;
-        degraded?: boolean;
-        signInRefused?: boolean;
-      }> {
-        try {
-          const resp = await IpcClient.getInstance().platformHealthCheck();
-          const degraded = resp.status !== "ok";
-          return { reachable: true, degraded };
-        } catch (err) {
-          // A 401/403 is a refused credential, not an unreachable host (#4114).
-          return isSignInRefusal(err)
-            ? { reachable: false, signInRefused: true }
-            : { reachable: false };
-        }
-      },
-    };
+    // IPC-backed health checker (#2090); cancellable on supersede (#4135).
+    const ipcHealthChecker = createIpcHealthChecker(() => IpcClient.getInstance());
 
     offlineManager = new OfflineManager(
       {

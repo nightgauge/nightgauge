@@ -11,6 +11,12 @@ and this project adheres to
 
 ### Fixed
 
+- **A superseded platform health check no longer holds its IPC request open
+  (#4135).** When a newer check replaces one still in flight, the extension
+  now releases the older request and its timer at once instead of waiting for
+  the backend to answer or the timeout to fire, and the abandoned check is
+  never counted as a failure.
+
 - **Activating a license while offline no longer says the key was refused
   (#4130).** When the platform cannot be reached or answers with a server
   error, Activate License now asks you to check your connection instead of

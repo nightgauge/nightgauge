@@ -909,6 +909,59 @@ describe("OfflineManager credential (#4114)", () => {
     mgr.dispose();
   });
 
+  it("passes the checker a signal that a newer check aborts (#4135)", async () => {
+    const signals: AbortSignal[] = [];
+    const checker = {
+      checkHealth: vi.fn(
+        (signal?: AbortSignal) =>
+          new Promise<{ reachable: boolean }>((_resolve, reject) => {
+            signals.push(signal!);
+            signal!.addEventListener("abort", () => reject(new Error("aborted")));
+          })
+      ),
+    };
+    const mgr = new OfflineManager(
+      {
+        getBaseUrl: () => "https://api.test.com",
+        intervalMs: 60_000,
+        timeoutMs: 10_000,
+        failureThreshold: 1,
+        getCredential: async () => "tok",
+      },
+      checker
+    );
+    const events: ConnectionStateEvent[] = [];
+    mgr.onStateChanged((e) => events.push(e));
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+    // The aborted rejection is not a failure, even at failureThreshold 1.
+    expect(events).toEqual([]);
+    mgr.dispose();
+  });
+
+  it("a superseded checker answer that resolves after abort is not applied (#4135)", async () => {
+    const pending: ((r: { reachable: boolean }) => void)[] = [];
+    const checker = {
+      checkHealth: vi.fn(() => new Promise<{ reachable: boolean }>((r) => pending.push(r))),
+    };
+    const mgr = withCredential(async () => "tok", checker);
+    const older = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    pending[0]({ reachable: false });
+    await older;
+    expect(mgr.state).not.toBe("degraded");
+    mgr.dispose();
+  });
+
   it("a check superseded while reading the credential sends no request", async () => {
     let release: (v: string) => void = () => {};
     let calls = 0;

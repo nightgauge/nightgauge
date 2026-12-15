@@ -203,6 +203,7 @@ export class OfflineManager implements vscode.Disposable {
         credential = null;
       }
       if (!credential) {
+        if (superseded.aborted) return;
         // No credential: say so, and send nothing (#4114).
         this._applyIfCurrent(seq, () => {
           this._consecutiveFailures = 0;
@@ -226,10 +227,13 @@ export class OfflineManager implements vscode.Disposable {
   ): Promise<CheckOutcome | null> {
     if (this._checker) {
       try {
-        const result = await this._checker.checkHealth();
+        // Pass the supersede signal so the checker releases its request (#4135).
+        const result = await this._checker.checkHealth(superseded);
+        if (superseded.aborted) return null;
         if (result.signInRefused) return "refused";
         return result.reachable ? "ok" : "unreachable";
       } catch (err) {
+        if (superseded.aborted) return null;
         return isSignInRefusal(err) ? "refused" : "unreachable";
       }
     }

@@ -72,6 +72,29 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** Per-call options for {@link IpcClientBase.call} (#4135). */
+export interface IpcCallOptions {
+  /**
+   * Aborting releases the request: its pending entry and timer are dropped and
+   * the call rejects with an `AbortError`. Go still finishes the handler; its
+   * late response is ignored.
+   */
+  signal?: AbortSignal;
+}
+
+/** Whether `err` is the rejection of an IPC call aborted by its signal (#4135). */
+export function isIpcAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === IPC_ABORT_ERROR_NAME;
+}
+
+const IPC_ABORT_ERROR_NAME = "AbortError";
+
+function ipcAbortError(method: string): Error {
+  const err = new Error(`IPC request ${method} aborted`);
+  err.name = IPC_ABORT_ERROR_NAME;
+  return err;
+}
+
 /** Event handler callback. */
 export type EventHandler = (data: unknown) => void;
 
@@ -2481,17 +2504,6 @@ export abstract class IpcClientBase implements vscode.Disposable {
   }
 
   /**
-   * Send a request and await a typed response.
-   *
-   * Any rejection — timeout, disconnected backend, a Go-side error — is
-   * mirrored into the main diagnostics channel with the failing method and
-   * (when parseable) HTTP status before rethrowing unchanged, so a caller
-   * whose fetch fails silently still leaves a trace where an operator will
-   * actually look (#749). The raw transport log on `this.log()` is
-   * unaffected — this only adds a second, filtered destination for the
-   * failures that matter.
-   */
-  /**
    * Methods whose daemon-side work is bounded by timeouts longer than the
    * default request timeout. doctor.run runs every check (the adapters check
    * alone may take 90 s) and doctor.applyRemedy and doctor.recheck re-run the
@@ -2504,16 +2516,37 @@ export abstract class IpcClientBase implements vscode.Disposable {
     "doctor.recheck": 150_000,
   };
 
-  async call<T>(method: string, params?: unknown): Promise<T> {
+  /**
+   * Send a request and await a typed response.
+   *
+   * Any rejection — timeout, disconnected backend, a Go-side error — is
+   * mirrored into the main diagnostics channel with the failing method and
+   * (when parseable) HTTP status before rethrowing unchanged, so a caller
+   * whose fetch fails silently still leaves a trace where an operator will
+   * actually look (#749). The raw transport log on `this.log()` is
+   * unaffected — this only adds a second, filtered destination for the
+   * failures that matter.
+   *
+   * `options.signal` cancels the request (#4135): it rejects with an
+   * `AbortError` (see {@link isIpcAbortError}), which is the caller's choice
+   * and so is not recorded as a transport error.
+   */
+  async call<T>(method: string, params?: unknown, options?: IpcCallOptions): Promise<T> {
     try {
-      return await this.callInternal<T>(method, params);
+      return await this.callInternal<T>(method, params, options?.signal);
     } catch (err) {
-      IpcClientBase.recordTransportError(method, err);
+      // An abort is the caller's decision, not a transport failure (#4135).
+      if (!isIpcAbortError(err)) IpcClientBase.recordTransportError(method, err);
       throw err;
     }
   }
 
-  private async callInternal<T>(method: string, params?: unknown): Promise<T> {
+  private async callInternal<T>(
+    method: string,
+    params?: unknown,
+    signal?: AbortSignal
+  ): Promise<T> {
+    if (signal?.aborted) throw ipcAbortError(method);
     if (IpcClientBase.GITHUB_API_METHODS.has(method)) {
       const source = getActiveCallSource() ?? "unknown";
       const ts = new Date().toISOString();
@@ -2535,7 +2568,27 @@ export abstract class IpcClientBase implements vscode.Disposable {
       request.params = params;
     }
 
-    return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) throw ipcAbortError(method);
+
+    return new Promise<T>((outerResolve, outerReject) => {
+      const onAbort = (): void => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        clearTimeout(entry.timer);
+        reject(ipcAbortError(method));
+      };
+      const release = (): void => signal?.removeEventListener("abort", onAbort);
+      // Every settle path (response, timeout, write error, shutdown) drops the
+      // abort listener so a long-lived signal does not accumulate them.
+      const resolve = (value: T): void => {
+        release();
+        outerResolve(value);
+      };
+      const reject = (reason: Error): void => {
+        release();
+        outerReject(reason);
+      };
       const timeoutMs = Math.max(
         this.getTimeoutMs(),
         IpcClientBase.METHOD_MIN_TIMEOUT_MS[method] ?? 0
@@ -2550,6 +2603,7 @@ export abstract class IpcClientBase implements vscode.Disposable {
         reject,
         timer,
       });
+      signal?.addEventListener("abort", onAbort, { once: true });
 
       const json = JSON.stringify(request) + "\n";
       this.process!.stdin!.write(json, (err) => {
