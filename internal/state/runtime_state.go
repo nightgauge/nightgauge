@@ -254,6 +254,12 @@ type RuntimeState struct {
 	// PR URL (populated after pr-create)
 	PullRequestURL string `json:"prUrl,omitempty"`
 
+	// BudgetEstimate is the pre-flight cost projection the run was dispatched
+	// against (#4144): computed once at dispatch and persisted with the runtime, so
+	// the history record pairs it with the run's actual cost. Nil when no
+	// estimate was made.
+	BudgetEstimate *V2BudgetEstimate `json:"budgetEstimate,omitempty"`
+
 	// MergedCommitSha + MergedAt are the post-merge ground-truth breadcrumb
 	// (#4133): the merge commit on the base branch and GitHub's ISO-8601 merge
 	// timestamp, captured by the post-merge hook. Empty until pr-merge completes
@@ -1916,6 +1922,24 @@ func (rs *RuntimeState) SetPRURL(url string) {
 	rs.PullRequestURL = url
 }
 
+// SetBudgetEstimate records the run's pre-flight cost estimate (#4144).
+func (rs *RuntimeState) SetBudgetEstimate(est *V2BudgetEstimate) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.BudgetEstimate = est
+}
+
+// BudgetEstimateCopy returns a copy of the run's pre-flight estimate under the
+// run's lock, or nil when none is recorded (or rs is nil).
+func (rs *RuntimeState) BudgetEstimateCopy() *V2BudgetEstimate {
+	if rs == nil {
+		return nil
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return copyBudgetEstimate(rs.BudgetEstimate)
+}
+
 // PRURL returns the run's pull request URL under the run's lock, or "" when
 // none is recorded (or rs is nil). The platform run events read it (#3455).
 func (rs *RuntimeState) PRURL() string {
@@ -3493,6 +3517,7 @@ func (rs *RuntimeState) snapshotLocked() *RuntimeState {
 		Paused:                   rs.Paused,
 		LicenseExpiredMidRun:     rs.LicenseExpiredMidRun,
 		PullRequestURL:           rs.PullRequestURL,
+		BudgetEstimate:           copyBudgetEstimate(rs.BudgetEstimate),
 		MergedCommitSha:          rs.MergedCommitSha,
 		MergedAt:                 rs.MergedAt,
 		PartialDelivery:          rs.PartialDelivery,
@@ -3734,4 +3759,14 @@ func (rs *RuntimeState) snapshotLocked() *RuntimeState {
 		}
 	}
 	return snap
+}
+
+// copyBudgetEstimate returns a copy of est so a snapshot never aliases the
+// live runtime's estimate (nil stays nil).
+func copyBudgetEstimate(est *V2BudgetEstimate) *V2BudgetEstimate {
+	if est == nil {
+		return nil
+	}
+	c := *est
+	return &c
 }

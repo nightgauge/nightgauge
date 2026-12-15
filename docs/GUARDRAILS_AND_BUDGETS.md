@@ -193,7 +193,12 @@ sends the size cohort's figure only when no routing could narrow it to a
 same-routing cohort (5 runs sharing one routing). With too little history, or
 when narrowing is possible, it sends no estimate rather than a different one.
 `internal/orchestrator/testdata/whole_run_calibration.json` is asserted by both
-implementations so they cannot drift.
+implementations so they cannot drift. The scheduler computes that figure once
+at dispatch, whether or not telemetry is on, keeps it on the run's runtime
+state, and writes it to the run's history record as `budget_estimate`
+(`source: historical-p75`, with provider and ceiling), so
+`nightgauge cost accuracy` pairs scheduler runs too (#4144). A run with no
+estimate records no block.
 
 **Inputs**, all pinned once at pipeline start into `EstimatorInputSnapshot`
 (#198) so a mid-run config change cannot move the number:
