@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+
+	"github.com/nightgauge/nightgauge/internal/gitdirs"
 )
 
 // ErrRootNotAbsolute is returned when a class resolver is handed an empty or
@@ -75,11 +77,12 @@ func CloneDir(root string) (string, error) {
 }
 
 // notGitRepository wraps a failed git-common-dir lookup. A git that ran and
-// refused is "not a git repository"; a git that could not run at all says so,
-// because the fix differs.
+// refused, or a path gitdirs refused without running git because no repository
+// can be above it (gitdirs.ErrNotRepository), is "not a git repository"; a git
+// that could not run at all says so, because the fix differs.
 func notGitRepository(root string, err error) error {
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if errors.As(err, &exitErr) || errors.Is(err, gitdirs.ErrNotRepository) {
 		return fmt.Errorf("%w: %s (per-clone data lives in the git directory, ADR-024 § 7)",
 			ErrNotGitRepository, root)
 	}

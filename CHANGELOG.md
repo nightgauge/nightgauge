@@ -38,6 +38,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **Fewer `git` processes to find a checkout's git directories (#4107).**
+  One cached `git rev-parse` now answers both the git dir and the common dir
+  for every caller that needs them (checkout paths, clone keys, worktree locks,
+  the recovery-commit check). A directory with no repository above it is
+  refused without starting git. A failed lookup is never cached, so a path
+  that later becomes a repository resolves. In one `internal/orchestrator`
+  test run these lookups fell from 3,796 to 1,205 processes. The new
+  `scripts/git-spawn-count.sh [pkg]` counts the `git` processes a package's
+  tests start, grouped by argv shape.
 - **The release gate checks the notifier icon off macOS too (#4110).**
   `verify-archive-binaries.sh` now fails a darwin archive whose
   `nightgauge-notifier.app` lacks the `Contents/Resources` file its
