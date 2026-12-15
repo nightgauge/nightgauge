@@ -31,6 +31,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A terminal CI failure now names a failing commit status.** When a required
+  commit status such as `cla` failed, `ci wait` and `forge pr checks` reported
+  FAILURE with no failing check, so pr-create had nothing to classify. The
+  failure snapshot now reads check runs and commit statuses together (#4150).
 - **`ci wait --required-only` now sees required commit statuses** (#3872). It
   read only check runs, so a required context published as a commit status,
   such as `cla`, was reported missing on every poll and the wait ran until its
