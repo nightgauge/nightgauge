@@ -520,7 +520,7 @@ func TestRecordTransientRunPR(t *testing.T) {
 			as, _, _ := revertFixture(t)
 			rt := state.NewRuntimeState("O/a", 1, "item-1", testRunID())
 			if tc.prURL != "" {
-				rt.SetPrUrl(tc.prURL)
+				rt.SetPRURL(tc.prURL)
 			}
 
 			as.recordTransientRunPR("O/a", 1, rt, tc.kind)

@@ -169,7 +169,7 @@ func TestVerifyPRMergeForStage_BreadcrumbLandsInTheRunsTargetRepo(t *testing.T) 
 
 	s := newBreadcrumbScheduler(t, launchRoot, targetRoot)
 	runtime := state.NewRuntimeState(breadcrumbTargetRepo, breadcrumbIssue, "item-441", testRunID())
-	runtime.SetPrUrl(breadcrumbPRURL)
+	runtime.SetPRURL(breadcrumbPRURL)
 	item := types.BoardItem{Number: breadcrumbIssue, Repo: breadcrumbTargetRepo, ID: "item-441"}
 
 	if failed := s.verifyPRMergeForStage(context.Background(), item, runtime, ""); failed {
@@ -243,7 +243,7 @@ func TestVerifyPRMergeForStage_SurvivalRecordStaysAtTheLaunchRoot(t *testing.T) 
 
 	s := newBreadcrumbScheduler(t, launchRoot, targetRoot)
 	runtime := state.NewRuntimeState(breadcrumbTargetRepo, breadcrumbIssue, "item-441", testRunID())
-	runtime.SetPrUrl(breadcrumbPRURL)
+	runtime.SetPRURL(breadcrumbPRURL)
 	item := types.BoardItem{Number: breadcrumbIssue, Repo: breadcrumbTargetRepo, ID: "item-441"}
 
 	if failed := s.verifyPRMergeForStage(context.Background(), item, runtime, ""); failed {

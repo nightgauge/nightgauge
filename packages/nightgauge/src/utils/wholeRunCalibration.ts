@@ -11,6 +11,11 @@
  * Its only import is the band authority (`TIER_BANDS`), so
  * `scripts/backtest-cost-estimate.ts` can load it under `tsx` against the
  * built SDK without the rest of the extension's dependency graph.
+ *
+ * Go mirror (#3496): internal/orchestrator/preflight_estimate.go computes the
+ * same statistic for scheduler-driven runs. Both suites assert
+ * internal/orchestrator/testdata/whole_run_calibration.json; change the cohort
+ * rule or its constants in both places.
  */
 
 import { TIER_BANDS } from "@nightgauge/sdk";

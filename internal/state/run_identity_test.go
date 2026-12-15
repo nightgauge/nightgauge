@@ -442,7 +442,7 @@ func TestPersistExisting_FailsWhenTheTargetIsAbsent(t *testing.T) {
 	if err := rs.Persist(dir); err != nil {
 		t.Fatalf("Persist: %v", err)
 	}
-	rs.SetPrUrl("https://example.invalid/pr/1")
+	rs.SetPRURL("https://example.invalid/pr/1")
 	if err := rs.PersistExisting(dir); err != nil {
 		t.Fatalf("PersistExisting on a present target: %v", err)
 	}
@@ -450,8 +450,8 @@ func TestPersistExisting_FailsWhenTheTargetIsAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPersistedState: %v", err)
 	}
-	if loaded.PrUrl != "https://example.invalid/pr/1" {
-		t.Errorf("PersistExisting did not write; PrUrl = %q", loaded.PrUrl)
+	if loaded.PullRequestURL != "https://example.invalid/pr/1" {
+		t.Errorf("PersistExisting did not write; PullRequestURL = %q", loaded.PullRequestURL)
 	}
 }
 
@@ -623,9 +623,9 @@ func TestResumingArtifactPattern_IsBuiltFromTheSameIdentity(t *testing.T) {
 func TestLoadPersistedState_AddressesByIdentity_NotByIssue(t *testing.T) {
 	dir := t.TempDir()
 	a := NewRuntimeState("nightgauge/nightgauge", 370, "item-a", testRunID())
-	a.SetPrUrl("https://example.invalid/pr/a")
+	a.SetPRURL("https://example.invalid/pr/a")
 	b := NewRuntimeState("nightgauge/nightgauge", 370, "item-b", testRunID())
-	b.SetPrUrl("https://example.invalid/pr/b")
+	b.SetPRURL("https://example.invalid/pr/b")
 	for _, rs := range []*RuntimeState{a, b} {
 		if err := rs.Persist(dir); err != nil {
 			t.Fatalf("Persist: %v", err)
@@ -638,8 +638,8 @@ func TestLoadPersistedState_AddressesByIdentity_NotByIssue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPersistedState: %v", err)
 	}
-	if loaded.PrUrl != "https://example.invalid/pr/b" {
-		t.Errorf("loaded the wrong run: PrUrl = %q", loaded.PrUrl)
+	if loaded.PullRequestURL != "https://example.invalid/pr/b" {
+		t.Errorf("loaded the wrong run: PullRequestURL = %q", loaded.PullRequestURL)
 	}
 
 	// A string that is not an identity never becomes a filename component.
@@ -655,7 +655,7 @@ func TestLoadPersistedState_AddressesByIdentity_NotByIssue(t *testing.T) {
 func TestLoadSnapshotByIdentity_ReadsTheOnePathTheComponentsCompose(t *testing.T) {
 	dir := t.TempDir()
 	a := NewRuntimeState("nightgauge/nightgauge", 370, "item-a", testRunID())
-	a.SetPrUrl("https://example.invalid/pr/a")
+	a.SetPRURL("https://example.invalid/pr/a")
 	b := NewRuntimeState("nightgauge/nightgauge", 370, "item-b", testRunID())
 	for _, rs := range []*RuntimeState{a, b} {
 		if err := rs.Persist(dir); err != nil {
@@ -667,8 +667,8 @@ func TestLoadSnapshotByIdentity_ReadsTheOnePathTheComponentsCompose(t *testing.T
 	if err != nil {
 		t.Fatalf("LoadSnapshotByIdentity: %v", err)
 	}
-	if loaded.RunID != a.RunID || loaded.PrUrl != "https://example.invalid/pr/a" {
-		t.Errorf("loaded run %q (%q), want %q", loaded.RunID, loaded.PrUrl, a.RunID)
+	if loaded.RunID != a.RunID || loaded.PullRequestURL != "https://example.invalid/pr/a" {
+		t.Errorf("loaded run %q (%q), want %q", loaded.RunID, loaded.PullRequestURL, a.RunID)
 	}
 
 	// The issue number is part of the ADDRESS here, not a filter: a wrong pair

@@ -100,7 +100,8 @@ type PipelineEvent struct {
 
 	// EstimatedCostUsd/EstimateBasis carry the pre-flight estimate on the
 	// run's first stage_started only (#3455). nil/empty when no estimate was
-	// computed (scheduler-driven runs have none).
+	// computed. Scheduler-driven runs send only the whole-run historical-p75
+	// cohort, when it qualifies (#3496).
 	EstimatedCostUsd *float64
 	EstimateBasis    string
 }
@@ -132,18 +133,36 @@ var phaseStatuses = map[string]bool{
 	"started": true, "completed": true, "failed": true, "skipped": true,
 }
 
+// PhaseTransition is a local in-stage phase transition (#3496). Go emitters
+// use the constants below, so a misspelt transition fails to compile instead
+// of silently mapping to "not sent". The extension's wire EventType string is
+// converted once, at the IPC boundary.
+type PhaseTransition string
+
+// The phase transitions PhaseStatusFor reports. The past-tense forms are the
+// marker vocabulary; the imperative forms are PhaseReporter's.
+const (
+	PhaseStart    PhaseTransition = "start"
+	PhaseComplete PhaseTransition = "complete"
+	PhasePassed   PhaseTransition = "passed"
+	PhaseFail     PhaseTransition = "fail"
+	PhaseFailed   PhaseTransition = "failed"
+	PhaseSkip     PhaseTransition = "skip"
+	PhaseSkipped  PhaseTransition = "skipped"
+)
+
 // PhaseStatusFor maps a local phase transition onto the platform's phase
 // status. Only start, completion, failure and skip are reported; the
 // evidence-only transitions (unreported, observed, superseded) return false.
-func PhaseStatusFor(transition string) (string, bool) {
+func PhaseStatusFor(transition PhaseTransition) (string, bool) {
 	switch transition {
-	case "start":
+	case PhaseStart:
 		return "started", true
-	case "complete", "passed":
+	case PhaseComplete, PhasePassed:
 		return "completed", true
-	case "fail", "failed":
+	case PhaseFail, PhaseFailed:
 		return "failed", true
-	case "skip", "skipped":
+	case PhaseSkip, PhaseSkipped:
 		return "skipped", true
 	}
 	return "", false
@@ -153,7 +172,7 @@ func PhaseStatusFor(transition string) (string, bool) {
 // convention of skill markers and PhaseReporter. Returns nil when the
 // transition is not reported or the result would fall outside the contract,
 // so the caller sends nothing rather than an event the platform rejects.
-func PhaseFromZeroBased(name string, index, total int, transition string) *PipelinePhase {
+func PhaseFromZeroBased(name string, index, total int, transition PhaseTransition) *PipelinePhase {
 	status, ok := PhaseStatusFor(transition)
 	if !ok {
 		return nil
@@ -238,7 +257,7 @@ func IsPipelineStage(stage string) bool { return pipelineStages[stage] }
 // send: no run id, a stage outside the platform enum, a transition the
 // platform does not record (unreported, observed, superseded), or a phase
 // outside the contract.
-func PhaseProgressEvent(runID, repo string, issue int, stage, name string, index, total int, transition string, now time.Time) (PipelineEvent, bool) {
+func PhaseProgressEvent(runID, repo string, issue int, stage, name string, index, total int, transition PhaseTransition, now time.Time) (PipelineEvent, bool) {
 	if runID == "" || !IsPipelineStage(stage) {
 		return PipelineEvent{}, false
 	}
