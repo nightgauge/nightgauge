@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,5 +176,59 @@ func TestSharedSlotPool_AdmissionRecheckDefersItem(t *testing.T) {
 	release()
 	if !as.admitToRunning(CandidateItem{Repo: "o/a", Number: 7}) {
 		t.Fatal("item not admitted after the trigger released its slot")
+	}
+}
+
+// Startup recovery clears the orphaned running set and wakes a waiting
+// trigger (#3708).
+//
+// Serial: asserts on wall-clock waits, which load stretches (#2950).
+func TestSharedSlotPool_RecoveryWakesATrigger(t *testing.T) {
+	as := sharedPoolScheduler(1, nil, 0)
+	as.state.Running = []RunningItem{{Repo: "o/a", Number: 1}}
+	pool := NewWorkspaceSlotPool(poolLimits(1, 0), nil)
+	as.SetSlotPool(pool)
+	got := waitForAcquire(t, pool, "o/b")
+	as.recoverOrphanedRunningItems(context.Background(), as.state.Running)
+	requireAcquired(t, got, "recoverOrphanedRunningItems")
+}
+
+// Raising MaxConcurrent at runtime wakes a trigger waiting on the old
+// ceiling, so it re-reads the limits rather than waiting for an unrelated
+// release (#3708).
+//
+// Serial: asserts on wall-clock waits, which load stretches (#2950).
+func TestSharedSlotPool_RaisingMaxConcurrentWakesATrigger(t *testing.T) {
+	as := sharedPoolScheduler(1, nil, 0)
+	as.state.Running = []RunningItem{{Repo: "o/a", Number: 1}}
+	var ceiling atomic.Int32
+	ceiling.Store(1)
+	pool := NewWorkspaceSlotPool(func(string) (int, int) { return int(ceiling.Load()), 0 }, nil)
+	as.SetSlotPool(pool)
+	got := waitForAcquire(t, pool, "o/b")
+	ceiling.Store(2)
+	if prev, now := as.SetMaxConcurrent(2); prev != 1 || now != 2 {
+		t.Fatalf("SetMaxConcurrent = (%d, %d), want (1, 2)", prev, now)
+	}
+	requireAcquired(t, got, "SetMaxConcurrent")
+}
+
+// A trigger holding a repository's last per-repo slot defers an autonomous
+// item in that repository, but not in another (#3708 review).
+func TestSharedSlotPool_AdmissionRecheckHonoursRepoCap(t *testing.T) {
+	t.Parallel()
+	as := sharedPoolScheduler(4, nil, 1)
+	pool := NewWorkspaceSlotPool(poolLimits(4, 1), nil)
+	as.SetSlotPool(pool)
+	release, err := pool.Acquire(context.Background(), "o/a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if as.admitToRunning(CandidateItem{Repo: "o/a", Number: 7}) {
+		t.Fatal("admitted an o/a item while a trigger held o/a's only per-repo slot")
+	}
+	if !as.admitToRunning(CandidateItem{Repo: "o/b", Number: 8}) {
+		t.Fatal("refused an o/b item although o/b has room")
 	}
 }

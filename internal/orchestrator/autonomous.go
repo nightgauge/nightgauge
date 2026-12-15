@@ -2141,8 +2141,9 @@ func (as *AutonomousScheduler) SetSlotPool(p *WorkspaceSlotPool) {
 }
 
 // SlotsHeld implements SlotHolder: every run in this scheduler's running set,
-// pending queue items included. The queue dequeues a pending item without
-// consulting the pool, so a trigger must count it as taken (#3708 review).
+// including entries still pending in the queue, which slotAvailability leaves
+// out (#3553). The queue dequeues a pending item without consulting the pool,
+// so a trigger must count it as taken (#3708 review).
 func (as *AutonomousScheduler) SlotsHeld() (int, map[string]int) {
 	as.mu.Lock()
 	defer as.mu.Unlock()

@@ -584,7 +584,8 @@ func TestBoundedHeadlessTriggerRunner_DedupesAfterTheWait(t *testing.T) {
 }
 
 // A workspace's pool takes its limit from the workspace concurrency config,
-// and every handler serving that workspace shares it (#3673).
+// and every handler serving that workspace shares it (#3673). An unreadable
+// config holds the workspace to one run at a time (#3708).
 func TestWorkspaceSlotPools_ForWorkspace(t *testing.T) {
 	var pools workspaceSlotPools
 	root := t.TempDir()
@@ -611,7 +612,19 @@ func TestWorkspaceSlotPools_ForWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The unreadable config serializes the workspace: a second run in the
+	// same repo waits until the first releases its slot.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := brokenPool.Acquire(ctx, "acme/web", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second acquire with an unreadable config: err = %v, want a wait", err)
+	}
 	release()
+	second, err := brokenPool.Acquire(context.Background(), "acme/web", nil)
+	if err != nil {
+		t.Fatalf("acquire after release: %v", err)
+	}
+	second()
 }
 
 // fakeSlotHolder stands in for serve's autonomous scheduler (#3708).
