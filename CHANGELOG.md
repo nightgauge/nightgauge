@@ -34,7 +34,9 @@ changelog, and the release workflow refuses a tag that does not.
   long as the daemon ran. Events are now sent one per request in the route's
   shape, with the event time in `metadata.occurredAt`; 201 and 202 count as
   delivered, and a 4xx other than 429 drops the event with one log line
-  instead of replaying it.
+  instead of replaying it. A 429, 5xx or network error ends the flush, so a
+  platform that is down or rate-limiting gets one request per tick, not one
+  per buffered event.
 
 - **A superseded platform health check no longer holds its IPC request open
   (#4135).** When a newer check replaces one still in flight, the extension

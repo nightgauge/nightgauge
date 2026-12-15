@@ -235,3 +235,42 @@ func TestAnalyticsIngest_OfflineBuffersEachEvent(t *testing.T) {
 		t.Errorf("flush order/shape wrong: %v, %v", rec.body(t, 0), rec.body(t, 1))
 	}
 }
+
+// A platform that is down or rate-limiting must not be sent one request per
+// buffered event on every flush tick: the first transient failure ends the
+// flush, the rest stay buffered in order, and the next tick resumes.
+func TestAnalyticsIngest_TransientFailureEndsTheFlush(t *testing.T) {
+	svc, c, rec := newAnalyticsHarness(t, http.StatusCreated)
+	c.setMode(ModeOffline)
+	svc.Ingest(context.Background(), []AnalyticsEvent{
+		{Type: "a", Timestamp: time.Now()}, {Type: "b", Timestamp: time.Now()}, {Type: "c", Timestamp: time.Now()}})
+	c.setMode(ModeOnline)
+
+	rec.status.Store(http.StatusServiceUnavailable)
+	if n := svc.FlushBuffered(context.Background()); n != 0 {
+		t.Errorf("flushed = %d during a 503, want 0", n)
+	}
+	if rec.count() != 1 || svc.BufferedCount() != 3 {
+		t.Fatalf("during a 503: requests %d buffered %d, want 1 and 3", rec.count(), svc.BufferedCount())
+	}
+
+	rec.status.Store(http.StatusCreated)
+	if n := svc.FlushBuffered(context.Background()); n != 3 {
+		t.Errorf("flushed = %d after recovery, want 3", n)
+	}
+	for i, want := range []string{"a", "a", "b", "c"} {
+		if got := rec.body(t, i)["eventType"]; got != want {
+			t.Errorf("request %d eventType = %v, want %s (order kept)", i, got, want)
+		}
+	}
+}
+
+// The same holds inside one Ingest call with several events.
+func TestAnalyticsIngest_TransientFailureBuffersTheRestOfTheCall(t *testing.T) {
+	svc, _, rec := newAnalyticsHarness(t, http.StatusTooManyRequests)
+	svc.Ingest(context.Background(), []AnalyticsEvent{
+		{Type: "a", Timestamp: time.Now()}, {Type: "b", Timestamp: time.Now()}})
+	if rec.count() != 1 || svc.BufferedCount() != 2 {
+		t.Errorf("after a 429: requests %d buffered %d, want 1 and 2", rec.count(), svc.BufferedCount())
+	}
+}

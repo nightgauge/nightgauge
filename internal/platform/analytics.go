@@ -450,29 +450,38 @@ func (s *AnalyticsService) Ingest(ctx context.Context, events []AnalyticsEvent) 
 	if !s.sendAllowed() {
 		return
 	}
-	for _, e := range events {
+	for i, e := range events {
 		if !s.client.IsOnline() {
 			s.bufferEvent(e)
 			continue
 		}
-		s.sendOrBuffer(ctx, e)
+		if _, retry := s.sendOrBuffer(ctx, e); retry {
+			// The platform is unreachable or busy: keep the rest for the
+			// next flush rather than spend a request on each now.
+			for _, rest := range events[i+1:] {
+				s.bufferEvent(rest)
+			}
+			return
+		}
 	}
 }
 
 // sendOrBuffer posts one event and settles its outcome: sent, buffered for
-// retry, or dropped as permanently rejected. It reports whether it was sent.
-func (s *AnalyticsService) sendOrBuffer(ctx context.Context, e AnalyticsEvent) bool {
+// retry, or dropped as permanently rejected. It reports whether it was sent,
+// and whether it was buffered because the failure is worth retrying (the
+// caller then stops sending until the next flush).
+func (s *AnalyticsService) sendOrBuffer(ctx context.Context, e AnalyticsEvent) (sent, retry bool) {
 	err := s.ingestEventSync(ctx, e)
 	if err == nil {
-		return true
+		return true, false
 	}
 	var rejected *analyticsRejectedError
 	if errors.As(err, &rejected) {
 		s.dropRejectedAnalyticsEvent(rejected)
-		return false
+		return false, false
 	}
 	s.bufferEvent(e)
-	return false
+	return false, true
 }
 
 // analyticsRejectedError is a refusal of an analytics event that re-sending
@@ -568,9 +577,19 @@ func (s *AnalyticsService) FlushBuffered(ctx context.Context) int {
 	s.mu.Unlock()
 
 	flushed := 0
-	for _, e := range pending {
-		if s.sendOrBuffer(ctx, e) {
+	for i, e := range pending {
+		sent, retry := s.sendOrBuffer(ctx, e)
+		if sent {
 			flushed++
+		}
+		if retry {
+			// One transient failure (transport error, 429, 5xx) ends this
+			// flush: the rest wait for the next tick instead of each costing
+			// a request against a platform that is down or rate-limiting.
+			for _, rest := range pending[i+1:] {
+				s.bufferEvent(rest)
+			}
+			break
 		}
 	}
 
