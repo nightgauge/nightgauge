@@ -199,7 +199,7 @@ func TestRecoveryRegistry_PRMergeSelfHeal(t *testing.T) {
 	s.WithRecoveryRegistry(reg)
 
 	// verifyPRMerged is a Scheduler method that gh-checks the PR after
-	// pr-merge succeeds; in tests we have no live PR, so leave PrUrl empty
+	// pr-merge succeeds; in tests we have no live PR, so leave PullRequestURL empty
 	// — the post-stage check skips gracefully.
 	item := types.BoardItem{Number: 9001, Repo: "nightgauge/test", ID: "item-9001"}
 

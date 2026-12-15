@@ -47,14 +47,14 @@ func (PrMergeGate) Verify(ctx context.Context, issueNumber int, workspace string
 		}
 
 		var prCtx struct {
-			PrNumber int    `json:"pr_number"`
-			PrUrl    string `json:"pr_url"`
+			PRNumber       int    `json:"pr_number"`
+			PullRequestURL string `json:"pr_url"`
 		}
 		if err := json.Unmarshal(data, &prCtx); err != nil {
 			reason, ev := describeDecodeFailure("pr context", err)
 			return false, reason, ev, KindFail, TerminalKindValidationError
 		}
-		if prCtx.PrNumber == 0 {
+		if prCtx.PRNumber == 0 {
 			return false, "pr context missing pr_number", []string{
 				fmt.Sprintf("file: %s", ctxPath),
 			}, KindNoOp, ""
@@ -67,7 +67,7 @@ func (PrMergeGate) Verify(ctx context.Context, issueNumber int, workspace string
 		// did not merge (BEHIND/DIRTY/REVIEW_REQUIRED) — the signal the
 		// branch-out-of-date recovery action keys on to rebase a stale wave
 		// sibling instead of abandoning it (#4071).
-		ghArgs := ghPRViewArgs(prCtx.PrNumber, repoSlugFromPRURL(prCtx.PrUrl),
+		ghArgs := ghPRViewArgs(prCtx.PRNumber, repoSlugFromPRURL(prCtx.PullRequestURL),
 			"state,number,mergeStateStatus,mergeable,reviewDecision")
 
 		// Relaxed runs (verified-trivial change, #4128) skip the retry+sleep
@@ -109,8 +109,8 @@ func (PrMergeGate) Verify(ctx context.Context, issueNumber int, workspace string
 				// PR (→ rebase-before-merge) apart from a plain unflipped PR
 				// (#4071).
 				return false, fmt.Sprintf("PR #%d is not MERGED (state=%s, mergeStateStatus=%s)",
-					prCtx.PrNumber, ghResp.State, ghResp.MergeStateStatus), []string{
-					fmt.Sprintf("pr=%d", prCtx.PrNumber),
+					prCtx.PRNumber, ghResp.State, ghResp.MergeStateStatus), []string{
+					fmt.Sprintf("pr=%d", prCtx.PRNumber),
 					fmt.Sprintf("state=%s", ghResp.State),
 					fmt.Sprintf("mergeStateStatus=%s", ghResp.MergeStateStatus),
 					fmt.Sprintf("mergeable=%s", ghResp.Mergeable),
@@ -118,7 +118,7 @@ func (PrMergeGate) Verify(ctx context.Context, issueNumber int, workspace string
 				}, KindNoOp, ""
 			}
 			return true, "PR is MERGED", []string{
-				fmt.Sprintf("pr=%d", prCtx.PrNumber),
+				fmt.Sprintf("pr=%d", prCtx.PRNumber),
 			}, KindOK, ""
 		}
 
@@ -132,16 +132,16 @@ func (PrMergeGate) Verify(ctx context.Context, issueNumber int, workspace string
 		} else if ghOutputLooksRateLimited(ghOut) {
 			failureReason = "rate-limited"
 		}
-		merged, evidence := localGitMergeFallback(ctx, workspace, prCtx.PrNumber, issueNumber)
+		merged, evidence := localGitMergeFallback(ctx, workspace, prCtx.PRNumber, issueNumber)
 		if merged {
 			return true, "PR is MERGED (verified via local git after gh fallback)", append(
 				[]string{
-					fmt.Sprintf("pr=%d", prCtx.PrNumber),
+					fmt.Sprintf("pr=%d", prCtx.PRNumber),
 					fmt.Sprintf("gh_failure=%s", truncate(failureReason, 200)),
 				}, evidence...), KindOK, ""
 		}
 		return false, "gh pr view failed after retries and local git fallback found no merge commit", []string{
-			fmt.Sprintf("pr=%d", prCtx.PrNumber),
+			fmt.Sprintf("pr=%d", prCtx.PRNumber),
 			fmt.Sprintf("gh_failure=%s", truncate(failureReason, 200)),
 		}, KindFail, TerminalKindPrMergeLookupFailed
 	})

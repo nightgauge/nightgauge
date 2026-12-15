@@ -2304,7 +2304,7 @@ func (s *Scheduler) RecordPhaseStartForRun(runID string, issue int, stage, name 
 	}
 	rt.BeginPhase(state.PipelineStage(stage), name, index, total)
 	// The IPC server never emits a scheduler-owned run's phases (#3455).
-	s.emitPhaseTelemetry(rt, rt.TargetRepo(), issue, stage, name, index, total, "start")
+	s.emitPhaseTelemetry(rt, rt.TargetRepo(), issue, stage, name, index, total, platform.PhaseStart)
 }
 
 // RecordPhaseCompleteForRun is RecordPhaseStartForRun's complete arm. It
@@ -2316,7 +2316,7 @@ func (s *Scheduler) RecordPhaseCompleteForRun(runID string, issue int, stage, na
 	}
 	rt.CompletePhase(state.PipelineStage(stage), name)
 	if index, total, ok := rt.PhasePosition(state.PipelineStage(stage), name); ok {
-		s.emitPhaseTelemetry(rt, rt.TargetRepo(), issue, stage, name, index, total, "complete")
+		s.emitPhaseTelemetry(rt, rt.TargetRepo(), issue, stage, name, index, total, platform.PhaseComplete)
 	}
 }
 
@@ -6409,7 +6409,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				} else {
 					log.Printf("#%d: %s", item.Number, describeShippedBranchCleanup(branchName, res))
 				}
-			case LoadPrUrl(stageWorkspace(runtime, workspaceRoot), item.Number) != "":
+			case LoadPRURL(stageWorkspace(runtime, workspaceRoot), item.Number) != "":
 				log.Printf("#%d: run failed but PR exists — keeping origin/%s (the PR holds the work), dropping local ref only",
 					item.Number, branchName)
 				_, _ = s.execMgr.CleanupLocalBranch(item.Repo, branchName)
@@ -6835,6 +6835,10 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 	endpointLost := map[string]bool{}
 	endpointFailovers := 0
 	endpointFailoverFrom := ""
+
+	// The pre-flight estimate rides the run's first stage_started only
+	// (#3455, #3496).
+	preflightEstimateSent := false
 
 	for stageIdx < len(stages) {
 		stage := stages[stageIdx]
@@ -7760,7 +7764,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			s.onStageStart(item.Repo, item.Number, string(stage), item.Title)
 		}
 		if s.telemetrySvc != nil && s.telemetryEnabled {
-			s.emitRunEvent(ctx, runtime, platform.PipelineEvent{
+			started := platform.PipelineEvent{
 				RunID:       runtime.RunID,
 				Visibility:  runtime.RunVisibility(),
 				IssueNumber: item.Number,
@@ -7780,7 +7784,13 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				Mode:          routing.DashboardPerformanceMode(stagePerfMode),
 				Metadata:      map[string]interface{}{"model": model},
 				SchemaVersion: "1",
-			})
+			}
+			if !preflightEstimateSent {
+				preflightEstimateSent = true
+				sizeRes := s.runSizeResolution(item, runtime, workspaceRoot)
+				stampPreflightEstimate(&started, completedRunCosts(workspaceRoot), sizeRes.Size)
+			}
+			s.emitRunEvent(ctx, runtime, started)
 		}
 
 		// Update board with current stage
@@ -7791,24 +7801,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		log.Printf("#%d: stage %s — model=%s, tools=%d, prompt=%d chars",
 			item.Number, stage, model, len(skillData.AllowedTools), len(prompt))
 
-		// Build phase event callback for this stage — always record in runtime
-		phaseEventFn := func(pStage, pName string, pIndex, pTotal int) {
-			recordPhaseProgress(runtime, workspaceRoot, item.Number, stage, pName, pIndex, pTotal, false)
-			s.emitPhaseTelemetry(runtime, item.Repo, item.Number, string(stage), pName, pIndex, pTotal, "start")
-			if s.onPhaseDetected != nil {
-				s.onPhaseDetected(item.Repo, item.Number, pStage, pName, pIndex, pTotal)
-			}
-		}
-		// A phase the run demonstrably moved past without reporting (#1924).
-		// Terminal on arrival, and deliberately not routed through
-		// onPhaseDetected's "a phase started" channel.
-		phasePassedFn := func(pStage, pName string, pIndex, pTotal int) {
-			recordPhaseProgress(runtime, workspaceRoot, item.Number, stage, pName, pIndex, pTotal, true)
-			s.emitPhaseTelemetry(runtime, item.Repo, item.Number, string(stage), pName, pIndex, pTotal, "passed")
-			if s.onPhaseSettled != nil {
-				s.onPhaseSettled(item.Repo, item.Number, pStage, pName, pIndex, pTotal, "passed")
-			}
-		}
+		// Phase callbacks for this stage (#1924, #3455): record in runtime, send
+		// to the platform, notify the host.
+		phaseEventFn, phasePassedFn := s.stagePhaseCallbacks(runtime, workspaceRoot, item, stage)
 
 		// Check if this is an escalated retry — load retro findings if so
 		isEscalated := s.retryEngine.CurrentModel(string(stage)) != ""
@@ -8258,8 +8253,8 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				}
 			}
 		case state.StagePRCreate:
-			if u := LoadPrUrl(stageWorkspace(runtime, workspaceRoot), item.Number); u != "" {
-				runtime.SetPrUrl(u)
+			if u := LoadPRURL(stageWorkspace(runtime, workspaceRoot), item.Number); u != "" {
+				runtime.SetPRURL(u)
 				s.emitStateChanged(item.Repo, item.Number, runtime)
 			}
 		}
@@ -11377,11 +11372,36 @@ func loadGateResults(workspaceRoot string, issueNumber int) []state.GateResult {
 	return results
 }
 
-// LoadPrUrl reads the PR URL from the pr-create stage's output context
+// stagePhaseCallbacks builds the marker-driven phase emitters for one stage
+// dispatch (#3496: extracted so they are testable). event is a phase that
+// started: it is recorded on the runtime, sent to the platform as a started
+// stage_progress, and reported through onPhaseDetected. passed is a phase the
+// run demonstrably moved past without reporting (#1924): terminal on arrival,
+// sent as completed, and deliberately not routed through onPhaseDetected's
+// "a phase started" channel but through onPhaseSettled.
+func (s *Scheduler) stagePhaseCallbacks(runtime *state.RuntimeState, workspaceRoot string, item types.BoardItem, stage state.PipelineStage) (event, passed func(pStage, pName string, pIndex, pTotal int)) {
+	event = func(pStage, pName string, pIndex, pTotal int) {
+		recordPhaseProgress(runtime, workspaceRoot, item.Number, stage, pName, pIndex, pTotal, false)
+		s.emitPhaseTelemetry(runtime, item.Repo, item.Number, string(stage), pName, pIndex, pTotal, platform.PhaseStart)
+		if s.onPhaseDetected != nil {
+			s.onPhaseDetected(item.Repo, item.Number, pStage, pName, pIndex, pTotal)
+		}
+	}
+	passed = func(pStage, pName string, pIndex, pTotal int) {
+		recordPhaseProgress(runtime, workspaceRoot, item.Number, stage, pName, pIndex, pTotal, true)
+		s.emitPhaseTelemetry(runtime, item.Repo, item.Number, string(stage), pName, pIndex, pTotal, platform.PhasePassed)
+		if s.onPhaseSettled != nil {
+			s.onPhaseSettled(item.Repo, item.Number, pStage, pName, pIndex, pTotal, string(platform.PhasePassed))
+		}
+	}
+	return event, passed
+}
+
+// LoadPRURL reads the PR URL from the pr-create stage's output context
 // (pr-<N>.json — prefix "pr", matching stageOutputContextType[StagePRCreate]
 // and loadPRNumberForRecovery, not "pr-create"). Exported for the IPC server,
 // whose extension-owned runs record the PR the same way (#3455).
-func LoadPrUrl(workspaceRoot string, issueNumber int) string {
+func LoadPRURL(workspaceRoot string, issueNumber int) string {
 	path, err := stagecontext.ContextPath(workspaceRoot, issueNumber, "pr")
 	if err != nil {
 		return ""
@@ -11391,12 +11411,12 @@ func LoadPrUrl(workspaceRoot string, issueNumber int) string {
 		return ""
 	}
 	var ctx struct {
-		PrUrl string `json:"pr_url"`
+		PullRequestURL string `json:"pr_url"`
 	}
 	if err := json.Unmarshal(data, &ctx); err != nil {
 		return ""
 	}
-	return ctx.PrUrl
+	return ctx.PullRequestURL
 }
 
 // loadPRNumberForRecovery loads pr_number from pr-{N}.json if present so the
@@ -12526,9 +12546,9 @@ func (v landedQueuePRVerifier) GetPRState(ctx context.Context, owner, repo strin
 // check — no path reports merge success without it (#4070).
 func (s *Scheduler) verifyPRMergeForStage(ctx context.Context, item types.BoardItem, runtime *state.RuntimeState, reasonPrefix string) bool {
 	snap := runtime.Snapshot()
-	merged, reason := s.verifyPRMerged(ctx, snap.PrUrl, item.Number)
+	merged, reason := s.verifyPRMerged(ctx, snap.PullRequestURL, item.Number)
 	if merged {
-		if m := prNumberFromURLRE.FindStringSubmatch(snap.PrUrl); m != nil {
+		if m := prNumberFromURLRE.FindStringSubmatch(snap.PullRequestURL); m != nil {
 			if n, err := strconv.Atoi(m[1]); err == nil {
 				runtime.SetMergedPR(n)
 			}
@@ -12562,7 +12582,7 @@ func (s *Scheduler) verifyPRMergeForStage(ctx context.Context, item types.BoardI
 	}
 	// Confirmed merged — own the sub-issue close + parent-epic auto-close.
 	var mergedPRNumber int
-	if _, _, prNum, parseErr := parsePRURL(snap.PrUrl); parseErr == nil {
+	if _, _, prNum, parseErr := parsePRURL(snap.PullRequestURL); parseErr == nil {
 		mergedPRNumber = prNum
 	}
 	s.runPostMerge(ctx, item, runtime, mergedPRNumber)
@@ -13083,7 +13103,7 @@ func (s *Scheduler) tryDeterministicPRCreate(
 	if detErr == nil && detResult.Path == pmstages.CreatePathCreated {
 		runtime.RecordExecutionPath(stage, "deterministic")
 		if detResult.PRURL != "" {
-			runtime.SetPrUrl(detResult.PRURL)
+			runtime.SetPRURL(detResult.PRURL)
 		}
 		log.Printf("#%d: pr-create deterministic path: %s (PR #%d, %s, %dms)",
 			item.Number, detResult.Path, detResult.PRNumber, detResult.Reason, detResult.DurationMs)

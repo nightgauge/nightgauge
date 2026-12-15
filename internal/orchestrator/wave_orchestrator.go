@@ -726,7 +726,7 @@ func (wo *WaveOrchestrator) readPipelineState(repo string, issueNumber int) (boo
 		return false, runtime
 	}
 	if wo.scheduler != nil {
-		if merged, reason := wo.scheduler.verifyPRMerged(context.Background(), runtime.PrUrl, issueNumber); !merged {
+		if merged, reason := wo.scheduler.verifyPRMerged(context.Background(), runtime.PullRequestURL, issueNumber); !merged {
 			log.Printf("epic #%d: sub-issue %s#%d pr-merge stage completed but PR not merged — %s",
 				wo.epicNumber, repo, issueNumber, reason)
 			return false, runtime

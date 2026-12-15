@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import * as path from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   backtestWholeRunCalibration,
@@ -105,4 +107,32 @@ describe("backtestWholeRunCalibration (#3364)", () => {
       medianRatio: null,
     });
   });
+});
+
+// The Go scheduler mirrors this statistic for its own runs' pre-flight
+// estimate (#3496); both suites assert one fixture so the two cannot drift.
+describe("computeWholeRunCalibration Go parity fixture (#3496)", () => {
+  const fixturePath = path.resolve(
+    __dirname,
+    "../../../../internal/orchestrator/testdata/whole_run_calibration.json"
+  );
+  const fixture = JSON.parse(readFileSync(fixturePath, "utf-8")) as {
+    cases: Array<{
+      name: string;
+      size: string;
+      planned: Record<string, string>;
+      runs: CompletedRunCost[];
+      expected: { costUsd: number | null; sampleCount: number; source: string };
+    }>;
+  };
+
+  it("has cases", () => {
+    expect(fixture.cases.length).toBeGreaterThan(0);
+  });
+
+  for (const tc of fixture.cases) {
+    it(tc.name, () => {
+      expect(computeWholeRunCalibration(tc.runs, tc.size, tc.planned)).toEqual(tc.expected);
+    });
+  }
 });

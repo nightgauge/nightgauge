@@ -15,7 +15,7 @@ saw this concretely in:
   surfaced in different stages over time.
 
 Before #3266, each stage had its own ad-hoc post-state check
-(`verifyPostMergeState` in TS, inline `loadFeatureBranch` / `loadPrUrl`
+(`verifyPostMergeState` in TS, inline `loadFeatureBranch` / `LoadPRURL`
 calls on the Go side). This guide describes the unified replacement.
 
 ## The deliverable-schema policy

@@ -244,7 +244,7 @@ func sanitizeStageActivity(activity string) string {
 // phases are emitted by the scheduler, and a second emitter would double them.
 // index is 0-based, as the transition carries it; a transition the
 // platform does not record (unreported, observed, superseded) sends nothing.
-func (s *Server) emitPhaseTelemetry(runID, repo string, issueNumber int, stage, name string, index, total int, transition string, rt *state.RuntimeState) {
+func (s *Server) emitPhaseTelemetry(runID, repo string, issueNumber int, stage, name string, index, total int, transition platform.PhaseTransition, rt *state.RuntimeState) {
 	if s.analyticsSvc == nil || !s.TelemetryAllowed() {
 		return
 	}

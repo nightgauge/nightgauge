@@ -641,7 +641,7 @@
       "file": "internal/orchestrator/scheduler.go",
       "begin": "terminal-parity:begin runPipeline-terminal-defer",
       "end": "terminal-parity:end runPipeline-terminal-defer",
-      "sha256": "66a4a4eac5f3af668791744ebdd67cccdf28bb5b4b6113cf2dbf3beab7c04251"
+      "sha256": "e4a5aa3187d6168cbd2880c493e494988db402c988ed1781a225d638e70a9abd"
     },
     {
       "id": "extension-runSlotPipeline-finally",

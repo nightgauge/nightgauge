@@ -62,8 +62,8 @@ func TestScheduler_PRCreate_DeterministicSkipsLLM(t *testing.T) {
 		t.Errorf("StageExecutionPath(pr-create) = %q, want %q", got, "deterministic")
 	}
 
-	if rs.PrUrl != "https://github.com/owner/repo/pull/99" {
-		t.Errorf("PrUrl = %q, want PR URL captured from deterministic result", rs.PrUrl)
+	if rs.PullRequestURL != "https://github.com/owner/repo/pull/99" {
+		t.Errorf("PullRequestURL = %q, want PR URL captured from deterministic result", rs.PullRequestURL)
 	}
 
 	if det.callCount != 1 {

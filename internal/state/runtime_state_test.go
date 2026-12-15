@@ -666,11 +666,11 @@ func TestSnapshotIncludesPhaseAndErrors(t *testing.T) {
 	}
 }
 
-func TestSnapshotIncludesTitleBranchPrUrl(t *testing.T) {
+func TestSnapshotIncludesTitleBranchPRURL(t *testing.T) {
 	rs := NewRuntimeState("nightgauge/nightgauge", 42, "item-42", testRunID())
 	rs.Title = "Add Discord notifications"
 	rs.SetBranch("feat/42-discord-notifications")
-	rs.SetPrUrl("https://github.com/nightgauge/nightgauge/pull/42")
+	rs.SetPRURL("https://github.com/nightgauge/nightgauge/pull/42")
 
 	snap := rs.Snapshot()
 	if snap.Title != "Add Discord notifications" {
@@ -679,8 +679,27 @@ func TestSnapshotIncludesTitleBranchPrUrl(t *testing.T) {
 	if snap.Branch != "feat/42-discord-notifications" {
 		t.Errorf("Branch = %q", snap.Branch)
 	}
-	if snap.PrUrl != "https://github.com/nightgauge/nightgauge/pull/42" {
-		t.Errorf("PrUrl = %q", snap.PrUrl)
+	if snap.PullRequestURL != "https://github.com/nightgauge/nightgauge/pull/42" {
+		t.Errorf("PullRequestURL = %q", snap.PullRequestURL)
+	}
+}
+
+// TestRuntimeStatePRURLWireKey pins the persisted key of the run's PR URL: the
+// Go field was renamed PrUrl -> PullRequestURL (#3496), and the extension
+// still reads "prUrl" from the runtime snapshot.
+func TestRuntimeStatePRURLWireKey(t *testing.T) {
+	rs := NewRuntimeState("nightgauge/nightgauge", 42, "item-42", testRunID())
+	rs.SetPRURL("https://github.com/nightgauge/nightgauge/pull/42")
+	data, err := json.Marshal(rs.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["prUrl"] != "https://github.com/nightgauge/nightgauge/pull/42" {
+		t.Errorf("persisted prUrl = %v; keys must not follow the Go rename", m["prUrl"])
 	}
 }
 
@@ -782,7 +801,7 @@ func TestSetWorktree_WritesOnlyTheWorktree(t *testing.T) {
 	rs.SetStageError(StageFeatureDev, "stage died before spawn")
 	rs.RecordStageModel(StageFeatureDev, "opus")
 	rs.RecordStageAdapter(StageFeatureDev, "codex")
-	rs.SetPrUrl("https://example.invalid/pull/399")
+	rs.SetPRURL("https://example.invalid/pull/399")
 
 	before := rs.Snapshot()
 	rs.SetWorktree(worktree)
@@ -1190,7 +1209,7 @@ func TestPRURL(t *testing.T) {
 	if got := rs.PRURL(); got != "" {
 		t.Fatalf("fresh runtime PRURL = %q", got)
 	}
-	rs.SetPrUrl("https://github.com/o/r/pull/9")
+	rs.SetPRURL("https://github.com/o/r/pull/9")
 	if got := rs.PRURL(); got != "https://github.com/o/r/pull/9" {
 		t.Fatalf("PRURL = %q", got)
 	}

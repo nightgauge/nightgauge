@@ -61,7 +61,7 @@ func (as *AutonomousScheduler) recordTransientRunPR(repo string, issue int, runt
 	}
 	// The PR is bound to the run by its URL: one naming another repository is
 	// not this issue's PR, and reading it MERGED must never close this issue.
-	prOwner, prRepo, prNum, err := parsePRURL(runtime.Snapshot().PrUrl)
+	prOwner, prRepo, prNum, err := parsePRURL(runtime.Snapshot().PullRequestURL)
 	if err != nil || prNum <= 0 {
 		return
 	}

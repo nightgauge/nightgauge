@@ -185,6 +185,16 @@ model, no effort ladder and no calibration, and its only TypeScript wrapper had
 zero call sites. Two estimators disagreeing is worse than one being wrong in a
 known direction.
 
+**Scheduler-driven runs (#3496)** do not run that estimator: they mirror one
+statistic of it, the `historical-p75` whole-run cohort
+(`internal/orchestrator/preflight_estimate.go`), and send it on the run's first
+`stage_started`. The scheduler has no planned routing before the run, so it
+sends the size cohort's figure only when no routing could narrow it to a
+same-routing cohort (5 runs sharing one routing). With too little history, or
+when narrowing is possible, it sends no estimate rather than a different one.
+`internal/orchestrator/testdata/whole_run_calibration.json` is asserted by both
+implementations so they cannot drift.
+
 **Inputs**, all pinned once at pipeline start into `EstimatorInputSnapshot`
 (#198) so a mid-run config change cannot move the number:
 

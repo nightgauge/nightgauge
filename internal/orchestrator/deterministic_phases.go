@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
+	"github.com/nightgauge/nightgauge/internal/platform"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
 
@@ -32,7 +33,7 @@ type deterministicPhaseReporter struct {
 
 func (p *deterministicPhaseReporter) PhaseStart(stage, name string, index, total int) {
 	p.rt.BeginPhase(state.PipelineStage(stage), name, index, total)
-	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, index, total, "start")
+	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, index, total, platform.PhaseStart)
 	if p.sched.onPhaseDetected != nil {
 		p.sched.onPhaseDetected(p.repo, p.issue, stage, name, index, total)
 	}
@@ -44,14 +45,14 @@ func (p *deterministicPhaseReporter) PhaseComplete(stage, name string) {
 	// live event does not — the extension's consumers key on them — so the
 	// position is re-resolved from the registry rather than published as -1.
 	idx, total := pmstages.PhasePosition(stage, name)
-	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, idx, total, "complete")
-	p.settled(stage, name, idx, total, "complete")
+	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, idx, total, platform.PhaseComplete)
+	p.settled(stage, name, idx, total, string(platform.PhaseComplete))
 }
 
 func (p *deterministicPhaseReporter) PhaseFail(stage, name string, index, total int) {
 	p.rt.FailPhase(state.PipelineStage(stage), name, index, total)
-	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, index, total, "fail")
-	p.settled(stage, name, index, total, "failed")
+	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, index, total, platform.PhaseFail)
+	p.settled(stage, name, index, total, string(platform.PhaseFailed))
 }
 
 func (p *deterministicPhaseReporter) PhaseSupersede(stage, name string, index, total int) {
@@ -61,8 +62,8 @@ func (p *deterministicPhaseReporter) PhaseSupersede(stage, name string, index, t
 
 func (p *deterministicPhaseReporter) PhaseSkip(stage, name string, index, total int) {
 	p.rt.SkipPhase(state.PipelineStage(stage), name, index, total)
-	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, index, total, "skip")
-	p.settled(stage, name, index, total, "skipped")
+	p.sched.emitPhaseTelemetry(p.rt, p.repo, p.issue, stage, name, index, total, platform.PhaseSkip)
+	p.settled(stage, name, index, total, string(platform.PhaseSkipped))
 }
 
 func (p *deterministicPhaseReporter) settled(stage, name string, index, total int, status string) {

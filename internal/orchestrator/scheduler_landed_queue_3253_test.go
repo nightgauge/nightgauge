@@ -233,7 +233,7 @@ func TestLandedQueueMerge_TakesNormalMergedPath(t *testing.T) {
 	}
 	item := types.BoardItem{Number: landedIssue, Repo: landedRepo, ID: "item-3253"}
 	runtime := state.NewRuntimeState(item.Repo, item.Number, item.ID, testRunID())
-	runtime.SetPrUrl(landedPRURL)
+	runtime.SetPRURL(landedPRURL)
 
 	handled, _, _, err := s.tryDeterministicPRMerge(context.Background(), state.StagePRMerge, runtime, item, root)
 	if err != nil || !handled {
