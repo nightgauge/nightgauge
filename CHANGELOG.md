@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Scheduler-driven runs now record their pre-flight cost estimate in run
+  history** (#4144). The `historical-p75` figure the scheduler dispatched
+  against is written as the record's `budget_estimate`, so
+  `nightgauge cost accuracy` pairs scheduler runs as well as extension runs.
+  Runs whose history is too thin for an estimate record none.
+
 - **Scheduler-driven runs now report a pre-flight cost estimate on the hosted
   run view (#3496).** When the repository's history holds enough completed runs
   of the issue's size, the run's first stage reports their whole-run p75 cost
@@ -25,6 +31,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`ci wait --required-only` now sees required commit statuses** (#3872). It
+  read only check runs, so a required context published as a commit status,
+  such as `cla`, was reported missing on every poll and the wait ran until its
+  timeout. It now reads check runs and commit statuses together, as
+  `ci checks-complete` does.
 - **Headless trigger runs and serve's autonomous scheduler now share one slot
   pool (#3708).** Before, each side counted only its own runs, so together
   they could run up to twice the workspace's `max_concurrent`. Now a trigger
