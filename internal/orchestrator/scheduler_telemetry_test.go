@@ -622,6 +622,28 @@ func TestTelemetryFirstStageStartedCarriesPreflightEstimate(t *testing.T) {
 					t.Errorf("stage_started #%d also carries the estimate", i+2)
 				}
 			}
+			// The written history record carries the same dispatch-time
+			// estimate as budget_estimate, or none without a cohort (#4144).
+			records, err := hw.ReadRecentV2(0, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rec *state.V2RunRecord
+			for i := range records {
+				if records[i].IssueNumber == 42 {
+					rec = &records[i]
+				}
+			}
+			if rec == nil {
+				t.Fatal("no history record written for #42")
+			}
+			if tc.wantUsd == 0 {
+				if rec.BudgetEstimate != nil {
+					t.Errorf("no cohort, yet history carries budget_estimate %+v", *rec.BudgetEstimate)
+				}
+			} else if be := rec.BudgetEstimate; be == nil || be.USD != tc.wantUsd || be.Source != "historical-p75" || be.CeilingUSD <= 0 {
+				t.Errorf("history budget_estimate = %+v, want usd %v historical-p75 with a ceiling", be, tc.wantUsd)
+			}
 		})
 	}
 }

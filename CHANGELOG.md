@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Scheduler-driven runs now record their pre-flight cost estimate in run
+  history** (#4144). The `historical-p75` figure the scheduler dispatched
+  against is written as the record's `budget_estimate`, so
+  `nightgauge cost accuracy` pairs scheduler runs as well as extension runs.
+  Runs whose history is too thin for an estimate record none.
+
 - **Scheduler-driven runs now report a pre-flight cost estimate on the hosted
   run view (#3496).** When the repository's history holds enough completed runs
   of the issue's size, the run's first stage reports their whole-run p75 cost

@@ -6837,8 +6837,14 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 	endpointFailoverFrom := ""
 
 	// The pre-flight estimate rides the run's first stage_started only
-	// (#3455, #3496).
+	// (#3455, #3496). It is computed once at dispatch, whether or not
+	// telemetry is on, and kept on the runtime so telemetry and the history
+	// record carry the one figure the run was dispatched against (#4144).
 	preflightEstimateSent := false
+	runtime.SetBudgetEstimate(preflightBudgetEstimate(
+		completedRunCosts(workspaceRoot),
+		s.runSizeResolution(item, runtime, workspaceRoot).Size,
+		s.preflightProvider(runtime), pipelineBudgetCeilingUSD))
 
 	for stageIdx < len(stages) {
 		stage := stages[stageIdx]
@@ -7787,8 +7793,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			}
 			if !preflightEstimateSent {
 				preflightEstimateSent = true
-				sizeRes := s.runSizeResolution(item, runtime, workspaceRoot)
-				stampPreflightEstimate(&started, completedRunCosts(workspaceRoot), sizeRes.Size)
+				stampPreflightEstimate(&started, runtime.BudgetEstimateCopy())
 			}
 			s.emitRunEvent(ctx, runtime, started)
 		}
@@ -11731,6 +11736,9 @@ func (s *Scheduler) recordV2History(
 		StageFailureCategories: stageFailureCategories,
 		OutcomeType:            OutcomeTypeForTerminalFailure(errMsg),
 		ToolCalls:              snap.ToolCalls,
+		// The pre-flight estimate the run was dispatched against (#4144);
+		// nil leaves the record without a budget_estimate block.
+		BudgetEstimate: snap.BudgetEstimate,
 	}
 
 	// Build ONCE, write, and push the SAME record. The telemetry push used to
@@ -13405,4 +13413,17 @@ func gateFailureError(gateRes gates.GateResult) error {
 		return fmt.Errorf("stage gate failed: %s; %s", gateRes.Reason, ev)
 	}
 	return fmt.Errorf("stage gate failed: %s", gateRes.Reason)
+}
+
+// preflightProvider names the provider the run is dispatched to, for its
+// pre-flight estimate (#4144): a remote request's adapter pin (#1656) outranks
+// the run's default adapter, the same precedence the stage loop applies.
+func (s *Scheduler) preflightProvider(runtime *state.RuntimeState) string {
+	if adapter, _ := runtime.RequestedPin(); adapter != "" {
+		return models.ProviderForAdapter(adapter)
+	}
+	if s.runDefaultAdapter != nil {
+		return models.ProviderForAdapter(s.runDefaultAdapter.Name())
+	}
+	return ""
 }
