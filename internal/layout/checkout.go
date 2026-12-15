@@ -5,11 +5,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
-	"strings"
-	"sync"
+
+	"github.com/nightgauge/nightgauge/internal/gitdirs"
 )
 
 // checkoutDirName is the directory CHECKOUT is inside a checkout's own git
@@ -166,31 +165,15 @@ var CheckoutEntries = []CheckoutEntry{
 // rev-parse --absolute-git-dir`, symlink-evaluated, with the inherited GIT_*
 // location variables cleared. For the main checkout it is the git common dir;
 // for a linked worktree it is <git-common-dir>/worktrees/<name>, which git
-// deletes when the worktree is removed. Cached per dir for the process.
+// deletes when the worktree is removed. Cached per dir for the process by
+// gitdirs.Resolve, which answers GitCommonDir with the same git process.
 func GitDir(dir string) (string, error) {
-	if v, ok := gitDirCache.Load(dir); ok {
-		return v.(string), nil
-	}
-	cmd := exec.Command("git", "rev-parse", "--absolute-git-dir")
-	cmd.Dir = dir
-	cmd.Env = withoutGitLocationEnv(os.Environ())
-	out, err := cmd.Output()
+	d, err := gitdirs.Resolve(dir)
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse --absolute-git-dir in %s: %w", dir, err)
+		return "", err
 	}
-	gitDir := strings.TrimSpace(string(out))
-	if gitDir == "" || !filepath.IsAbs(gitDir) {
-		return "", fmt.Errorf("git rev-parse --absolute-git-dir in %s returned %q", dir, gitDir)
-	}
-	if resolved, err := filepath.EvalSymlinks(gitDir); err == nil {
-		gitDir = resolved
-	}
-	gitDir = filepath.Clean(gitDir)
-	gitDirCache.Store(dir, gitDir)
-	return gitDir, nil
+	return d.GitDir, nil
 }
-
-var gitDirCache sync.Map
 
 // CheckoutDir returns CHECKOUT = <absolute-git-dir>/nightgauge-worktree for
 // the checkout root is in (ADR-024 § 1, § 7): the unkeyed singletons and

@@ -872,6 +872,12 @@ package that sets the environment, add it to `parallelEnvCalls`. Serial tests al
 parallel ones start, so a parallel test may read a variable a serial test
 swaps.
 
+Much of this package's test time is spent in `git` subprocesses. To see which
+ones, run `scripts/git-spawn-count.sh [pkg]`. It counts every `git` process one
+`go test -count=1` run starts, fixture spawns included, and groups them by argv
+shape. Quote its before and after output when a change targets that cost
+(#4107).
+
 ### A test that passes alone and fails in the suite is order-dependent, not flaky
 
 "Flaky" invites a re-run. Order dependence does not go away on a re-run — it

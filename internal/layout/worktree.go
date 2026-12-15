@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
+
+	"github.com/nightgauge/nightgauge/internal/gitdirs"
 )
 
 // ErrWorktreeBase reports a pipeline.worktree_base the resolver refuses: a
@@ -213,59 +213,15 @@ func RepoKey(commonDir string) string {
 // location variables are cleared first: a GIT_DIR set by a hook would
 // otherwise answer for a different repository.
 //
-// A successful answer is cached per dir for the life of the process: a
-// directory does not change which clone it belongs to, and the lookup runs on
-// every worktree-path resolution.
+// A successful answer is cached per dir for the life of the process by
+// gitdirs.Resolve: a directory does not change which clone it belongs to, and
+// the lookup runs on every worktree-path resolution.
 func GitCommonDir(dir string) (string, error) {
-	if v, ok := gitCommonDirCache.Load(dir); ok {
-		return v.(string), nil
-	}
-	common, err := gitCommonDir(dir)
+	d, err := gitdirs.Resolve(dir)
 	if err != nil {
 		return "", err
 	}
-	gitCommonDirCache.Store(dir, common)
-	return common, nil
-}
-
-var gitCommonDirCache sync.Map
-
-func gitCommonDir(dir string) (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
-	cmd.Dir = dir
-	cmd.Env = withoutGitLocationEnv(os.Environ())
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git rev-parse --git-common-dir in %s: %w", dir, err)
-	}
-	common := strings.TrimSpace(string(out))
-	if common == "" || !filepath.IsAbs(common) {
-		return "", fmt.Errorf("git rev-parse --git-common-dir in %s returned %q", dir, common)
-	}
-	if resolved, err := filepath.EvalSymlinks(common); err == nil {
-		common = resolved
-	}
-	return filepath.Clean(common), nil
-}
-
-// gitLocationEnv are the variables that redirect which repository git reads.
-var gitLocationEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
-
-func withoutGitLocationEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		drop := false
-		for _, k := range gitLocationEnv {
-			if strings.HasPrefix(kv, k+"=") {
-				drop = true
-				break
-			}
-		}
-		if !drop {
-			out = append(out, kv)
-		}
-	}
-	return out
+	return d.CommonDir, nil
 }
 
 // EvalExisting evaluates the symlinks of the longest existing prefix of path

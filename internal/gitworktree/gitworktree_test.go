@@ -274,6 +274,25 @@ func TestLockKeyIsTheRepositoryNotThePath(t *testing.T) {
 	}
 }
 
+// TestLockKeyDoesNotMemoiseAFailedLookup: a path that is not yet a repository
+// keys to itself, and once it becomes one it must key to its common dir. The
+// old key cache stored the fallback, so the path kept its own lock forever and
+// serialised nothing against callers naming the repository (#4107).
+func TestLockKeyDoesNotMemoiseAFailedLookup(t *testing.T) {
+	dir := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lockKey(dir); got != resolved {
+		t.Fatalf("non-repository keyed to %q, want the path %q", got, resolved)
+	}
+	gittest.InitRepo(t, dir)
+	if got, want := lockKey(dir), filepath.Join(resolved, ".git"); got != want {
+		t.Fatalf("after git init keyed to %q, want the common dir %q", got, want)
+	}
+}
+
 // TestCrossProcessLockBlocksASecondProcess proves the half an in-process mutex
 // cannot cover. `nightgauge worktree sweep` and `nightgauge cleanup` are
 // separate processes from the daemon; if the guard were in-process only, this
