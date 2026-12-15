@@ -51,6 +51,8 @@ export class OfflineManager implements vscode.Disposable {
   private _inFlight: Promise<void> | null = null;
   /** Sequence of the most recently started check. */
   private _startedSeq = 0;
+  /** Aborts the in-flight check's request when a newer check supersedes it. */
+  private _inFlightAbort: AbortController | null = null;
   /** Sequence of the check whose result was last applied to the state. */
   private _appliedSeq = 0;
 
@@ -142,6 +144,7 @@ export class OfflineManager implements vscode.Disposable {
 
   dispose(): void {
     this.stop();
+    this._inFlightAbort?.abort();
     this._onStateChanged.dispose();
     this._registry.clear();
   }
@@ -159,9 +162,14 @@ export class OfflineManager implements vscode.Disposable {
   /** Start a new check; it becomes the in-flight one until it settles. */
   private _startCheck(): Promise<void> {
     const seq = ++this._startedSeq;
-    const run: Promise<void> = this._runCheck(seq).finally(() => {
+    // A superseded check's result would be discarded anyway; stop its request.
+    this._inFlightAbort?.abort();
+    const abort = new AbortController();
+    this._inFlightAbort = abort;
+    const run: Promise<void> = this._runCheck(seq, abort.signal).finally(() => {
       // A newer check may have replaced this one; leave that one in place.
       if (this._inFlight === run) this._inFlight = null;
+      if (this._inFlightAbort === abort) this._inFlightAbort = null;
     });
     this._inFlight = run;
     return run;
@@ -180,7 +188,7 @@ export class OfflineManager implements vscode.Disposable {
     apply();
   }
 
-  private async _runCheck(seq: number): Promise<void> {
+  private async _runCheck(seq: number, superseded: AbortSignal): Promise<void> {
     let credential: string | null = null;
     if (this._getCredential) {
       try {
@@ -203,11 +211,19 @@ export class OfflineManager implements vscode.Disposable {
         return;
       }
     }
-    const outcome = await this._performCheck(credential);
+    // Superseded while reading the credential: send nothing (#4131).
+    if (superseded.aborted) return;
+    const outcome = await this._performCheck(credential, superseded);
+    // A superseded check read an older credential: its answer is stale, even
+    // when it settles before the newer check (#4131).
+    if (outcome === null || superseded.aborted) return;
     this._applyIfCurrent(seq, () => this._handleResult(outcome));
   }
 
-  private async _performCheck(credential: string | null): Promise<CheckOutcome> {
+  private async _performCheck(
+    credential: string | null,
+    superseded: AbortSignal
+  ): Promise<CheckOutcome | null> {
     if (this._checker) {
       try {
         const result = await this._checker.checkHealth();
@@ -217,13 +233,18 @@ export class OfflineManager implements vscode.Disposable {
         return isSignInRefusal(err) ? "refused" : "unreachable";
       }
     }
-    return this._fetchHealth(credential);
+    return this._fetchHealth(credential, superseded);
   }
 
-  private async _fetchHealth(credential: string | null): Promise<CheckOutcome> {
+  private async _fetchHealth(
+    credential: string | null,
+    superseded: AbortSignal
+  ): Promise<CheckOutcome | null> {
     const url = `${this._config.getBaseUrl()}/v1/health`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this._config.timeoutMs);
+    const onSuperseded = (): void => controller.abort();
+    superseded.addEventListener("abort", onSuperseded, { once: true });
     try {
       const init: RequestInit = { signal: controller.signal };
       if (credential) {
@@ -233,9 +254,10 @@ export class OfflineManager implements vscode.Disposable {
       if (res.ok) return "ok";
       return isRefusalStatus(res.status) ? "refused" : "unreachable";
     } catch {
-      return "unreachable";
+      return superseded.aborted ? null : "unreachable";
     } finally {
       clearTimeout(timeout);
+      superseded.removeEventListener("abort", onSuperseded);
     }
   }
 

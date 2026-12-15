@@ -845,6 +845,8 @@ describe("OfflineManager credential (#4114)", () => {
     const events: ConnectionStateEvent[] = [];
     mgr.onStateChanged((e) => events.push(e));
     const older = mgr.checkNow();
+    // Let the older check reach checkHealth() before the newer one starts.
+    await vi.advanceTimersByTimeAsync(0);
     const newer = mgr.checkNow();
     await vi.advanceTimersByTimeAsync(0);
     pending[1]({ reachable: true });
@@ -869,6 +871,8 @@ describe("OfflineManager credential (#4114)", () => {
     const { checker, pending } = controllableChecker();
     const mgr = withCredential(async () => "tok", checker);
     const older = mgr.checkNow();
+    // Let the older check reach checkHealth() before the newer one starts.
+    await vi.advanceTimersByTimeAsync(0);
     const newer = mgr.checkNow();
     await vi.advanceTimersByTimeAsync(0);
     pending[1]({ reachable: false, signInRefused: true });
@@ -876,6 +880,89 @@ describe("OfflineManager credential (#4114)", () => {
     pending[0]({ reachable: true });
     await older;
     expect(mgr.state).toBe("sign_in_refused");
+    mgr.dispose();
+  });
+
+  it("a newer check aborts the superseded check's request", async () => {
+    const signals: AbortSignal[] = [];
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+    const mgr = withCredential(async () => "tok");
+    await mgr.checkNow();
+    expect(mgr.state).toBe("online");
+    fetchMock.mockImplementation((_url, init) => {
+      const signal = init?.signal as AbortSignal;
+      signals.push(signal);
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("aborted")))
+      );
+    });
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+    // The aborted request is not a failure: the state stays online.
+    expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("a check superseded while reading the credential sends no request", async () => {
+    let release: (v: string) => void = () => {};
+    let calls = 0;
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    const mgr = withCredential(() => {
+      calls++;
+      return calls === 1 ? new Promise<string>((r) => (release = r)) : Promise.resolve("tok");
+    });
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    release("old");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    mgr.dispose();
+  });
+
+  it("a check superseded while reading the credential does not call the checker", async () => {
+    const { checker } = controllableChecker();
+    let release: (v: string) => void = () => {};
+    let calls = 0;
+    const mgr = withCredential(() => {
+      calls++;
+      return calls === 1 ? new Promise<string>((r) => (release = r)) : Promise.resolve("tok");
+    }, checker);
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    void mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checker.checkHealth).toHaveBeenCalledTimes(1);
+    release("old");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checker.checkHealth).toHaveBeenCalledTimes(1);
+    mgr.dispose();
+  });
+
+  it("a superseded check that settles first does not apply its answer", async () => {
+    const { checker, pending } = controllableChecker();
+    const mgr = withCredential(async () => "tok", checker);
+    const events: ConnectionStateEvent[] = [];
+    mgr.onStateChanged((e) => events.push(e));
+    const older = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    const newer = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    pending[0]({ reachable: false, signInRefused: true });
+    await older;
+    expect(events).toEqual([]);
+    pending[1]({ reachable: true });
+    await newer;
+    expect(mgr.state).toBe("online");
+    expect(events.map((e) => e.current)).not.toContain("sign_in_refused");
     mgr.dispose();
   });
 
@@ -898,6 +985,8 @@ describe("OfflineManager credential (#4114)", () => {
       checkHealth: async () => ({ reachable: true }),
     });
     const older = mgr.checkNow();
+    // Let the older check reach checkHealth() before the newer one starts.
+    await vi.advanceTimersByTimeAsync(0);
     const newer = mgr.checkNow();
     creds[1]("tok");
     await newer;
@@ -927,6 +1016,7 @@ describe("OfflineManager credential (#4114)", () => {
     const { checker, pending } = controllableChecker();
     const mgr = withCredential(async () => "tok", checker);
     const older = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
     void mgr.checkNow();
     await vi.advanceTimersByTimeAsync(0);
     pending[0]({ reachable: true });

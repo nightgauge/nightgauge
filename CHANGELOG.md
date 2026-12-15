@@ -19,7 +19,10 @@ changelog, and the release workflow refuses a tag that does not.
 - **A recheck after a credential change no longer returns a stale answer
   (#4131).** `OfflineManager.checkNow()` used to join a health check already
   in flight, which had read the old credential. It now starts a fresh check,
-  and a check that resolves late can no longer overwrite a newer result.
+  and a superseded check's answer is never applied, even when it settles
+  first. When
+  the check falls back to a direct `/v1/health` request, the superseded
+  request is now aborted instead of running to its 10-second timeout.
 
 ### Changed
 
