@@ -242,7 +242,7 @@ internal/platform/
 | `platform.license`             | (cached)                          | Current license features    |
 | `platform.validateLicense`     | `POST /v1/license/validate`       | Validate key + bind machine |
 | `platform.resolveSkill`        | `GET /v1/skills/{skillId}`        | Fetch skill content         |
-| `platform.submitAnalytics`     | `POST /v1/analytics/ingest`       | Ingest execution event      |
+| `platform.submitAnalytics`     | `POST /v1/analytics/events`       | Ingest execution event      |
 | `platform.getUsageSummary`     | `GET /v1/dashboard/usage/summary` | Usage dashboard data        |
 | `platform.getTeamMembers`      | `GET /v1/team/{teamId}/members`   | Team roster                 |
 | `platform.createPortalSession` | `POST /v1/auth/session`           | Billing portal redirect URL |

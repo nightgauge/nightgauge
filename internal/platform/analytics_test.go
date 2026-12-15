@@ -19,10 +19,7 @@ func TestAnalyticsService_Ingest_Online(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/analytics/events" {
 			received = true
-			jsonResponse(w, map[string]interface{}{
-				"accepted":     true,
-				"events_count": 2,
-			})
+			analyticsEventCreated(w)
 		}
 	}))
 	defer srv.Close()
@@ -40,7 +37,7 @@ func TestAnalyticsService_Ingest_Online(t *testing.T) {
 		{Type: "stage_complete", Timestamp: time.Now()},
 	}
 
-	svc.Ingest(context.Background(), "run-1", 42, events)
+	svc.Ingest(context.Background(), events)
 
 	if !received {
 		t.Error("analytics not sent to server")
@@ -62,7 +59,7 @@ func TestAnalyticsService_Ingest_Offline_Buffers(t *testing.T) {
 		{Type: "stage_start", Timestamp: time.Now()},
 	}
 
-	svc.Ingest(context.Background(), "run-1", 42, events)
+	svc.Ingest(context.Background(), events)
 
 	if svc.BufferedCount() != 1 {
 		t.Errorf("buffer = %d, want 1", svc.BufferedCount())
@@ -156,10 +153,7 @@ func TestAnalyticsService_GetUsageSummary_Online(t *testing.T) {
 
 func TestAnalyticsService_FlushBuffered(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, map[string]interface{}{
-			"accepted":     true,
-			"events_count": 1,
-		})
+		analyticsEventCreated(w)
 	}))
 	defer srv.Close()
 
@@ -173,8 +167,8 @@ func TestAnalyticsService_FlushBuffered(t *testing.T) {
 
 	// Buffer some events while offline
 	c.setMode(ModeOffline)
-	svc.Ingest(context.Background(), "run-1", 42, []AnalyticsEvent{{Type: "test", Timestamp: time.Now()}})
-	svc.Ingest(context.Background(), "run-2", 43, []AnalyticsEvent{{Type: "test", Timestamp: time.Now()}})
+	svc.Ingest(context.Background(), []AnalyticsEvent{{Type: "test", Timestamp: time.Now()}})
+	svc.Ingest(context.Background(), []AnalyticsEvent{{Type: "test", Timestamp: time.Now()}})
 
 	if svc.BufferedCount() != 2 {
 		t.Fatalf("buffer = %d, want 2", svc.BufferedCount())

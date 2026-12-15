@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,42 @@ type AnalyticsEvent struct {
 	Type      string                 `json:"type"`
 	Timestamp time.Time              `json:"timestamp"`
 	Data      map[string]interface{} `json:"data,omitempty"`
+}
+
+// analyticsEventWire is the request body POST /v1/analytics/events accepts:
+// ONE event per request, `eventType` (1-255 characters, required) plus an
+// optional free-form `metadata` object. The platform validates it strictly
+// and answers 422 for anything else — including the retired
+// `{run_id, issue_number, events: [...]}` batch shape that the stale
+// generated AnalyticsIngestRequest type still describes, which is why the
+// generated typed body must not be used for this route. Success is 201
+// (`{id}`), or 202 with no body for an account the platform discards.
+type analyticsEventWire struct {
+	EventType string                 `json:"eventType"`
+	Metadata  map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// analyticsOccurredAtKey carries the event's client-side time in metadata:
+// the route has no timestamp field and stamps rows with its receive time, so
+// an event delivered from the offline buffer would otherwise lose when it
+// happened.
+const analyticsOccurredAtKey = "occurredAt"
+
+// buildAnalyticsEventWire maps an AnalyticsEvent onto the route's body. Data
+// becomes metadata (copied, never mutated); the event time is added under
+// occurredAt unless the payload already sets that key.
+func buildAnalyticsEventWire(e AnalyticsEvent) analyticsEventWire {
+	meta := make(map[string]interface{}, len(e.Data)+1)
+	for k, v := range e.Data {
+		meta[k] = v
+	}
+	if _, set := meta[analyticsOccurredAtKey]; !set && !e.Timestamp.IsZero() {
+		meta[analyticsOccurredAtKey] = e.Timestamp.UTC().Format(time.RFC3339Nano)
+	}
+	if len(meta) == 0 {
+		meta = nil
+	}
+	return analyticsEventWire{EventType: e.Type, Metadata: meta}
 }
 
 // Note: ExecutionHistoryRunRecord (the wire shape PushPipelineRun/SyncTelemetry
@@ -305,7 +342,7 @@ type QueueSyncPayload struct {
 type AnalyticsService struct {
 	client     *Client
 	mu         sync.Mutex
-	buffer     []bufferedBatch             // Ingest-path retries
+	buffer     []AnalyticsEvent            // Ingest-path retries
 	runQueue   []ExecutionHistoryRunRecord // PushPipelineRun retries
 	eventQueue []PipelineEvent             // EmitPipelineEvent retries
 
@@ -316,6 +353,13 @@ type AnalyticsService struct {
 	// flush tick (#1103).
 	eventRejectStatus  int
 	eventRejectDropped int
+
+	// ingestRejectStatus / ingestRejectDropped are the same once-per-status
+	// bookkeeping for POST /v1/analytics/events: a 4xx there is a contract
+	// verdict, and replaying it from the buffer every flush tick is how a
+	// mismatched body became a steady stream of 422s.
+	ingestRejectStatus  int
+	ingestRejectDropped int
 
 	// sendGate, when set, decides whether anything may be sent at all: every
 	// write path (Ingest, PushPipelineRun, EmitPipelineEvent, SyncQueue,
@@ -333,12 +377,6 @@ type AnalyticsService struct {
 	// created on first use by phaseCoalescer.
 	phasesOnce sync.Once
 	phases     *phaseCoalescer
-}
-
-type bufferedBatch struct {
-	RunID       string
-	IssueNumber int
-	Events      []AnalyticsEvent
 }
 
 const (
@@ -404,44 +442,111 @@ func (s *AnalyticsService) dropBuffered() int {
 	return n
 }
 
-// Ingest sends analytics events to the platform. If offline, buffers locally.
-func (s *AnalyticsService) Ingest(ctx context.Context, runID string, issueNumber int, events []AnalyticsEvent) {
+// Ingest sends analytics events to POST /v1/analytics/events, one request
+// per event. Offline, or on a transient failure (transport error, 429, 5xx),
+// the event is buffered for the next flush; a permanent refusal (any other
+// 4xx) drops it, because re-sending the same body cannot change the answer.
+func (s *AnalyticsService) Ingest(ctx context.Context, events []AnalyticsEvent) {
 	if !s.sendAllowed() {
 		return
 	}
-	if !s.client.IsOnline() {
-		s.bufferEvents(runID, issueNumber, events)
-		return
-	}
-
-	apiEvents := make([]struct {
-		Data      *map[string]interface{} `json:"data,omitempty"`
-		Timestamp time.Time               `json:"timestamp"`
-		Type      string                  `json:"type"`
-	}, len(events))
-
 	for i, e := range events {
-		apiEvents[i].Type = e.Type
-		apiEvents[i].Timestamp = e.Timestamp
-		if e.Data != nil {
-			data := e.Data
-			apiEvents[i].Data = &data
+		if !s.client.IsOnline() {
+			s.bufferEvent(e)
+			continue
 		}
-	}
-
-	resp, err := s.client.api.AnalyticsIngestWithResponse(ctx, api.AnalyticsIngestJSONRequestBody{
-		RunId:       runID,
-		IssueNumber: issueNumber,
-		Events:      apiEvents,
-	})
-	if err != nil || resp.JSON200 == nil {
-		// Fire-and-forget: buffer on failure
-		s.bufferEvents(runID, issueNumber, events)
+		if _, retry := s.sendOrBuffer(ctx, e); retry {
+			// The platform is unreachable or busy: keep the rest for the
+			// next flush rather than spend a request on each now.
+			for _, rest := range events[i+1:] {
+				s.bufferEvent(rest)
+			}
+			return
+		}
 	}
 }
 
-// bufferEvents stores events locally for later flush.
-func (s *AnalyticsService) bufferEvents(runID string, issueNumber int, events []AnalyticsEvent) {
+// sendOrBuffer posts one event and settles its outcome: sent, buffered for
+// retry, or dropped as permanently rejected. It reports whether it was sent,
+// and whether it was buffered because the failure is worth retrying (the
+// caller then stops sending until the next flush).
+func (s *AnalyticsService) sendOrBuffer(ctx context.Context, e AnalyticsEvent) (sent, retry bool) {
+	err := s.ingestEventSync(ctx, e)
+	if err == nil {
+		return true, false
+	}
+	var rejected *analyticsRejectedError
+	if errors.As(err, &rejected) {
+		s.dropRejectedAnalyticsEvent(rejected)
+		return false, false
+	}
+	s.bufferEvent(e)
+	return false, true
+}
+
+// analyticsRejectedError is a refusal of an analytics event that re-sending
+// cannot fix: a 4xx other than 429 (422 contract, 400 body, 401/403 auth), or
+// an event the route would refuse, caught before it is sent (status 0).
+type analyticsRejectedError struct {
+	status int
+	detail string
+}
+
+func (e *analyticsRejectedError) Error() string {
+	if e.status == 0 {
+		return "analytics event not sent: " + e.detail
+	}
+	return fmt.Sprintf("analytics event: server returned %d (permanent — not retrying): %s", e.status, e.detail)
+}
+
+// ingestEventSync posts one event to POST /v1/analytics/events. It returns
+// nil on any 2xx, *analyticsRejectedError on a permanent refusal, and a plain
+// error for anything worth retrying.
+func (s *AnalyticsService) ingestEventSync(ctx context.Context, e AnalyticsEvent) error {
+	if e.Type == "" {
+		// The route requires a non-empty eventType; don't spend a request on
+		// a guaranteed 422.
+		return &analyticsRejectedError{detail: "empty event type"}
+	}
+	body, err := json.Marshal(buildAnalyticsEventWire(e))
+	if err != nil {
+		return &analyticsRejectedError{detail: fmt.Sprintf("marshal: %v", err)}
+	}
+	resp, err := s.client.api.AnalyticsIngestWithBodyWithResponse(ctx, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("analytics event POST: %w", err)
+	}
+	code := resp.StatusCode()
+	switch {
+	case code >= 200 && code < 300:
+		return nil
+	case code >= 400 && code < 500 && code != http.StatusTooManyRequests:
+		return &analyticsRejectedError{status: code, detail: truncate(strings.TrimSpace(string(resp.Body)), 300)}
+	default:
+		return fmt.Errorf("analytics event: server returned %d", code)
+	}
+}
+
+// dropRejectedAnalyticsEvent discards a permanently-refused event, logging
+// the refusal (with the server's reason) once per status and counting the
+// rest, so a contract mismatch is stated plainly instead of repeated forever.
+func (s *AnalyticsService) dropRejectedAnalyticsEvent(rejected *analyticsRejectedError) {
+	s.mu.Lock()
+	first := s.ingestRejectStatus != rejected.status
+	if first {
+		s.ingestRejectStatus = rejected.status
+		s.ingestRejectDropped = 1
+	} else {
+		s.ingestRejectDropped++
+	}
+	s.mu.Unlock()
+	if first {
+		log.Printf("platform: dropping analytics event — %v. Later events refused the same way are dropped without a log line.", rejected)
+	}
+}
+
+// bufferEvent stores an event locally for a later flush.
+func (s *AnalyticsService) bufferEvent(e AnalyticsEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -449,12 +554,7 @@ func (s *AnalyticsService) bufferEvents(runID string, issueNumber int, events []
 		// Drop oldest to prevent unbounded growth
 		s.buffer = s.buffer[1:]
 	}
-
-	s.buffer = append(s.buffer, bufferedBatch{
-		RunID:       runID,
-		IssueNumber: issueNumber,
-		Events:      events,
-	})
+	s.buffer = append(s.buffer, e)
 }
 
 // FlushBuffered pushes all buffered events to the platform. With the send
@@ -472,39 +572,25 @@ func (s *AnalyticsService) FlushBuffered(ctx context.Context) int {
 	}
 
 	s.mu.Lock()
-	pending := make([]bufferedBatch, len(s.buffer))
-	copy(pending, s.buffer)
+	pending := s.buffer
 	s.buffer = nil
 	s.mu.Unlock()
 
 	flushed := 0
-	for _, batch := range pending {
-		apiEvents := make([]struct {
-			Data      *map[string]interface{} `json:"data,omitempty"`
-			Timestamp time.Time               `json:"timestamp"`
-			Type      string                  `json:"type"`
-		}, len(batch.Events))
-
-		for i, e := range batch.Events {
-			apiEvents[i].Type = e.Type
-			apiEvents[i].Timestamp = e.Timestamp
-			if e.Data != nil {
-				data := e.Data
-				apiEvents[i].Data = &data
+	for i, e := range pending {
+		sent, retry := s.sendOrBuffer(ctx, e)
+		if sent {
+			flushed++
+		}
+		if retry {
+			// One transient failure (transport error, 429, 5xx) ends this
+			// flush: the rest wait for the next tick instead of each costing
+			// a request against a platform that is down or rate-limiting.
+			for _, rest := range pending[i+1:] {
+				s.bufferEvent(rest)
 			}
+			break
 		}
-
-		resp, err := s.client.api.AnalyticsIngestWithResponse(ctx, api.AnalyticsIngestJSONRequestBody{
-			RunId:       batch.RunID,
-			IssueNumber: batch.IssueNumber,
-			Events:      apiEvents,
-		})
-		if err != nil || resp.JSON200 == nil {
-			// Re-buffer on failure
-			s.bufferEvents(batch.RunID, batch.IssueNumber, batch.Events)
-			continue
-		}
-		flushed += len(batch.Events)
 	}
 
 	// Flush buffered pipeline run records — or drop them, once the run gate
@@ -572,7 +658,7 @@ func (s *AnalyticsService) StartAutoFlush(ctx context.Context) {
 	}()
 }
 
-// BufferedCount returns the number of buffered batches.
+// BufferedCount returns the number of buffered analytics events.
 func (s *AnalyticsService) BufferedCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
