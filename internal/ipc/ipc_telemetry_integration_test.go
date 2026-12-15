@@ -150,9 +150,10 @@ func telemetryPlatformHandlers(t *testing.T, captured *[]capturedRequest, mu *sy
 			mu.Lock()
 			*captured = append(*captured, capturedRequest{r.Method, r.URL.Path, body})
 			mu.Unlock()
+			// The platform route answers 201 {id} for a stored event.
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			json.NewEncoder(w).Encode(map[string]interface{}{"accepted": true, "events_count": 1}) //nolint:errcheck
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]interface{}{"id": "00000000-0000-4000-8000-000000000001"}) //nolint:errcheck
 		},
 	}
 }
@@ -515,6 +516,17 @@ func TestIPCTelemetry_SubmitAnalytics_ReachesEndpoint(t *testing.T) {
 	for _, c := range captured {
 		if c.path == "/v1/analytics/events" {
 			analyticsCount++
+			// The route takes {eventType, metadata}; anything else is a 422.
+			var body struct {
+				EventType string                 `json:"eventType"`
+				Metadata  map[string]interface{} `json:"metadata"`
+			}
+			if err := json.Unmarshal(c.body, &body); err != nil {
+				t.Fatalf("analytics body is not JSON: %v (%s)", err, c.body)
+			}
+			if body.EventType != "pipeline_run_completed" || body.Metadata["outcome"] != "success" {
+				t.Errorf("analytics body = %s, want eventType pipeline_run_completed with the payload as metadata", c.body)
+			}
 		}
 	}
 	if analyticsCount == 0 {

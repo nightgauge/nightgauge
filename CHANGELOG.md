@@ -25,6 +25,19 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Pipeline telemetry events reach the platform again instead of being
+  refused and retried forever.** The daemon posted analytics events to
+  `POST /v1/analytics/events` as a `{run_id, issue_number, events: [...]}`
+  batch, but the route takes one `{eventType, metadata}` event per request,
+  so every post was refused with 422. Each refused batch went back into the
+  buffer and was re-sent every 30 seconds, so the request rate grew for as
+  long as the daemon ran. Events are now sent one per request in the route's
+  shape, with the event time in `metadata.occurredAt`; 201 and 202 count as
+  delivered, and a 4xx other than 429 drops the event with one log line
+  instead of replaying it. A 429, 5xx or network error ends the flush, so a
+  platform that is down or rate-limiting gets one request per tick, not one
+  per buffered event.
+
 - **A superseded platform health check no longer holds its IPC request open
   (#4135).** When a newer check replaces one still in flight, the extension
   now releases the older request and its timer at once instead of waiting for

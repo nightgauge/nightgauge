@@ -7,13 +7,12 @@
  * No PII, source code filenames, or issue content in the payload — only
  * numerical metrics and categorical labels.
  *
- * The wire body's `data` field name (not `metadata`) is dictated by the
- * OpenAPI `AnalyticsIngestRequest.events[].data` schema
- * (api/generated/ts/platform-api.ts) — this builder's `payload` field maps
- * 1:1 onto it via PlatformSubmitAnalyticsParams.Payload → AnalyticsEvent.Data,
- * so no local field is ever literally named `data`/`metadata` here; verified
- * as part of the platform contract alignment review (no drift found on this
- * hop). `schema_version` is embedded inside `payload` (the endpoint's schema
+ * The route takes one event per request as `{eventType, metadata}`; the Go
+ * daemon (AnalyticsService.Ingest) maps `eventType` onto `eventType` and this
+ * builder's `payload` onto `metadata`, adding the event time as
+ * `metadata.occurredAt`. The generated `AnalyticsIngestRequest` batch type in
+ * api/generated/ts/platform-api.ts is stale and is NOT the wire shape.
+ * `schema_version` is embedded inside `payload` (the endpoint's schema
  * has no top-level envelope field for it) so the platform can evolve how it
  * parses this specific event's shape without an unversioned payload change.
  *

@@ -2477,10 +2477,16 @@ func (s *Server) registerMethods() {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		if s.getAnalyticsSvc() != nil && s.TelemetryAllowed() {
+			// The extension stamps the event when it happened; fall back to
+			// now when it did not, or sent something unparseable.
+			ts, err := time.Parse(time.RFC3339Nano, p.Timestamp)
+			if err != nil {
+				ts = time.Now()
+			}
 			// Fire-and-forget: buffer locally, return immediately
-			s.getAnalyticsSvc().Ingest(ctx, "", 0, []platform.AnalyticsEvent{{
+			s.getAnalyticsSvc().Ingest(ctx, []platform.AnalyticsEvent{{
 				Type:      p.EventType,
-				Timestamp: time.Now(),
+				Timestamp: ts,
 				Data:      p.Payload,
 			}})
 		}

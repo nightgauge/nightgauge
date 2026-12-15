@@ -38,7 +38,7 @@ func TestAnalyticsService_SendGate(t *testing.T) {
 	c.setMode(ModeOffline)
 	svc.PushPipelineRun(context.Background(), ExecutionHistoryRunRecord{IssueNumber: 1})
 	svc.EmitPipelineEvent(context.Background(), PipelineEvent{IssueNumber: 1, EventType: "stage_started", Stage: "feature-dev", Timestamp: time.Now(), SchemaVersion: "1"})
-	svc.Ingest(context.Background(), "", 1, []AnalyticsEvent{{Type: "pipeline_execution", Timestamp: time.Now()}})
+	svc.Ingest(context.Background(), []AnalyticsEvent{{Type: "pipeline_execution", Timestamp: time.Now()}})
 	waitFor(t, "one buffered item of each kind", func() bool {
 		return svc.RunQueueCount() == 1 && svc.EventQueueCount() == 1 && svc.BufferedCount() == 1
 	})
@@ -49,7 +49,7 @@ func TestAnalyticsService_SendGate(t *testing.T) {
 	c.setMode(ModeOnline)
 	svc.PushPipelineRun(context.Background(), ExecutionHistoryRunRecord{IssueNumber: 2})
 	svc.EmitPipelineEvent(context.Background(), PipelineEvent{IssueNumber: 2, EventType: "stage_started", Stage: "feature-dev", Timestamp: time.Now(), SchemaVersion: "1"})
-	svc.Ingest(context.Background(), "", 2, []AnalyticsEvent{{Type: "pipeline_execution", Timestamp: time.Now()}})
+	svc.Ingest(context.Background(), []AnalyticsEvent{{Type: "pipeline_execution", Timestamp: time.Now()}})
 	svc.SyncQueue(context.Background(), QueueSyncPayload{MachineID: "m", Origin: "local_cli", Items: []QueueSyncItem{{IssueNumber: 2, Title: "t", Status: "pending"}}})
 	if res := svc.SyncTelemetry(context.Background(), []state.V2RunRecord{{IssueNumber: 2}}, "o/r"); res.Synced != 0 || len(res.Errors) == 0 {
 		t.Errorf("SyncTelemetry with the gate closed = %+v, want nothing synced and a reason", res)
