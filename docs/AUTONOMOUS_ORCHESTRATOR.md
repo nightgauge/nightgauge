@@ -221,7 +221,9 @@ See [docs/FOCUS_MODE.md](FOCUS_MODE.md) for the full focus mode reference.
 The scheduler maintains N concurrent pipeline slots (default: 3). On each scan
 cycle:
 
-1. Count available slots (`max_concurrent - running_count`)
+1. Count available slots (`max_concurrent - running_count`). In `serve`,
+   slots held by headless trigger runs in the shared workspace pool count
+   against both the global ceiling and each repository's per-repo cap (#3708)
 2. Take the top N candidates from any repo (cross-repo by design)
 3. Safety-check each candidate before dispatch
 4. Enqueue into the existing pipeline scheduler

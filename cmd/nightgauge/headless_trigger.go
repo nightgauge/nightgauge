@@ -57,14 +57,15 @@ func headlessTriggerRelay(host headlessTriggerHost, triggers platform.AgentComma
 }
 
 // newHeadlessTriggers builds the handler that executes a headless trigger.
-// Its runs share the daemon's headless trigger slots for workspaceRoot, so at
-// most the workspace max-concurrent, held to throttle, run at once (#3673).
+// Its runs share the daemon's workspace slots for workspaceRoot with serve's
+// autonomous scheduler, so together at most the workspace max-concurrent,
+// held to throttle, and each repo's cap run at once (#3673, #3708).
 func newHeadlessTriggers(ctx context.Context, platformClient *platform.Client, host headlessTriggerHost,
 	workspaceRoot string, served func() (platform.WorkspaceDeclaration, error),
 	throttle *orchestrator.DispatchThrottle) *headlesstrigger.Handler {
 	runner := boundedHeadlessTriggerRunner{
 		inner: newHeadlessTriggerRunner(workspaceRoot),
-		slots: daemonHeadlessTriggerSlots.forWorkspace(workspaceRoot, throttle),
+		slots: daemonWorkspaceSlots.forWorkspace(workspaceRoot, throttle),
 		busy:  host.TriggerIssueRunning,
 	}
 	h := headlesstrigger.New(ctx, headlesstrigger.Config{
@@ -88,96 +89,37 @@ func newHeadlessTriggers(ctx context.Context, platformClient *platform.Client, h
 // running elsewhere while it waited for a slot; its run is never started.
 var errHeadlessTriggerDeduped = errors.New("already-running: the issue started running while this trigger waited for a slot")
 
-// headlessTriggerSlots bounds the headless trigger runs one daemon executes at
-// once (#3673). The ceiling is read at every acquire and wake, so a config
-// edit or a throttle change reaches runs already waiting.
-type headlessTriggerSlots struct {
-	ceiling  func() int
-	throttle *orchestrator.DispatchThrottle
-
-	mu      sync.Mutex
-	running int
-	freed   chan struct{} // closed and replaced at each release
-}
-
-func newHeadlessTriggerSlots(ceiling func() int, throttle *orchestrator.DispatchThrottle) *headlessTriggerSlots {
-	return &headlessTriggerSlots{ceiling: ceiling, throttle: throttle, freed: make(chan struct{})}
-}
-
-// limit is the configured ceiling (at least 1) held to the throttle in force;
-// a throttle of 0 holds every run.
-func (s *headlessTriggerSlots) limit() int {
-	configured := s.ceiling()
-	if configured < 1 {
-		configured = 1
-	}
-	return s.throttle.Ceiling(configured)
-}
-
-// acquire waits for a slot, or for ctx. waiting is called once, with the
-// running count and limit, when the run has to wait.
-func (s *headlessTriggerSlots) acquire(ctx context.Context, waiting func(running, limit int)) (func(), error) {
-	notified := false
-	for {
-		var changed <-chan struct{}
-		if s.throttle != nil {
-			changed = s.throttle.Changed()
-		}
-		limit := s.limit()
-		s.mu.Lock()
-		if s.running < limit {
-			s.running++
-			s.mu.Unlock()
-			var once sync.Once
-			return func() { once.Do(s.release) }, nil
-		}
-		freed, running := s.freed, s.running
-		s.mu.Unlock()
-		if !notified && waiting != nil {
-			waiting(running, limit)
-			notified = true
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-freed:
-		case <-changed:
-		}
-	}
-}
-
-func (s *headlessTriggerSlots) release() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.running--
-	close(s.freed)
-	s.freed = make(chan struct{})
-}
-
-// headlessTriggerSlotPools holds one slot pool per workspace, shared by the
-// handlers of every platform agent serving it.
-type headlessTriggerSlotPools struct {
+// workspaceSlotPools holds one slot pool per workspace, shared by the
+// handlers of every platform agent serving it and by serve's autonomous
+// scheduler (#3673, #3708).
+type workspaceSlotPools struct {
 	mu    sync.Mutex
-	pools map[string]*headlessTriggerSlots
+	pools map[string]*orchestrator.WorkspaceSlotPool
 }
 
-var daemonHeadlessTriggerSlots headlessTriggerSlotPools
+var daemonWorkspaceSlots workspaceSlotPools
 
-func (p *headlessTriggerSlotPools) forWorkspace(workspaceRoot string, throttle *orchestrator.DispatchThrottle) *headlessTriggerSlots {
+// unreadableConfigSlotLimit is the global and per-repo slot limit while the
+// workspace config cannot be read.
+const unreadableConfigSlotLimit = 1
+
+func (p *workspaceSlotPools) forWorkspace(workspaceRoot string, throttle *orchestrator.DispatchThrottle) *orchestrator.WorkspaceSlotPool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if s, ok := p.pools[workspaceRoot]; ok {
 		return s
 	}
 	if p.pools == nil {
-		p.pools = map[string]*headlessTriggerSlots{}
+		p.pools = map[string]*orchestrator.WorkspaceSlotPool{}
 	}
-	s := newHeadlessTriggerSlots(func() int {
+	s := orchestrator.NewWorkspaceSlotPool(func(repo string) (int, int) {
 		cfg, err := config.Load(workspaceRoot)
 		if err != nil {
-			return 1
+			// An unreadable config serializes the workspace until it reads.
+			return unreadableConfigSlotLimit, unreadableConfigSlotLimit
 		}
-		return config.ResolvedMaxConcurrent(cfg)
+		c := config.ResolveConcurrency(cfg)
+		return c.WorkspaceMax, c.CapForRepo(repo)
 	}, throttle)
 	p.pools[workspaceRoot] = s
 	return s
@@ -187,15 +129,15 @@ func (p *headlessTriggerSlotPools) forWorkspace(workspaceRoot string, throttle *
 // at all when the issue started running elsewhere while it waited.
 type boundedHeadlessTriggerRunner struct {
 	inner headlesstrigger.Runner
-	slots *headlessTriggerSlots
+	slots *orchestrator.WorkspaceSlotPool
 	busy  func(repo string, issueNumber int) bool
 }
 
 func (r boundedHeadlessTriggerRunner) Run(ctx context.Context, req headlesstrigger.Request) (headlesstrigger.Result, error) {
 	waited := false
-	release, err := r.slots.acquire(ctx, func(running, limit int) {
+	release, err := r.slots.Acquire(ctx, req.Repo, func(running, limit int) {
 		waited = true
-		log.Printf("[nightgauge] headless trigger %s#%d: waiting for a headless trigger slot (%d/%d running)",
+		log.Printf("[nightgauge] headless trigger %s#%d: waiting for a workspace slot (%d/%d running)",
 			req.Repo, req.IssueNumber, running, limit)
 	})
 	if err != nil {

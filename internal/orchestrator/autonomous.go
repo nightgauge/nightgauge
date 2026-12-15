@@ -1197,6 +1197,11 @@ type AutonomousScheduler struct {
 	// opens slots (#2337), never a second time here. Nil caps nothing.
 	dispatchThrottle *DispatchThrottle
 
+	// slotPool is the workspace slot pool this scheduler shares with the
+	// daemon's headless trigger runs (#3708). Its held slots count against
+	// the global ceiling and each repo's cap. Nil shares nothing.
+	slotPool *WorkspaceSlotPool
+
 	// onStatusChange is fired whenever state.Status transitions. Used by the
 	// IPC server to push an `autonomous.statusChanged` event to the VSCode
 	// extension so the status bar badge stays in sync without polling.
@@ -2116,6 +2121,89 @@ func (as *AutonomousScheduler) SetDispatchThrottle(d *DispatchThrottle) {
 	})
 }
 
+// SetSlotPool shares the workspace's run slots with the daemon's headless
+// trigger runs (#3708): slots a trigger holds count against this scheduler's
+// global ceiling and per-repo caps, and this scheduler's running runs count
+// against the trigger's. A released trigger slot wakes the dispatch loop.
+// Call before Run().
+func (as *AutonomousScheduler) SetSlotPool(p *WorkspaceSlotPool) {
+	as.slotPool = p
+	if p == nil {
+		return
+	}
+	p.SetHolder(as)
+	p.SetReleaseHook(func() {
+		select {
+		case as.rescanCh <- struct{}{}:
+		default:
+		}
+	})
+}
+
+// SlotsHeld implements SlotHolder: every run in this scheduler's running set,
+// pending queue items included. The queue dequeues a pending item without
+// consulting the pool, so a trigger must count it as taken (#3708 review).
+func (as *AutonomousScheduler) SlotsHeld() (int, map[string]int) {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	total, byRepo := 0, map[string]int{}
+	for _, r := range as.state.Running {
+		total++
+		byRepo[r.Repo]++
+	}
+	return total, byRepo
+}
+
+// admitToRunning appends item to the running set unless, re-checked against
+// the shared slot pool, no slot is left for it (#3708 review). With a pool the
+// re-check and the append happen under the pool's admission lock, so a
+// trigger's Acquire cannot take the same slot between them. Reports whether
+// the item was admitted. Must be called without as.mu held.
+func (as *AutonomousScheduler) admitToRunning(item CandidateItem) bool {
+	appendRunning := func() {
+		as.mu.Lock()
+		as.state.Running = append(as.state.Running, RunningItem{
+			Repo:      item.Repo,
+			Number:    item.Number,
+			Title:     item.Title,
+			StartedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+		as.mu.Unlock()
+	}
+	if as.slotPool == nil {
+		appendRunning()
+		return true
+	}
+	admitted := false
+	as.slotPool.Admit(func() {
+		if as.slotAvailability().available <= 0 {
+			return
+		}
+		if cap := as.maxConcurrentForRepo(item.Repo); cap > 0 && as.runningCountFrom(item.Repo) >= cap {
+			return
+		}
+		appendRunning()
+		admitted = true
+	})
+	return admitted
+}
+
+// wakeSlotPool lets a trigger waiting on the shared pool re-check. Safe with
+// or without as.mu held: the pool never takes as.mu under its own lock.
+func (as *AutonomousScheduler) wakeSlotPool() {
+	if as.slotPool != nil {
+		as.slotPool.Wake()
+	}
+}
+
+// slotPoolHeldFor is the slots the shared pool holds in repo; 0 without one.
+func (as *AutonomousScheduler) slotPoolHeldFor(repo string) int {
+	if as.slotPool == nil {
+		return 0
+	}
+	return as.slotPool.HeldFor(repo)
+}
+
 // dispatchesWithoutExtension reports whether this scheduler starts the runs
 // it dispatches itself (the Go queue, or the cloud dispatcher) rather than
 // handing them to the extension, which applies the throttle on its own.
@@ -2459,6 +2547,7 @@ func sameRepoSet(a, b []depgraph.RepoConfig) bool {
 // pruneStateToRepos removes completed, failed, and running entries whose repo
 // is not in the allowed set. Also cleans per-issue backoff and failure maps.
 func (as *AutonomousScheduler) pruneStateToRepos(allowed map[string]bool) {
+	defer as.wakeSlotPool()
 	as.mu.Lock()
 	defer as.mu.Unlock()
 
@@ -3125,6 +3214,7 @@ func (as *AutonomousScheduler) SetMaxConcurrent(n int) (int, int) {
 		return prev, prev
 	}
 	as.config.MaxConcurrent = n
+	as.wakeSlotPool()
 	// Wake the loop so the new ceiling is applied immediately rather than
 	// waiting for the next ScanInterval tick.
 	select {
@@ -4572,11 +4662,14 @@ dispatchLoop:
 		case dispatchStopRepo:
 			continue
 		}
+		// Counted only once the item joins the running set: a refused or
+		// deferred item started nothing (#3708).
+		if !as.enqueueItem(ctx, item) {
+			continue
+		}
 		if as.safetyRails != nil {
 			as.safetyRails.RecordPipelineStart()
 		}
-
-		as.enqueueItem(ctx, item)
 		dispatched++
 	}
 
@@ -5810,7 +5903,9 @@ func (as *AutonomousScheduler) dispatchStopFor(item CandidateItem, remaining int
 	return dispatchClear
 }
 
-func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateItem) {
+// enqueueItem dispatches item and reports whether it joined the running set;
+// false means it was refused or deferred and started nothing.
+func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateItem) bool {
 	// Defense-in-depth for the self-repo guard (#292): every dispatch path
 	// funnels through here, so even a candidate that slipped past the
 	// prioritize-level gate (or a future path that forgets it) is refused
@@ -5819,7 +5914,7 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 		log.Printf("autonomous: enqueueItem REFUSED %s#%d — self-repo guard (#292); work it interactively or set autonomous.allow_self_repo",
 			item.Repo, item.Number)
 		as.raiseSelfRepoRefusal(item.Repo, item.Number, item.Title)
-		return
+		return false
 	}
 	// The eligibility gate (#2130) runs here, before the running set, the
 	// dispatcher (local or cloud) or the extension's onDispatch callback sees
@@ -5831,19 +5926,17 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 		Author: item.AuthorLogin, Labels: item.Labels, LabelsComplete: !item.LabelsTruncated}); !d.Eligible {
 		log.Printf("autonomous: enqueueItem REFUSED %s#%d — %s", item.Repo, item.Number, d.Reason)
 		as.raiseUntrustedAuthorSkip(owner, repoName, item.Number, item.Title, d, "dispatch")
-		return
+		return false
 	}
 	log.Printf("autonomous: dispatching %s#%d (%s)", item.Repo, item.Number, item.Title)
 
-	// Add to running set
-	as.mu.Lock()
-	as.state.Running = append(as.state.Running, RunningItem{
-		Repo:      item.Repo,
-		Number:    item.Number,
-		Title:     item.Title,
-		StartedAt: time.Now().UTC().Format(time.RFC3339),
-	})
-	as.mu.Unlock()
+	// Add to running set. A headless trigger may have taken the last slot
+	// since the fill pass counted: the item then stays on the board for the
+	// next cycle (#3708).
+	if !as.admitToRunning(item) {
+		log.Printf("autonomous: deferring %s#%d — a headless trigger run holds the slot it was counted against", item.Repo, item.Number)
+		return false
+	}
 	as.persistState()
 
 	// Route through the Dispatcher interface when set (preferred path).
@@ -5852,7 +5945,7 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 		if _, err := as.dispatcher.Dispatch(ctx, item); err != nil {
 			log.Printf("autonomous: dispatcher error for %s#%d: %v", item.Repo, item.Number, err)
 		}
-		return
+		return true
 	}
 
 	// Legacy path: dispatch via callback (IPC → TypeScript HeadlessOrchestrator)
@@ -5882,6 +5975,7 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 			}
 		})
 	}
+	return true
 }
 
 // onPipelineComplete is called when a pipeline run finishes.
@@ -5985,6 +6079,8 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 		as.providerKeyGate().MarkFingerprintBillingRejected(c.ProviderKey.Fingerprint, fmt.Sprintf("%s#%d", repo, issue))
 	}
 
+	// Runs after the deferred unlock: the run below leaves state.Running.
+	defer as.wakeSlotPool()
 	as.mu.Lock()
 	defer as.mu.Unlock()
 
@@ -7777,6 +7873,7 @@ func (as *AutonomousScheduler) recoverOrphanedRunningItems(ctx context.Context, 
 	as.mu.Lock()
 	as.state.Running = nil
 	as.mu.Unlock()
+	as.wakeSlotPool()
 	as.persistState()
 
 	if recovered > 0 {
@@ -8236,12 +8333,13 @@ func (as *AutonomousScheduler) anyRunningFrom(repo string) bool {
 }
 
 // runningCountFrom returns the number of currently-running items for the
-// given repo. Used to enforce per-repo concurrency caps. Must be called
-// without as.mu held.
+// given repo, including slots a headless trigger holds in the shared pool
+// (#3708). Used to enforce per-repo concurrency caps. Must be called without
+// as.mu held.
 func (as *AutonomousScheduler) runningCountFrom(repo string) int {
+	count := as.slotPoolHeldFor(repo)
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	count := 0
 	for _, r := range as.state.Running {
 		if r.Repo == repo {
 			count++
@@ -8395,6 +8493,13 @@ func (as *AutonomousScheduler) slotAvailability() slotAvailability {
 		pendingKeys[repoIssueKey(it.Repo, it.IssueNumber)] = true
 	}
 
+	// Slots a headless trigger holds in the shared pool (#3708). Read before
+	// as.mu: the pool has its own lock.
+	poolHeld := 0
+	if as.slotPool != nil {
+		poolHeld = as.slotPool.HeldTotal()
+	}
+
 	as.mu.Lock()
 	running := 0
 	for _, r := range as.state.Running {
@@ -8402,7 +8507,7 @@ func (as *AutonomousScheduler) slotAvailability() slotAvailability {
 			running++
 		}
 	}
-	globalAvail := as.dispatchCeilingLocked() - running
+	globalAvail := as.dispatchCeilingLocked() - running - poolHeld
 	repos := as.repos
 	reserved, released := as.pendingReservationsLocked(pendingItems, time.Now())
 	as.mu.Unlock()

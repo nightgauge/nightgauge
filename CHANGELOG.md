@@ -25,6 +25,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Headless trigger runs and serve's autonomous scheduler now share one slot
+  pool (#3708).** Before, each side counted only its own runs, so together
+  they could run up to twice the workspace's `max_concurrent`. Now a trigger
+  waits while autonomous runs fill the workspace or its repository's cap, and
+  the scheduler counts slots that triggers hold against its global and
+  per-repo limits.
+
 - **A superseded platform health check no longer holds its IPC request open
   (#4135).** When a newer check replaces one still in flight, the extension
   now releases the older request and its timer at once instead of waiting for

@@ -505,7 +505,7 @@ func runTriggers(t *testing.T, ctx context.Context, runner headlesstrigger.Runne
 // once a slot frees (#3673).
 func TestBoundedHeadlessTriggerRunner_HoldsTheConfiguredLimit(t *testing.T) {
 	inner := &blockingTriggerRunner{release: make(chan struct{})}
-	r := boundedHeadlessTriggerRunner{inner: inner, slots: newHeadlessTriggerSlots(func() int { return 2 }, nil)}
+	r := boundedHeadlessTriggerRunner{inner: inner, slots: orchestrator.NewWorkspaceSlotPool(slotLimits(2), nil)}
 	wg, errs := runTriggers(t, context.Background(), r, 5)
 	waitUntil(t, "two runs", func() bool { running, _, _ := inner.snapshot(); return running == 2 })
 	time.Sleep(50 * time.Millisecond)
@@ -530,7 +530,7 @@ func TestBoundedHeadlessTriggerRunner_HeldToTheThrottle(t *testing.T) {
 	throttle := orchestrator.NewDispatchThrottle()
 	throttle.Set(&platform.WorkspaceThrottle{MaxConcurrent: 1}, true)
 	inner := &blockingTriggerRunner{release: make(chan struct{})}
-	r := boundedHeadlessTriggerRunner{inner: inner, slots: newHeadlessTriggerSlots(func() int { return 3 }, throttle)}
+	r := boundedHeadlessTriggerRunner{inner: inner, slots: orchestrator.NewWorkspaceSlotPool(slotLimits(3), throttle)}
 	wg, _ := runTriggers(t, context.Background(), r, 3)
 	waitUntil(t, "one run", func() bool { running, _, _ := inner.snapshot(); return running == 1 })
 	time.Sleep(50 * time.Millisecond)
@@ -551,7 +551,7 @@ func TestBoundedHeadlessTriggerRunner_DedupesAfterTheWait(t *testing.T) {
 	busy := false
 	r := boundedHeadlessTriggerRunner{
 		inner: inner,
-		slots: newHeadlessTriggerSlots(func() int { return 1 }, nil),
+		slots: orchestrator.NewWorkspaceSlotPool(slotLimits(1), nil),
 		busy: func(string, int) bool {
 			mu.Lock()
 			defer mu.Unlock()
@@ -583,44 +583,15 @@ func TestBoundedHeadlessTriggerRunner_DedupesAfterTheWait(t *testing.T) {
 	}
 }
 
-// Cancelling a waiting run returns the context error and leaks no slot.
-func TestHeadlessTriggerSlots_CancelWhileWaitingLeaksNoSlot(t *testing.T) {
-	slots := newHeadlessTriggerSlots(func() int { return 1 }, nil)
-	release, err := slots.acquire(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	got := make(chan error, 1)
-	go func() { _, err := slots.acquire(ctx, nil); got <- err }()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	if err := <-got; !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
-	release()
-	release() // idempotent
-	again, err := slots.acquire(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again()
-	slots.mu.Lock()
-	defer slots.mu.Unlock()
-	if slots.running != 0 {
-		t.Fatalf("running = %d after every release, want 0", slots.running)
-	}
-}
-
 // A workspace's pool takes its limit from the workspace concurrency config,
 // and every handler serving that workspace shares it (#3673).
-func TestHeadlessTriggerSlotPools_ForWorkspace(t *testing.T) {
-	var pools headlessTriggerSlotPools
+func TestWorkspaceSlotPools_ForWorkspace(t *testing.T) {
+	var pools workspaceSlotPools
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, ".nightgauge", "config.yaml"),
 		"owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 3\n")
 	s := pools.forWorkspace(root, nil)
-	if got := s.limit(); got != 3 {
+	if got := s.Limit(); got != 3 {
 		t.Fatalf("limit = %d, want the configured workspace_max 3", got)
 	}
 	if pools.forWorkspace(root, nil) != s {
@@ -632,7 +603,105 @@ func TestHeadlessTriggerSlotPools_ForWorkspace(t *testing.T) {
 	}
 	broken := t.TempDir()
 	writeTestFile(t, filepath.Join(broken, ".nightgauge", "config.yaml"), "concurrency: [\n")
-	if got := pools.forWorkspace(broken, nil).limit(); got != 1 {
+	brokenPool := pools.forWorkspace(broken, nil)
+	if got := brokenPool.Limit(); got != 1 {
 		t.Errorf("limit with an unreadable config = %d, want 1", got)
 	}
+	release, err := brokenPool.Acquire(context.Background(), "acme/web", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+// fakeSlotHolder stands in for serve's autonomous scheduler (#3708).
+type fakeSlotHolder struct {
+	mu     sync.Mutex
+	byRepo map[string]int
+}
+
+func (h *fakeSlotHolder) SlotsHeld() (int, map[string]int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	total, out := 0, map[string]int{}
+	for r, n := range h.byRepo {
+		total += n
+		out[r] = n
+	}
+	return total, out
+}
+
+func (h *fakeSlotHolder) set(repo string, n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.byRepo[repo] = n
+}
+
+// A trigger waits while autonomous runs fill every workspace slot, and runs
+// once one frees (#3708).
+func TestBoundedHeadlessTriggerRunner_WaitsForTheAutonomousScheduler(t *testing.T) {
+	pool := orchestrator.NewWorkspaceSlotPool(slotLimits(2), nil)
+	holder := &fakeSlotHolder{byRepo: map[string]int{"acme/web": 2}}
+	pool.SetHolder(holder)
+	inner := &blockingTriggerRunner{release: make(chan struct{})}
+	close(inner.release)
+	r := boundedHeadlessTriggerRunner{inner: inner, slots: pool}
+	wg, errs := runTriggers(t, context.Background(), r, 1)
+	time.Sleep(50 * time.Millisecond)
+	if _, _, runs := inner.snapshot(); runs != 0 {
+		t.Fatalf("trigger ran with every slot held by autonomous runs")
+	}
+	holder.set("acme/web", 1)
+	pool.Wake()
+	wg.Wait()
+	if _, _, runs := inner.snapshot(); runs != 1 || errs[0] != nil {
+		t.Fatalf("runs %d err %v, want the trigger run once a slot freed", runs, errs[0])
+	}
+}
+
+type failingTriggerRunner struct{}
+
+func (failingTriggerRunner) Run(context.Context, headlesstrigger.Request) (headlesstrigger.Result, error) {
+	return headlesstrigger.Result{}, errors.New("boom")
+}
+
+// A failing run returns its slot (#3708).
+func TestBoundedHeadlessTriggerRunner_FailureReleasesTheSlot(t *testing.T) {
+	pool := orchestrator.NewWorkspaceSlotPool(slotLimits(1), nil)
+	r := boundedHeadlessTriggerRunner{inner: failingTriggerRunner{}, slots: pool}
+	if _, err := r.Run(context.Background(), headlesstrigger.Request{Repo: "acme/api", IssueNumber: 1}); err == nil {
+		t.Fatal("want the inner error")
+	}
+	if held, byRepo := pool.Held(); held != 0 || len(byRepo) != 0 {
+		t.Fatalf("held %d %v after a failed run, want 0", held, byRepo)
+	}
+}
+
+// The workspace pool reads each repo's cap from the concurrency config.
+func TestWorkspaceSlotPools_PerRepoCapFromConfig(t *testing.T) {
+	var pools workspaceSlotPools
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ".nightgauge", "config.yaml"),
+		"owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 3\n  per_repo_max: 1\n")
+	s := pools.forWorkspace(root, nil)
+	release, err := s.Acquire(context.Background(), "acme/api", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.Acquire(ctx, "acme/api", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second acquire in a capped repo: err = %v, want it to wait", err)
+	}
+	other, err := s.Acquire(context.Background(), "acme/web", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+}
+
+// slotLimits is a pool limit of n with no per-repo cap.
+func slotLimits(n int) func(string) (int, int) {
+	return func(string) (int, int) { return n, 0 }
 }
