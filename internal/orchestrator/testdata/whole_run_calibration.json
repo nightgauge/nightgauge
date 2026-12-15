@@ -1,0 +1,583 @@
+{
+  "_comment": "Shared parity fixture for the whole-run p75 cohort (#3364, #3496). Asserted by internal/orchestrator/preflight_estimate_test.go and packages/nightgauge/tests/utils/wholeRunCalibration.test.ts; change both implementations together.",
+  "cases": [
+    {
+      "name": "below the minimum sample count",
+      "size": "M",
+      "planned": {},
+      "runs": [
+        {
+          "totalCostUsd": 2,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 3,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 9,
+          "sizeLabel": "S",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-03T00:00:00Z"
+        }
+      ],
+      "expected": {
+        "costUsd": null,
+        "sampleCount": 2,
+        "source": "none"
+      }
+    },
+    {
+      "name": "same-size cohort, nearest-rank p75",
+      "size": "M",
+      "planned": {},
+      "runs": [
+        {
+          "totalCostUsd": 4,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 1,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 3,
+          "sizeLabel": "M",
+          "stageModels": {},
+          "recordedAt": "2026-11-03T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 2,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-04T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 50,
+          "sizeLabel": "S",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-05T00:00:00Z"
+        }
+      ],
+      "expected": {
+        "costUsd": 3,
+        "sampleCount": 4,
+        "source": "same-size"
+      }
+    },
+    {
+      "name": "zero-cost and unlabelled runs are excluded",
+      "size": "S",
+      "planned": {},
+      "runs": [
+        {
+          "totalCostUsd": 0,
+          "sizeLabel": "S",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 5,
+          "sizeLabel": null,
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 1.5,
+          "sizeLabel": "S",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-03T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 2.5,
+          "sizeLabel": "S",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-04T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 3.5,
+          "sizeLabel": "S",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-05T00:00:00Z"
+        }
+      ],
+      "expected": {
+        "costUsd": 3.5,
+        "sampleCount": 3,
+        "source": "same-size"
+      }
+    },
+    {
+      "name": "narrows to the planned routing with enough runs",
+      "size": "M",
+      "planned": {
+        "feature-dev": "opus",
+        "feature-planning": "claude-sonnet-5-5",
+        "pr-create": "haiku"
+      },
+      "runs": [
+        {
+          "totalCostUsd": 1,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 2,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 3,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-03T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 4,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-04T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 5,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-05T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 100,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-haiku-5-5"
+          },
+          "recordedAt": "2026-11-06T00:00:00Z"
+        }
+      ],
+      "expected": {
+        "costUsd": 4,
+        "sampleCount": 5,
+        "source": "same-routing"
+      }
+    },
+    {
+      "name": "too few same-routing runs keeps the size cohort",
+      "size": "M",
+      "planned": {
+        "feature-dev": "opus",
+        "feature-planning": "sonnet"
+      },
+      "runs": [
+        {
+          "totalCostUsd": 1,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 2,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 3,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-03T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 4,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-04T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 100,
+          "sizeLabel": "M",
+          "stageModels": {
+            "feature-dev": "claude-haiku-5-5"
+          },
+          "recordedAt": "2026-11-06T00:00:00Z"
+        }
+      ],
+      "expected": {
+        "costUsd": 4,
+        "sampleCount": 5,
+        "source": "same-size"
+      }
+    },
+    {
+      "name": "the window keeps the most recent 30 runs",
+      "size": "L",
+      "planned": {},
+      "runs": [
+        {
+          "totalCostUsd": 1,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 2,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T01:00:00Z"
+        },
+        {
+          "totalCostUsd": 3,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T02:00:00Z"
+        },
+        {
+          "totalCostUsd": 4,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T03:00:00Z"
+        },
+        {
+          "totalCostUsd": 5,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T04:00:00Z"
+        },
+        {
+          "totalCostUsd": 6,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T05:00:00Z"
+        },
+        {
+          "totalCostUsd": 7,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T06:00:00Z"
+        },
+        {
+          "totalCostUsd": 8,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T07:00:00Z"
+        },
+        {
+          "totalCostUsd": 9,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T08:00:00Z"
+        },
+        {
+          "totalCostUsd": 10,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T09:00:00Z"
+        },
+        {
+          "totalCostUsd": 11,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T10:00:00Z"
+        },
+        {
+          "totalCostUsd": 12,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T11:00:00Z"
+        },
+        {
+          "totalCostUsd": 13,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T12:00:00Z"
+        },
+        {
+          "totalCostUsd": 14,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T13:00:00Z"
+        },
+        {
+          "totalCostUsd": 15,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T14:00:00Z"
+        },
+        {
+          "totalCostUsd": 16,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T15:00:00Z"
+        },
+        {
+          "totalCostUsd": 17,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T16:00:00Z"
+        },
+        {
+          "totalCostUsd": 18,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T17:00:00Z"
+        },
+        {
+          "totalCostUsd": 19,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T18:00:00Z"
+        },
+        {
+          "totalCostUsd": 20,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T19:00:00Z"
+        },
+        {
+          "totalCostUsd": 21,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T20:00:00Z"
+        },
+        {
+          "totalCostUsd": 22,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T21:00:00Z"
+        },
+        {
+          "totalCostUsd": 23,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T22:00:00Z"
+        },
+        {
+          "totalCostUsd": 24,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-01T23:00:00Z"
+        },
+        {
+          "totalCostUsd": 25,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T00:00:00Z"
+        },
+        {
+          "totalCostUsd": 26,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T01:00:00Z"
+        },
+        {
+          "totalCostUsd": 27,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T02:00:00Z"
+        },
+        {
+          "totalCostUsd": 28,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T03:00:00Z"
+        },
+        {
+          "totalCostUsd": 29,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T04:00:00Z"
+        },
+        {
+          "totalCostUsd": 30,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T05:00:00Z"
+        },
+        {
+          "totalCostUsd": 31,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T06:00:00Z"
+        },
+        {
+          "totalCostUsd": 32,
+          "sizeLabel": "L",
+          "stageModels": {
+            "feature-dev": "claude-opus-5-5",
+            "feature-planning": "sonnet"
+          },
+          "recordedAt": "2026-11-02T07:00:00Z"
+        }
+      ],
+      "expected": {
+        "costUsd": 25,
+        "sampleCount": 30,
+        "source": "same-size"
+      }
+    }
+  ]
+}

@@ -262,14 +262,14 @@ func TestRecordTransientRunPR_RejectsAPRInAnotherRepository(t *testing.T) {
 
 	as, _, _ := revertFixture(t)
 	foreign := state.NewRuntimeState("O/a", 1, "item-1", "run-1")
-	foreign.SetPrUrl("https://github.com/O/other/pull/7")
+	foreign.SetPRURL("https://github.com/O/other/pull/7")
 	as.recordTransientRunPR("O/a", 1, foreign, TerminalKindApiConnectionLost)
 	if n := len(as.state.PendingPRRechecks); n != 0 {
 		t.Fatalf("entries = %d, want 0 for a PR in another repository", n)
 	}
 
 	own := state.NewRuntimeState("O/a", 1, "item-1", "run-1")
-	own.SetPrUrl("https://github.com/O/a/pull/7")
+	own.SetPRURL("https://github.com/O/a/pull/7")
 	as.recordTransientRunPR("O/a", 1, own, TerminalKindApiConnectionLost)
 	if e, ok := pendingRecheck(as, "O/a", 1); !ok || e.PRNumber != 7 {
 		t.Fatalf("entry = %+v (found %v), want PR #7 recorded", e, ok)

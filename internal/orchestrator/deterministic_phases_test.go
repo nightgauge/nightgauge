@@ -263,7 +263,7 @@ func TestEmitRunEvent_StampsThePR(t *testing.T) {
 	s.WithTelemetryService(tel, true)
 
 	s.emitRunEvent(context.Background(), rs, platform.PipelineEvent{RunID: rs.RunID, EventType: "stage_started"})
-	rs.SetPrUrl("https://github.com/nightgauge/nightgauge/pull/3460")
+	rs.SetPRURL("https://github.com/nightgauge/nightgauge/pull/3460")
 	s.emitRunEvent(context.Background(), rs, platform.PipelineEvent{RunID: rs.RunID, EventType: "pipeline_done"})
 
 	tel.mu.Lock()

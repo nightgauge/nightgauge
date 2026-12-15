@@ -66,33 +66,33 @@ func (PrCreateGate) Verify(ctx context.Context, issueNumber int, workspace strin
 		}
 
 		var prCtx struct {
-			PrNumber int    `json:"pr_number"`
-			PrUrl    string `json:"pr_url"`
+			PRNumber       int    `json:"pr_number"`
+			PullRequestURL string `json:"pr_url"`
 		}
 		if err := json.Unmarshal(data, &prCtx); err != nil {
 			reason, ev := describeDecodeFailure("pr context", err)
 			return false, reason, ev, KindFail, TerminalKindValidationError
 		}
-		if prCtx.PrNumber == 0 {
+		if prCtx.PRNumber == 0 {
 			return false, "pr context missing pr_number", []string{
 				fmt.Sprintf("file: %s", ctxPath),
 			}, KindNoOp, ""
 		}
 
-		repoSlug := repoSlugFromPRURL(prCtx.PrUrl)
+		repoSlug := repoSlugFromPRURL(prCtx.PullRequestURL)
 
 		// Primary: REST (core bucket) — avoids the GraphQL bucket that
 		// `gh pr view` consumes.
-		restOutcome, restDetail := prStateViaREST(ctx, repoSlug, prCtx.PrNumber)
-		if res, ok := classifyPrCreateOutcome(restOutcome, restDetail, prCtx.PrNumber, "REST"); ok {
+		restOutcome, restDetail := prStateViaREST(ctx, repoSlug, prCtx.PRNumber)
+		if res, ok := classifyPrCreateOutcome(restOutcome, restDetail, prCtx.PRNumber, "REST"); ok {
 			return res.passed, res.reason, res.evidence, res.kind, res.terminalKind
 		}
 
 		// Secondary: legacy `gh pr view` (GraphQL). Covers an empty repo slug
 		// (REST path unaddressable) or a REST transport that is down while
 		// GraphQL is reachable.
-		ghOutcome, ghDetail := prStateViaGraphQL(ctx, repoSlug, prCtx.PrNumber)
-		if res, ok := classifyPrCreateOutcome(ghOutcome, ghDetail, prCtx.PrNumber, "gh pr view"); ok {
+		ghOutcome, ghDetail := prStateViaGraphQL(ctx, repoSlug, prCtx.PRNumber)
+		if res, ok := classifyPrCreateOutcome(ghOutcome, ghDetail, prCtx.PRNumber, "gh pr view"); ok {
 			return res.passed, res.reason, res.evidence, res.kind, res.terminalKind
 		}
 
@@ -100,7 +100,7 @@ func (PrCreateGate) Verify(ctx context.Context, issueNumber int, workspace strin
 		// environmental — do NOT hard-fail a PR the skill recorded.
 		if restOutcome == prVerifyRateLimited || ghOutcome == prVerifyRateLimited {
 			return true, "PR verification deferred — GitHub REST and GraphQL both rate-limited; trusting recorded pr_number", []string{
-				fmt.Sprintf("pr=%d", prCtx.PrNumber),
+				fmt.Sprintf("pr=%d", prCtx.PRNumber),
 				fmt.Sprintf("rest=%s", truncate(restDetail, 120)),
 				fmt.Sprintf("graphql=%s", truncate(ghDetail, 120)),
 			}, KindOK, ""
@@ -113,7 +113,7 @@ func (PrCreateGate) Verify(ctx context.Context, issueNumber int, workspace strin
 			terminalKind = TerminalKindValidationError
 		}
 		return false, "PR verification failed over both REST and GraphQL", []string{
-			fmt.Sprintf("pr=%d", prCtx.PrNumber),
+			fmt.Sprintf("pr=%d", prCtx.PRNumber),
 			fmt.Sprintf("rest=%s", truncate(restDetail, 120)),
 			fmt.Sprintf("graphql=%s", truncate(ghDetail, 120)),
 		}, KindFail, terminalKind

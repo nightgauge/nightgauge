@@ -723,7 +723,7 @@ punts (see #4070 note above), so this checkpoint is unavoidable.
 
 Its fail-closed contract:
 
-1. Parse the PR URL from runtime (`PrUrl`). Empty URL / nil client → trust the
+1. Parse the PR URL from runtime (`PullRequestURL`). Empty URL / nil client → trust the
    upstream result (test/mock seams; defense-in-depth, not the only gate).
 2. `GetPR`. When `state == MERGED`, pass. It also reads the linked issue
    (`GetIssue`); a still-OPEN issue is only logged, because the post-merge

@@ -3,13 +3,16 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"github.com/nightgauge/nightgauge/internal/gittest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/execution"
+	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/platform"
 	"github.com/nightgauge/nightgauge/internal/state"
 	"github.com/nightgauge/nightgauge/pkg/types"
@@ -499,5 +502,126 @@ func TestCacheHitRateInV2Record(t *testing.T) {
 	}
 	if got := *planning.CacheHitRate; got > 0.001 {
 		t.Errorf("feature-planning CacheHitRate = %f, want 0.0 (no cache)", got)
+	}
+}
+
+// TestStagePhaseCallbacks_EmitAndRecord covers the scheduler's marker-driven
+// phase emitters (#3496): event is a started phase and passed a phase the run
+// moved past (#1924). Each records the phase on the runtime and sends one
+// stage_progress; only event reaches onPhaseDetected, only passed onPhaseSettled.
+func TestStagePhaseCallbacks_EmitAndRecord(t *testing.T) {
+	t.Parallel()
+
+	mock := &mockTelemetry{}
+	s := &Scheduler{telemetrySvc: mock, telemetryEnabled: true}
+	var detected, settled []string
+	s.OnPhaseDetected(func(_ string, _ int, _, name string, _, _ int) { detected = append(detected, name) })
+	s.OnPhaseSettled(func(_ string, _ int, _, name string, _, _ int, status string) {
+		settled = append(settled, name+"="+status)
+	})
+	rt := state.NewRuntimeState("o/r", 3496, "item-3496", "run-3496")
+	rt.BeginStage(state.StageFeatureDev)
+	item := types.BoardItem{Number: 3496, Repo: "o/r", ID: "item-3496"}
+
+	event, passed := s.stagePhaseCallbacks(rt, t.TempDir(), item, state.StageFeatureDev)
+
+	event("feature-dev", "implementation", 7, 17)
+	if got := rt.LatestPhaseLabel(state.StageFeatureDev); !strings.HasPrefix(got, "implementation (8/17) ") {
+		t.Errorf("runtime phase after event = %q, want implementation (8/17)", got)
+	}
+	passed("feature-dev", "testing", 8, 17)
+	if i, total, ok := rt.PhasePosition(state.StageFeatureDev, "testing"); !ok || i != 8 || total != 17 {
+		t.Errorf("runtime position of passed phase = %d/%d ok=%v, want 8/17", i, total, ok)
+	}
+
+	mock.mu.Lock()
+	events := append([]platform.PipelineEvent(nil), mock.events...)
+	mock.mu.Unlock()
+	if len(events) != 2 {
+		t.Fatalf("sent %d events, want one stage_progress per callback (2)", len(events))
+	}
+	want := []platform.PipelinePhase{
+		{Name: "implementation", Index: 8, Total: 17, Status: "started"},
+		{Name: "testing", Index: 9, Total: 17, Status: "completed"},
+	}
+	for i, ev := range events {
+		if ev.EventType != "stage_progress" || ev.RunID != "run-3496" || ev.Stage != "feature-dev" || ev.IssueNumber != 3496 {
+			t.Errorf("event %d = %+v", i, ev)
+		}
+		if ev.Phase == nil || *ev.Phase != want[i] {
+			t.Errorf("event %d phase = %+v, want %+v", i, ev.Phase, want[i])
+		}
+	}
+	if len(detected) != 1 || detected[0] != "implementation" {
+		t.Errorf("onPhaseDetected saw %v, want only the started phase", detected)
+	}
+	if len(settled) != 1 || settled[0] != "testing=passed" {
+		t.Errorf("onPhaseSettled saw %v, want only testing=passed", settled)
+	}
+}
+
+// TestTelemetryFirstStageStartedCarriesPreflightEstimate is Part R (#3496): a
+// scheduler run whose size cohort qualifies sends the whole-run p75 on its
+// first stage_started only; a later stage_started (here the escalated retry of
+// the failed stage) carries none.
+//
+// Serial: swaps package var reconcileExecGh (via stubReconcileGhUnreachable).
+func TestTelemetryFirstStageStartedCarriesPreflightEstimate(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		size    types.Size
+		wantUsd float64
+	}{
+		{"qualifying cohort", types.SizeM, 3},
+		{"no cohort", types.SizeXL, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubReconcileGhUnreachable(t)
+			root := layouttest.Repo(t)
+			hw := state.NewHistoryWriter(root)
+			for i, cost := range []float64{1, 2, 3, 4} {
+				size := "M"
+				if err := hw.WriteRecord(state.V2RunRecord{RecordType: "run", RunID: fmt.Sprintf("r%d", i),
+					IssueNumber: 100 + i, Outcome: "complete", Size: &size,
+					RecordedAt: time.Date(2026, 11, 1+i, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+					Tokens:     state.V2Tokens{EstimatedCostUSD: cost}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mock := &mockTelemetry{}
+			s := buildTelemetryTestScheduler(t, root, mock, &mockAlwaysFailStageRunner{}, []string{
+				"nightgauge-issue-pickup",
+			})
+			// The run needs a HEAD to cut its worktree from.
+			gittest.Run(t, root, "add", "-A")
+			gittest.Run(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
+			item := types.BoardItem{Number: 42, Repo: "nightgauge/test", ID: "item-42", Size: tc.size}
+			s.runPipeline(context.Background(), item)
+
+			mock.mu.Lock()
+			var started []platform.PipelineEvent
+			for _, e := range mock.events {
+				if e.EventType == "stage_started" {
+					started = append(started, e)
+				}
+			}
+			mock.mu.Unlock()
+			if len(started) < 2 {
+				t.Fatalf("got %d stage_started events, want the first and its retry", len(started))
+			}
+			first := started[0]
+			if tc.wantUsd == 0 {
+				if first.EstimatedCostUsd != nil || first.EstimateBasis != "" {
+					t.Errorf("no cohort, yet first stage_started carries %s/%q", ptrStr(first.EstimatedCostUsd), first.EstimateBasis)
+				}
+			} else if first.EstimatedCostUsd == nil || *first.EstimatedCostUsd != tc.wantUsd || first.EstimateBasis != "historical-p75" {
+				t.Errorf("first stage_started estimate = %s/%q, want %v/historical-p75", ptrStr(first.EstimatedCostUsd), first.EstimateBasis, tc.wantUsd)
+			}
+			for i, e := range started[1:] {
+				if e.EstimatedCostUsd != nil || e.EstimateBasis != "" {
+					t.Errorf("stage_started #%d also carries the estimate", i+2)
+				}
+			}
+		})
 	}
 }

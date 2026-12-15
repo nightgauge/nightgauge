@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **Scheduler-driven runs now report a pre-flight cost estimate on the hosted
+  run view (#3496).** When the repository's history holds enough completed runs
+  of the issue's size, the run's first stage reports their whole-run p75 cost
+  as a `historical-p75` estimate, the figure extension runs already send. The
+  estimate is omitted, never sent as zero, when there is too little history or
+  when the extension's routing-specific cohort could give a different figure.
+
 ### Fixed
 
 - **Pipeline telemetry events reach the platform again instead of being

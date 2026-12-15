@@ -23,7 +23,7 @@ func (s *Scheduler) emitRunEvent(ctx context.Context, rt *state.RuntimeState, ev
 // platform does not record (superseded, unreported, observed), a stage outside
 // its enum, or a phase outside the contract sends nothing. Repeated sightings
 // of one phase are absorbed by the analytics service's per-run coalescer.
-func (s *Scheduler) emitPhaseTelemetry(rt *state.RuntimeState, repo string, issue int, stage, name string, index, total int, transition string) {
+func (s *Scheduler) emitPhaseTelemetry(rt *state.RuntimeState, repo string, issue int, stage, name string, index, total int, transition platform.PhaseTransition) {
 	if s.telemetrySvc == nil || !s.telemetryEnabled || rt == nil {
 		return
 	}

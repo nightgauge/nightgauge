@@ -117,7 +117,7 @@ func (l LocalRuns) Runs(slug, root string, recent int) (RepoRuns, error) {
 		}
 		rec := RunRecord{
 			Repo: firstNonEmpty(rs.Repo, slug), Issue: rs.IssueNumber, Title: clip(rs.Title, maxRunTitleChars),
-			RunID: rs.RunID, Stage: string(rs.Stage), Branch: rs.Branch, PullRequest: rs.PrUrl,
+			RunID: rs.RunID, Stage: string(rs.Stage), Branch: rs.Branch, PullRequest: rs.PullRequestURL,
 			StartedAt: stamp(rs.StartedAt), StageStartedAt: stamp(rs.StageStart),
 			private: rs.Visibility == state.VisibilityPrivate,
 		}

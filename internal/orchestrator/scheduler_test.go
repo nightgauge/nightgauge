@@ -2328,7 +2328,7 @@ func prBlockerServer(t *testing.T, state, mergeable, mergeStateStatus, reviewDec
 func TestVerifyPRMerged_EmptyURL_TrustsSkill(t *testing.T) {
 	t.Parallel()
 
-	// Empty PrUrl is unusual but not fatal — pr-create may have skipped
+	// Empty PullRequestURL is unusual but not fatal — pr-create may have skipped
 	// persisting the URL in test/mock contexts. Rather than fail every
 	// pipeline in that shape, we defer to the pr-merge skill's exit code.
 	// The pr-merge skill itself has an initial PR-state check, so this is
@@ -2552,7 +2552,7 @@ func TestVerifyPRMergeForStage_NotMergedFailsClosed(t *testing.T) {
 	srv := prBlockerServer(t, "OPEN", "CONFLICTING", "DIRTY", "REVIEW_REQUIRED")
 	defer srv.Close()
 	rs := state.NewRuntimeState("acme/platform", 4070, "item-1", testRunID())
-	rs.SetPrUrl(testPRURL)
+	rs.SetPRURL(testPRURL)
 	s := &Scheduler{client: gh.NewClientWithURL("test-token", srv.URL)}
 	item := types.BoardItem{Number: 4070, Repo: "acme/platform"}
 

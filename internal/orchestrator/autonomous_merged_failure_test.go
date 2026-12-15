@@ -149,7 +149,7 @@ func TestTransientKill_PRMergedWhileOffline_PostMergeRunsOnceOnReconnect(t *test
 
 	// 1. The run dies on a lost connection after pr-create opened PR #42.
 	rt := state.NewRuntimeState("O/a", 1, "item-1", testRunID())
-	rt.SetPrUrl("https://github.com/O/a/pull/42")
+	rt.SetPRURL("https://github.com/O/a/pull/42")
 	addRunning(as, "O/a", 1, "the issue")
 	as.onPipelineComplete("O/a", 1, false, false, TerminalKindApiConnectionLost, "API connection lost", false)
 	as.recordTransientRunPR("O/a", 1, rt, TerminalKindApiConnectionLost)

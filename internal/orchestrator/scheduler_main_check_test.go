@@ -49,7 +49,7 @@ func TestVerifyPRMergeForStage_ObservesMainAndRecordsTheVerdict(t *testing.T) {
 	s.SetAttention(newAttentionStore(layouttest.Repo(t)))
 
 	runtime := state.NewRuntimeState(breadcrumbTargetRepo, breadcrumbIssue, "item-441", testRunID())
-	runtime.SetPrUrl(breadcrumbPRURL)
+	runtime.SetPRURL(breadcrumbPRURL)
 	item := types.BoardItem{Number: breadcrumbIssue, Repo: breadcrumbTargetRepo, ID: "item-441"}
 
 	if failed := s.verifyPRMergeForStage(context.Background(), item, runtime, ""); failed {

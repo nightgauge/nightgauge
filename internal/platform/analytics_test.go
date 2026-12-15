@@ -1451,13 +1451,13 @@ func TestBuildEventWire_PhaseSources_WireShape(t *testing.T) {
 		source            string
 		name              string
 		index, total      int
-		transition        string
+		transition        PhaseTransition
 		wantIndex         int
 		wantStatus, wantM string
 	}{
-		{"marker start", "implementation", 7, 17, "start", 8, "started", "implementation (8/17) started"},
-		{"reporter complete", "push-branch", 2, 4, "complete", 3, "completed", "push-branch (3/4) completed"},
-		{"reporter skip", "post-merge-hook", 3, 4, "skip", 4, "skipped", "post-merge-hook (4/4) skipped"},
+		{"marker start", "implementation", 7, 17, PhaseStart, 8, "started", "implementation (8/17) started"},
+		{"reporter complete", "push-branch", 2, 4, PhaseComplete, 3, "completed", "push-branch (3/4) completed"},
+		{"reporter skip", "post-merge-hook", 3, 4, PhaseSkip, 4, "skipped", "post-merge-hook (4/4) skipped"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.source, func(t *testing.T) {
@@ -1617,14 +1617,14 @@ func TestBuildEventWire_Estimate_AbsentOrOutOfRangeOmitted(t *testing.T) {
 }
 
 func TestPhaseStatusFor(t *testing.T) {
-	cases := map[string]string{"start": "started", "complete": "completed", "passed": "completed",
-		"fail": "failed", "failed": "failed", "skip": "skipped", "skipped": "skipped"}
+	cases := map[PhaseTransition]string{PhaseStart: "started", PhaseComplete: "completed", PhasePassed: "completed",
+		PhaseFail: "failed", PhaseFailed: "failed", PhaseSkip: "skipped", PhaseSkipped: "skipped"}
 	for in, want := range cases {
 		if got, ok := PhaseStatusFor(in); !ok || got != want {
 			t.Errorf("PhaseStatusFor(%q) = %q,%v want %q", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{"unreported", "observed", "superseded", "running", ""} {
+	for _, in := range []PhaseTransition{"unreported", "observed", "superseded", "running", ""} {
 		if _, ok := PhaseStatusFor(in); ok {
 			t.Errorf("PhaseStatusFor(%q) reported; want not sent", in)
 		}
@@ -1679,8 +1679,9 @@ func TestPhaseProgressEvent(t *testing.T) {
 		t.Fatalf("phase = %+v, want %+v (1-based)", ev.Phase, want)
 	}
 	for _, tc := range []struct {
-		name, runID, stage, transition string
-		index, total                   int
+		name, runID, stage string
+		transition         PhaseTransition
+		index, total       int
 	}{
 		{"no run id", "", "feature-dev", "start", 0, 3},
 		{"bookend stage", "run-1", "pipeline-start", "start", 0, 3},

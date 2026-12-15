@@ -252,7 +252,7 @@ type RuntimeState struct {
 	GateResults []GateResult `json:"gateResults,omitempty"`
 
 	// PR URL (populated after pr-create)
-	PrUrl string `json:"prUrl,omitempty"`
+	PullRequestURL string `json:"prUrl,omitempty"`
 
 	// MergedCommitSha + MergedAt are the post-merge ground-truth breadcrumb
 	// (#4133): the merge commit on the base branch and GitHub's ISO-8601 merge
@@ -1909,11 +1909,11 @@ func (rs *RuntimeState) SetGateResults(results []GateResult) {
 	rs.GateResults = results
 }
 
-// SetPrUrl records the pull request URL (populated after pr-create).
-func (rs *RuntimeState) SetPrUrl(url string) {
+// SetPRURL records the pull request URL (populated after pr-create).
+func (rs *RuntimeState) SetPRURL(url string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	rs.PrUrl = url
+	rs.PullRequestURL = url
 }
 
 // PRURL returns the run's pull request URL under the run's lock, or "" when
@@ -1924,7 +1924,7 @@ func (rs *RuntimeState) PRURL() string {
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	return rs.PrUrl
+	return rs.PullRequestURL
 }
 
 // LatestPhaseLabel describes the stage's most recent phase record as a short
@@ -3492,7 +3492,7 @@ func (rs *RuntimeState) snapshotLocked() *RuntimeState {
 		TotalCostUSD:             rs.TotalCostUSD,
 		Paused:                   rs.Paused,
 		LicenseExpiredMidRun:     rs.LicenseExpiredMidRun,
-		PrUrl:                    rs.PrUrl,
+		PullRequestURL:           rs.PullRequestURL,
 		MergedCommitSha:          rs.MergedCommitSha,
 		MergedAt:                 rs.MergedAt,
 		PartialDelivery:          rs.PartialDelivery,

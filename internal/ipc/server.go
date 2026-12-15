@@ -3929,13 +3929,13 @@ func (s *Server) registerMethods() {
 			// straight to the repo root rather than resolving "" (#3473).
 			var u string
 			if wt := rt.Snapshot().WorktreeDir; wt != "" {
-				u = orchestrator.LoadPrUrl(wt, p.IssueNumber)
+				u = orchestrator.LoadPRURL(wt, p.IssueNumber)
 			}
 			if u != "" {
-				rt.SetPrUrl(u)
+				rt.SetPRURL(u)
 			} else if root := s.repoRoot(repo); root != "" {
-				if u := orchestrator.LoadPrUrl(root, p.IssueNumber); u != "" {
-					rt.SetPrUrl(u)
+				if u := orchestrator.LoadPRURL(root, p.IssueNumber); u != "" {
+					rt.SetPRURL(u)
 				}
 			}
 		}
@@ -4925,7 +4925,8 @@ func (s *Server) registerMethods() {
 			if repo == "" {
 				repo = p.Repo
 			}
-			s.emitPhaseTelemetry(runID, repo, p.IssueNumber, p.Stage, p.Name, index, total, p.EventType, rt)
+			// The one wire-string to PhaseTransition conversion (#3496).
+			s.emitPhaseTelemetry(runID, repo, p.IssueNumber, p.Stage, p.Name, index, total, platform.PhaseTransition(p.EventType), rt)
 		}
 
 		return map[string]string{"status": "ok"}, nil
