@@ -201,4 +201,17 @@ describe("activateLicense", () => {
     expect(shown).toContain("not accepted");
     expect(shown).not.toContain("Check your connection");
   });
+
+  it("reports an unreachable platform as a connection problem, not a refused key (#4130)", async () => {
+    (vscode.window.showInputBox as Mock).mockResolvedValue("IB-KEY");
+    platformValidateLicense.mockResolvedValue({ valid: false, tier: "", status: "unreachable" });
+
+    await handlerFor()();
+
+    expect(setSecret).not.toHaveBeenCalled();
+    const shown = (vscode.window.showErrorMessage as Mock).mock.calls[0]![0] as string;
+    expect(shown).toContain("Check your connection");
+    expect(shown).not.toContain("not accepted");
+    expect(shown).not.toContain("invalid");
+  });
 });

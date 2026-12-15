@@ -436,6 +436,62 @@ func TestLicenseService_ValidateKey_Rejected4xx(t *testing.T) {
 	if info.Valid {
 		t.Error("a 4xx-rejected entered key must yield Valid=false")
 	}
+	if info.Status != LicenseStatusRevoked {
+		t.Errorf("Status = %q, want %q", info.Status, LicenseStatusRevoked)
+	}
+}
+
+// assertUnreachable checks a ValidateKey result reports a connectivity
+// failure, not a refusal (#4130).
+func assertUnreachable(t *testing.T, info *LicenseInfo, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Valid {
+		t.Error("Valid = true, want false")
+	}
+	// Pin the wire value: activateLicense.ts matches the literal (#4130).
+	if info.Status != "unreachable" {
+		t.Errorf("Status = %q, want %q", info.Status, "unreachable")
+	}
+}
+
+func TestLicenseService_ValidateKey_OfflineIsUnreachable(t *testing.T) {
+	c, err := NewClient(Config{BaseURL: "http://unreachable:9999"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave mode as offline.
+	info, err := NewLicenseService(c).ValidateKey(context.Background(), "KEY", MachineInfo{})
+	assertUnreachable(t, info, err)
+}
+
+func TestLicenseService_ValidateKey_TransportErrorIsUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close() // connection refused on the call
+	c, err := NewClient(Config{BaseURL: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.setMode(ModeOnline)
+	info, err := NewLicenseService(c).ValidateKey(context.Background(), "KEY", MachineInfo{})
+	assertUnreachable(t, info, err)
+}
+
+func TestLicenseService_ValidateKey_ServerErrorIsUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	c, err := NewClient(Config{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.setMode(ModeOnline)
+	info, err := NewLicenseService(c).ValidateKey(context.Background(), "KEY", MachineInfo{})
+	assertUnreachable(t, info, err)
 }
 
 // TestLicenseService_ValidateKey_Rejected4xx_MachineLimitCode (#1454): same
@@ -492,6 +548,9 @@ func TestLicenseService_ValidateKey_EmptyInvalid(t *testing.T) {
 	}
 	if info.Valid {
 		t.Error("empty key must be invalid")
+	}
+	if info.Status == LicenseStatusUnreachable {
+		t.Error("an empty key is a refusal, not unreachable")
 	}
 }
 

@@ -10086,7 +10086,8 @@ its `status` field carries one of the following extension-facing values
 | `revoked`       | The platform revoked the license.                                      |
 | `suspended`     | The license is suspended (e.g. billing failure).                        |
 | `machine_limit` | The key is valid, but this machine can't take a seat — the license's machine cap is already full. Distinct from the lifecycle states above: the fix is freeing or adding a seat, not renewing or contacting support. |
-| `""` (empty)    | Unknown — either a connectivity/5xx fallback, or a 4xx with no parseable license error code. |
+| `unreachable`   | Client-side, `platform.validateLicense` only: the platform could not be reached or answered unusably (offline, transport error, 5xx), so the key was neither accepted nor refused (#4130). |
+| `""` (empty)    | Unknown — a 4xx with no parseable license error code. |
 
 `platform.requestDeviceKey` (#1883) takes `{accessToken, machineId?,
 hostname?, platform?}` and returns `{licenseKey, deviceKeyId, tier,

@@ -9,6 +9,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Activating a license while offline no longer says the key was refused
+  (#4130).** When the platform cannot be reached or answers with a server
+  error, Activate License now asks you to check your connection instead of
+  calling the key invalid. "Not accepted" is shown only when the platform
+  refuses the key.
+
 ### Changed
 
 - **The extension tells "not signed in" and "could not sign in" apart from

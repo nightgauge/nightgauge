@@ -12,8 +12,9 @@ import (
 	api "github.com/nightgauge/nightgauge/api/generated/go/platform"
 )
 
-// License status values — mirrors TS LicenseStatus in
-// packages/nightgauge/src/platform/types.ts. Kept as plain
+// License status values. The platform statuses mirror TS LicenseStatus in
+// packages/nightgauge/src/platform/types.ts; LicenseStatusUnreachable is
+// client-side only and is not in that set. Kept as plain
 // strings (not a Go-side enum type) so they round-trip through JSON and the
 // IPC layer without conversion.
 const (
@@ -28,6 +29,11 @@ const (
 	// extension can tell the operator "seats are full" instead of "your key
 	// is invalid".
 	LicenseStatusMachineLimit = "machine_limit"
+	// LicenseStatusUnreachable is client-side, never sent by the platform
+	// (#4130): ValidateKey could not reach the platform, or it answered
+	// unusably (offline, transport error, 5xx), so the key was neither
+	// accepted nor refused. Not mirrored in TS LicenseStatus.
+	LicenseStatusUnreachable = "unreachable"
 )
 
 // LicenseInfo holds cached license validation results.
@@ -45,8 +51,9 @@ const (
 type LicenseInfo struct {
 	Valid bool   `json:"valid"`
 	Tier  string `json:"tier"`
-	// Status is one of LicenseStatusActive/Expired/Revoked/Suspended/MachineLimit, or ""
-	// when unknown (e.g. a generic 4xx with no parseable error code).
+	// Status is one of LicenseStatusActive/Expired/Revoked/Suspended/
+	// MachineLimit, LicenseStatusUnreachable (client-side), or "" when unknown
+	// (e.g. a generic 4xx with no parseable error code).
 	Status       string     `json:"status,omitempty"`
 	ExpiresAt    *time.Time `json:"expiresAt,omitempty"`
 	ExpiresSoon  bool       `json:"expiresSoon,omitempty"`
@@ -192,19 +199,21 @@ func licenseInfoFromBody(body *api.LicenseValidateBody) *LicenseInfo {
 // touching the session cache or the configured session key. It backs the
 // extension's "Activate License" flow: the user enters a key, we verify it with
 // the platform BEFORE persisting it. Unlike Validate(), it never reads or writes
-// s.cached and never substitutes the community key — an empty key, a 4xx, or an
-// offline/transport failure all report Valid=false so the UI can tell the user
-// the key wasn't accepted (rather than silently degrading to community).
+// s.cached and never substitutes the community key. An empty key or a 4xx is a
+// refusal (Valid=false with the parsed status); an offline client, a transport
+// error or an unusable response reports Valid=false with Status
+// LicenseStatusUnreachable, so the UI can tell a connectivity problem from a
+// refused key (#4130).
 func (s *LicenseService) ValidateKey(ctx context.Context, key string, machine MachineInfo) (*LicenseInfo, error) {
 	machine = s.rememberMachine(machine)
 
 	if key == "" {
 		return s.rejectedInfo(401, nil), nil
 	}
-	// Can't verify offline — report not-valid so the UI prompts a retry instead
-	// of accepting an unverified key.
+	// Can't verify offline — report unreachable so the UI prompts a retry
+	// instead of accepting an unverified key.
 	if !s.client.IsOnline() {
-		return invalidInfo(), nil
+		return unreachableInfo(), nil
 	}
 
 	body := api.LicenseValidateJSONRequestBody{Key: key}
@@ -214,7 +223,7 @@ func (s *LicenseService) ValidateKey(ctx context.Context, key string, machine Ma
 	// request with it, not with a session or the key this client already holds.
 	resp, err := s.client.api.LicenseValidateWithResponse(ctx, body, bearerEditor(key))
 	if err != nil {
-		return invalidInfo(), nil
+		return unreachableInfo(), nil
 	}
 	if resp.HTTPResponse != nil {
 		if code := resp.HTTPResponse.StatusCode; code >= 400 && code < 500 {
@@ -222,7 +231,7 @@ func (s *LicenseService) ValidateKey(ctx context.Context, key string, machine Ma
 		}
 	}
 	if resp.JSON200 == nil {
-		return invalidInfo(), nil
+		return unreachableInfo(), nil
 	}
 
 	info := licenseInfoFromBody(resp.JSON200)
@@ -250,13 +259,12 @@ func (s *LicenseService) ConfiguredKey() string {
 	return s.client.LicenseKey()
 }
 
-// invalidInfo is a non-cached "not valid" result for ValidateKey when the key
-// could not be affirmatively verified (offline / transport / unexpected). It is
-// deliberately distinct from communityInfo (which is a VALID community license).
-// Status is left "" — the caller couldn't reach the platform, so there is no
-// confirmed status to report (distinct from rejectedInfo's parsed codes).
-func invalidInfo() *LicenseInfo {
-	return &LicenseInfo{Valid: false, Tier: "", CachedAt: time.Now()}
+// unreachableInfo is a non-cached "not valid" result for ValidateKey when the
+// platform could not be reached or answered unusably (offline / transport /
+// unexpected response). It is distinct from communityInfo (a VALID community
+// license) and from rejectedInfo (the platform refused the key).
+func unreachableInfo() *LicenseInfo {
+	return &LicenseInfo{Valid: false, Status: LicenseStatusUnreachable, CachedAt: time.Now()}
 }
 
 // TrialResult is the outcome of starting a free trial — the issued key plus the
