@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -60,7 +61,7 @@ func TestProviderKeyGate_InScopeGetsKeyAndRecordsCost(t *testing.T) {
 	keys := &gateFakeKeys{}
 	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), keys)
 
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	if grant.Env["ANTHROPIC_API_KEY"] != gateTestKey {
 		t.Fatalf("in-scope claude stage not granted: %+v", grant)
 	}
@@ -75,17 +76,17 @@ func TestProviderKeyGate_OutOfScopeAndOtherAdaptersGetNothing(t *testing.T) {
 	keys := &gateFakeKeys{}
 	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), keys)
 
-	if grant, _ := g.BeforeStage("claude", "acme/other", zero); grant.Env != nil || grant.Auth != providerkey.AuthNone {
+	if grant, _ := g.BeforeStage("claude", "acme/other", "feature-dev", zero); grant.Env != nil || grant.Auth != providerkey.AuthNone {
 		t.Fatalf("out-of-scope run got %+v", grant)
 	}
-	if grant, _ := g.BeforeStage("opencode", "acme/app", zero); grant.Env != nil {
+	if grant, _ := g.BeforeStage("opencode", "acme/app", "feature-dev", zero); grant.Env != nil {
 		t.Fatalf("opencode stage got the Anthropic key: %+v", grant)
 	}
 	if keys.calls != 0 {
 		t.Fatalf("keychain read %d times for stages the gate does not serve", keys.calls)
 	}
 	estimated := false
-	_, _ = g.BeforeStage("claude", "acme/other", func() float64 { estimated = true; return 0 })
+	_, _ = g.BeforeStage("claude", "acme/other", "feature-dev", func() float64 { estimated = true; return 0 })
 	if estimated {
 		t.Fatal("the stage estimate was computed for an out-of-scope run")
 	}
@@ -99,13 +100,13 @@ func TestProviderKeyGate_CapCrossedMidQueueFallsBack(t *testing.T) {
 	item := types.BoardItem{Number: 7, Repo: "acme/app"}
 	rt := &state.RuntimeState{}
 
-	first, _ := g.BeforeStage("claude", "acme/app", func() float64 { return 1 })
+	first, _ := g.BeforeStage("claude", "acme/app", "feature-dev", func() float64 { return 1 })
 	if halt, _ := s.applyProviderKeyGrant(first, []string{"acme/app"}, item, rt, state.StageFeatureDev); halt || !first.Granted() {
 		t.Fatalf("first stage: granted=%v halt=%v", first.Granted(), halt)
 	}
 	g.RecordSpend(first, "run", "acme/app", "feature-dev", 2.5)
 
-	second, _ := g.BeforeStage("claude", "acme/app", func() float64 { return 1 })
+	second, _ := g.BeforeStage("claude", "acme/app", "feature-dev", func() float64 { return 1 })
 	halt, _ := s.applyProviderKeyGrant(second, []string{"acme/app"}, item, rt, state.StageFeatureValidate)
 	if halt || second.Env != nil || second.Decision.Reason != providerkey.ReasonCapReached {
 		t.Fatalf("second stage after the cap: halt=%v grant=%+v", halt, second)
@@ -123,7 +124,7 @@ func TestProviderKeyGate_Expiry(t *testing.T) {
 	t.Parallel()
 	g := newTestGate(t, gateScope(100, "", "acme/app"), t.TempDir(), &gateFakeKeys{})
 	g.resolver.Now = func() time.Time { return time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC) }
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	if grant.Env != nil || grant.Decision.Reason != providerkey.ReasonExpired || grant.Halts() {
 		t.Fatalf("expired key: %+v", grant)
 	}
@@ -140,7 +141,7 @@ func TestProviderKeyGate_HaltStopsAndPausesScopedRepos(t *testing.T) {
 			t.Errorf("halt callback: reason=%q issue=%d stage=%q", reason, issue, stage)
 		}
 	})
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	halt, reason := s.applyProviderKeyGrant(grant, []string{"acme/web", "acme/app"},
 		types.BoardItem{Number: 9, Repo: "acme/app"}, &state.RuntimeState{}, state.StageFeatureDev)
 	if !halt || grant.Env != nil {
@@ -167,14 +168,14 @@ func TestProviderKeyGate_HaltStopsAndPausesScopedRepos(t *testing.T) {
 func TestProviderKeyGate_BillingRejectionExhaustsAtOnce(t *testing.T) {
 	t.Parallel()
 	g := newTestGate(t, gateScope(100, config.OnExhaustedFallback, "acme/app"), t.TempDir(), &gateFakeKeys{})
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	if !grant.Granted() {
 		t.Fatalf("not granted: %+v", grant)
 	}
 	g.RecordSpend(grant, "run", "acme/app", "feature-dev", 0.1)
 	g.MarkBillingRejected(grant, "acme/app", "feature-dev")
 
-	next, _ := g.BeforeStage("claude", "acme/app", zero)
+	next, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	if next.Env != nil || next.Decision.Reason != providerkey.ReasonExhausted {
 		t.Fatalf("stage after a billing rejection: %+v", next)
 	}
@@ -185,11 +186,11 @@ func TestProviderKeyGate_RestartKeepsSpend(t *testing.T) {
 	dir := t.TempDir()
 	sc := gateScope(2, "", "acme/app")
 	g := newTestGate(t, sc, dir, &gateFakeKeys{})
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	g.RecordSpend(grant, "run", "acme/app", "feature-dev", 2)
 
 	restarted := newTestGate(t, sc, dir, &gateFakeKeys{})
-	if next, _ := restarted.BeforeStage("claude", "acme/app", zero); next.Env != nil || next.Decision.Reason != providerkey.ReasonCapReached {
+	if next, _ := restarted.BeforeStage("claude", "acme/app", "feature-dev", zero); next.Env != nil || next.Decision.Reason != providerkey.ReasonCapReached {
 		t.Fatalf("a restarted gate forgot the spend: %+v", next)
 	}
 }
@@ -209,7 +210,7 @@ func TestProviderKeyGate_BuiltForAnyRunner(t *testing.T) {
 		t.Fatal("no gate for the IPC-shaped runner: a stored key would never reach extension-spawned stages (#3856)")
 	}
 	var nilGate *providerKeyGate
-	if g, _ := nilGate.BeforeStage("claude", "acme/app", zero); g.Env != nil {
+	if g, _ := nilGate.BeforeStage("claude", "acme/app", "feature-dev", zero); g.Env != nil {
 		t.Fatal("a nil gate granted a key")
 	}
 	nilGate.RecordSpend(providerkey.Grant{}, "", "", "", 1)
@@ -239,12 +240,12 @@ func TestProviderKeyGate_LedgerOpenFailureFailsClosedAndRetries(t *testing.T) {
 			return providerkey.Open(dir)
 		},
 	}
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	if grant.Env != nil || grant.Decision.Reason != providerkey.ReasonLedgerUnreadable || !grant.Halts() || grant.Err == nil {
 		t.Fatalf("an unopenable ledger must refuse the key and apply on_exhausted: %+v", grant)
 	}
 	fail = false
-	if grant, _ := g.BeforeStage("claude", "acme/app", zero); !grant.Granted() {
+	if grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero); !grant.Granted() {
 		t.Fatalf("a later stage did not retry the ledger open: %+v", grant)
 	}
 }
@@ -264,7 +265,7 @@ func TestProviderKeyGate_HaltRaisesCardAndDefaultsToTheRunsRepo(t *testing.T) {
 	var paused []string
 	s := &Scheduler{attention: store}
 	s.OnProviderKeyHalt(func(repo, _ string, _ int, _ string) { paused = append(paused, repo) })
-	grant, _ := g.BeforeStage("claude", "acme/app", zero)
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	if halt, _ := s.applyProviderKeyGrant(grant, nil, types.BoardItem{Number: 4, Repo: "acme/app"},
 		&state.RuntimeState{}, state.StageFeatureDev); !halt {
 		t.Fatal("halt mode did not halt")
@@ -494,16 +495,16 @@ func TestProviderKeyGate_InFlightStagesReserveAgainstTheCap(t *testing.T) {
 	g := newTestGate(t, gateScope(3, config.OnExhaustedFallback, "acme/app"), t.TempDir(), &gateFakeKeys{})
 	est := func() float64 { return 2 }
 
-	first, _ := g.BeforeStage("claude", "acme/app", est)
+	first, _ := g.BeforeStage("claude", "acme/app", "feature-dev", est)
 	if !first.Granted() || first.ReservedUSD != 2 {
 		t.Fatalf("first stage: granted=%v reserved=%v", first.Granted(), first.ReservedUSD)
 	}
-	second, _ := g.BeforeStage("claude", "acme/app", est)
+	second, _ := g.BeforeStage("claude", "acme/app", "feature-dev", est)
 	if second.Granted() || second.Decision.Reason != providerkey.ReasonCapReached {
 		t.Fatalf("second concurrent stage must be refused: %+v", second)
 	}
 	g.RecordSpend(first, "run", "acme/app", "feature-dev", 0.5)
-	third, _ := g.BeforeStage("claude", "acme/app", est)
+	third, _ := g.BeforeStage("claude", "acme/app", "feature-dev", est)
 	if !third.Granted() {
 		t.Fatalf("after the first booked $0.50 the reservation is released: %+v", third.Decision)
 	}
@@ -513,5 +514,84 @@ func TestProviderKeyGate_InFlightStagesReserveAgainstTheCap(t *testing.T) {
 	g.reserveMu.Unlock()
 	if left != 0 {
 		t.Errorf("reservations left after release: %v", g.reserved)
+	}
+}
+
+func TestKeyGateAdapter_Precedence(t *testing.T) {
+	t.Parallel()
+	none := func(string) string { return "" }
+	rt := &state.RuntimeState{}
+	rt.RecordStageAdapter(state.PipelineStage("feature-dev"), "codex")
+	cfg := &config.Config{Pipeline: &config.PipelineConfig{StageAdapters: map[string]string{"feature-dev": "gemini"}}}
+	cases := []struct {
+		name, pin string
+		rt        *state.RuntimeState
+		cfg       *config.Config
+		want      string
+	}{
+		{"pin wins", "claude-headless", rt, cfg, "claude"},
+		{"runtime-reported", "", rt, cfg, "codex"},
+		{"config chain", "", nil, cfg, "gemini"},
+		{"extension default", "", nil, nil, "claude"},
+	}
+	for _, c := range cases {
+		if got, _ := keyGateAdapter(c.rt, "feature-dev", c.pin, c.cfg, none); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestRunPipeline_IPCStageGetsStoredKey: with no Go-side adapter (the IPC
+// path) the gate must still see "claude" and grant the key (#4174).
+// Serial: sets the environment.
+func TestRunPipeline_IPCStageGetsStoredKey(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_ADAPTER", "")
+	t.Setenv("NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_FEATURE_DEV", "")
+	stubReconcileGh(t, func(context.Context, ...string) ([]byte, error) { return []byte(`{"state":"OPEN"}`), nil })
+	root := t.TempDir()
+	seedRefusalRepo(t, root, allRefusalStageSkills)
+	runner := &keyedStageRunner{cost: 0.5}
+	s := newRefusalScheduler(root, runner)
+	g := newTestGate(t, gateScope(100, config.OnExhaustedFallback, "nightgauge/nightgauge"), t.TempDir(), &gateFakeKeys{})
+	var mu sync.Mutex
+	var seen []string
+	g.onDecide = func(a, _, _ string) { mu.Lock(); seen = append(seen, a); mu.Unlock() }
+	s.providerKey = g
+	s.providerKeyOnce.Do(func() {})
+	s.runPipeline(context.Background(), types.BoardItem{Number: 4174, Repo: "nightgauge/nightgauge", ID: "item"})
+	if len(seen) == 0 || seen[0] != "claude" {
+		t.Fatalf("gate adapters = %v, want claude first", seen)
+	}
+	got := runner.dispatched()
+	if len(got) == 0 || got[0]["ANTHROPIC_API_KEY"] != gateTestKey {
+		t.Fatalf("IPC stage did not receive the stored key: %v", got)
+	}
+	snap, _, err := g.ledger.Snapshot(keychain.Fingerprint(gateTestKey))
+	if err != nil || snap.SpentUSD <= 0 {
+		t.Fatalf("spend not booked: %+v %v", snap, err)
+	}
+}
+
+// Serial: redirects the standard logger.
+func TestProviderKeyGate_UnresolvedAdapterLogsOnlyWithScope(t *testing.T) {
+	var buf strings.Builder
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	g := newTestGate(t, gateScope(100, config.OnExhaustedFallback, "acme/app"), t.TempDir(), &gateFakeKeys{})
+	g.BeforeStage("", "acme/app", "feature-dev", zero)
+	if !strings.Contains(buf.String(), "no stored key considered for feature-dev in acme/app") {
+		t.Fatalf("no log line: %q", buf.String())
+	}
+	buf.Reset()
+	g.BeforeStage("codex", "acme/app", "feature-dev", zero)
+	if !strings.Contains(buf.String(), `adapter "codex" maps to no key provider`) {
+		t.Fatalf("no unmapped-adapter line: %q", buf.String())
+	}
+	buf.Reset()
+	g2 := newTestGate(t, nil, t.TempDir(), &gateFakeKeys{})
+	g2.BeforeStage("", "acme/app", "feature-dev", zero)
+	if buf.Len() != 0 {
+		t.Fatalf("logged with no scope: %q", buf.String())
 	}
 }

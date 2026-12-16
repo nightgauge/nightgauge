@@ -36,6 +36,9 @@ type providerKeyGate struct {
 	// against the cap until RecordSpend or Release books them out.
 	reserveMu sync.Mutex
 	reserved  map[string]float64
+	// onDecide, when set, observes the adapter each stage was decided for.
+	// Tests only; nil in production.
+	onDecide func(adapter, repo, stage string)
 }
 
 // newProviderKeyGate builds a gate reading scopes through load, over the OS
@@ -78,13 +81,28 @@ func (g *providerKeyGate) currentLedger(open bool) *providerkey.Ledger {
 }
 
 // BeforeStage decides one stage and returns the scope's repositories, which a
-// halt pauses. estimate is called only for a run the scope selects.
-func (g *providerKeyGate) BeforeStage(adapterName, repo string, estimate func() float64) (providerkey.Grant, []string) {
+// halt pauses. estimate is called only for a run the scope selects. An adapter
+// that maps to no key provider is logged once per stage when any provider
+// scope is configured (#4174), so an unresolved adapter is never silent.
+func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate func() float64) (providerkey.Grant, []string) {
 	if g == nil {
 		return providerkey.Grant{}, nil
 	}
+	if g.onDecide != nil {
+		g.onDecide(adapterName, repo, stage)
+	}
 	provider, ok := providerkey.ProviderForAdapter(adapterName)
 	if !ok {
+		for _, p := range providerkey.Providers() {
+			if g.scope(p) != nil {
+				why := "maps to no key provider"
+				if adapterName == "" {
+					why = "unresolved"
+				}
+				log.Printf("provider key: no stored key considered for %s in %s: adapter %q %s", stage, repo, adapterName, why)
+				break
+			}
+		}
 		return providerkey.Grant{}, nil
 	}
 	sc := g.scope(provider)
@@ -116,6 +134,40 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo string, estimate func() 
 		repos = append(repos, sc.UseFor.Repos...)
 	}
 	return grant, repos
+}
+
+// keyGateAdapter predicts the adapter an extension-run (IPC) stage will use,
+// for the provider-key gate only (#4174): the extension resolves its adapter
+// itself, so the Go side has none. Precedence, best evidence first: the
+// dispatch pin, the adapter the extension reported for this stage's previous
+// attempt, the shared config chain, then the extension's default "claude".
+// Predicting claude for a stage the extension runs on another adapter is safe:
+// the extension withholds the env and the withhold path books nothing. The
+// reverse (predicting a non-key adapter for a stage that runs claude) sends no
+// key; BeforeStage's log line and doctor's NGD053 report it.
+func keyGateAdapter(runtime *state.RuntimeState, stage, pin string, cfg *config.Config, getenv func(string) string) (adapter, source string) {
+	norm := func(a string) string {
+		a = strings.TrimSpace(a)
+		if a == "claude-headless" {
+			return "claude"
+		}
+		return a
+	}
+	if a := norm(pin); a != "" {
+		return a, "pin"
+	}
+	if runtime != nil {
+		if a := norm(runtime.StageAdapter(state.PipelineStage(stage))); a != "" {
+			return a, "runtime"
+		}
+	}
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	if r := config.ResolveStageAdapter(cfg, stage, getenv); norm(r.Adapter) != "" {
+		return norm(r.Adapter), r.Source
+	}
+	return "claude", "default"
 }
 
 // RecordSpend books a granted stage's cost to its key, whatever the stage's

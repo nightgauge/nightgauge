@@ -7893,7 +7893,19 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// stops the run here — booked like the budget refusal above — and
 		// halts dispatch for every repository in the key's scope.
 		pkGate := s.providerKeyGateFor(workspaceRoot)
-		pkGrant, pkScope := pkGate.BeforeStage(adapterName, item.Repo, func() float64 {
+		// On the IPC path the extension resolves the adapter, so adapterName
+		// is empty: predict it for the key gate only (#4174). Every other
+		// consumer of adapterName keeps its "must not infer" rule.
+		keyAdapter := adapterName
+		if keyAdapter == "" {
+			gateCfg, cfgErr := config.LoadMerged(workspaceRoot)
+			if cfgErr != nil {
+				log.Printf("provider key: config unreadable, predicting %s's adapter without it: %v", stage, cfgErr)
+				gateCfg = nil
+			}
+			keyAdapter, _ = keyGateAdapter(runtime, string(stage), stagePin, gateCfg, os.Getenv)
+		}
+		pkGrant, pkScope := pkGate.BeforeStage(keyAdapter, item.Repo, string(stage), func() float64 {
 			return routing.NewRouter(nil, workspaceRoot).Route(ctx, string(stage), complexity.Score{Value: complexityScore}).EstimatedCost
 		})
 		if pkGate != nil {

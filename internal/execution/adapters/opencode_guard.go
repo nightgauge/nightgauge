@@ -611,12 +611,17 @@ func openCodeCommonPathSuffix(forms []string) string {
 // after `/`, a tab or a backtick (`ls /usr/bin/install \`), since a verb
 // there can run (#3638). OpenCode 2.4.2 checks one parsed command at
 // a time and keeps a continued command whole, backslash-newline included, so
-// each continuation deny is also emitted for that joined text.
+// each continuation deny is also emitted for that joined text. A prefix whose
+// shorter suffix is already a denied prefix adds nothing and is omitted (#4171).
 func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 	if binDir == "" {
 		return nil
 	}
 	forms := openCodeShellBinDirForms(binDir, worktreeDir)
+	keptPrefixes := map[string]bool{}
+	for _, p := range openCodeContinuationPrefixes(openCodeShellBinDirWriteVerbs) {
+		keptPrefixes[p] = true
+	}
 	var out []string
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -655,7 +660,9 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 		for i := 1; i < len(verb); i++ {
 			// No boundary: a line ending in a letter run glued to the
 			// backslash is denied whatever precedes it, one pattern per prefix.
-			add("*" + verb[:i] + openCodeShellContinuation)
+			if keptPrefixes[verb[:i]] {
+				add("*" + verb[:i] + openCodeShellContinuation)
+			}
 		}
 	}
 	add("*>*" + openCodeShellContinuation)
@@ -688,6 +695,36 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 		}
 	}
 	return out
+}
+
+// openCodeContinuationPrefixes returns the distinct proper prefixes of verbs,
+// in first-seen order, dropping any prefix with a proper suffix in the set:
+// `*Y\` matches every line `*X\` matches when X ends in Y (#4171).
+func openCodeContinuationPrefixes(verbs []string) []string {
+	var all []string
+	set := map[string]bool{}
+	for _, verb := range verbs {
+		for i := 1; i < len(verb); i++ {
+			if p := verb[:i]; !set[p] {
+				set[p] = true
+				all = append(all, p)
+			}
+		}
+	}
+	var kept []string
+	for _, p := range all {
+		subsumed := false
+		for j := 1; j < len(p); j++ {
+			if set[p[j:]] {
+				subsumed = true
+				break
+			}
+		}
+		if !subsumed {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
 
 // openCodeShellBinDirFormPatterns returns the denies that name one bin-dir
