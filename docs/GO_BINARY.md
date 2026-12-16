@@ -428,8 +428,9 @@ Headless trigger runs share one slot pool with serve's autonomous scheduler
 (#3708): together they run at most the workspace's resolved max-concurrent,
 held to the workspace throttle, and at most each repository's per-repo cap. A
 further trigger is acked and its start event posted, then waits for a slot,
-re-reading the limits as trigger or autonomous runs free slots or the throttle
-changes; autonomous dispatch counts trigger-held slots against its own global
+re-checking the limits as trigger or autonomous runs free slots or the throttle
+changes (the limits are reloaded only when a config tier file changes, so an
+edit takes effect at the next wake, #4152); autonomous dispatch counts trigger-held slots against its own global
 and per-repo limits. A trigger whose issue started running while it waited
 never runs, and is reported as `success: false` (#3673). When
 the run ends the daemon posts one

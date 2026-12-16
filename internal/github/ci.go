@@ -71,12 +71,16 @@ func (s *CIService) GetCheckStatus(ctx context.Context, owner, repo string, prNu
 	// path below the initial pollFn() call in WaitForChecks — leaving
 	// downstream classification (e.g. pr-create's CI failure step) with no
 	// evidence to work from. Populate checks[]/total/completed from the same
-	// moment's check-run snapshot before returning.
+	// moment's snapshot of BOTH surfaces — check runs and commit statuses —
+	// through the shared GetCommitChecks reader (#4150): a failing required
+	// commit status such as `cla` lives only on the combined-status endpoint.
 	if status.State == "FAILURE" || status.State == "ERROR" {
-		if checks, checksErr := s.GetIndividualCheckRuns(ctx, owner, repo, pr.HeadRef); checksErr == nil {
+		if checks, checksErr := s.GetCommitChecks(ctx, owner, repo, pr.HeadRef); checksErr == nil {
 			populateCheckSummary(status, checks)
 		}
-		// Best-effort: if the check-runs fetch itself fails, still return the
+		// Best-effort: GetCommitChecks is all-or-nothing, so an error on
+		// either surface drops the whole snapshot (checks[] stays empty).
+		// If either surface's fetch fails, still return the
 		// terminal FAILURE/ERROR verdict (still meaningful) rather than
 		// failing the whole poll over an auxiliary lookup.
 	}
@@ -85,7 +89,8 @@ func (s *CIService) GetCheckStatus(ctx context.Context, owner, repo string, prNu
 }
 
 // populateCheckSummary computes the total/completed/successful/failed/pending
-// summary fields from a slice of individual check runs and attaches it to
+// summary fields from a CheckDetail snapshot (check runs and commit-status
+// contexts alike) and attaches it to
 // status, alongside the raw checks themselves. Shared by GetCheckStatus's
 // terminal-failure augmentation (#273) and available for other terminal-state
 // summaries built from a pre-fetched check-run snapshot.
@@ -290,8 +295,10 @@ func (s *CIService) GetIndividualCheckRuns(ctx context.Context, owner, repo, ref
 // all check runs followed by all combined-status contexts, each read across
 // every page.
 //
-// This is the single reader behind both `nightgauge ci checks-complete` and
-// the post-merge hook's verification of the merge commit (#1674). A branch's
+// This is the single reader behind `nightgauge ci checks-complete`, the
+// post-merge hook's verification of the merge commit (#1674), `ci wait
+// --required-only` (#3872) and GetCheckStatus's terminal-failure snapshot
+// (#4150). A branch's
 // required contexts may be published through either surface — a CLA status is
 // a commit status, not a check run — so a reader of only one surface finds a
 // required context permanently absent, and the two callers disagreed about the

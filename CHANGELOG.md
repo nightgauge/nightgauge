@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **The workspace slot pool no longer re-parses the config on every wake.** Triggers and
+  autonomous runs waiting for a slot reuse the last concurrency limits until a config
+  tier file changes, so an edit still takes effect at the next wake (#4152).
+
 ### Added
 
 - **Scheduler-driven runs now record their pre-flight cost estimate in run
@@ -31,6 +37,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A terminal CI failure now names a failing commit status.** When a required
+  commit status such as `cla` failed, `ci wait` and `forge pr checks` reported
+  FAILURE with no failing check, so pr-create had nothing to classify. The
+  failure snapshot now reads check runs and commit statuses together (#4150).
 - **`ci wait --required-only` now sees required commit statuses** (#3872). It
   read only check runs, so a required context published as a commit status,
   such as `cla`, was reported missing on every poll and the wait ran until its
