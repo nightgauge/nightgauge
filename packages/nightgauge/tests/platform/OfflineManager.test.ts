@@ -1050,6 +1050,31 @@ describe("OfflineManager credential (#4114)", () => {
     mgr.dispose();
   });
 
+  it("a check superseded while reading no credential emits no signed_out before the newer check settles", async () => {
+    const { checker, pending } = controllableChecker();
+    const creds: ((c: string | null) => void)[] = [];
+    const mgr = withCredential(() => new Promise<string | null>((r) => creds.push(r)), checker);
+    const events: ConnectionStateEvent[] = [];
+    mgr.onStateChanged((e) => events.push(e));
+    const older = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    const newer = mgr.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    creds[1]("tok");
+    await vi.advanceTimersByTimeAsync(0);
+    // The newer check is waiting on its health check: unsettled.
+    expect(checker.checkHealth).toHaveBeenCalledTimes(1);
+    creds[0](null);
+    await older;
+    expect(events.map((e) => e.current)).not.toContain("signed_out");
+    expect(mgr.state).not.toBe("signed_out");
+    pending[0]({ reachable: true });
+    await newer;
+    expect(mgr.state).toBe("online");
+    expect(events.map((e) => e.current)).not.toContain("signed_out");
+    mgr.dispose();
+  });
+
   it("a check started before sign-out that succeeds late leaves signed_out alone", async () => {
     const { checker, pending } = controllableChecker();
     let cred: string | null = "tok";
