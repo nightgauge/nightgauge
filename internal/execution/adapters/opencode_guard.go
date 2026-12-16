@@ -583,7 +583,10 @@ func openCodeCommonPathSuffix(forms []string) string {
 // at runtime and denies them (#3622), and the edit and write maps deny binDir.
 // Running a binary from binDir stays allowed: no write verb, `>` or
 // interpreter precedes the path. An interpreter is any command word holding a
-// hooks.BinDirInterpreterGlobs name, then a space, before binDir (#3890). A command that writes elsewhere and then runs the binary
+// hooks.BinDirInterpreterGlobs name, then a space, before binDir (#3890). A sed
+// script that runs a command (e command, s///e flag) before binDir is denied
+// through the sed row of hooks.BinDirFlagWriters (#4164). A command that
+// writes elsewhere and then runs the binary
 // (`rm -f x && <binDir>/gh …`) is denied too, accepted as fail-safe.
 //
 // OpenCode checks each line of a multi-line command as its own command, so a
