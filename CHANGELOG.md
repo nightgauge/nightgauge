@@ -24,6 +24,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Two tests no longer fail on wall-clock time or runner load (#3888): the orchestrator's
+  exit-record test helper also reads the previous UTC day's file, so a record written just
+  before UTC midnight is not missed, and the `FindingToIssueEngine` SDK tests get an explicit
+  30 s timeout for their stub-process spawns.
 - **OpenCode stages keep room in their config for new bin-dir denies.** Each
   bin-dir path in the shell deny list is now named by its last three path
   components. That frees about 16 KiB of the 120 KiB `OPENCODE_CONFIG_CONTENT`
