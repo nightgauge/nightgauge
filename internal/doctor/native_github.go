@@ -156,6 +156,9 @@ func init() {
 		func(ctx context.Context, env *Env) ([]Finding, string) {
 			return ledgerDaemonCoverageFindings(env.Cwd, env.Now)
 		})
+	// A scoped stored provider key that never reached a stage (#4174).
+	native(providerKeyDeliveryCheck, "Provider key delivery", "environment", providerKeyDeliveryCode, 0, nil,
+		providerKeyDeliveryLive)
 	// Credentials committed under .nightgauge/ (#2024).
 	native(trackedCredentialsCheck, "Tracked secrets", "credentials", "NGD024", 0, nil,
 		func(ctx context.Context, env *Env) ([]Finding, string) {

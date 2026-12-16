@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,21 @@ var adapterProviders = map[string]string{
 func ProviderForAdapter(adapter string) (string, bool) {
 	p, ok := adapterProviders[adapter]
 	return p, ok
+}
+
+// Providers returns the distinct providers any adapter may be handed a key
+// for, sorted.
+func Providers() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range adapterProviders {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // DecisionInput is everything Decide reads. It holds no key material.

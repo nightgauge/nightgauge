@@ -272,3 +272,10 @@ func TestResolveOtherBranches(t *testing.T) {
 		t.Fatalf("keychain-reported env source: %+v", g)
 	}
 }
+
+func TestProviders_SortedDistinct(t *testing.T) {
+	got := Providers()
+	if len(got) != 1 || got[0] != "anthropic" {
+		t.Fatalf("Providers() = %v", got)
+	}
+}
