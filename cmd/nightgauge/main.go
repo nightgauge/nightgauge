@@ -5091,7 +5091,7 @@ func runCmd() *cobra.Command {
 			if cfgLoadErr == nil && runCfg != nil && runCfg.Autonomous != nil {
 				excludeLabels = runCfg.Autonomous.ResolvedExcludeLabels()
 			}
-			sched := orchestrator.NewScheduler(client, orchestrator.SchedulerConfig{
+			sched := orchestrator.NewScheduler(client, runSchedulerConfig(auto, orchestrator.SchedulerConfig{
 				Owner:           owner,
 				OwnerType:       getOwnerType(cmd),
 				ProjectNumber:   projectNumber,
@@ -5102,7 +5102,7 @@ func runCmd() *cobra.Command {
 				OnFailureStatus: onFailureStatus,
 				ExcludeLabels:   excludeLabels,
 				RuntimeConfig:   runCfg,
-			})
+			}))
 
 			// Root a cross-repo run at its TARGET repo, and refuse the run when
 			// that repo cannot be resolved (#882).
@@ -5142,6 +5142,9 @@ func runCmd() *cobra.Command {
 				if err := manualDispatchGate(cmd.Context(), sched, repo, issueNumber); err != nil {
 					return err
 				}
+				if err := refuseHeldIssue(sched, repo, issueNumber); err != nil {
+					return err
+				}
 				fmt.Printf("Running #%d in %s\n", issueNumber, repo)
 				progress.Track(repo, issueNumber)
 				sched.QueueAdd(orchestrator.QueueEntry{
@@ -5163,6 +5166,9 @@ func runCmd() *cobra.Command {
 				return nil
 			}
 
+			if err := refuseHeldIssue(sched, item.Repo, item.Number); err != nil {
+				return err
+			}
 			fmt.Printf("Running #%d: %s (%s, %s)\n", item.Number, item.Title, item.Priority, item.Repo)
 			progress.Track(item.Repo, item.Number)
 			sched.QueueAdd(orchestrator.QueueEntry{
@@ -5192,6 +5198,45 @@ func runCmd() *cobra.Command {
 	cmd.AddCommand(runstatecmd.Cmd())
 
 	return cmd
+}
+
+// runSchedulerConfig finishes `run`'s scheduler config. A non-auto run
+// executes only the issue it was given: its queue is memory-only, so it never
+// loads, runs, records or rewrites the checkout's persisted queue, which a
+// daemon may own (#3937). --auto is the checkout's own executor and keeps it.
+func runSchedulerConfig(auto bool, cfg orchestrator.SchedulerConfig) orchestrator.SchedulerConfig {
+	cfg.EphemeralQueue = !auto
+	return cfg
+}
+
+// heldIssueRootResolver resolves the checkout a run of repo is rooted at.
+type heldIssueRootResolver interface {
+	RepoRoot(repo string) (string, error)
+}
+
+// refuseHeldIssue refuses `run <N>` when another live process — the daemon
+// or a second terminal — is already running issue N in the TARGET repo's
+// clone (#3937): a cross-repo run is scanned where it will run, never in the
+// launch clone, where the same number may be an unrelated issue. Returning
+// before RunQueue means no stage starts and no history record is written. A
+// target or scan that cannot be resolved is logged, not fatal: RunQueue then
+// refuses an unresolvable target itself (#882).
+func refuseHeldIssue(roots heldIssueRootResolver, repo string, issue int) error {
+	root, err := roots.RepoRoot(repo)
+	if err != nil {
+		log.Printf("run: could not resolve %s to check whether #%d is already running: %v", repo, issue, err)
+		return nil
+	}
+	holder, held, err := state.LiveIssueHolder(root, issue)
+	if err != nil {
+		log.Printf("run: could not check whether #%d is already running: %v", issue, err)
+		return nil
+	}
+	if !held {
+		return nil
+	}
+	return fmt.Errorf("issue #%d is already being run by %s; stop it or wait for it to finish",
+		issue, holder.Describe())
 }
 
 // resolveRunTargetRepo decides which repository `nightgauge run <issue>` acts
