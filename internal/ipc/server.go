@@ -89,6 +89,10 @@ type Server struct {
 	// busyChecks: see AddIssueBusyCheck; guarded by busyMu.
 	busyMu     sync.Mutex
 	busyChecks []func(repo string, issueNumber int) bool
+	// inflight maps a stdio request id to the cancel func of its handler
+	// context so ipc.cancel can stop it (#4138); guarded by inflightMu.
+	inflightMu sync.Mutex
+	inflight   map[int]*inflightRequest
 
 	// postMergeReruns holds one entry per repo#issue whose post-merge re-run
 	// runs in the background; postMergeRerunWG lets tests wait for them, and
@@ -1458,7 +1462,7 @@ func (s *Server) Run(ctx context.Context) error {
 				continue
 			}
 
-			go s.handleRequest(ctx, req)
+			s.dispatch(ctx, req)
 		}
 		scanErr = scanner.Err()
 	}()
@@ -1489,6 +1493,85 @@ func (s *Server) Run(ctx context.Context) error {
 	return err
 }
 
+// errIpcRequestCancelled is the cancel cause ipc.cancel sets on a handler
+// context. It, and only it, suppresses the handler's response (#4138): a
+// shutdown cancels the parent context with a different cause and still answers.
+// methodIpcCancel is the protocol-level cancel method (#4138).
+const methodIpcCancel = "ipc.cancel"
+
+var errIpcRequestCancelled = errors.New("ipc: request cancelled by client")
+
+// inflightRequest is one cancellable stdio request.
+type inflightRequest struct {
+	cancel context.CancelCauseFunc
+}
+
+// dispatch registers req as in flight and runs its handler on a new goroutine.
+// Registration happens here, on the single scan goroutine and before the
+// handler starts, because the request line is always read before its cancel
+// line: registering inside the goroutine would race the cancel into a no-op.
+func (s *Server) dispatch(ctx context.Context, req Request) {
+	reqCtx, release := s.trackRequest(ctx, req)
+	go func() {
+		defer release()
+		s.handleRequest(reqCtx, req)
+	}()
+}
+
+// trackRequest gives req a cancellable context and records it by id. Id 0 (the
+// unparseable-request id) and ipc.cancel itself are not tracked. The returned
+// release func deletes the entry only if it is still this request's, so a
+// reused id never removes a newer request's entry.
+func (s *Server) trackRequest(parent context.Context, req Request) (context.Context, func()) {
+	if req.ID == 0 || req.Method == methodIpcCancel {
+		return parent, func() {}
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	entry := &inflightRequest{cancel: cancel}
+	s.inflightMu.Lock()
+	if s.inflight == nil {
+		s.inflight = make(map[int]*inflightRequest)
+	}
+	s.inflight[req.ID] = entry
+	s.inflightMu.Unlock()
+	return ctx, func() {
+		s.inflightMu.Lock()
+		if s.inflight[req.ID] == entry {
+			delete(s.inflight, req.ID)
+		}
+		s.inflightMu.Unlock()
+		cancel(nil)
+	}
+}
+
+// cancelInflight cancels the in-flight request with this id. An unknown or
+// already-finished id is a no-op.
+func (s *Server) cancelInflight(id int) {
+	s.inflightMu.Lock()
+	entry := s.inflight[id]
+	s.inflightMu.Unlock()
+	if entry != nil {
+		entry.cancel(errIpcRequestCancelled)
+	}
+}
+
+// handleIpcCancel serves ipc.cancel: it cancels the named in-flight request
+// and answers null whether or not that id was still running.
+func (s *Server) handleIpcCancel(_ context.Context, params json.RawMessage) (interface{}, error) {
+	var p IpcCancelParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	s.cancelInflight(p.ID)
+	return nil, nil
+}
+
+// cancelledByClient reports whether ipc.cancel abandoned this request, in
+// which case the client no longer waits for it and nothing is written.
+func cancelledByClient(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errIpcRequestCancelled)
+}
+
 func (s *Server) handleRequest(ctx context.Context, req Request) {
 	// Recover from panics in handlers so a single bad request doesn't crash
 	// the entire IPC server (and lose all autonomous mode state/logs).
@@ -1500,6 +1583,9 @@ func (s *Server) handleRequest(ctx context.Context, req Request) {
 				"context": req.Method,
 				"message": fmt.Sprintf("%v", r),
 			})
+			if cancelledByClient(ctx) {
+				return
+			}
 			s.sendError(req.ID, ErrInternal, fmt.Sprintf("internal panic in %s: %v", req.Method, r))
 		}
 	}()
@@ -1511,6 +1597,9 @@ func (s *Server) handleRequest(ctx context.Context, req Request) {
 	}
 
 	result, err := handler(ctx, req.Params)
+	if cancelledByClient(ctx) {
+		return
+	}
 	if err != nil {
 		s.sendError(req.ID, rpcCodeFor(err), err.Error())
 		return
@@ -2732,6 +2821,9 @@ func (s *Server) registerMethods() {
 		return s.getBillingSvc().CreatePortalSession(ctx)
 	}
 
+	//ipc:method ipcCancel params:IpcCancelParams result:void
+	s.methods["ipc.cancel"] = s.handleIpcCancel
+
 	//ipc:method platformHealthCheck params:none result:HealthResponse
 	s.methods["platform.healthCheck"] = func(ctx context.Context, _ json.RawMessage) (interface{}, error) {
 		// The extension polls this on a timer. Without the cloud opt-in that
@@ -3305,7 +3397,7 @@ func (s *Server) registerMethods() {
 			Visibility:  visibility,
 		})
 		go func() {
-			if _, err := s.scheduler.RunQueue(ctx); err != nil {
+			if _, err := s.scheduler.RunQueue(detachedRunCtx(ctx)); err != nil {
 				// The repository names the issue with its number (#2412).
 				s.Emit("pipeline.error", map[string]interface{}{
 					"repo":        repo,
@@ -3371,7 +3463,7 @@ func (s *Server) registerMethods() {
 			}
 		}
 
-		go s.scheduler.RunPipelineForItem(ctx, item)
+		go s.scheduler.RunPipelineForItem(detachedRunCtx(ctx), item)
 		return map[string]interface{}{
 			"executionId": fmt.Sprintf("%s#%d", item.Repo, item.Number),
 			"issueNumber": p.IssueNumber,
@@ -5692,7 +5784,7 @@ func (s *Server) registerMethods() {
 			log.Printf("autonomous: started with a machine-raised halt still in force — no dispatch until an explicit resume")
 		}
 		// Start claims the loop synchronously (#2891); already running is fine.
-		if err := s.autonomousScheduler.Start(ctx); err != nil &&
+		if err := s.autonomousScheduler.Start(detachedRunCtx(ctx)); err != nil &&
 			!errors.Is(err, orchestrator.ErrAlreadyRunning) {
 			return nil, err
 		}

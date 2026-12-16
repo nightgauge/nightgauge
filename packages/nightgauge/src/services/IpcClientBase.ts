@@ -76,8 +76,10 @@ interface PendingRequest {
 export interface IpcCallOptions {
   /**
    * Aborting releases the request: its pending entry and timer are dropped and
-   * the call rejects with an `AbortError`. Go still finishes the handler; its
-   * late response is ignored.
+   * the call rejects with an `AbortError`, and Go is sent a best-effort
+   * `ipc.cancel` for the request (#4138). A handler still running has its
+   * context cancelled and normally writes no response; a handler that ignores
+   * its context runs to completion, and any late response is ignored.
    */
   signal?: AbortSignal;
 }
@@ -2577,6 +2579,7 @@ export abstract class IpcClientBase implements vscode.Disposable {
         this.pending.delete(id);
         clearTimeout(entry.timer);
         reject(ipcAbortError(method));
+        this.sendCancel(id);
       };
       const release = (): void => signal?.removeEventListener("abort", onAbort);
       // Every settle path (response, timeout, write error, shutdown) drops the
@@ -2614,6 +2617,24 @@ export abstract class IpcClientBase implements vscode.Disposable {
         }
       });
     });
+  }
+
+  /**
+   * Tell Go to cancel the in-flight request `id` (#4138). Fire-and-forget: it
+   * is written straight to stdin with no pending entry or timer, so nothing
+   * waits on it. Go answers with a `null` result (or `method not found` on an
+   * older binary) under an id that has no pending entry, which is ignored.
+   */
+  private sendCancel(id: number): void {
+    const stdin = this.process?.stdin;
+    if (!stdin?.writable) return;
+    const request: IpcRequest = { id: this.nextId++, method: "ipc.cancel", params: { id } };
+    try {
+      stdin.write(JSON.stringify(request) + "\n", () => {});
+    } catch {
+      // Best effort: a failed cancel leaves Go to finish the handler, whose
+      // late response is ignored.
+    }
   }
 
   // -------------------------------------------------------------------------
