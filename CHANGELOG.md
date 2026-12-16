@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **The workspace slot pool no longer re-parses the config on every wake.** Triggers and
+  autonomous runs waiting for a slot reuse the last concurrency limits until a config
+  tier file changes, so an edit still takes effect at the next wake (#4152).
+
 ### Added
 
 - **Scheduler-driven runs now record their pre-flight cost estimate in run

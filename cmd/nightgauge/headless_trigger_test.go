@@ -718,3 +718,149 @@ func TestWorkspaceSlotPools_PerRepoCapFromConfig(t *testing.T) {
 func slotLimits(n int) func(string) (int, int) {
 	return func(string) (int, int) { return n, 0 }
 }
+
+// countingConfigLoad wraps config.Load and counts its calls.
+func countingConfigLoad(n *int) func(string) (*config.Config, error) {
+	return func(root string) (*config.Config, error) {
+		*n++
+		return config.Load(root)
+	}
+}
+
+func writeConcurrencyConfig(t *testing.T, root, body string, mod time.Time) {
+	t.Helper()
+	path := filepath.Join(root, ".nightgauge", "config.yaml")
+	writeTestFile(t, path, body)
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An unchanged config is loaded once, however often the pool asks (#4152).
+func TestWorkspaceConcurrencyCache_LoadsOnceWhileUnchanged(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	writeConcurrencyConfig(t, root, "owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 2\n", time.Now())
+	loads := 0
+	pool := orchestrator.NewWorkspaceSlotPool(newWorkspaceConcurrencyCache(root, countingConfigLoad(&loads)).limits, nil)
+	for i := 0; i < 20; i++ {
+		if pool.Limit() != 2 {
+			t.Fatalf("limit %d, want 2", pool.Limit())
+		}
+		release, err := pool.Acquire(context.Background(), "acme/api", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.Wake()
+		release()
+	}
+	if loads != 1 {
+		t.Fatalf("config loaded %d times, want 1", loads)
+	}
+}
+
+// A config edit reaches a run waiting in Acquire at the next wake (#4152).
+func TestWorkspaceConcurrencyCache_EditReachesWaitingAcquire(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	writeConcurrencyConfig(t, root, "owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 1\n", base)
+	pool := orchestrator.NewWorkspaceSlotPool(newWorkspaceConcurrencyCache(root, config.Load).limits, nil)
+	held, err := pool.Acquire(context.Background(), "acme/api", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	got := make(chan error, 1)
+	go func() {
+		release, err := pool.Acquire(context.Background(), "acme/web", nil)
+		if err == nil {
+			release()
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("second acquire returned %v on a full pool", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	writeConcurrencyConfig(t, root, "owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 2\n", base.Add(time.Minute))
+	pool.Wake()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting acquire not admitted after the config raised workspace_max")
+	}
+}
+
+// An unreadable config is cached, and a fix to it is picked up (#4152).
+func TestWorkspaceConcurrencyCache_FailedLoadRetriesWithUnchangedFiles(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	writeConcurrencyConfig(t, root, "owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 3\n", time.Now().Add(-time.Hour))
+	loads := 0
+	failNext := true
+	load := func(r string) (*config.Config, error) {
+		loads++
+		if failNext {
+			failNext = false
+			return nil, errors.New("transient: too many open files")
+		}
+		return config.Load(r)
+	}
+	cache := newWorkspaceConcurrencyCache(root, load)
+	if w, r := cache.limits("acme/api"); w != unreadableConfigSlotLimit || r != unreadableConfigSlotLimit {
+		t.Fatalf("limits %d/%d on a failed load, want %d", w, r, unreadableConfigSlotLimit)
+	}
+	// No tier file changed; the next ask must still retry and recover.
+	if w, _ := cache.limits("acme/api"); w != 3 {
+		t.Fatalf("workspace max %d after a transient failure, want 3", w)
+	}
+	cache.limits("acme/api")
+	if loads != 2 {
+		t.Fatalf("config loaded %d times, want 2 (one failure, one success, then cached)", loads)
+	}
+}
+
+// Creating, editing or deleting any tier file Load reads invalidates the cache (#4152).
+func TestWorkspaceConcurrencyCache_EveryTierInvalidates(t *testing.T) {
+	for _, tier := range []string{"local", "machine", "legacy-json"} {
+		t.Run(tier, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("NIGHTGAUGE_CONFIG_HOME", home)
+			root := t.TempDir()
+			base := time.Now().Add(-time.Hour)
+			var path, body string
+			switch tier {
+			case "local":
+				writeConcurrencyConfig(t, root, "owner: acme\nrepo: api\nconcurrency:\n  workspace_max: 2\n", base)
+				path, body = config.LocalConfigPath(root), "concurrency:\n  workspace_max: 5\n"
+			case "machine":
+				writeConcurrencyConfig(t, root, "owner: acme\nrepo: api\n", base)
+				machine, err := config.MachineConfigPath()
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, body = machine, "concurrency:\n  workspace_max: 5\n"
+			case "legacy-json":
+				path, body = filepath.Join(root, ".nightgauge", "config.json"), `{"concurrency":{"workspaceMax":5}}`
+			}
+			loads := 0
+			cache := newWorkspaceConcurrencyCache(root, countingConfigLoad(&loads))
+			before, _ := cache.limits("acme/api")
+			writeTestFile(t, path, body)
+			if w, _ := cache.limits("acme/api"); w != 5 || loads != 2 {
+				t.Fatalf("after creating the %s tier: workspace max %d loads %d, want 5 and 2", tier, w, loads)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if w, _ := cache.limits("acme/api"); w != before || loads != 3 {
+				t.Fatalf("after deleting the %s tier: workspace max %d loads %d, want %d and 3", tier, w, loads, before)
+			}
+		})
+	}
+}
