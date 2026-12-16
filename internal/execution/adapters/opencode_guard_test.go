@@ -2237,3 +2237,71 @@ func TestOpenCodeBinDirIgnoresDiscoveryCascade(t *testing.T) {
 		t.Errorf("OpenCodeBinDir() = %q, want the running binary's dir %q", got, want)
 	}
 }
+
+// TestOpenCodeContinuationPrefixesSubsumed proves the #4171 pruning removes
+// only continuation-prefix denies a retained shorter suffix already covers.
+func TestOpenCodeContinuationPrefixesSubsumed(t *testing.T) {
+	binDir := filepath.Join(t.TempDir(), "bin")
+	got := map[string]bool{}
+	for _, p := range openCodeShellBinDirDenyPatterns(binDir, "") {
+		got[p] = true
+	}
+	pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}}, binDir, "").Shell
+	var retained, removed []string
+	seen := map[string]bool{}
+	for _, verb := range openCodeShellBinDirWriteVerbs {
+		for i := 1; i < len(verb); i++ {
+			pre := verb[:i]
+			if seen[pre] {
+				continue
+			}
+			seen[pre] = true
+			if got["*"+pre+openCodeShellContinuation] {
+				retained = append(retained, pre)
+			} else {
+				removed = append(removed, pre)
+			}
+		}
+	}
+	// Every line a removed pattern denied is still denied by the emitted config.
+	for _, pre := range removed {
+		for _, line := range []string{pre + "\\", "echo " + pre + "\\"} {
+			if a := openCodePatternAction(pm, line); a != openCodeDeny {
+				t.Errorf("removed prefix %q: line %q resolves to %q, want deny", pre, line, a)
+			}
+		}
+	}
+	sort.Strings(removed)
+	want := []string{"chm", "cu", "cur", "inst", "instal", "tr", "tru", "trun",
+		"trunc", "truncat", "unl", "unli", "unlin"}
+	if !slices.Equal(removed, want) {
+		t.Errorf("removed prefixes = %v, want %v", removed, want)
+	}
+	// No retained pattern is made redundant by another retained pattern.
+	for _, x := range retained {
+		for _, y := range retained {
+			if x != y && openCodeGlobMatch(x+"\\", "*"+y+openCodeShellContinuation) {
+				t.Errorf("retained %q is redundant: %q also denies %q", "*"+x+"\\", "*"+y+"\\", x+"\\")
+			}
+		}
+	}
+}
+
+func TestOpenCodeContinuationPrefixes(t *testing.T) {
+	cases := []struct {
+		name  string
+		verbs []string
+		want  []string
+	}{
+		{"nil", nil, nil},
+		{"single-letter verb", []string{"x"}, nil},
+		{"duplicates and order", []string{"ab", "ab", "cd"}, []string{"a", "c"}},
+		// "ab" is subsumed by "b"; "xab" by "ab" and "b" alike.
+		{"transitive", []string{"bq", "abq", "xabq"}, []string{"b", "a", "x"}},
+	}
+	for _, tc := range cases {
+		if got := openCodeContinuationPrefixes(tc.verbs); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: openCodeContinuationPrefixes(%v) = %v, want %v", tc.name, tc.verbs, got, tc.want)
+		}
+	}
+}

@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **OpenCode stage configs drop 13 redundant line-continuation denies.** A
+  continued-line deny for a verb prefix such as `*trunc\` is no longer emitted
+  when a shorter suffix (`*c\`) already denies every line it would. This frees
+  about 0.7 KiB of the `OPENCODE_CONFIG_CONTENT` budget; the set of refused
+  commands is unchanged (#4171).
 - **An aborted IPC call now stops its Go handler.** When an extension call is
   aborted, the extension sends the backend a new `ipc.cancel` request naming
   it. The backend cancels that handler's context and writes no response for it,
