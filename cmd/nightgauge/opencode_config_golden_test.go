@@ -99,7 +99,11 @@ func TestOpenCodeConfigGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", ocBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Cleanup(adapters.SwapOpenCodeBinDirForTest(dir("nightgauge-bin")))
+	// Bin-dir denies name the bin dir by its last three components (#4163),
+	// which must lie below the base for the golden to be the same every run.
+	// A base component that starts with a write verb lengthens them into the
+	// base, and the golden then differs on that machine.
+	t.Cleanup(adapters.SwapOpenCodeBinDirForTest(dir(filepath.Join("tools", "nightgauge", "bin"))))
 	worktree := dir("worktree")
 	gittest.InitRepo(t, worktree, "-b", "main")
 	if err := os.WriteFile(filepath.Join(worktree, "README.md"), []byte("fixture\n"), 0o644); err != nil {
