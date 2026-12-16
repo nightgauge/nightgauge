@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -112,17 +114,87 @@ func (p *workspaceSlotPools) forWorkspace(workspaceRoot string, throttle *orches
 	if p.pools == nil {
 		p.pools = map[string]*orchestrator.WorkspaceSlotPool{}
 	}
-	s := orchestrator.NewWorkspaceSlotPool(func(repo string) (int, int) {
-		cfg, err := config.Load(workspaceRoot)
-		if err != nil {
-			// An unreadable config serializes the workspace until it reads.
-			return unreadableConfigSlotLimit, unreadableConfigSlotLimit
-		}
-		c := config.ResolveConcurrency(cfg)
-		return c.WorkspaceMax, c.CapForRepo(repo)
-	}, throttle)
+	s := orchestrator.NewWorkspaceSlotPool(newWorkspaceConcurrencyCache(workspaceRoot, config.Load).limits, throttle)
 	p.pools[workspaceRoot] = s
 	return s
+}
+
+// workspaceConcurrencyCache answers the slot pool's limits from the last
+// config load until a config tier file changes (#4152). The pool asks at every
+// acquire and wake; a stat of each tier file replaces a full multi-tier parse,
+// and an ordinary write to a tier (or creating or deleting one) changes its
+// existence, size or mtime, so the next ask reloads. A same-size rewrite within
+// the filesystem's mtime granularity is not detected.
+// A failed load is never cached: the next ask retries, so a transient error
+// (EMFILE, EIO, a permission fixed by chmod) cannot pin the workspace to one slot.
+type workspaceConcurrencyCache struct {
+	load  func(string) (*config.Config, error)
+	root  string
+	paths []string
+
+	mu              sync.Mutex
+	valid           bool
+	lastFingerprint []configFileStamp
+	concurrency     config.ResolvedConcurrency
+}
+
+// configFileStamp is what a config tier file's change is detected by.
+type configFileStamp struct {
+	exists  bool
+	size    int64
+	modNano int64
+}
+
+func newWorkspaceConcurrencyCache(root string, load func(string) (*config.Config, error)) *workspaceConcurrencyCache {
+	// Every file config.Load reads: machine, project, local, legacy JSON.
+	paths := []string{
+		config.ProjectConfigPath(root),
+		config.LocalConfigPath(root),
+		filepath.Join(root, ".nightgauge", "config.json"),
+	}
+	if machine, err := config.MachineConfigPath(); err == nil {
+		paths = append(paths, machine)
+	}
+	return &workspaceConcurrencyCache{load: load, root: root, paths: paths}
+}
+
+func (c *workspaceConcurrencyCache) fingerprint() []configFileStamp {
+	out := make([]configFileStamp, len(c.paths))
+	for i, path := range c.paths {
+		if fi, err := os.Stat(path); err == nil {
+			out[i] = configFileStamp{exists: true, size: fi.Size(), modNano: fi.ModTime().UnixNano()}
+		}
+	}
+	return out
+}
+
+func (c *workspaceConcurrencyCache) limits(repo string) (int, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current := c.fingerprint()
+	if !c.valid || !equalStamps(current, c.lastFingerprint) {
+		cfg, err := c.load(c.root)
+		if err != nil {
+			// An unreadable config serializes the workspace until it reads.
+			c.valid = false
+			return unreadableConfigSlotLimit, unreadableConfigSlotLimit
+		}
+		c.concurrency = config.ResolveConcurrency(cfg)
+		c.lastFingerprint, c.valid = current, true
+	}
+	return c.concurrency.WorkspaceMax, c.concurrency.CapForRepo(repo)
+}
+
+func equalStamps(a, b []configFileStamp) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // boundedHeadlessTriggerRunner runs inner only once it holds a slot, and not
@@ -157,6 +229,8 @@ func (r boundedHeadlessTriggerRunner) Run(ctx context.Context, req headlesstrigg
 type headlessTriggerRunner struct{ workspaceRoot string }
 
 func (r headlessTriggerRunner) Run(ctx context.Context, req headlesstrigger.Request) (headlesstrigger.Result, error) {
+	// Loaded once per accepted trigger, not per wake: a run builds its whole
+	// scheduler from the current runtime config (#4152).
 	cfg, cfgErr := config.Load(r.workspaceRoot)
 	if cfgErr != nil {
 		return headlesstrigger.Result{}, fmt.Errorf("load config: %w", cfgErr)
