@@ -16,6 +16,9 @@ and this project adheres to
   it. The backend cancels that handler's context and writes no response for it,
   so an abandoned `platform.healthCheck` stops its HTTP request instead of
   running to completion. An unknown or finished id is a no-op (#4138).
+- **A timed-out IPC call now stops its Go handler too.** When an extension call
+  times out, the extension sends the same `ipc.cancel`, so the backend stops the
+  handler instead of running it to completion (#4167).
 
 ## [0.8.13] - 2026-12-16
 

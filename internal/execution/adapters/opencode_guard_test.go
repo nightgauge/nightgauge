@@ -1468,7 +1468,14 @@ func TestOpenCodeShellSplitVerbSpellings(t *testing.T) {
 // (#3627, #3638). It skips when symlinks are unavailable.
 func openCodeWorstCaseDirs(t *testing.T) (binDir, worktree string) {
 	t.Helper()
-	long := filepath.Join(t.TempDir(), strings.Repeat("x", 40), ".vscode", "extensions",
+	return openCodeWorstCaseDirsUnder(t, strings.Repeat("x", 40))
+}
+
+// openCodeWorstCaseDirsUnder is openCodeWorstCaseDirs with the bin dir's
+// install path below lead.
+func openCodeWorstCaseDirsUnder(t *testing.T, lead string) (binDir, worktree string) {
+	t.Helper()
+	long := filepath.Join(t.TempDir(), lead, ".vscode", "extensions",
 		"nightgauge.nightgauge-0.8.9-rc.2")
 	realBin := filepath.Join(long, "dist", "bin")
 	realWorktree := filepath.Join(t.TempDir(), "state", "worktrees", "5fe10573cac3", "nightgauge-issue-3627")
@@ -1526,6 +1533,185 @@ func TestOpenCodeConfigFitsEnvLimit(t *testing.T) {
 		t.Errorf("worst-case config refused: %v", err)
 	}
 	t.Logf("OPENCODE_CONFIG_CONTENT is %d bytes, budget %d, limit %d", n, openCodeConfigContentBudget, openCodeConfigEnvLimit)
+	if headroom := openCodeConfigContentBudget - n; headroom < openCodeConfigHeadroom {
+		t.Errorf("worst-case config leaves %d bytes below the budget, want >= %d: the next guard addition would refuse a run",
+			headroom, openCodeConfigHeadroom)
+	}
+}
+
+// TestOpenCodeConfigFitsEnvLimitUnderVerbLedComponent: a bin dir below a
+// component that starts with a write verb (a home such as /home/rmiller) keeps
+// that component in its trimmed forms, so the config is larger than the
+// worst case above; it still fits the budget (#4163).
+func TestOpenCodeConfigFitsEnvLimitUnderVerbLedComponent(t *testing.T) {
+	binDir, worktree := openCodeWorstCaseDirsUnder(t, "rm"+strings.Repeat("x", 38))
+	in, err := OpenCodeConfigInputFor(lmStudioSettings(), RunOptions{
+		Stage:        "feature-dev",
+		Model:        "lmstudio/qwen/qwen3.8-27b",
+		MaxTurns:     40,
+		AllowedTools: []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep", "Task"},
+		WorktreeDir:  worktree,
+	}, goldenRunRoot, envLookup(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Repository = goldenRepository(t)
+	in.BinDir = binDir
+	cfg, err := BuildOpenCodeConfig(in)
+	if err != nil {
+		t.Fatalf("config under a verb-led component refused: %v", err)
+	}
+	n := openCodeConfigEnvSize(cfg.Content)
+	t.Logf("OPENCODE_CONFIG_CONTENT is %d bytes, %d below the budget %d", n, openCodeConfigContentBudget-n, openCodeConfigContentBudget)
+}
+
+// openCodeConfigHeadroom is the room OPENCODE_CONFIG_CONTENT keeps below
+// openCodeConfigContentBudget, so a guard addition that eats it fails a test
+// with a measured number before it refuses a run (#4163).
+const openCodeConfigHeadroom = 8 << 10
+
+// TestOpenCodeConfigBinDirHeadroom: the TestOpenCodeConfigGolden inputs with a
+// 100-byte bin dir stay at least openCodeConfigHeadroom below the budget
+// (#4163). The bin dir has three components, so trimming does not shorten it.
+func TestOpenCodeConfigBinDirHeadroom(t *testing.T) {
+	in, err := OpenCodeConfigInputFor(lmStudioSettings(), RunOptions{
+		Stage:       "feature-dev",
+		Model:       "lmstudio/qwen/qwen3.8-27b",
+		MaxTurns:    40,
+		WorktreeDir: goldenWorktree,
+	}, goldenRunRoot, envLookup(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Repository = goldenRepository(t)
+	in.BinDir = "/" + strings.Repeat("a", 40) + "/" + strings.Repeat("b", 40) + "/" + strings.Repeat("c", 17)
+	if len(in.BinDir) != 100 {
+		t.Fatalf("bin dir is %d bytes, want 100", len(in.BinDir))
+	}
+	if forms := openCodeShellBinDirForms(in.BinDir, goldenWorktree); !slices.Equal(forms, []string{in.BinDir}) {
+		t.Fatalf("forms = %q, want the whole 100-byte bin dir", forms)
+	}
+	cfg, err := BuildOpenCodeConfig(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cfg.Content, in.BinDir) {
+		t.Fatal("the config carries no bin-dir deny")
+	}
+	n := openCodeConfigEnvSize(cfg.Content)
+	headroom := openCodeConfigContentBudget - n
+	t.Logf("OPENCODE_CONFIG_CONTENT is %d bytes, %d below the budget %d", n, headroom, openCodeConfigContentBudget)
+	if headroom < openCodeConfigHeadroom {
+		t.Errorf("config with a 100-byte bin dir leaves %d bytes below the budget, want >= %d", headroom, openCodeConfigHeadroom)
+	}
+}
+
+// TestOpenCodeShellBinDirFormsTrimmed: each bin-dir form is cut to its last
+// three components, lengthened while a dropped component would let a pattern
+// deny running the binary (#4163).
+func TestOpenCodeShellBinDirFormsTrimmed(t *testing.T) {
+	for _, c := range []struct{ form, want string }{
+		{"/a/b/c/d/e/f", "/d/e/f"},
+		{"../../x/y/z/w", "/y/z/w"},
+		{"/a/b/c", "/a/b/c"},
+		{"/a/b", "/a/b"},
+		{"../x/y", "../x/y"},
+		// A dropped `/rmiller` would put `/rm` before the suffix.
+		{"/home/rmiller/.vscode/ext/dist/bin", "/rmiller/.vscode/ext/dist/bin"},
+		{"/home/rmiller/ext/dist/bin", "/rmiller/ext/dist/bin"},
+		{"/a/cpx/b/c/d", "/cpx/b/c/d"},
+		// No suffix escapes a verb-led first component: the form stays whole.
+		{"/cpx/b/c/d", "/cpx/b/c/d"},
+	} {
+		if got := openCodeTrimBinDirForm(c.form); got != c.want {
+			t.Errorf("openCodeTrimBinDirForm(%q) = %q, want %q", c.form, got, c.want)
+		}
+	}
+	if got := openCodeShellBinDirForms("/p/q/r/s/t", ""); !slices.Equal(got, []string{"/r/s/t"}) {
+		t.Errorf("forms of /p/q/r/s/t = %q, want [/r/s/t]", got)
+	}
+}
+
+// TestOpenCodeGlobMatchAgreesWithWildcardMatch: the uncached matcher the trim
+// probe uses decides every per-form pattern the way OpenCode's does (#4163).
+func TestOpenCodeGlobMatchAgreesWithWildcardMatch(t *testing.T) {
+	targets := []string{
+		"/home/rmiller/ext/dist/bin/gh", "cp x /a/ext/dist/bin/gh", "echo x > /ext/dist/bin/gh",
+		"python3 -c 'x' /ext/dist/bin/gh", "GOBIN=/ext/dist/bin go install", "", "/ext/dist/bin",
+		"sed -i s/a/b/ /ext/dist/bin/gh", "é/ext/dist/bin/ü",
+	}
+	patterns := append(openCodeShellBinDirFormPatterns("/ext/dist/bin"), "", "*", "?", "??*", "é*ü", "a*b*c")
+	for _, target := range targets {
+		for _, p := range patterns {
+			if got, want := openCodeGlobMatch(target, p), openCodeWildcardMatch(target, p); got != want {
+				t.Errorf("openCodeGlobMatch(%q, %q) = %v, openCodeWildcardMatch says %v", target, p, got, want)
+			}
+		}
+	}
+}
+
+// TestOpenCodeShellBinDirLongBinDirVerdicts: with a bin dir of many
+// components, writes through its full path stay denied and running its
+// binary stays allowed, also when a dropped component starts with a write
+// verb (#4163).
+func TestOpenCodeShellBinDirLongBinDirVerdicts(t *testing.T) {
+	for _, binDir := range []string{
+		"/home/ubuntu/.vscode-server/extensions/nightgauge.nightgauge-0.8.13-rc.22/dist/bin",
+		"/home/rmiller/.vscode-server/extensions/nightgauge.nightgauge-0.8.13-rc.22/dist/bin",
+		"/srv/cpanel/tools/bin",
+	} {
+		pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}}, binDir, "").Shell
+		gh := binDir + "/gh"
+		for _, cmd := range []string{"cp x " + gh, "echo x > " + gh, "rm -f " + gh, "python3 -c 'x' " + gh} {
+			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+				t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
+			}
+		}
+		for _, cmd := range []string{gh + " pr list", gh + " issue view 1 --json title"} {
+			if got := openCodePatternAction(pm, cmd); got != openCodeAllow {
+				t.Errorf("%q resolves to %q, want %q: running the binary must stay allowed", cmd, got, openCodeAllow)
+			}
+		}
+	}
+}
+
+// TestOpenCodeShellBinDirTrimmedSymlinkVerdicts: a symlinked bin dir below a
+// verb-led component, with a worktree outside it, keeps every spelling (link,
+// resolved, worktree-relative) denied for writes and allowed for runs (#4163).
+func TestOpenCodeShellBinDirTrimmedSymlinkVerdicts(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realBin := filepath.Join(base, "rmiller", ".vscode", "extensions", "ng-0.8.13", "dist", "bin")
+	worktree := filepath.Join(base, "wt", "repo")
+	for _, d := range []string{realBin, worktree} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "bin-link")
+	if err := os.Symlink(realBin, link); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	spellings := []string{link, realBin}
+	for _, abs := range []string{link, realBin} {
+		if rel, err := filepath.Rel(worktree, abs); err == nil {
+			spellings = append(spellings, rel)
+		}
+	}
+	pm := openCodePermissionMap(RunOptions{AllowedTools: []string{"Bash"}, WorktreeDir: worktree}, link, "").Shell
+	for _, dir := range spellings {
+		gh := dir + "/gh"
+		for _, cmd := range []string{"cp x " + gh, "echo x > " + gh, "node -e 'x' " + gh} {
+			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
+				t.Errorf("%q resolves to %q, want %q", cmd, got, openCodeDeny)
+			}
+		}
+		if cmd := gh + " pr list"; openCodePatternAction(pm, cmd) != openCodeAllow {
+			t.Errorf("%q is not allowed: running the binary must stay allowed", cmd)
+		}
+	}
 }
 
 // openCodeShellBinDirDenyListBudget caps the bin-dir shell deny entries. The

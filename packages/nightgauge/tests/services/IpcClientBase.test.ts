@@ -536,6 +536,25 @@ describe("IpcClientBase", () => {
       expect(() => simulateResponse({ id: sent[0].id, result: null })).not.toThrow();
     });
 
+    it("a timed-out call sends ipc.cancel naming the request id (#4167)", async () => {
+      await startTestClient(client);
+      const settled = client.call("timeout.method").catch((e: unknown) => e);
+      await flushPromises();
+      capturedStdinWrites.length = 0;
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      const err = (await settled) as Error;
+      expect(err.message).toContain("IPC request timeout.method timed out after");
+      const sent = capturedStdinWrites.map((w) => JSON.parse(w));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ method: "ipc.cancel", params: { id: 1 } });
+      expect(sent[0].id).toBe(2);
+      expect(pendingSize(client)).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      // A late response for the timed-out id is ignored.
+      expect(() => simulateResponse({ id: 1, result: "late" })).not.toThrow();
+    });
+
     it("a call that settles normally sends no ipc.cancel (#4138)", async () => {
       await startTestClient(client);
       const controller = new AbortController();
@@ -561,6 +580,9 @@ describe("IpcClientBase", () => {
       expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
       controller.abort();
       expect(pendingSize(client)).toBe(0);
+      // The timeout sent the only cancel; the later abort sends none (#4167).
+      const cancels = capturedStdinWrites.filter((w) => JSON.parse(w).method === "ipc.cancel");
+      expect(cancels).toHaveLength(1);
     });
 
     it("a generated method forwards callOptions to call()", async () => {

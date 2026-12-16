@@ -77,7 +77,8 @@ export interface IpcCallOptions {
   /**
    * Aborting releases the request: its pending entry and timer are dropped and
    * the call rejects with an `AbortError`, and Go is sent a best-effort
-   * `ipc.cancel` for the request (#4138). A handler still running has its
+   * `ipc.cancel` for the request (#4138), as it is when the call times out
+   * (#4167). A handler still running has its
    * context cancelled and normally writes no response; a handler that ignores
    * its context runs to completion, and any late response is ignored.
    */
@@ -2599,6 +2600,8 @@ export abstract class IpcClientBase implements vscode.Disposable {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`IPC request ${method} timed out after ${timeoutMs}ms`));
+        // The caller has given up; stop Go's handler too (#4167).
+        this.sendCancel(id);
       }, timeoutMs);
 
       this.pending.set(id, {
@@ -2620,7 +2623,8 @@ export abstract class IpcClientBase implements vscode.Disposable {
   }
 
   /**
-   * Tell Go to cancel the in-flight request `id` (#4138). Fire-and-forget: it
+   * Tell Go to cancel the in-flight request `id`, sent when the call is
+   * aborted (#4138) or times out (#4167). Fire-and-forget: it
    * is written straight to stdin with no pending entry or timer, so nothing
    * waits on it. Go answers with a `null` result (or `method not found` on an
    * older binary) under an id that has no pending entry, which is ignored.
