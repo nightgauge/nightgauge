@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **An aborted IPC call now stops its Go handler.** When an extension call is
+  aborted, the extension sends the backend a new `ipc.cancel` request naming
+  it. The backend cancels that handler's context and writes no response for it,
+  so an abandoned `platform.healthCheck` stops its HTTP request instead of
+  running to completion. An unknown or finished id is a no-op (#4138).
+
 - **A #1608 commit-contract halt now has its own terminal kind.** When feature-validate
   passes but its work was lost or the backstop commit fails, the run records
   `commit_contract_halt` instead of `subagent_crash`, so triage no longer chases a crashed

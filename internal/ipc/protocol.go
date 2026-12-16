@@ -20,6 +20,11 @@ type Request struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
+// IpcCancelParams names the in-flight request an ipc.cancel abandons (#4138).
+type IpcCancelParams struct {
+	ID int `json:"id"`
+}
+
 // Response is an outgoing IPC response to VSCode.
 type Response struct {
 	ID     int         `json:"id"`
