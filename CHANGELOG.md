@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`nightgauge run <N>` runs only issue N.** Without `--auto` it no longer
+  loads, runs or rewrites the checkout's persisted queue, so a run started
+  beside the daemon cannot run the daemon's queued issue or record a false
+  crash for it. It also refuses an issue that the daemon or another live
+  process is already running, naming that process, before any stage starts.
+  (#3937)
 - **`npm audit` is clean again (#4182).** The lockfile now resolves `vite`
   8.4.4, outside the range of critical advisory 1253290 (a network-exposed
   Vite dev server could run remote code); it reached the tree only through

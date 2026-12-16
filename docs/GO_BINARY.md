@@ -3468,6 +3468,9 @@ nightgauge pr ruleset-precheck <pr-number> \
 
 ```bash
 # Run the pipeline (auto-pick or explicit issue)
+# Without --auto the queue is memory-only: `run <N>` runs only N and never reads
+# or rewrites the checkout's persisted queue. It refuses an issue the daemon or
+# another live process is already running, naming its pid (#3937).
 nightgauge run [--auto] [--project N]
 
 # Queue management
