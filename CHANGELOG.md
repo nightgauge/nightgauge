@@ -24,6 +24,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- An IPC call that times out now sends Go a best-effort `ipc.cancel`, as an aborted call
+  already did, so the timed-out handler stops instead of running on (#4167).
 - **The bin-dir guard judges a perl `-n`/`-p` loop whose program is a script
   file.** `printf 'cp x DIR/gh' | perl -n run.pl` and `perl -p run.pl < f` no
   longer pass when the script can run its input: the loop, set on the command
