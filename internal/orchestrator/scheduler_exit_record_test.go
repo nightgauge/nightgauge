@@ -22,12 +22,24 @@ import (
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 )
 
-// readExitRecords loads every JSONL line from today's exit-records file.
-// Returns an empty slice if the file does not exist (the writer creates it
-// lazily and skips on empty rootDir).
+// readExitRecords loads every JSONL line from the previous and the current
+// UTC day's exit-records files, oldest first. The daily file is named by UTC
+// day, so a record written just before UTC midnight lands in the previous
+// day's file when the read happens just after it (#3888). Missing files are
+// skipped (the writer creates them lazily and skips on empty rootDir).
 func readExitRecords(t *testing.T, rootDir string) []diagnostics.StageExitRecord {
 	t.Helper()
-	path := diagnostics.DailyFilePath(rootDir, time.Now())
+	now := time.Now().UTC()
+	var out []diagnostics.StageExitRecord
+	for _, day := range []time.Time{now.AddDate(0, 0, -1), now} {
+		out = append(out, readExitRecordFile(t, diagnostics.DailyFilePath(rootDir, day))...)
+	}
+	return out
+}
+
+// readExitRecordFile decodes one daily JSONL file; a missing file yields nil.
+func readExitRecordFile(t *testing.T, path string) []diagnostics.StageExitRecord {
+	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -51,6 +63,32 @@ func readExitRecords(t *testing.T, rootDir string) []diagnostics.StageExitRecord
 		t.Fatalf("scan: %v", err)
 	}
 	return out
+}
+
+// TestReadExitRecords_IncludesPreviousUTCDay pins the midnight-rollover fix:
+// a record in yesterday's UTC daily file must still be read (#3888).
+func TestReadExitRecords_IncludesPreviousUTCDay(t *testing.T) {
+	t.Parallel()
+	root := layouttest.Repo(t)
+	dir, err := diagnostics.ExitRecordsDir(root)
+	if err != nil {
+		t.Fatalf("exit-records dir: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	line, err := json.Marshal(diagnostics.StageExitRecord{Stage: "yesterday-stage", Issue: 3888})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	path := diagnostics.DailyFilePath(root, time.Now().UTC().AddDate(0, 0, -1))
+	if err := os.WriteFile(path, append(line, '\n'), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	recs := readExitRecords(t, root)
+	if len(recs) != 1 || recs[0].Stage != "yesterday-stage" || recs[0].Issue != 3888 {
+		t.Fatalf("readExitRecords = %+v, want the previous-day record", recs)
+	}
 }
 
 // TestWriteStageExitRecord_Success pins the schema for a healthy stage exit.
