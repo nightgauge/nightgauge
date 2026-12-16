@@ -14,6 +14,22 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`npm audit` is clean again (#4182).** The lockfile now resolves `vite`
+  8.4.4, outside the range of critical advisory 1253290 (a network-exposed
+  Vite dev server could run remote code); it reached the tree only through
+  `vitest`. The two audit waivers due to expire on 2026-12-17 are removed:
+  the picomatch advisory is no longer reported, and the minimatch one is a
+  moderate advisory in dev tooling, below the dev tier's threshold.
+- **The bin-dir guard denies more ways to write the nightgauge binary.** An
+  OpenCode stage now refuses a `sed` script that runs a command (the `e`
+  command or the `s///e` flag) against the bin dir, which only the runtime
+  gate caught before. Any `sed -e` (or a word ending in `e`) before a bin-dir
+  path is now refused there too, accepted as fail-safe. The `jimsh`, `tclkit` and `pwsh` interpreters, versioned
+  and preview names included, are now denied when their command names the bin
+  dir, at runtime and in OpenCode configs (#4164).
+
 ### Changed
 
 - **OpenCode stage configs drop 13 redundant line-continuation denies.** A

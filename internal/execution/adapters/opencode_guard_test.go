@@ -1781,7 +1781,8 @@ func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
 	}
 	interpreters := []string{"python", "python3.12", "ruby", "ruby3.3", "node", "node22", "nodejs",
 		"nodejs20", "php", "php8.2", "bun", "deno", "lua", "luajit", "osascript",
-		"tclsh", "tclsh8.6", "wish", "wish8.6", "expect"}
+		"tclsh", "tclsh8.6", "wish", "wish8.6", "expect",
+		"tclkit", "tclkit8.6", "jimsh", "jimsh0.82", "pwsh", "pwsh7", "pwsh-preview"}
 	for _, dir := range []string{binDir, resolvedBin} {
 		gh := dir + "/gh"
 		var cmds []string
@@ -1815,7 +1816,8 @@ func TestOpenCodeShellBinDirDenyInterpreters(t *testing.T) {
 	}
 	for _, cmd := range []string{"node22 -e 'x' /tmp/out", "ruby -e 'x' /tmp/out", "awk '{print}' /tmp/in",
 		"tclsh x.tcl /tmp/out", "wish x.tcl /tmp/out",
-		"expect x.exp /tmp/out", binDir + "/gh pr view 1", resolvedBin + "/gh pr view 1"} {
+		"expect x.exp /tmp/out", "pwsh x.ps1 /tmp/out", "tclkit x.tcl /tmp/out",
+		binDir + "/gh pr view 1", resolvedBin + "/gh pr view 1"} {
 		if got := openCodePatternAction(pm, cmd); got == openCodeDeny {
 			t.Errorf("%q resolves to %q, want it allowed", cmd, got)
 		}
@@ -2154,6 +2156,15 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 			"GOENV=" + dir + "/env go env -w X=y",
 			"go env -w GOFLAGS=-o=" + dir + "/gh",
 			"go -C " + dir + " build",
+			// #4164: sed e command and s///e flag run a command.
+			"sed 's/a/b/e' " + dir + "/x",
+			"sed \"s/a/b/ge\" " + dir + "/x",
+			"sed 'e touch " + dir + "/gh'",
+			"sed '1e cmd' " + dir + "/x",
+			"sed 's/a/b/e;p' " + dir + "/x",
+			"sed s/a/b/e " + dir + "/x",
+			"sed 'ecat' " + dir + "/x",
+			"sed \"ecat\" " + dir + "/x",
 		} {
 			if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
 				t.Errorf("shell %q resolves to %q, want %q", cmd, got, openCodeDeny)
@@ -2162,6 +2173,8 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 	}
 	for _, cmd := range []string{
 		"sed -n p " + bin + "/x",
+		"sed -n 's/a/b/p' " + bin + "/x",
+		"sed 's/a/b/e' /tmp/x",
 		"tar -tf " + bin + "/a.tar",
 		"unzip -l " + bin + "/a.zip",
 		"go version " + bin + "/nightgauge",
@@ -2193,6 +2206,8 @@ func TestOpenCodeShellPermissionDeniesBinDirFlagWriters(t *testing.T) {
 	for _, cmd := range []string{
 		"cargo -o " + bin + "/x",
 		"echo used -i " + bin + "/x",
+		// #4164: ?*e * also takes a read-only sed -e before binDir.
+		"sed -e 's/a/b/' " + bin + "/x",
 	} {
 		if got := openCodePatternAction(pm, cmd); got != openCodeDeny {
 			t.Errorf("shell %q resolves to %q; the recorded over-deny changed", cmd, got)

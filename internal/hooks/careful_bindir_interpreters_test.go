@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,37 @@ func TestBinDirInterpreterGlobsCoverVerbs(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("BinDirInterpreterGlobs entry %q matches no interpreterVerbRE alternative", g)
+		}
+	}
+}
+
+// TestCarefulGateBinDir4164: jimsh, tclkit and pwsh (versioned and preview
+// names) fail closed when their command names binDir, and pass when it does
+// not (#4164).
+func TestCarefulGateBinDir4164(t *testing.T) {
+	bin, cwd := binDirFixture(t)
+	dir := filepath.Dir(bin)
+	for _, interp := range []string{
+		"jimsh", "jimsh0.82", "tclkit", "tclkit8.6", "pwsh", "pwsh7", "pwsh-preview",
+	} {
+		for _, c := range []struct {
+			cmd  string
+			deny bool
+		}{
+			{interp + " x.script " + dir + "/gh", true},
+			{interp + " x.script /tmp/out", false},
+		} {
+			t.Run(c.cmd, func(t *testing.T) {
+				d := EvaluateCarefulGate(carefulPayload(t, cwd, c.cmd))
+				if got := d.Decision == "block"; got != c.deny {
+					t.Errorf("%q: block=%v, want %v (%+v)", c.cmd, got, c.deny, d)
+				}
+			})
+		}
+	}
+	for _, w := range []string{"jimshx", "tclkits", "pwshell"} {
+		if interpreterVerbRE.MatchString(w) {
+			t.Errorf("interpreterVerbRE matches non-interpreter %q", w)
 		}
 	}
 }
