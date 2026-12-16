@@ -14,17 +14,7 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
-### Changed
-
-- **A #1608 commit-contract halt now has its own terminal kind.** When feature-validate
-  passes but its work was lost or the backstop commit fails, the run records
-  `commit_contract_halt` instead of `subagent_crash`, so triage no longer chases a crashed
-  agent. Routing is unchanged (#3873).
-- **The workspace slot pool no longer re-parses the config on every wake.** Triggers and
-  autonomous runs waiting for a slot reuse the last concurrency limits until a config
-  tier file changes, so an edit still takes effect at the next wake (#4152).
-- **The VS Code host smoke tier now runs VS Code 1.151.0**, up from 1.149.0, the
-  latest stable release the weekly pin-drift check reported (#4159).
+## [0.8.13] - 2026-12-16
 
 ### Added
 
@@ -41,64 +31,24 @@ changelog, and the release workflow refuses a tag that does not.
   estimate is omitted, never sent as zero, when there is too little history or
   when the extension's routing-specific cohort could give a different figure.
 
-### Fixed
-
-- **The bin-dir guard denies a perl `-n`/`-p` loop that runs its input.** A program such as
-  `perl -ne system`, backticks, `qx`, `exec` or `eval` executes each input line, so
-  `printf 'cp x DIR/gh' | perl -ne system` wrote into the bin dir while its `-e` text named
-  nothing. Such a loop is now denied in a command naming the bin dir or `NIGHTGAUGE_BIN`, or with
-  redirected stdin, and its input files are read and judged as sed's executing inputs are.
-  Read-only loops stay allowed (#4019).
-- **A terminal CI failure now names a failing commit status.** When a required
-  commit status such as `cla` failed, `ci wait` and `forge pr checks` reported
-  FAILURE with no failing check, so pr-create had nothing to classify. The
-  failure snapshot now reads check runs and commit statuses together (#4150).
-- **`ci wait --required-only` now sees required commit statuses** (#3872). It
-  read only check runs, so a required context published as a commit status,
-  such as `cla`, was reported missing on every poll and the wait ran until its
-  timeout. It now reads check runs and commit statuses together, as
-  `ci checks-complete` does.
-- **Headless trigger runs and serve's autonomous scheduler now share one slot
-  pool (#3708).** Before, each side counted only its own runs, so together
-  they could run up to twice the workspace's `max_concurrent`. Now a trigger
-  waits while autonomous runs fill the workspace or its repository's cap, and
-  the scheduler counts slots that triggers hold against its global and
-  per-repo limits.
-
-- **Pipeline telemetry events reach the platform again instead of being
-  refused and retried forever.** The daemon posted analytics events to
-  `POST /v1/analytics/events` as a `{run_id, issue_number, events: [...]}`
-  batch, but the route takes one `{eventType, metadata}` event per request,
-  so every post was refused with 422. Each refused batch went back into the
-  buffer and was re-sent every 30 seconds, so the request rate grew for as
-  long as the daemon ran. Events are now sent one per request in the route's
-  shape, with the event time in `metadata.occurredAt`; 201 and 202 count as
-  delivered, and a 4xx other than 429 drops the event with one log line
-  instead of replaying it. A 429, 5xx or network error ends the flush, so a
-  platform that is down or rate-limiting gets one request per tick, not one
-  per buffered event.
-
-- **A superseded platform health check no longer holds its IPC request open
-  (#4135).** When a newer check replaces one still in flight, the extension
-  now releases the older request and its timer at once instead of waiting for
-  the backend to answer or the timeout to fire, and the abandoned check is
-  never counted as a failure.
-
-- **Activating a license while offline no longer says the key was refused
-  (#4130).** When the platform cannot be reached or answers with a server
-  error, Activate License now asks you to check your connection instead of
-  calling the key invalid. "Not accepted" is shown only when the platform
-  refuses the key.
-
-- **A recheck after a credential change no longer returns a stale answer
-  (#4131).** `OfflineManager.checkNow()` used to join a health check already
-  in flight, which had read the old credential. It now starts a fresh check,
-  and a superseded check's answer is never applied, even when it settles
-  first. When
-  the check falls back to a direct `/v1/health` request, the superseded
-  request is now aborted instead of running to its 10-second timeout.
+- **`project add` sets custom board fields from labels (#3965).**
+  `project.custom_fields` label-prefix mappings, documented in
+  `docs/CUSTOM_FIELDS.md`, are now applied by single-issue
+  `nightgauge project add`. The config is validated before any API call
+  (duplicate or reserved prefixes, unknown types), a failed field write exits
+  non-zero, and `--json` reports `customFields`.
 
 ### Changed
+
+- **A #1608 commit-contract halt now has its own terminal kind.** When feature-validate
+  passes but its work was lost or the backstop commit fails, the run records
+  `commit_contract_halt` instead of `subagent_crash`, so triage no longer chases a crashed
+  agent. Routing is unchanged (#3873).
+- **The workspace slot pool no longer re-parses the config on every wake.** Triggers and
+  autonomous runs waiting for a slot reuse the last concurrency limits until a config
+  tier file changes, so an edit still takes effect at the next wake (#4152).
+- **The VS Code host smoke tier now runs VS Code 1.151.0**, up from 1.149.0, the
+  latest stable release the weekly pin-drift check reported (#4159).
 
 - **Fewer `git` processes to find a checkout's git directories (#4107).**
   One cached `git rev-parse` now answers both the git dir and the common dir
@@ -222,23 +172,76 @@ roots` and `skill render` print `plugin refused: <reason>`, the scheduler
   config changes, so the config file is no longer re-read once per stage on
   each event. Widgets whose data is unchanged are not re-rendered.
 
-### Added
-
-- **`project add` sets custom board fields from labels (#3965).**
-  `project.custom_fields` label-prefix mappings, documented in
-  `docs/CUSTOM_FIELDS.md`, are now applied by single-issue
-  `nightgauge project add`. The config is validated before any API call
-  (duplicate or reserved prefixes, unknown types), a failed field write exits
-  non-zero, and `--json` reports `customFields`.
-
-### Changed
-
 - The Claude plugin's version is now 1.29.8, because skill files changed after
   0.8.12 (the `add-to-project.sh` citation sweep, #3944). Without the bump,
   `check-plugin-version.sh` fails `main-build.yml` and pull-request CI, and
   installed plugins would not receive the change.
 
+- **Core's epics get branches again: core leaves the merge queue (ADR-028,
+  #4060).** A merge queue lands every pull request with one method, and the
+  epic merge strategy needs two: each story squashes into `epic/<N>-*`, and
+  the finished epic merges into `main` with a merge commit, keeping one
+  commit per story. With core's `SQUASH` queue the scheduler skipped epic
+  branches. `main` now requires pull requests to be up to date instead, and
+  `lint.yml`'s three slowest self-tests run on every pull request, since no
+  queue runs them before the merge.
+
 ### Fixed
+
+- **The bin-dir guard denies a perl `-n`/`-p` loop that runs its input.** A program such as
+  `perl -ne system`, backticks, `qx`, `exec` or `eval` executes each input line, so
+  `printf 'cp x DIR/gh' | perl -ne system` wrote into the bin dir while its `-e` text named
+  nothing. Such a loop is now denied in a command naming the bin dir or `NIGHTGAUGE_BIN`, or with
+  redirected stdin, and its input files are read and judged as sed's executing inputs are.
+  Read-only loops stay allowed (#4019).
+- **A terminal CI failure now names a failing commit status.** When a required
+  commit status such as `cla` failed, `ci wait` and `forge pr checks` reported
+  FAILURE with no failing check, so pr-create had nothing to classify. The
+  failure snapshot now reads check runs and commit statuses together (#4150).
+- **`ci wait --required-only` now sees required commit statuses** (#3872). It
+  read only check runs, so a required context published as a commit status,
+  such as `cla`, was reported missing on every poll and the wait ran until its
+  timeout. It now reads check runs and commit statuses together, as
+  `ci checks-complete` does.
+- **Headless trigger runs and serve's autonomous scheduler now share one slot
+  pool (#3708).** Before, each side counted only its own runs, so together
+  they could run up to twice the workspace's `max_concurrent`. Now a trigger
+  waits while autonomous runs fill the workspace or its repository's cap, and
+  the scheduler counts slots that triggers hold against its global and
+  per-repo limits.
+
+- **Pipeline telemetry events reach the platform again instead of being
+  refused and retried forever.** The daemon posted analytics events to
+  `POST /v1/analytics/events` as a `{run_id, issue_number, events: [...]}`
+  batch, but the route takes one `{eventType, metadata}` event per request,
+  so every post was refused with 422. Each refused batch went back into the
+  buffer and was re-sent every 30 seconds, so the request rate grew for as
+  long as the daemon ran. Events are now sent one per request in the route's
+  shape, with the event time in `metadata.occurredAt`; 201 and 202 count as
+  delivered, and a 4xx other than 429 drops the event with one log line
+  instead of replaying it. A 429, 5xx or network error ends the flush, so a
+  platform that is down or rate-limiting gets one request per tick, not one
+  per buffered event.
+
+- **A superseded platform health check no longer holds its IPC request open
+  (#4135).** When a newer check replaces one still in flight, the extension
+  now releases the older request and its timer at once instead of waiting for
+  the backend to answer or the timeout to fire, and the abandoned check is
+  never counted as a failure.
+
+- **Activating a license while offline no longer says the key was refused
+  (#4130).** When the platform cannot be reached or answers with a server
+  error, Activate License now asks you to check your connection instead of
+  calling the key invalid. "Not accepted" is shown only when the platform
+  refuses the key.
+
+- **A recheck after a credential change no longer returns a stale answer
+  (#4131).** `OfflineManager.checkNow()` used to join a health check already
+  in flight, which had read the old credential. It now starts a fresh check,
+  and a superseded check's answer is never applied, even when it settles
+  first. When
+  the check falls back to a direct `/v1/health` request, the superseded
+  request is now aborted instead of running to its 10-second timeout.
 
 - **The merge queue enqueues a PR that mixes a WIP-preservation commit with
   real commits (#3124).** Under squash defaults other than PR_TITLE/PR_BODY,
@@ -301,19 +304,6 @@ roots` and `skill render` print `plugin refused: <reason>`, the scheduler
   from a ruleset rule or classic branch protection. Such a branch refuses
   every merge commit, so the epic's stories land on it as squash commits
   instead of failing with `integration_merge_refused` after all the work.
-
-### Changed
-
-- **Core's epics get branches again: core leaves the merge queue (ADR-028,
-  #4060).** A merge queue lands every pull request with one method, and the
-  epic merge strategy needs two: each story squashes into `epic/<N>-*`, and
-  the finished epic merges into `main` with a merge commit, keeping one
-  commit per story. With core's `SQUASH` queue the scheduler skipped epic
-  branches. `main` now requires pull requests to be up to date instead, and
-  `lint.yml`'s three slowest self-tests run on every pull request, since no
-  queue runs them before the merge.
-
-### Fixed
 
 - **A slow VirusTotal analysis no longer throws away the whole RC scan
   (#4064).** A file whose first analysis missed `VT_ANALYSIS_TIMEOUT` stopped
@@ -10666,7 +10656,8 @@ with GitHub Project board integration, dashboard, context file viewer, and
 the first set of commands and settings. Recorded so the extension's changelog
 and this one name the same versions.
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.12...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.13...HEAD
+[0.8.13]: https://github.com/nightgauge/nightgauge/compare/v0.8.12...v0.8.13
 [0.8.12]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...v0.8.12
 [0.8.11]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10
