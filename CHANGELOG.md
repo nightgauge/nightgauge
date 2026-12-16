@@ -23,6 +23,8 @@ changelog, and the release workflow refuses a tag that does not.
 - **The workspace slot pool no longer re-parses the config on every wake.** Triggers and
   autonomous runs waiting for a slot reuse the last concurrency limits until a config
   tier file changes, so an edit still takes effect at the next wake (#4152).
+- **The VS Code host smoke tier now runs VS Code 1.151.0**, up from 1.149.0, the
+  latest stable release the weekly pin-drift check reported (#4159).
 
 ### Added
 
