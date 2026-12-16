@@ -24,6 +24,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **OpenCode stages keep room in their config for new bin-dir denies.** Each
+  bin-dir path in the shell deny list is now named by its last three path
+  components. That frees about 16 KiB of the 120 KiB `OPENCODE_CONFIG_CONTENT`
+  budget for the worst-case bin dir, and a test now fails when it, or a
+  100-byte bin dir, comes within 8 KiB of the budget. A write into another
+  directory ending in the same components is denied too. A path component that
+  starts with a write verb (a home such as `/home/rmiller`) is kept, so that
+  running the binary stays allowed; such a bin dir saves little (#4163).
 - An IPC call that times out now sends Go a best-effort `ipc.cancel`, as an aborted call
   already did, so the timed-out handler stops instead of running on (#4167).
 - **The bin-dir guard judges a perl `-n`/`-p` loop whose program is a script
