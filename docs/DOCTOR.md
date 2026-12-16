@@ -963,6 +963,17 @@ Manual `inspect`: remove the reason the evidence names, then re-run
 
 ### Credentials
 
+#### NGD053
+
+**A scoped stored provider key never reached a stage.** `provider_key_delivery` ·
+`warning`.
+
+A machine-tier `provider.<name>.api_key` scope is unexpired, a key is stored,
+and stages ran in its repositories in the last 7 days, yet none recorded
+`provider_auth: stored_key` and the key's spend ledger is empty. Manual `verify`:
+read the auth row of `nightgauge doctor --adapters claude` and update the VS Code
+extension (#4174).
+
 #### NGD024
 
 **A credential is committed under `.nightgauge/`.** `tracked_secrets` · `blocker`

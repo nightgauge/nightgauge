@@ -24,6 +24,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Stages run by the VS Code extension now receive the stored provider key.**
+  The provider-key gate saw no adapter for extension-run stages, so a scoped,
+  stored Anthropic key was never granted and nothing said so. The gate now
+  predicts the stage's adapter (dispatch pin, the adapter the extension last
+  reported, the config chain, then `claude`), logs a line when an adapter maps
+  to no key provider while a scope is configured, and a new doctor warning,
+  `provider_key_delivery` (NGD053), reports a scoped key that never reached a
+  stage (#4174).
 - Two tests no longer fail on wall-clock time or runner load (#3888): the orchestrator's
   exit-record test helper also reads the previous UTC day's file, so a record written just
   before UTC midnight is not missed, and the `FindingToIssueEngine` SDK tests get an explicit
