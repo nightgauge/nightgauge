@@ -89,8 +89,17 @@ var BinDirFlagWriters = []BinDirFlagWriter{
 	// at any cluster position before a space; a glued suffix past the third
 	// letter (`-nrEi.bak`) is left to the runtime gate, which keeps the deny
 	// list under the OpenCode config budget.
+	// sed's e command and s///e flag run a command (#4164): `?*e *` takes
+	// `'e cmd'`, `'1e cmd'` and an unquoted `s/a/b/e ` (and over-denies
+	// `sed -e …` or any word ending in e before binDir, fail-safe like
+	// `?*w *`); `e'`, `e"`, `e;` take a quoted script ending in e and
+	// `s/a/b/e;p`; `'e`, `"e` take an e command opening the script. The quote
+	// globs also deny any quoted argument starting or ending in e before binDir,
+	// fail-safe as well. A flag
+	// glued after e (`'s/a/b/ep'`) is left to the runtime gate (sedExecs).
 	{Verb: "sed", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-*i *",
-		"?*w *", "?*W *", "?*'w/*", "?*'W/*", "?*'w.*", "?*\"w/*", "?*\"w.*"}},
+		"?*w *", "?*W *", "?*'w/*", "?*'W/*", "?*'w.*", "?*\"w/*", "?*\"w.*",
+		"?*e *", "?*e'*", "?*e\"*", "?*e;*", "?*'e*", "?*\"e*"}},
 	{Verb: "perl", Globs: []string{"?*-i*", "?*-?i*", "?*-??i*", "?*-*i *",
 		"?*open*"}},
 	// A cluster puts C or d up to four letters after the dash (`-xC`, `-xvC`,
@@ -123,23 +132,25 @@ var BinDirEnvWriters = []string{"GO*"}
 // interpreterVerbRE matches the fail-closed interpreters: versioned python,
 // ruby, node, nodejs and php (python3.12, node22, nodejs20), bun, deno, lua
 // and luajit, awk and its gawk/mawk/nawk builds, osascript (#3879, #3887),
-// and the Tcl interpreters tclsh and wish (versioned: tclsh8.6) and expect,
-// whose `open FILE w` writes any file (#3885). It is anchored, so
+// and the Tcl interpreters tclsh, tclkit, jimsh and wish (versioned:
+// tclsh8.6) and expect, whose `open FILE w` writes any file (#3885, #4164),
+// and PowerShell (pwsh, pwsh7, pwsh-preview; #4164). It is anchored, so
 // node_modules and expectations do not match.
 var interpreterVerbRE = regexp.MustCompile(
-	`^(python[0-9.]*|ruby[0-9.]*|node(js)?[0-9.]*|php[0-9.]*|bun|deno|lua(jit|[0-9.]*)|[gmn]?awk|osascript|tclsh[0-9.]*|wish[0-9.]*|expect)$`)
+	`^(python[0-9.]*|ruby[0-9.]*|node(js)?[0-9.]*|php[0-9.]*|bun|deno|lua(jit|[0-9.]*)|[gmn]?awk|osascript|tcl(sh|kit)[0-9.]*|jimsh[0-9.]*|wish[0-9.]*|expect|pwsh(-preview)?[0-9.]*)$`)
 
 // BinDirInterpreterGlobs drive the OpenCode interpreter denies: each is an
 // unanchored substring denied when a space and then a binDir form follow it,
 // so one glob covers the versioned and variant names
 // interpreterVerbRE matches (`node` takes nodejs and node22, `lua` takes
-// luajit, `awk` takes gawk, mawk and nawk, `tclsh` takes tclsh8.6). Python
-// is absent: its writer row already denies it. Being unanchored, `expect` and
-// `wish` also deny a word containing them, such as TestExpect or wishlist,
-// before a binDir form, accepted as fail-safe like node_modules (#3885).
+// luajit, `awk` takes gawk, mawk and nawk, `tcl` takes tclsh, tclsh8.6 and
+// tclkit, `pwsh` takes pwsh-preview). Python is absent: its writer row
+// already denies it. Being unanchored, `expect`, `wish` and `tcl` also deny a
+// word containing them, such as TestExpect, wishlist or tcllib, before a
+// binDir form, accepted as fail-safe like node_modules (#3885, #4164).
 // TestBinDirInterpreterGlobsCoverVerbs ties the two (#3890).
 var BinDirInterpreterGlobs = []string{
-	"ruby", "node", "php", "bun", "deno", "lua", "awk", "osascript", "tclsh", "wish", "expect",
+	"ruby", "node", "php", "bun", "deno", "lua", "awk", "osascript", "tcl", "jimsh", "wish", "expect", "pwsh",
 }
 
 // binDirEnvVar is the variable that names the stage's nightgauge binary.
