@@ -41,6 +41,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The bin-dir guard denies a perl `-n`/`-p` loop that runs its input.** A program such as
+  `perl -ne system`, backticks, `qx`, `exec` or `eval` executes each input line, so
+  `printf 'cp x DIR/gh' | perl -ne system` wrote into the bin dir while its `-e` text named
+  nothing. Such a loop is now denied in a command naming the bin dir or `NIGHTGAUGE_BIN`, or with
+  redirected stdin, and its input files are read and judged as sed's executing inputs are.
+  Read-only loops stay allowed (#4019).
 - **A terminal CI failure now names a failing commit status.** When a required
   commit status such as `cla` failed, `ci wait` and `forge pr checks` reported
   FAILURE with no failing check, so pr-create had nothing to classify. The
