@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **A #1608 commit-contract halt now has its own terminal kind.** When feature-validate
+  passes but its work was lost or the backstop commit fails, the run records
+  `commit_contract_halt` instead of `subagent_crash`, so triage no longer chases a crashed
+  agent. Routing is unchanged (#3873).
 - **The workspace slot pool no longer re-parses the config on every wake.** Triggers and
   autonomous runs waiting for a slot reuse the last concurrency limits until a config
   tier file changes, so an edit still takes effect at the next wake (#4152).

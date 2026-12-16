@@ -566,6 +566,10 @@ const TERMINAL_KIND_CATEGORY: Record<TerminalFailureKind, RetroFailureCategory> 
   // #1651: git could not read the worktree to fingerprint a feature-dev
   // step. A filesystem/worktree fault, like an unreadable stage context.
   dev_step_progress_unproven: "state-management",
+  // #3873: feature-validate halted on the #1608 commit contract (implementation
+  // lost, or the backstop commit failed). A retryable contract fault: the
+  // remedy on both paths is to re-run the stage, not to recover stranded work.
+  commit_contract_halt: "state-management",
 
   // The stage exited 0 and its post-condition gate found the work absent, or
   // found the contract step skipped. Inspect the gate result, not the logs.

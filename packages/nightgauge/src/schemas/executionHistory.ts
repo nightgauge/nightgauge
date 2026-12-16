@@ -563,6 +563,7 @@ export type HistoryStageDetail = z.infer<typeof HistoryStageDetailSchema>;
  *  - `branch_forked` — the run's branch diverged from its remote (killed mid-push, or an operator pushed to it); every push is rejected non-fast-forward and no retry clears it (#163)
  *  - `permission_denied` — the harness denied a tool call outright (e.g. a foreground `sleep` wait loop); retried with a short backoff (#289)
  *  - `commit_orphaned` — a killed stage's commit landed on the wrong branch (a stray `temp-pre-push-<n>` left by a SIGKILL bypassing the pre-push restore-defer) and feature-validate's branch-identity self-heal could not recover it; unrecoverable by retry, needs human action (#266)
+ *  - `commit_contract_halt` — the orchestrator halted feature-validate on the #1608 commit contract: the implementation was lost, or the deterministic backstop commit failed; a retryable fault, not held (#3873)
  *  - `stage_context_unreadable` — a gate could not read a file the stage's contract says it wrote (context, plan_file, gate-metrics.jsonl) for a reason other than absence; filesystem fault (#1237)
  *  - `dev_build_verification_missing` — feature-dev's context has no build_verification object; the skill skipped its verification step (#1237)
  *  - `dev_build_verification_failed` — feature-dev ran its build and recorded status=failed; organic (#1237)
@@ -638,6 +639,7 @@ export const TerminalFailureKindSchema = z.enum([
   "abandoned_commit", // Issue #191 — a stage committed valid, unmerged work but was killed/crashed before pr-create ran
   "operator_stop", // Issue #1487 — the scheduler killed the stage (an operator pressed Stop, or a cancel tore the run down); derived from execution.Manager's own Cancelled flag and the scheduler's stopRequested, never from error text, and exempt from the lifetime failure cap and the cascade breaker
   "commit_orphaned", // Issue #266 — a killed stage's commit landed on the wrong branch and self-heal could not recover it; unrecoverable by retry
+  "commit_contract_halt", // Issue #3873 — #1608 commit-contract halt on feature-validate; retryable fault
   "permission_denied", // Issue #289 — the harness denied a tool call outright (commonly a foreground `sleep` wait loop); retried with a short backoff. Missing here until #1631's parity test found it, so a V3 record carrying it fell through to the V2 schema
   // Gate-sourced kinds from the #1237 sweep — every KindFail site in the stage
   // gates classifies itself instead of falling through to subagent_crash.

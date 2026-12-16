@@ -686,6 +686,13 @@ const (
 	// to delete the branch/worktree holding it, so a human can push it or open
 	// a PR by hand.
 	TerminalKindCommitOrphaned = "commit_orphaned"
+
+	// TerminalKindCommitContractHalt is the orchestrator's #1608 commit-contract
+	// halt on feature-validate: the implementation was lost, or the deterministic
+	// backstop commit failed (#3873). It deliberately takes the default fault
+	// routing, the same as subagent_crash: no hold, no board-revert skip.
+	TerminalKindCommitContractHalt = "commit_contract_halt"
+
 	// TerminalKindPermissionDenied is set when the harness denies a tool call
 	// outright — most commonly a stage reaching for a foreground `sleep` wait
 	// loop, which the host blocks and reports as `is_error: true,
