@@ -14,6 +14,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **An aborted IPC call now stops its Go handler.** When an extension call is
+  aborted, the extension sends the backend a new `ipc.cancel` request naming
+  it. The backend cancels that handler's context and writes no response for it,
+  so an abandoned `platform.healthCheck` stops its HTTP request instead of
+  running to completion. An unknown or finished id is a no-op (#4138).
+
 ## [0.8.13] - 2026-12-16
 
 ### Added

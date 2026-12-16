@@ -822,6 +822,15 @@ export class IpcClientGenerated extends IpcClientBase {
 
 
   // -------------------------------------------------------------------------
+  // Ipc
+  // -------------------------------------------------------------------------
+
+  async ipcCancel(id: number, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('ipc.cancel', { id }, callOptions);
+  }
+
+
+  // -------------------------------------------------------------------------
   // Knowledge
   // -------------------------------------------------------------------------
 
