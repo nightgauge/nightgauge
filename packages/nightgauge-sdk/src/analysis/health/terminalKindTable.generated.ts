@@ -225,6 +225,20 @@ export const TERMINAL_KIND_TABLE: TerminalKindTable = {
       "why": "Conflict recovery could not land a merge-queue conflict (#2841). HeadlessOrchestrator stamps the marker on the escalation, which names the conflicting files. First in the ladder because those file names and the refusal text are free-form: a path holding `timeout` or `network` must not reclassify a conflict."
     },
     {
+      "id": "commit-contract-halt",
+      "kind": "commit_contract_halt",
+      "signal": false,
+      "clauses": [
+        [
+          "[commit-contract-halt]"
+        ],
+        [
+          "commit_contract_halt"
+        ]
+      ],
+      "why": "The orchestrator halted feature-validate on the #1608 commit contract: the implementation was lost, or the deterministic backstop commit failed (#3873). HeadlessOrchestrator stamps the marker on both messages. Ahead of the rules git stderr in the backstop message could match (branch_forked `non-fast-forward`, stall_kill `hard cap`, subagent_crash `exit `). The bare kind name is matched too, as other marker rules do, so a record that already names the kind keeps it."
+    },
+    {
       "id": "merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": false,

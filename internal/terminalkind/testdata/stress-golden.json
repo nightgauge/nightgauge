@@ -116,6 +116,36 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[COMMIT-CONTRACT-HALT]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "commit_contract_halt",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: commit_contract_halt",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "COMMIT_CONTRACT_HALT",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -3111,6 +3141,11 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | [commit-contract-halt]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | merge-queue-enqueue-exhausted",
       "kind": "bin_tamper",
       "signal": ""
@@ -3422,6 +3457,11 @@
     },
     {
       "input": "attention required! cloudflare | [merge-conflict]",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "attention required! cloudflare | [commit-contract-halt]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -3741,6 +3781,11 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | [commit-contract-halt]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | merge-queue-enqueue-exhausted",
       "kind": "host_slept",
       "signal": ""
@@ -4056,6 +4101,11 @@
       "signal": ""
     },
     {
+      "input": "[merge-conflict] | [commit-contract-halt]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
       "input": "[merge-conflict] | merge-queue-enqueue-exhausted",
       "kind": "merge_conflict",
       "signal": ""
@@ -4356,6 +4406,326 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt] | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | attention required! cloudflare",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[commit-contract-halt] | [host-slept]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | merge-queue-enqueue-exhausted",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | merge-queue-infra-exhausted",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | stage_budget_exceeded:",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | network unavailable: extended github connectivity loss",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | adapter_incompatible",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [opencode-provider-failure] adapter_provider_error",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [model-stream-stalled]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | stream idle timeout",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | overloaded",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | socket connection was closed",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [provider-billing]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [rate-limit-quota-exhausted]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [adapter-auth-failed]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [environment-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [gate-plugin-missing]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | ai_apicallerror context_length_exceeded",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | not_found_error model",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | pipeline-start-failure issue-closed",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [blocked-dependency]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | architecture approval required",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | github-quota-low",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | github-network-outage",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | secondary rate limit",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [pr-merge-unmerged",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [stage:worktree-containment]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [not-pipeline-actionable]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [dev-produced-no-changes]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [dev-handoff-missing]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [dev-step-cap-reached]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [dev-step-progress-unproven]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [push-auth-failed]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | premature turn end",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | worktree_uncommitted",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | budget_ceiling_hit",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [runaway-progress-exceeded]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [runaway-ceiling-exceeded]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [cost-cap-exceeded]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | stage-no-output-timeout",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [stage-cap-killed]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [stall-killed]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | pipeline_budget_exceeded",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | schema validation",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [no-changes-produced]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [needs-decomposition]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [review-cap-reached]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [validation-failed]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [validation-inconclusive]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [branch-forked]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [commit-orphaned]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [adapter-permission-rejected]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [permission-denied]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | stage_context_unreadable",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | dev_build_verification_missing",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | dev_build_verification_failed",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | [dev-context-stale]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | dev_tests_failed",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | pr_merge_lookup_failed",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | subagent crash",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-enqueue-exhausted | [bin-tamper]",
       "kind": "bin_tamper",
       "signal": ""
@@ -4373,6 +4743,11 @@
     {
       "input": "merge-queue-enqueue-exhausted | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -4691,6 +5066,11 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-infra-exhausted | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-infra-exhausted | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -5003,6 +5383,11 @@
     {
       "input": "stage_budget_exceeded: | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "stage_budget_exceeded: | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -5321,6 +5706,11 @@
       "signal": ""
     },
     {
+      "input": "network unavailable: extended github connectivity loss | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "network unavailable: extended github connectivity loss | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -5633,6 +6023,11 @@
     {
       "input": "adapter_incompatible | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "adapter_incompatible | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -5951,6 +6346,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_no_route | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -6263,6 +6663,11 @@
     {
       "input": "[opencode-provider-failure] adapter_provider_transport | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_transport | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -6581,6 +6986,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_error | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_error | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -6893,6 +7303,11 @@
     {
       "input": "[model-stream-stalled] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[model-stream-stalled] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -7211,6 +7626,11 @@
       "signal": ""
     },
     {
+      "input": "stream idle timeout | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "stream idle timeout | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -7523,6 +7943,11 @@
     {
       "input": "overloaded | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "overloaded | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -7841,6 +8266,11 @@
       "signal": ""
     },
     {
+      "input": "socket connection was closed | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "socket connection was closed | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -8153,6 +8583,11 @@
     {
       "input": "[provider-billing] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -8471,6 +8906,11 @@
       "signal": ""
     },
     {
+      "input": "[rate-limit-quota-exhausted] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[rate-limit-quota-exhausted] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -8783,6 +9223,11 @@
     {
       "input": "[adapter-auth-failed] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-auth-failed] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -9101,6 +9546,11 @@
       "signal": ""
     },
     {
+      "input": "[environment-halt] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[environment-halt] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -9413,6 +9863,11 @@
     {
       "input": "[gate-plugin-missing] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[gate-plugin-missing] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -9731,6 +10186,11 @@
       "signal": ""
     },
     {
+      "input": "ai_apicallerror context_length_exceeded | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "ai_apicallerror context_length_exceeded | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -10043,6 +10503,11 @@
     {
       "input": "not_found_error model | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "not_found_error model | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -10361,6 +10826,11 @@
       "signal": ""
     },
     {
+      "input": "pipeline-start-failure issue-closed | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "pipeline-start-failure issue-closed | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -10673,6 +11143,11 @@
     {
       "input": "[blocked-dependency] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[blocked-dependency] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -10991,6 +11466,11 @@
       "signal": ""
     },
     {
+      "input": "architecture approval required | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "architecture approval required | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -11303,6 +11783,11 @@
     {
       "input": "github-quota-low | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "github-quota-low | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -11621,6 +12106,11 @@
       "signal": ""
     },
     {
+      "input": "github-network-outage | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "github-network-outage | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -11933,6 +12423,11 @@
     {
       "input": "secondary rate limit | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "secondary rate limit | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -12251,6 +12746,11 @@
       "signal": ""
     },
     {
+      "input": "[pr-merge-unmerged | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[pr-merge-unmerged | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -12563,6 +13063,11 @@
     {
       "input": "[stage:worktree-containment] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[stage:worktree-containment] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -12881,6 +13386,11 @@
       "signal": ""
     },
     {
+      "input": "[not-pipeline-actionable] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[not-pipeline-actionable] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -13193,6 +13703,11 @@
     {
       "input": "[dev-produced-no-changes] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-produced-no-changes] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -13511,6 +14026,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-handoff-missing] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[dev-handoff-missing] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -13823,6 +14343,11 @@
     {
       "input": "[dev-step-cap-reached] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-cap-reached] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -14141,6 +14666,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-step-progress-unproven] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[dev-step-progress-unproven] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -14453,6 +14983,11 @@
     {
       "input": "[push-auth-failed] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[push-auth-failed] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -14771,6 +15306,11 @@
       "signal": ""
     },
     {
+      "input": "premature turn end | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "premature turn end | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -15083,6 +15623,11 @@
     {
       "input": "worktree_uncommitted | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "worktree_uncommitted | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -15401,6 +15946,11 @@
       "signal": ""
     },
     {
+      "input": "budget_ceiling_hit | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "budget_ceiling_hit | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -15713,6 +16263,11 @@
     {
       "input": "[runaway-progress-exceeded] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[runaway-progress-exceeded] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -16031,6 +16586,11 @@
       "signal": ""
     },
     {
+      "input": "[runaway-ceiling-exceeded] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[runaway-ceiling-exceeded] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -16343,6 +16903,11 @@
     {
       "input": "[cost-cap-exceeded] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[cost-cap-exceeded] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -16661,6 +17226,11 @@
       "signal": ""
     },
     {
+      "input": "stage-no-output-timeout | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "stage-no-output-timeout | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -16973,6 +17543,11 @@
     {
       "input": "[stage-cap-killed] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[stage-cap-killed] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -17291,6 +17866,11 @@
       "signal": ""
     },
     {
+      "input": "[stall-killed] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[stall-killed] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -17603,6 +18183,11 @@
     {
       "input": "pipeline_budget_exceeded | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "pipeline_budget_exceeded | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -17921,6 +18506,11 @@
       "signal": ""
     },
     {
+      "input": "schema validation | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "schema validation | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -18233,6 +18823,11 @@
     {
       "input": "[no-changes-produced] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[no-changes-produced] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -18551,6 +19146,11 @@
       "signal": ""
     },
     {
+      "input": "[needs-decomposition] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[needs-decomposition] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -18863,6 +19463,11 @@
     {
       "input": "[review-cap-reached] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[review-cap-reached] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -19181,6 +19786,11 @@
       "signal": ""
     },
     {
+      "input": "[validation-failed] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[validation-failed] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -19493,6 +20103,11 @@
     {
       "input": "[validation-inconclusive] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[validation-inconclusive] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -19811,6 +20426,11 @@
       "signal": ""
     },
     {
+      "input": "[branch-forked] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[branch-forked] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -20123,6 +20743,11 @@
     {
       "input": "[commit-orphaned] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[commit-orphaned] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -20441,6 +21066,11 @@
       "signal": ""
     },
     {
+      "input": "[adapter-permission-rejected] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[adapter-permission-rejected] | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -20753,6 +21383,11 @@
     {
       "input": "[permission-denied] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[permission-denied] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -21071,6 +21706,11 @@
       "signal": ""
     },
     {
+      "input": "stage_context_unreadable | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "stage_context_unreadable | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -21383,6 +22023,11 @@
     {
       "input": "dev_build_verification_missing | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_missing | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -21701,6 +22346,11 @@
       "signal": ""
     },
     {
+      "input": "dev_build_verification_failed | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "dev_build_verification_failed | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -22013,6 +22663,11 @@
     {
       "input": "[dev-context-stale] | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-context-stale] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {
@@ -22331,6 +22986,11 @@
       "signal": ""
     },
     {
+      "input": "dev_tests_failed | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "dev_tests_failed | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -22646,6 +23306,11 @@
       "signal": ""
     },
     {
+      "input": "pr_merge_lookup_failed | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "pr_merge_lookup_failed | merge-queue-enqueue-exhausted",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
@@ -22958,6 +23623,11 @@
     {
       "input": "subagent crash | [merge-conflict]",
       "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "subagent crash | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
       "signal": ""
     },
     {

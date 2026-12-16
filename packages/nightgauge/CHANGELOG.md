@@ -9,19 +9,18 @@ and this project adheres to
 
 ## [Unreleased]
 
-### Fixed
+### Changed
 
-- **A superseded platform health check no longer holds its IPC request open
-  (#4135).** When a newer check replaces one still in flight, the extension
-  now releases the older request and its timer at once instead of waiting for
-  the backend to answer or the timeout to fire, and the abandoned check is
-  never counted as a failure.
+- **An aborted IPC call now stops its Go handler.** When an extension call is
+  aborted, the extension sends the backend a new `ipc.cancel` request naming
+  it. The backend cancels that handler's context and writes no response for it,
+  so an abandoned `platform.healthCheck` stops its HTTP request instead of
+  running to completion. An unknown or finished id is a no-op (#4138).
+- **A timed-out IPC call now stops its Go handler too.** When an extension call
+  times out, the extension sends the same `ipc.cancel`, so the backend stops the
+  handler instead of running it to completion (#4167).
 
-- **Activating a license while offline no longer says the key was refused
-  (#4130).** When the platform cannot be reached or answers with a server
-  error, Activate License now asks you to check your connection instead of
-  calling the key invalid. "Not accepted" is shown only when the platform
-  refuses the key.
+## [0.8.13] - 2026-12-16
 
 ### Changed
 
@@ -60,6 +59,18 @@ and this project adheres to
   each event. Widgets whose data is unchanged are not re-rendered.
 
 ### Fixed
+
+- **A superseded platform health check no longer holds its IPC request open
+  (#4135).** When a newer check replaces one still in flight, the extension
+  now releases the older request and its timer at once instead of waiting for
+  the backend to answer or the timeout to fire, and the abandoned check is
+  never counted as a failure.
+
+- **Activating a license while offline no longer says the key was refused
+  (#4130).** When the platform cannot be reached or answers with a server
+  error, Activate License now asks you to check your connection instead of
+  calling the key invalid. "Not accepted" is shown only when the platform
+  refuses the key.
 
 - **The connection status catches up right after you sign in or out
   (#4131).** The recheck no longer reuses a check started with the old
@@ -1905,7 +1916,8 @@ shipped as [0.2.1].
 - Settings for authentication provider, model selection, and paths
 - Settings for notification sounds, volume, and Do Not Disturb respect
 
-[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.12...HEAD
+[Unreleased]: https://github.com/nightgauge/nightgauge/compare/v0.8.13...HEAD
+[0.8.13]: https://github.com/nightgauge/nightgauge/compare/v0.8.12...v0.8.13
 [0.8.12]: https://github.com/nightgauge/nightgauge/compare/v0.8.11...v0.8.12
 [0.8.11]: https://github.com/nightgauge/nightgauge/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/nightgauge/nightgauge/compare/v0.8.9...v0.8.10

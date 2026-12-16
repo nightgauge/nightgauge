@@ -66,6 +66,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -408,14 +409,28 @@ func openCodeShellSplitVerbSpellings(verb string) []string {
 	return out
 }
 
+// openCodeShellBinDirFormComponents is the fewest trailing path components a
+// bin-dir form is cut to (#4163). Two would be too broad: a form such as
+// `/dist/bin` would deny ordinary build output in a repository.
+const openCodeShellBinDirFormComponents = 3
+
 // openCodeShellBinDirForms returns the spellings of binDir a shell command can
 // name: binDir with and without symlinks resolved, and each relative to the
 // worktree's git top-level (#1638). Forms that end in one suffix of at least
 // two path components are returned as that suffix alone: each form holds it,
 // so its patterns deny whatever theirs did, and one pattern set per group
-// instead of one per form (up to six) keeps OpenCode's config under Linux's 128 KiB limit on the one
-// variable that carries it (#3627). A write to another directory ending in the
-// same components is denied too, accepted as fail-safe.
+// instead of one per form (up to six) keeps OpenCode's config under Linux's
+// 128 KiB limit on the one variable that carries it (#3627).
+//
+// Each form is then cut to its last openCodeShellBinDirFormComponents
+// components (#4163): it is repeated in every per-form pattern, so a long
+// install path dominated the config. A string holding the full form holds the
+// suffix, so its patterns deny a superset. A suffix is lengthened one
+// component at a time while any of its patterns matches a run of the binary
+// through the untrimmed form: a dropped prefix component that starts with a
+// write verb (`/home/rmiller/…`) would otherwise deny running the binary. A
+// write to another directory ending in the same components is denied too,
+// accepted as fail-safe.
 func openCodeShellBinDirForms(binDir, worktreeDir string) []string {
 	forms := openCodePathForms(binDir)
 	absForms := append([]string(nil), forms...)
@@ -430,14 +445,7 @@ func openCodeShellBinDirForms(binDir, worktreeDir string) []string {
 				if err != nil || !strings.HasPrefix(rel, "../") {
 					continue
 				}
-				dup := false
-				for _, x := range forms {
-					if x == rel {
-						dup = true
-						break
-					}
-				}
-				if !dup {
+				if !slices.Contains(forms, rel) {
 					forms = append(forms, rel)
 				}
 			}
@@ -457,7 +465,73 @@ func openCodeShellBinDirForms(binDir, worktreeDir string) []string {
 			groups = append(groups, f)
 		}
 	}
+	// No two groups share a suffix of two or more components, so no two
+	// trimmed forms are equal.
+	for i, g := range groups {
+		groups[i] = openCodeTrimBinDirForm(g)
+	}
 	return groups
+}
+
+// openCodeShellBinDirRunProbe stands for any file run from binDir: whether a
+// pattern names the directory depends only on the form before it, so any
+// file name decides it the same way (#4163).
+const openCodeShellBinDirRunProbe = "/gh"
+
+// openCodeTrimBinDirForm returns the shortest suffix of form that starts at a
+// path separator, holds at least openCodeShellBinDirFormComponents
+// components, and whose per-form patterns match no run of a file from form
+// (#4163). A form with no such suffix is returned unchanged.
+func openCodeTrimBinDirForm(form string) string {
+	run := form + openCodeShellBinDirRunProbe
+	for n := openCodeShellBinDirFormComponents; ; n++ {
+		cut := len(form)
+		for k := 0; k < n; k++ {
+			i := strings.LastIndex(form[:cut], "/")
+			if i <= 0 {
+				return form
+			}
+			cut = i
+		}
+		suffix := form[cut:]
+		denies := false
+		for _, p := range openCodeShellBinDirFormPatterns(suffix) {
+			if openCodeGlobMatch(run, p) {
+				denies = true
+				break
+			}
+		}
+		if !denies {
+			return suffix
+		}
+	}
+}
+
+// openCodeGlobMatch is openCodeWildcardMatch without its process-wide regexp
+// cache, for the one-off probes openCodeTrimBinDirForm makes (#4163): `*`
+// matches any run of characters, `?` one character, anchored at both ends.
+func openCodeGlobMatch(target, pattern string) bool {
+	t, p := []rune(target), []rune(pattern)
+	ti, pi, star, mark := 0, 0, -1, 0
+	for ti < len(t) {
+		switch {
+		case pi < len(p) && (p[pi] == '?' || p[pi] == t[ti]):
+			ti++
+			pi++
+		case pi < len(p) && p[pi] == '*':
+			star, mark = pi, ti
+			pi++
+		case star >= 0:
+			mark++
+			ti, pi = mark, star+1
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
 }
 
 // openCodeCommonPathSuffix returns the longest suffix every form shares that
@@ -497,8 +571,9 @@ func openCodeCommonPathSuffix(forms []string) string {
 // OpenCode anchors a shell glob at both ends of the command text, so each
 // pattern is unanchored (#3615): `*<sep><verb><argsep>*<form>*` matches the verb after
 // any command boundary (`sh -c "cp …"`, `a && cp …`, `xargs cp …`), and
-// `*>*<form>*` matches any redirection into binDir (`>`, `>>`, `2>`, `&>`). The forms are every
-// absolute form of binDir (openCodePathForms) and, when binDir lies outside
+// `*>*<form>*` matches any redirection into binDir (`>`, `>>`, `2>`, `&>`). The forms
+// (openCodeShellBinDirForms) are the trailing components of every absolute
+// form of binDir (openCodePathForms) and, when binDir lies outside
 // the worktree, its `../` path relative to each form of the worktree's git
 // top-level (worktreeDir itself outside a git checkout; none when worktreeDir
 // is ""). A binDir inside the worktree (the dev-only `bin/`) gets no
@@ -597,6 +672,30 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 		}
 	}
 	add("*>*" + openCodeShellJoined)
+	// Flag-gated writers (#3613) are not write verbs: a read (`sed -n p`,
+	// `tar -tf`) on a binDir file stays allowed. Each gets its bare-verb
+	// denies for the split `sed\n-i …`; its per-form patterns carry none of
+	// the split-spelling or continuation denies that would refuse lines
+	// merely ending in a prefix of the verb.
+	for _, w := range hooks.BinDirFlagWriters {
+		for _, suffix := range openCodeShellBareVerbSuffixes {
+			add(w.Verb + suffix)
+		}
+	}
+	for _, form := range forms {
+		for _, p := range openCodeShellBinDirFormPatterns(form) {
+			add(p)
+		}
+	}
+	return out
+}
+
+// openCodeShellBinDirFormPatterns returns the denies that name one bin-dir
+// form: a write verb or redirection into it, a flag-gated writer's write
+// flag, an environment variable naming it as a write directory, and an
+// interpreter naming it (#3613, #3879, #3887, #3890).
+func openCodeShellBinDirFormPatterns(form string) []string {
+	var out []string
 	// One pattern per boundary, with `?` for the character after the verb,
 	// keeps the config under Linux's 128 KiB limit on the one variable that
 	// carries it (#3627): a pattern per argument separator and per quoting
@@ -604,45 +703,31 @@ func openCodeShellBinDirDenyPatterns(binDir, worktreeDir string) []string {
 	// word that merely starts with a verb (`mvn`, `cpp`) in a command naming
 	// binDir is denied too, accepted as fail-safe.
 	perFormBoundaries := append([]string{"\\", "{"}, openCodeShellVerbBoundaries...)
-	for _, form := range forms {
-		for _, verb := range openCodeShellBinDirWriteVerbs {
-			add(verb + "?*" + form + "*")
-			for _, sep := range perFormBoundaries {
-				add("*" + sep + verb + "?*" + form + "*")
-			}
+	for _, verb := range openCodeShellBinDirWriteVerbs {
+		out = append(out, verb+"?*"+form+"*")
+		for _, sep := range perFormBoundaries {
+			out = append(out, "*"+sep+verb+"?*"+form+"*")
 		}
-		add("*>*" + form + "*")
 	}
-	// Flag-gated writers (#3613) are not write verbs: a read (`sed -n p`,
-	// `tar -tf`) on a binDir file stays allowed. Each gets its bare-verb
-	// denies for the split `sed\n-i …` and one unanchored pattern per writer
-	// flag and form, with none of the split-spelling or continuation denies
-	// that would refuse lines merely ending in a prefix of the verb.
+	out = append(out, "*>*"+form+"*")
 	for _, w := range hooks.BinDirFlagWriters {
-		for _, suffix := range openCodeShellBareVerbSuffixes {
-			add(w.Verb + suffix)
+		for _, frag := range w.Globs {
+			out = append(out, "*"+w.Verb+frag+form+"*")
 		}
 	}
-	for _, form := range forms {
-		for _, w := range hooks.BinDirFlagWriters {
-			for _, frag := range w.Globs {
-				add("*" + w.Verb + frag + form + "*")
-			}
-		}
-		// A variable naming a later write directory (`GOBIN=DIR go
-		// install`, `go env -w GOBIN=DIR`, #3879), a GOENV file go writes
-		// or a GOFLAGS carrying -o (#3887).
-		for _, v := range hooks.BinDirEnvWriters {
-			add("*" + v + "=*" + form + "*")
-		}
-		// An interpreter naming binDir (`node22 -e '…' <binDir>/gh`, #3890).
-		// The space keeps a form's path prefix (`/home/ubuntu` before a merged
-		// suffix form) from supplying the name, so running the binary stays
-		// allowed. A word merely containing one before binDir (`ls
-		// node_modules <binDir>`) is denied too, accepted as fail-safe.
-		for _, g := range hooks.BinDirInterpreterGlobs {
-			add("*" + g + "* *" + form + "*")
-		}
+	// A variable naming a later write directory (`GOBIN=DIR go install`,
+	// `go env -w GOBIN=DIR`, #3879), a GOENV file go writes or a GOFLAGS
+	// carrying -o (#3887).
+	for _, v := range hooks.BinDirEnvWriters {
+		out = append(out, "*"+v+"=*"+form+"*")
+	}
+	// An interpreter naming binDir (`node22 -e '…' <binDir>/gh`, #3890). The
+	// space keeps a form's dropped path prefix (`/home/ubuntu` before a
+	// suffix form) from supplying the name, so running the binary stays
+	// allowed. A word merely containing one before binDir (`ls node_modules
+	// <binDir>`) is denied too, accepted as fail-safe.
+	for _, g := range hooks.BinDirInterpreterGlobs {
+		out = append(out, "*"+g+"* *"+form+"*")
 	}
 	return out
 }

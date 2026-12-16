@@ -163,11 +163,9 @@ describe("HeadlessOrchestrator.enforceValidateCommitContract (#1608 backstop)", 
     expect(result?.error).toBeInstanceOf(Error);
     expect(result?.error.message).toContain("commit contract");
     expect(result?.error.message).toContain("lib/new_widget.dart");
-    // #3593: the halt carries a kind, in parity with the text classifier.
-    // No table rule matches, so Go falls back to subagent_crash (table.go).
-    expect(result?.terminalKind).toBe(
-      classifyTerminalKind(result!.error.message) ?? "subagent_crash"
-    );
+    // #3873: the marker books a dedicated kind, in parity with the text classifier.
+    expect(result?.terminalKind).toBe("commit_contract_halt");
+    expect(classifyTerminalKind(result!.error.message)).toBe(result?.terminalKind);
   });
 
   it("halts with a classified kind when the backstop commit fails (#3593)", async () => {
@@ -183,10 +181,9 @@ describe("HeadlessOrchestrator.enforceValidateCommitContract (#1608 backstop)", 
     const orch = makeOrch(fx.workDir);
     const result = await orch.enforceValidateCommitContract(252);
     expect(result?.error.message).toContain("deterministic backstop commit failed");
-    // No table rule matches, so Go falls back to subagent_crash (table.go).
-    expect(result?.terminalKind).toBe(
-      classifyTerminalKind(result!.error.message) ?? "subagent_crash"
-    );
+    // #3873: the corpus row order-commit-contract-halt-beats-git-stderr pins ordering.
+    expect(result?.terminalKind).toBe("commit_contract_halt");
+    expect(classifyTerminalKind(result!.error.message)).toBe(result?.terminalKind);
     const ahead = git(fx.workDir, "rev-list", "--count", "origin/main..HEAD").trim();
     expect(Number(ahead)).toBe(0);
     // The halt promises the uncommitted work stays in the worktree.

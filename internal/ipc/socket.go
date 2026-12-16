@@ -273,7 +273,9 @@ func (s *Server) handleRequestOnWriter(ctx context.Context, req Request, w write
 	}()
 
 	handler, ok := s.methods[req.Method]
-	if !ok {
+	// ipc.cancel names a stdio request id; socket ids are a separate space,
+	// so a socket caller must never reach the stdio in-flight registry (#4138).
+	if !ok || req.Method == methodIpcCancel {
 		s.sendErrorOnWriter(w, req.ID, ErrMethodNotFound, fmt.Sprintf("unknown method: %s", req.Method))
 		return
 	}

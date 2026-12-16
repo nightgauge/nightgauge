@@ -305,6 +305,7 @@ func TestHoldForTerminalKind(t *testing.T) {
 		TerminalKindArchitectureApprovalRequired: HoldArchitectureApproval,
 		TerminalKindNotPipelineActionable:        HoldOperatorResume,
 		TerminalKindSubagentCrash:                HoldNone,
+		TerminalKindCommitContractHalt:           HoldNone,
 		TerminalKindStallKill:                    HoldNone,
 		TerminalKindBlockedDependency:            HoldNone,
 		TerminalKindBranchForked:                 HoldNone,

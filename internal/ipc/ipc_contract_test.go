@@ -146,6 +146,7 @@ var contractTestedMethods = map[string]bool{
 	"platform.getUsageSummary":     true,
 	"platform.getInquiryScorecard": true,
 	"platform.healthCheck":         true,
+	"ipc.cancel":                   true,
 	"platform.syncTelemetry":       true,
 	"platform.license":             true,
 	"platform.resolveSkill":        true,
@@ -1326,6 +1327,17 @@ func TestContract_Platform(t *testing.T) {
 		h.bind(t)
 		id := h.sendRequest("platform.createPortalSession", nil)
 		assertMethodRegistered(t, h.readResponseFor(id, nil), "platform.createPortalSession")
+	})
+
+	// ipc.cancel (#4138): an unknown id is a no-op answered with null. This goes
+	// through the real binary, so it covers registerMethods and Run's dispatch.
+	t.Run("ipc.cancel/registered", func(t *testing.T) {
+		h.bind(t)
+		id := h.sendRequest("ipc.cancel", map[string]int{"id": 999999})
+		resp := h.readResponseFor(id, nil)
+		if resp.Error != nil || resp.Result != nil {
+			t.Fatalf("ipc.cancel response = %+v, want null result and no error", resp)
+		}
 	})
 
 	t.Run("platform.healthCheck/registered", func(t *testing.T) {

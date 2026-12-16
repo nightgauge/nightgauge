@@ -420,6 +420,30 @@ describe("HeadlessOrchestrator — exit records must record the POST-GATE outcom
     }
   );
 
+  it("carries a #1608 commit-contract halt's kind into the exit record (#3873)", async () => {
+    validateVerdict.value = "passed";
+    mockSkills();
+    const state = createMockStateService();
+    const orch = new HeadlessOrchestrator(state, mockLogger, { contextFileWaitMs: 0 } as never);
+    const loop = orch as any;
+    vi.spyOn(loop, "enforceValidateCommitContract").mockResolvedValue({
+      error: new Error(
+        "[commit-contract-halt] feature-validate skipped its commit (#1608) and the " +
+          "deterministic backstop commit failed: exit 128: non-fast-forward."
+      ),
+      terminalKind: "commit_contract_halt",
+    });
+
+    const result = await orch.runPipeline(ISSUE);
+
+    expect(result.success).toBe(false);
+    expect(result.failedStage).toBe("feature-validate");
+    const call = recordStageExit.mock.calls.find((c) => c[ARG.stage] === "feature-validate");
+    expect(call).toBeDefined();
+    expect(call![ARG.success]).toBe(false);
+    expect(call![ARG.terminalKind]).toBe("commit_contract_halt");
+  });
+
   it("pins ARG to the generated diagnosticsRecordStageExit signature (#3518)", async () => {
     // `fs` is mocked above; read the generated client through the real module.
     const realFs = await vi.importActual<typeof import("fs")>("fs");

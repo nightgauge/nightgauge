@@ -10001,6 +10001,11 @@ The IPC server exposes all Go binary capabilities to the VSCode extension via
 JSON-over-stdio (same pattern as LSP). The extension calls methods by writing
 newline-delimited JSON to stdin; responses arrive on stdout.
 
+`ipc.cancel` (`{"method":"ipc.cancel","params":{"id":N}}`) abandons in-flight
+request `N`: its handler context is cancelled and no response is written for
+it. The cancel itself is answered with `null`, also for an unknown or finished
+id. Cancellation is cooperative; a handler that ignores its context finishes.
+
 **Platform namespace IPC methods** (require Go binary started with
 `NIGHTGAUGE_API_KEY` or a license key in its environment). The API key is read
 from the environment only: there is no `--api-key` flag, because a flag puts
@@ -10205,7 +10210,8 @@ dispatched through `handleRequest`, which wraps handler execution in a
 - The panic value and a full stack trace are logged at `WARNING` level.
 - An `ipc.panic` event is emitted to VSCode so the extension can log the
   recovery (extension does not need to take any action).
-- An `ErrInternal` (`-32603`) JSON-RPC error is returned for the failed request.
+- An `ErrInternal` (`-32603`) JSON-RPC error is returned for the failed request,
+  unless `ipc.cancel` abandoned it, in which case nothing is written.
 - All other requests continue processing normally.
 
 **2. Main scanner loop (`Run`)** — The outer stdin scanner loop is also wrapped
