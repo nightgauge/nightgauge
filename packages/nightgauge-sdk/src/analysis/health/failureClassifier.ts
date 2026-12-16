@@ -267,6 +267,7 @@ export type TerminalFailureKind =
   | "operator_stop" // Issue #1487 — the SCHEDULER killed the stage: an operator pressed Stop, or a cancel tore the run down. Derived from execution.Manager's own Cancelled flag and the scheduler's stopRequested, never from error text — a SIGTERM'd process exits 143 with its own last words, which say nothing about why it died. Exempt from the per-issue lifetime failure cap and from the cascading-failures breaker: a kill the scheduler itself issued is never the issue's fault
   | "abandoned_commit" // Issue #191 — a stage committed valid, unmerged work but was killed/crashed before pr-create ran
   | "commit_orphaned" // Issue #266 — a killed stage's commit landed on the wrong branch (a stray temp-pre-push-<n> left by a SIGKILL bypassing the pre-push restore-defer) and feature-validate's branch-identity self-heal could not recover it; unrecoverable by retry
+  | "commit_contract_halt" // Issue #3873 — the orchestrator halted feature-validate on the #1608 commit contract (implementation lost, or the deterministic backstop commit failed); retryable fault, not held
   | "permission_denied" // Issue #289 — the harness denied a tool call outright (commonly a foreground `sleep` wait loop, reported as "User rejected tool use"). A denial is the harness saying "not that way", not a defect: the stage had turns left and could pick another approach. Routed like adapter_auth_failed — short backoff, board → Ready, no lifetime-cap increment, no cascade feed, no pause — but bounded by a max-attempt cap so a stage that keeps reaching for the same denied pattern stops re-dispatching
   // Gate-sourced kinds from the #1237 sweep: every KindFail site in the stage
   // gates now classifies itself instead of falling through the prose ladder to
@@ -346,6 +347,7 @@ export const ALL_TERMINAL_FAILURE_KINDS: readonly TerminalFailureKind[] = [
   "operator_stop",
   "abandoned_commit",
   "commit_orphaned",
+  "commit_contract_halt",
   "permission_denied",
   "stage_context_unreadable",
   "dev_build_verification_missing",
