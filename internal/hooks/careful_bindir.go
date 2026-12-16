@@ -175,8 +175,9 @@ type shStmt struct {
 }
 
 type binDirEval struct {
-	// sedInputDepth marks an evaluator running a line of a sed input (#4021).
-	sedInputDepth bool
+	// execInputTool names the tool ("sed" or "perl") whose input line this
+	// evaluator runs, or is empty (#4021, #4019).
+	execInputTool string
 	vars          map[string]shVal
 	cwd           string
 	cwdOK         bool
@@ -1086,8 +1087,9 @@ func (e *binDirEval) sedInlineExec(sc shVal) bool {
 	return false
 }
 
-// sedInputLineMax bounds the lines the guard evaluates from one input of an
-// executing sed script; an input with more is denied rather than walked.
+// sedInputLineMax bounds the records the guard evaluates from one input of an
+// executing sed script or perl -n/-p loop (execInputs); an input with more is
+// denied rather than walked.
 const sedInputLineMax = 4096
 
 // sedInputs inspects the input of an executing or unresolved inline sed
@@ -1138,57 +1140,84 @@ func (e *binDirEval) sedInputs(script shVal, inputs []shVal, nullData bool) bool
 		}
 		e.arch.progs = append(e.arch.progs, sedExecVerb+" -")
 	}
+	var each func(p, line string) bool
+	if parsed != nil {
+		each = func(p, line string) bool { return e.sedInputCompleted(p, line, parsed, &budget) }
+	}
+	return e.execInputs(sedExecVerb, sedTool, inputs, sep, each)
+}
+
+// execInputs reads the input-file operands of a program that runs its input
+// (sed's executing script, #4021; perl's executing -n/-p loop, #4019), never
+// running them. stdin operands are skipped: the caller judges stdin. An input
+// is denied when it cannot be resolved or read, names binDir or
+// NIGHTGAUGE_BIN, has sedInputLineMax records or more, or has a record the
+// guard's shell evaluation denies; records are split on any byte of seps.
+// each, when set, is called after a record's own evaluation passes. An input
+// another command of the script names may be written first, so it is tracked
+// as perl's script is. Records are evaluated only at the top level: a record
+// evaluated from an input of sed or perl that itself reads an input file is
+// denied, so a self-referencing input cannot multiply the work per level.
+func (e *binDirEval) execInputs(verb, tool string, inputs []shVal, seps string, each func(p, line string) bool) bool {
+	isSep := func(r rune) bool { return strings.ContainsRune(seps, r) }
 	for _, in := range inputs {
 		if in.ok && stdinScriptPaths[in.val] {
 			continue
 		}
-		if e.depth > 0 && e.sedInputDepth {
-			return e.deny(sedExecVerb, "an input read from another sed input")
+		if e.depth > 0 && e.execInputTool != "" {
+			return e.deny(verb, "an input read from another "+e.execInputTool+" input")
 		}
 		if in.ok && strings.Count(e.command, filepath.Base(in.val)) > 1 {
-			e.arch.progs = append(e.arch.progs, sedExecVerb+" "+in.val)
+			e.arch.progs = append(e.arch.progs, verb+" "+in.val)
 		}
-		e.scriptWritten(sedExecVerb, in)
-		b, read, deny := e.readScriptFile(sedExecVerb, in)
+		e.scriptWritten(verb, in)
+		b, read, deny := e.readScriptFile(verb, in)
 		if deny {
 			return true
 		}
 		p := e.archivePath(in)
 		if p == "" {
-			return e.deny(sedExecVerb, "an unresolved input")
+			return e.deny(verb, "an unresolved input")
 		}
 		if !read {
-			return e.deny(sedExecVerb, "an input "+p+" that cannot be read")
+			return e.deny(verb, "an input "+p+" that cannot be read")
 		}
 		if bytes.Contains(b, []byte(binDirEnvVar)) {
-			return e.deny(sedExecVerb, "an input "+p+" naming "+binDirEnvVar)
+			return e.deny(verb, "an input "+p+" naming "+binDirEnvVar)
 		}
 		for _, form := range e.forms {
 			if bytes.Contains(b, []byte(form)) {
-				return e.deny(sedExecVerb, "an input "+p+" naming "+form)
+				return e.deny(verb, "an input "+p+" naming "+form)
 			}
 		}
-		if bytes.Count(b, []byte(sep)) >= sedInputLineMax {
-			return e.deny(sedExecVerb, "an input "+p+" with too many lines to inspect")
+		n := 0
+		for _, r := range seps {
+			n += bytes.Count(b, []byte(string(r)))
 		}
-		for _, line := range strings.Split(string(b), sep) {
+		if n >= sedInputLineMax {
+			return e.deny(verb, "an input "+p+" with too many lines to inspect")
+		}
+		for _, line := range strings.FieldsFunc(string(b), isSep) {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
 			sub := e.clone()
 			sub.depth++
-			sub.sedInputDepth = true
+			sub.execInputTool = tool
 			if sub.run(line) {
 				e.denyVerb, e.denyWhat = sub.denyVerb, sub.denyWhat
 				return true
 			}
-			if parsed != nil && e.sedInputCompleted(p, line, parsed, &budget) {
+			if each != nil && each(p, line) {
 				return true
 			}
 		}
 	}
 	return false
 }
+
+// sedTool names sed in execInputs' nested-input denial; perl uses perlVerb.
+const sedTool = "sed"
 
 // sedInputRunCost is charged to sedInputs' budget for each text it
 // evaluates, on top of the text's length, so the bound covers evaluation.
@@ -1244,7 +1273,7 @@ func (e *binDirEval) sedInputText(p, text string) bool {
 	}
 	sub := e.clone()
 	sub.depth++
-	sub.sedInputDepth = true
+	sub.execInputTool = sedTool
 	if sub.run(text) {
 		return e.deny(sedExecVerb, what+": "+sub.denyVerb+" "+sub.denyWhat)
 	}
@@ -1903,6 +1932,13 @@ func isSedWordByte(c byte) bool {
 // redirection (`perl < f.pl`) is not read: lexShell drops input redirects, an
 // accepted limit. A -e program's argument derived from NIGHTGAUGE_BIN is
 // denied, as interpreter denies ruby's and node's (#3885).
+//
+// A -n/-p loop (perlLoopOpts) runs its program once per input record with the
+// record in $_, so a program that can run its input (perlRunsInputRE) executes
+// input data the -e text never shows (#4019). Such a program, or an unresolved
+// one, is judged by perlLoopInput, as sed's executing script is by sedInputs.
+// A program that rewrites $_ before running it is caught only when its own
+// text names a binDir form: an accepted limit.
 func (e *binDirEval) perlProgram(args []shVal) bool {
 	const verb = "perl -e"
 	cwdInside := e.cwdOK && e.inside(e.cwd) || !e.cwdOK && e.cwdTaint
@@ -1920,7 +1956,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 			}
 		}
 	}
-	hasProg := false
+	hasProg, runsInput := false, false
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		// perl stops reading options at `--` or its first operand (the
@@ -1947,6 +1983,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 			continue
 		}
 		if !prog.ok {
+			runsInput = true
 			if prog.tainted || e.mentions {
 				return e.deny(verb, "an unresolved program derived from "+binDirEnvVar)
 			}
@@ -1960,6 +1997,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		if prog.tainted {
 			return e.deny(verb, "a program derived from "+binDirEnvVar)
 		}
+		runsInput = runsInput || perlRunsInputRE.MatchString(prog.val)
 		for _, f := range e.forms {
 			if strings.Contains(prog.val, f) {
 				return e.deny(verb, "a file under "+f)
@@ -1978,6 +2016,9 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 			if a.tainted {
 				return e.deny(verb, "an argument derived from "+binDirEnvVar)
 			}
+		}
+		if loop, seps, inputs := perlLoopOpts(args); loop && runsInput {
+			return e.perlLoopInput(verb, inputs, seps)
 		}
 		return false
 	}
@@ -2009,6 +2050,117 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 	}
 	e.scriptWritten(perlVerb, op)
 	return e.perlScript(op)
+}
+
+// perlRunsInputRE matches perl program text that can run the text it reads
+// (#4019): system, exec, qx, readpipe, eval, a 2-arg open, sysopen, do FILE,
+// require, a backtick, and a substitution whose flags hold two e (s///ee).
+// It over-matches (open used for a read, a do block): the rule it feeds only
+// fires in a command naming binDir or NIGHTGAUGE_BIN, or over an input it can
+// read, so a false positive fails closed.
+var perlRunsInputRE = regexp.MustCompile("`" +
+	`|\b(system|exec|qx|readpipe|eval|open|sysopen|do|require)\b` +
+	`|[^\w\s]\w*e\w*e\w*\s*($|[;}])`)
+
+// perl option-letter sets for perlLoopOpts (perlrun): perlValueOpts take the
+// rest of the cluster or the next argument, perlClusterEndOpts the rest of the
+// cluster; -0 and -l take octal digits (-0x hex ones), -C digits or flags.
+const (
+	perlValueOpts      = "eEIMm"
+	perlClusterEndOpts = "ixdDV"
+	perlOctalDigits    = "01234567"
+	perlHexDigits      = "0123456789abcdefABCDEF"
+	perlUnicodeFlags   = "0123456789IOESioDALa"
+	// perlRecordSeps splits a loop's input into lines; perlRecordSepsNUL
+	// also splits on NUL, for any -0 (fail-closed).
+	perlRecordSeps    = "\n"
+	perlRecordSepsNUL = "\n\x00"
+)
+
+// perlLoopOpts parses perl's option clusters (#4019): loop is set by -n or -p,
+// and by -a and -F, which imply -n. Options that take a value consume it, so a
+// value cannot hide or forge a loop letter: e E I M m take the rest of the
+// cluster or the next argument, i x d D V the rest of the cluster, -0 its
+// octal digits (hex after -0x), -l its octal digits and -C its digits or flag
+// letters. seps holds the record separators: "\n", plus NUL for any -0
+// (fail-closed). inputs are the operands after the options: the loop's input
+// when a -e program is given.
+func perlLoopOpts(args []shVal) (loop bool, seps string, inputs []shVal) {
+	seps = perlRecordSeps
+	span := func(s, set string) int {
+		n := 0
+		for n < len(s) && strings.IndexByte(set, s[n]) >= 0 {
+			n++
+		}
+		return n
+	}
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			return loop, seps, args[j:]
+		}
+		if a.val == "--" {
+			return loop, seps, args[j+1:]
+		}
+		if strings.HasPrefix(a.val, "--") {
+			continue
+		}
+		letters := a.val[1:]
+	cluster:
+		for i := 0; i < len(letters); i++ {
+			switch c := letters[i]; {
+			case c == 'n' || c == 'p' || c == 'a':
+				loop = true
+			case c == 'F':
+				loop = true
+				break cluster
+			case strings.IndexByte(perlValueOpts, c) >= 0:
+				if i+1 == len(letters) && j+1 < len(args) {
+					j++
+				}
+				break cluster
+			case strings.IndexByte(perlClusterEndOpts, c) >= 0:
+				break cluster
+			case c == '0':
+				// Octal digits, or hex ones only after x (-0x1FF): a
+				// following a or F is a switch, never a digit.
+				seps = perlRecordSepsNUL
+				if rest := letters[i+1:]; strings.HasPrefix(rest, "x") {
+					i += 1 + span(rest[1:], perlHexDigits)
+				} else {
+					i += span(rest, perlOctalDigits)
+				}
+			case c == 'l':
+				i += span(letters[i+1:], perlOctalDigits)
+			case c == 'C':
+				i += span(letters[i+1:], perlUnicodeFlags)
+			}
+		}
+	}
+	return loop, seps, nil
+}
+
+// perlLoopInput judges the input of a -n/-p loop whose program can run it, or
+// is unresolved (#4019), on the rule sed's executing script follows (#4021): a
+// command naming binDir or NIGHTGAUGE_BIN is denied, wherever its input comes
+// from, so `printf 'cp x DIR/gh' | perl -ne system` is. stdin redirected from
+// a file is denied, as that file is never seen. A pipe is allowed: its writer
+// is a command of the same script, which the guard evaluates. Input-file
+// operands are read by execInputs, as sed's are.
+func (e *binDirEval) perlLoopInput(verb string, inputs []shVal, seps string) bool {
+	if e.mentions || e.namesBin {
+		return e.deny(verb, "a -n/-p program running its input in a command naming binDir or "+binDirEnvVar)
+	}
+	stdin := len(inputs) == 0
+	for _, in := range inputs {
+		if in.ok && stdinScriptPaths[in.val] {
+			stdin = true
+		}
+	}
+	if stdin && e.inRedirect {
+		return e.deny(verb, inputRedirectReason)
+	}
+	return e.execInputs(verb, perlVerb, inputs, seps, nil)
 }
 
 // inputRedirectRe matches an input redirect (`< f`, `0< f`), not a heredoc,
