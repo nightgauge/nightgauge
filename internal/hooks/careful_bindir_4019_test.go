@@ -181,3 +181,90 @@ func TestCarefulGateBinDirPerlLoop(t *testing.T) {
 		})
 	}
 }
+
+func TestPerlShebangLoop(t *testing.T) {
+	cases := []struct {
+		body            string
+		skip, loop, nul bool
+	}{
+		{"#!/usr/bin/perl -n\nsystem;\n", false, true, false},
+		{"#!/usr/bin/env perl -wp\n", false, true, false},
+		{"#!/usr/bin/perl -0777n\n", false, true, true},
+		{"#!/usr/bin/perl -w\n", false, false, false},
+		{"#!/bin/sh -n\n", false, false, false},
+		{"system;\n", false, false, false},
+		{"\xEF\xBB\xBF#!/usr/bin/perl -n\n", false, true, false},
+		{"junk\n#!perl -n\n", false, false, false},
+		{"junk\n#!perl -n\n", true, true, false},
+	}
+	for _, c := range cases {
+		if loop, nul := perlShebangLoop([]byte(c.body), c.skip); loop != c.loop || nul != c.nul {
+			t.Errorf("%q: loop=%v nul=%v want %v %v", c.body, loop, nul, c.loop, c.nul)
+		}
+	}
+}
+
+// TestCarefulGateBinDirPerlScriptLoop pins #4160: a -n/-p loop whose program
+// is a script file is judged as an -e loop is.
+func TestCarefulGateBinDirPerlScriptLoop(t *testing.T) {
+	bin, cwd := binDirFixture(t)
+	clearArchiveEnv(t)
+	dir := filepath.Dir(bin)
+	t.Setenv("HOME", filepath.Dir(dir))
+	tmp := t.TempDir()
+	write := func(name, body string) string {
+		f := filepath.Join(tmp, name)
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	run := write("run4160.pl", "system $_;\n")
+	printer := write("print4160.pl", "print;\n")
+	shebang := write("shebang4160.pl", "#!/usr/bin/perl -n\nsystem $_;\n")
+	names := write("names4160.txt", "cp x "+dir+"/gh\n")
+	home := write("home4160.txt", "echo ok\ncp x $HOME/bin/gh\n")
+	benign := write("benign4160.txt", "echo hi\n")
+	nulShebang := write("nul4160.pl", "#!/usr/bin/perl -0n\nsystem $_;\n")
+	nulInput := write("nul4160.txt", "echo ok\x00cp x $HOME/bin/gh\x00")
+	shebangPrint := write("shebangprint4160.pl", "#!/usr/bin/perl -n\nprint;\n")
+	skipped := write("skip4160.txt", "junk\n#!perl -n\nsystem $_;\n")
+	missing := filepath.Join(tmp, "missing4160.pl")
+
+	cases := []struct {
+		name, cmd, reason string
+		deny              bool
+	}{
+		{"piped -n script", `printf 'cp x ` + dir + `/gh' | perl -n ` + run, "running its input", true},
+		{"piped NIGHTGAUGE_BIN", `printf 'cp x $NIGHTGAUGE_BIN' | perl -n ` + run, "running its input", true},
+		{"input names binDir", `perl -n ` + run + ` ` + names, "naming " + dir, true},
+		{"input line the guard denies", `perl -n ` + run + ` ` + home, "cp writes " + dir + "/gh", true},
+		{"-p redirected stdin", `perl -p ` + run + ` < /tmp/c4160`, inputRedirectReason, true},
+		{"#! -n script piped", `printf 'cp x ` + dir + `/gh' | perl ` + shebang, "running its input", true},
+
+		{"unresolved script over input", `perl -n "$S" ` + home, "cp writes " + dir + "/gh", true},
+		{"missing script over input", `perl -n ` + missing + ` ` + home, "cp writes " + dir + "/gh", true},
+		{"unresolved script redirected", `perl -p "$S" < /tmp/c4160`, inputRedirectReason, true},
+		{"#! -0n script over NUL input", `perl ` + nulShebang + ` ` + nulInput, "cp writes " + dir + "/gh", true},
+		{"#! -n script over input", `perl ` + shebang + ` ` + home, "cp writes " + dir + "/gh", true},
+		{"-x skips to #! -n", `printf 'cp x ` + dir + `/gh' | perl -x ` + skipped, "running its input", true},
+
+		{"no loop over input", `perl ` + run + ` ` + home, "", false},
+		{"no loop redirected", `perl ` + run + ` < /tmp/c4160`, "", false},
+		{"#! -n print-only", `perl ` + shebangPrint + ` ` + home, "", false},
+		{"print-only script", `perl -n ` + printer + ` ` + benign, "", false},
+		{"benign input", `perl -n ` + run + ` ` + benign, "", false},
+		{"no loop", `perl ` + run, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := EvaluateCarefulGate(carefulPayload(t, cwd, c.cmd))
+			if got := d.Decision == "block"; got != c.deny {
+				t.Errorf("%q: block=%v want %v (%q)", c.cmd, got, c.deny, d.Reason)
+			}
+			if c.deny && !strings.Contains(d.Reason, c.reason) {
+				t.Errorf("%q: reason %q does not contain %q", c.cmd, d.Reason, c.reason)
+			}
+		})
+	}
+}
