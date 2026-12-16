@@ -1467,14 +1467,16 @@ export interface PartialNoOpDecision {
 
 /**
  * Terminal kind for a #1608 commit-contract halt (lost implementation,
- * backstop commit failed): the text classifier's kind for the message, else
- * Go's no-match fallback `subagent_crash`. The fixed wording of both messages
- * matches no table rule; the backstop message embeds git's stderr, which may
- * match one, so the kind is computed from the message rather than fixed
- * (#3593, #2874 ADR-001: reuse existing kinds, keep text-classifier parity).
+ * backstop commit failed). Both messages carry the `[commit-contract-halt]`
+ * marker, whose table rule sits ahead of the rules git stderr could match
+ * (branch_forked, stall_kill, subagent_crash), so the stderr the backstop
+ * message embeds cannot reclassify it. The kind is still
+ * computed from the message so it equals `classifyTerminalKind(message)`
+ * (#2874 parity). #3873 reverses #3593 ADR-001, which fell back to
+ * `subagent_crash` and pointed triage at a crashed agent.
  */
 function withCommitContractKind(error: Error): { error: Error; terminalKind: string } {
-  return { error, terminalKind: classifyTerminalKind(error.message) ?? "subagent_crash" };
+  return { error, terminalKind: classifyTerminalKind(error.message) ?? "commit_contract_halt" };
 }
 
 export class HeadlessOrchestrator implements vscode.Disposable {
@@ -3741,7 +3743,8 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     if (!hasSourceChanges) {
       return withCommitContractKind(
         new Error(
-          `feature-validate reported success but the commit contract (#1608) is unmet: ` +
+          `[commit-contract-halt] feature-validate reported success but the commit ` +
+            `contract (#1608) is unmet: ` +
             `the branch has no commits ahead of origin/${baseBranch} AND the working tree ` +
             `has no source changes, while the dev context lists ${claimedFiles.length} ` +
             `implemented file(s) (e.g. ${claimedFiles[0]}). The implementation was lost or ` +
@@ -3774,7 +3777,8 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     } catch (err) {
       return withCommitContractKind(
         new Error(
-          `feature-validate skipped its commit (#1608) and the deterministic backstop ` +
+          `[commit-contract-halt] feature-validate skipped its commit (#1608) and the ` +
+            `deterministic backstop ` +
             `commit failed: ${err instanceof Error ? err.message : String(err)}. Halting ` +
             `before pr-create so the uncommitted work is preserved in the worktree.`
         )

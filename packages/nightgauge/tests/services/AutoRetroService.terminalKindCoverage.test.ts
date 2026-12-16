@@ -155,6 +155,7 @@ describe("AutoRetroService: terminal-kind coverage (#1448)", () => {
       ["permission_denied", "permission-denied"],
       ["branch_forked", "work-stranded"],
       ["commit_orphaned", "work-stranded"],
+      ["commit_contract_halt", "state-management"],
       ["abandoned_commit", "work-stranded"],
       ["dev_tests_failed", "validation-failure"],
       ["validation_inconclusive", "validation-inconclusive"],

@@ -847,6 +847,24 @@
       "rationale": "Valid work exists but sits where nobody will look for it, after a SIGKILL bypassed the pre-push restore-defer. Unrecoverable by retry, so it must not be classified as anything retryable."
     },
     {
+      "id": "commit-contract-halt-lost-implementation",
+      "input": "[commit-contract-halt] feature-validate reported success but the commit contract (#1608) is unmet: the branch has no commits ahead of origin/main AND the working tree has no source changes, while the dev context lists 3 implemented file(s) (e.g. src/a.ts). The implementation was lost or never written — advancing to pr-create would push an empty branch. Re-run this issue's pipeline from feature-dev.",
+      "expected": "commit_contract_halt",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.enforceValidateCommitContract lost-implementation halt (#1608, #3873)",
+      "rationale": "An orchestrator-detected state fault, not a crashed agent. Before #3873 it fell back to subagent_crash."
+    },
+    {
+      "id": "commit-contract-halt-backstop-failed",
+      "input": "[commit-contract-halt] feature-validate skipped its commit (#1608) and the deterministic backstop commit failed: Command failed: git commit -m msg. Halting before pr-create so the uncommitted work is preserved in the worktree.",
+      "expected": "commit_contract_halt",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.enforceValidateCommitContract backstop-commit halt (#1608, #3873)",
+      "rationale": "The uncommitted work stays in the worktree; triage must recover it, not chase a crash."
+    },
+    {
       "id": "permission-denied-marker",
       "input": "[permission-denied] the harness refused a foreground sleep wait loop",
       "expected": "permission_denied",
@@ -980,6 +998,15 @@
       "source": "synthetic",
       "producer": "feature-validate's Step 5.1 branch-identity guard, wrapped by internal/orchestrator/scheduler.go, which records a failed stage as `exit <N>: <text>` via runtime.SetStageError",
       "rationale": "ORDERING. failure_handler.go says this block MUST be matched before the generic subagent_crash fallback, whose `exit ` substring would otherwise claim the text. Nothing pinned that until this row: the only corpus input containing `exit ` was the crash row itself, so moving this block below the fallback left all three suites green. If it regressed, stranded but valid work would be recorded as a crash and swept, instead of being reported as unrecoverable-by-retry."
+    },
+    {
+      "id": "order-commit-contract-halt-beats-git-stderr",
+      "input": "exit 1: [commit-contract-halt] feature-validate skipped its commit (#1608) and the deterministic backstop commit failed: exit 128: ! [rejected] HEAD (non-fast-forward) hard cap. Halting before pr-create so the uncommitted work is preserved in the worktree.",
+      "expected": "commit_contract_halt",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator backstop halt embedding git stderr, wrapped as `exit <N>: <text>` by internal/orchestrator/scheduler.go",
+      "rationale": "ORDERING. The embedded stderr matches branch_forked (`non-fast-forward`), stall_kill (`hard cap`) and subagent_crash (`exit `); the marker rule must sit ahead of all of them."
     },
     {
       "id": "order-permission-denied-beats-subagent-crash",
