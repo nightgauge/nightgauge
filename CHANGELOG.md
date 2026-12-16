@@ -22,6 +22,13 @@ changelog, and the release workflow refuses a tag that does not.
   so an abandoned `platform.healthCheck` stops its HTTP request instead of
   running to completion. An unknown or finished id is a no-op (#4138).
 
+### Fixed
+
+- **The bin-dir guard judges a perl `-n`/`-p` loop whose program is a script
+  file.** `printf 'cp x DIR/gh' | perl -n run.pl` and `perl -p run.pl < f` no
+  longer pass when the script can run its input: the loop, set on the command
+  line or by the script's `#!` line, is judged as an `-e` loop is (#4160).
+
 ## [0.8.13] - 2026-12-16
 
 ### Added
