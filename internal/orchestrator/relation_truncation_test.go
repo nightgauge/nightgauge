@@ -199,6 +199,7 @@ func TestEnsureEpicBranchForItem_EpicTitleReadSkipsRelationships(t *testing.T) {
 	root := gitWorkspace(t)
 	remote := filepath.Join(t.TempDir(), "origin.git")
 	gitIn(t, root, "init", "--bare", remote)
+	gittest.DisarmReceiveMaintenance(t, remote)
 	gitIn(t, root, "remote", "add", "origin", remote)
 	gitIn(t, root, "push", "origin", "main")
 

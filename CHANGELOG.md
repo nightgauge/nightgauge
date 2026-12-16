@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Orchestrator tests no longer leave git maintenance running on their bare
+  origins.** Every bare origin that an `internal/orchestrator` fixture
+  creates by hand now disarms receive-side auto-maintenance, so a push cannot fork
+  a detached `git maintenance` that writes the origin after the test returns
+  and fails its temporary-directory cleanup (#3946).
+
 - **`nightgauge run <N>` runs only issue N.** Without `--auto` it no longer
   loads, runs or rewrites the checkout's persisted queue, so a run started
   beside the daemon cannot run the daemon's queued issue or record a false

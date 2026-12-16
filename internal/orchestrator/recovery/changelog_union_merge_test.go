@@ -158,6 +158,7 @@ func TestMergeBaseSeam_RealGit(t *testing.T) {
 	}
 	origin := filepath.Join(root, "origin.git")
 	run(root, "init", "--bare", "-b", "main", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	work := filepath.Join(root, "work")
 	run(root, "clone", origin, work)
 	write := func(body string) {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 const leakBlock = "<!-- BEGIN NIGHTGAUGE MANAGED STEERING -->\ngenerated\n<!-- END NIGHTGAUGE MANAGED STEERING -->\n"
@@ -34,6 +36,7 @@ func TestExecGitClient_CommitAll_StripsSteering_1675(t *testing.T) {
 func TestExecGitClient_PushBranch_RepairsCommittedSteering_1675(t *testing.T) {
 	remote := t.TempDir()
 	gitOut(t, remote, "init", "-q", "--bare", "-b", "main")
+	gittest.DisarmReceiveMaintenance(t, remote)
 	dir := initRepo(t)
 	gitOut(t, dir, "remote", "add", "origin", remote)
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# Rules\n\n"+leakBlock), 0o644); err != nil {
