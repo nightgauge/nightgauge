@@ -146,6 +146,7 @@ func TestEnsureEpicBranchForItem_CrossRepoParentGetsNoEpicBranchHere(t *testing.
 	root := gitWorkspace(t)
 	remote := filepath.Join(t.TempDir(), "origin.git")
 	gitIn(t, root, "init", "--bare", remote)
+	gittest.DisarmReceiveMaintenance(t, remote)
 	gitIn(t, root, "remote", "add", "origin", remote)
 	gitIn(t, root, "push", "origin", "main")
 	gitIn(t, root, "push", "origin", "main:refs/heads/epic/2000-unrelated-issue")

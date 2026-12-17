@@ -47,6 +47,7 @@ func newForkFixture(t *testing.T) *forkFixture {
 	root := t.TempDir()
 	origin := filepath.Join(root, "origin.git")
 	gittest.Run(t, root, "init", "--bare", "-b", "main", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 
 	work := filepath.Join(root, "work")
 	gittest.Run(t, root, "clone", origin, work)
