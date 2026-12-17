@@ -23,6 +23,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The VirusTotal scan test no longer names an unobserved cause for its rc.3 replay timeout**
+  (#3994). Five loaded runs each of the current tree and the pre-#4067 tree did not reproduce a
+  missed 2-second analysis. The comment now states that result.
 - **Pipeline triage recognises the Claude Code auto-mode permission-check outage.** A run
   stamped `[harness-permission-check-unavailable]` is now classed TRANSIENT with its recovery
   action instead of falling through to `UNKNOWN`.
