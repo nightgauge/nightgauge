@@ -35,6 +35,10 @@ const (
 	// reset to the base instead of merged (#4080). Only the resumed-worktree
 	// refresh (stages.RefreshResumedBase) reports it, never MergeBaseIntoBranch.
 	BaseMergeResetToBase = "reset_to_base"
+	// BaseMergeSetAside: a branch with no commits of its own had uncommitted
+	// work overlapping the base, so that work was stashed and the branch
+	// fast-forwarded (#3669). Only stages.RefreshResumedBase reports it.
+	BaseMergeSetAside = "set_aside"
 )
 
 // BaseMergeResult is the outcome of MergeBaseIntoBranch.

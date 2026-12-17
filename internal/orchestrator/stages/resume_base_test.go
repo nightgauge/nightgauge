@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -282,6 +283,9 @@ func TestBaseRefreshConflictReason(t *testing.T) {
 	if got := (BaseRefresh{Base: "main", Outcome: gitpkg.BaseMergeMerged}).ConflictReason(); got != "" {
 		t.Fatalf("non-conflict reason = %q, want empty", got)
 	}
+	if got := (BaseRefresh{Base: "main", Outcome: gitpkg.BaseMergeSetAside, Stash: "s"}).ConflictReason(); got != "" {
+		t.Fatalf("set_aside reason = %q, want empty", got)
+	}
 	got := BaseRefresh{Base: "main", Outcome: gitpkg.BaseMergeConflict,
 		ConflictFiles: []string{"a.txt", "b.txt"}, Reason: "why"}.ConflictReason()
 	want := "[merge-conflict] resumed worktree conflicts with origin/main in a.txt, b.txt (why) — resolve the merge by hand"
@@ -549,4 +553,68 @@ func TestMergedPRHeadsArgs_OnlyListsMergedPRs(t *testing.T) {
 	if !follows("--state", "merged") || !follows("--head", "feat/42-thing") {
 		t.Fatalf("argv = %q, want --state merged and --head feat/42-thing", args)
 	}
+}
+
+// A run stopped at the review cap leaves uncommitted work on a branch with no
+// commits; a resume sets it aside instead of failing at pipeline-start (#3669).
+func TestRefreshResumedBase_SetsAsideUncommittedWorkOnABranchWithNoCommits(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted side\n")
+	writeFileT(t, filepath.Join(clone, "new.txt"), "untracked\n")
+	base := advanceUpstream(t, upstream, "a.txt", "base side\n")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != gitpkg.BaseMergeSetAside || res.ConflictReason() != "" || !res.Advanced() {
+		t.Fatalf("got %+v, want set_aside", res)
+	}
+	if head := gitT(t, clone, "rev-parse", "HEAD"); head != base {
+		t.Fatalf("HEAD = %s, want origin/main %s", head, base)
+	}
+	if st := gitT(t, clone, "status", "--porcelain", "--untracked-files=all"); st != "" {
+		t.Fatalf("worktree not clean: %s", st)
+	}
+	stashes := strings.Split(strings.TrimSpace(gitT(t, clone, "stash", "list")), "\n")
+	if len(stashes) != 1 || !strings.Contains(stashes[0], "#42") || !strings.Contains(res.Stash, "#42") {
+		t.Fatalf("stash list = %q, stash = %q; want one entry naming #42", stashes, res.Stash)
+	}
+	if !regexp.MustCompile(`^nightgauge #42: .* onto origin/main \(\d{4}-\d{2}-\d{2} UTC\)$`).MatchString(res.Stash) {
+		t.Fatalf("stash message %q does not name the issue, base and date", res.Stash)
+	}
+	got := strings.Join(res.SetAside, ",")
+	if !strings.Contains(got, "a.txt") || !strings.Contains(got, "new.txt") {
+		t.Fatalf("SetAside = %v, want a.txt and new.txt", res.SetAside)
+	}
+	// The work is recoverable from the entry.
+	if b := gitT(t, clone, "show", "stash@{0}:a.txt"); b != "uncommitted side" {
+		t.Fatalf("stashed a.txt = %q", b)
+	}
+	if b := gitT(t, clone, "show", "stash@{0}^3:new.txt"); b != "untracked" {
+		t.Fatalf("stashed new.txt = %q", b)
+	}
+}
+
+// With branch commits, a CHANGELOG-only committed conflict is still unioned
+// and unrelated uncommitted work is kept without a stash entry (#3669 AC 5).
+func TestRefreshResumedBase_ChangelogUnionKeepsUnrelatedUncommittedWork(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	commitFile(t, clone, "CHANGELOG.md",
+		"# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n- branch entry\n")
+	writeFileT(t, filepath.Join(clone, "other.txt"), "uncommitted\n")
+	advanceUpstream(t, upstream, "CHANGELOG.md",
+		"# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n- blocker entry\n")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != gitpkg.BaseMergeChangelogResolved {
+		t.Fatalf("got %+v, want changelog_resolved", res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(clone, "other.txt")); string(b) != "uncommitted\n" {
+		t.Fatalf("uncommitted work lost: %q", b)
+	}
+	assertNoMergeInProgress(t, clone)
 }

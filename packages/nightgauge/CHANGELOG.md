@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **A resumed run no longer stops on work an earlier run left uncommitted.**
+  When the branch has no commits of its own, the base refresh stashes the
+  overlapping uncommitted work (find it with `git stash list`), logs the stash
+  and the paths, and the run continues (#3669).
+
 ### Changed
 
 - **An aborted IPC call now stops its Go handler.** When an extension call is

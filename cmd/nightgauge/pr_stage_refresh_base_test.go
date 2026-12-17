@@ -129,3 +129,15 @@ func TestPrStageRefreshBase_BadIssueIsAUsageError(t *testing.T) {
 		t.Fatalf("err=%v out=%q", err, buf.String())
 	}
 }
+
+func TestPrStageRefreshBase_SetsAsideUncommittedWork(t *testing.T) {
+	upstream, clone := refreshRepos(t)
+	refreshCommit(t, upstream, "a.txt", "upstream\n")
+	if err := os.WriteFile(filepath.Join(clone, "a.txt"), []byte("uncommitted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := runRefreshBase(t, clone)
+	if out.Outcome != gitpkg.BaseMergeSetAside || out.StopReason != "" || out.Stash == "" || len(out.SetAside) == 0 {
+		t.Fatalf("got %+v, want set_aside with a stash", out)
+	}
+}

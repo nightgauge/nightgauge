@@ -330,9 +330,9 @@ the branch is behind, and merges the base in place with `--autostash`, so
 uncommitted work is kept. The merge fast-forwards a branch with no commits of
 its own, so the next preserved-resume decision does not count a merge commit as
 dev work. It never rebases or pushes the branch. Conflicts only in
-`CHANGELOG.md` files are resolved as a union. Any other conflict, or an
-uncommitted file the base also changed, aborts the merge and ends the run
-`merge_conflict`, naming the files. A failed fetch is logged and the run
+`CHANGELOG.md` files are resolved as a union. Any other conflict, or (on a
+branch with commits of its own) an uncommitted file the base also changed,
+aborts the merge and ends the run `merge_conflict`, naming the files. A failed fetch is logged and the run
 continues. A pr-merge resume is skipped, because that stage brings an open PR
 up to date itself.
 
@@ -345,6 +345,17 @@ merged head, as delete-on-merge would, so the next push is not rejected as a
 fork. That deletion is the only push the refresh makes. The outcome is
 `reset_to_base` with `merged_pr`. A failed forge read or deletion, a later
 commit, uncommitted work, or a remote branch that moved keeps the merge path.
+
+A branch with no commits of its own whose uncommitted work overlaps the base,
+typically left by a run stopped at the review cap, is set aside instead
+(#3669). The refresh stashes every uncommitted and untracked path with
+`git stash push -u` under the message `nightgauge #<N>: set aside uncommitted
+work before refreshing onto origin/<base> (<YYYY-MM-DD> UTC)`, fast-forwards,
+logs the stash message and the paths, and continues. The outcome is
+`set_aside` with `stash` and `set_aside`. The entry is never popped: find it
+with `git stash list` and recover it with `git stash apply`. A failed stash
+leaves the tree as found and stops; a fast-forward that fails after the stash
+stops with a reason naming the entry.
 
 The VS Code extension's `HeadlessOrchestrator` runs the same refresh through
 `nightgauge pr-stage refresh-base` (#2962), after its preserved-resume and

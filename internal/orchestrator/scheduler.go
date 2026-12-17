@@ -5478,9 +5478,12 @@ func stageSkillRoots(workspaceRoot, liveRoot string, issueNumber int, runID stri
 	if refusal != nil {
 		log.Printf("WARN scheduler: issue #%d: omitting the bundled skills tree: %v", issueNumber, refusal)
 	}
-	plugin, pluginRefusal := skillrender.PluginSkillsRoot()
-	if pluginRefusal != nil {
-		log.Printf("WARN scheduler: issue #%d: omitting the plugin skills tree: %v", issueNumber, pluginRefusal)
+	plugin := func() string {
+		pluginRoot, pluginRefusal := skillrender.PluginSkillsRoot()
+		if pluginRefusal != nil {
+			log.Printf("WARN scheduler: issue #%d: omitting the plugin skills tree: %v", issueNumber, pluginRefusal)
+		}
+		return pluginRoot
 	}
 	return skillrender.ResolveRoots(skillrender.RootInputs{
 		Workspace: snapshot,
@@ -5495,14 +5498,16 @@ func stageSkillRoots(workspaceRoot, liveRoot string, issueNumber int, runID stri
 // place, so the live tree is never handed to a stage: like the workspace root
 // it is snapshotted per run ID and fails closed (omitted) without one. A plugin
 // absent at run start freezes as absent, so a mid-run install cannot add it.
-func frozenPluginSkillsRoot(workspaceRoot, live string, issueNumber int, runID string) string {
+// live is called only to take the first snapshot, so later stages of the run
+// do not walk the marketplace tree again (#3669).
+func frozenPluginSkillsRoot(workspaceRoot string, live func() string, issueNumber int, runID string) string {
 	if runID == "" {
 		return ""
 	}
 	snap, err := runPluginSkillSnapshot(workspaceRoot, live, issueNumber, runID)
 	if err != nil {
-		log.Printf("WARN scheduler: issue #%d: cannot snapshot plugin skills %s for run %s, "+
-			"omitting the plugin skills root: %v", issueNumber, live, runID, err)
+		log.Printf("WARN scheduler: issue #%d: cannot snapshot plugin skills for run %s, "+
+			"omitting the plugin skills root: %v", issueNumber, runID, err)
 		return ""
 	}
 	dir := filepath.Join(snap, "skills")
