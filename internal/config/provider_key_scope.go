@@ -196,3 +196,38 @@ func (c *Config) ProviderKeyScope(name string) *ProviderAPIKeyScope {
 	}
 	return p.APIKey
 }
+
+// MachineProviderKeyScope returns the machine-tier API-key scope for provider
+// name, or nil when the machine tier declares none (#4187). The scope is
+// machine-tier by contract (repository tiers have their provider block
+// stripped), so it is read from the machine file alone: no workspace root's
+// project or local tier can hide it. LoadMerged(root) returned no scope for a
+// root with no project config, or an unparseable one, and the scheduler's gate
+// bound itself to the first root it saw.
+func MachineProviderKeyScope(name string) (*ProviderAPIKeyScope, error) {
+	data, err := readMachineConfigBytes()
+	if err != nil {
+		if errors.Is(err, errConfigNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	root, err := mergeYAMLDocuments(data)
+	if err != nil {
+		return nil, fmt.Errorf("machine config: %w", err)
+	}
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return nil, fmt.Errorf("serialize machine config: %w", err)
+	}
+	var doc struct {
+		Provider map[string]*ProviderConfig `yaml:"provider,omitempty"`
+	}
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		return nil, fmt.Errorf("parse machine config provider block: %w", err)
+	}
+	if err := ValidateProviderConfig(doc.Provider); err != nil {
+		return nil, fmt.Errorf("machine config: %w", err)
+	}
+	return (&Config{Provider: doc.Provider}).ProviderKeyScope(name), nil
+}

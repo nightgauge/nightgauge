@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Extension-run stages now receive the stored provider key.** The key gate
+  read its machine-tier scope through the first workspace root it saw, and the
+  autonomous scheduler's root has no project config, so every stage got no
+  scope. The gate now reads the scope from the machine-tier config alone. When
+  a scope is configured, a stage that gets no stored key logs one line naming
+  the stage, repository, predicted adapter and reason (#4187).
 - **Restarting the autonomous scheduler no longer reclaims issues whose
   pipeline is still running.** Orphan recovery now checks the run registry
   first. An item with a live run stays In progress and in the running set, and
