@@ -12101,6 +12101,7 @@ func autonomousRunCmd() *cobra.Command {
 				func(ctx context.Context) (ipc.PlatformWorkspaceThrottleResult, error) {
 					return readDaemonWorkspaceThrottle(ctx, workdir)
 				})
+			autoSched.OnLiveRunIssues(daemonLiveRunIssues(workdir))
 			err = autoSched.Run(ctx)
 
 			if outputJSON {
@@ -12254,16 +12255,54 @@ func shortRepoName(repo string) string {
 // which is not an error: a workspace with no `serve` running has no window to
 // reload and no slots to lose, and the CLI must not turn that into a failure.
 func runningPipelinesForWorkspace(ctx context.Context, workdir string) (ipc.RunningPipelinesResult, bool) {
+	res, dialed, err := queryDaemonRunningPipelines(ctx, workdir)
+	if !dialed || err != nil {
+		return ipc.RunningPipelinesResult{}, false
+	}
+	return res, true
+}
+
+// queryDaemonRunningPipelines asks the workspace daemon for its running
+// pipelines, telling "no daemon" (dialed false) apart from "a daemon that
+// failed the call" (dialed true, err set) (#3555).
+func queryDaemonRunningPipelines(ctx context.Context, workdir string) (ipc.RunningPipelinesResult, bool, error) {
 	client, err := ipc.DialDaemon(ctx, workdir, daemonDialTimeout)
 	if err != nil {
-		return ipc.RunningPipelinesResult{}, false
+		return ipc.RunningPipelinesResult{}, false, nil
 	}
 	defer client.Close()
 	var res ipc.RunningPipelinesResult
 	if err := client.Call(ctx, "pipeline.runningSummary", map[string]any{}, &res); err != nil {
-		return ipc.RunningPipelinesResult{}, false
+		return ipc.RunningPipelinesResult{}, true, err
 	}
-	return res, true
+	return res, true, nil
+}
+
+// daemonRegistryQueryTimeout bounds one dial plus one pipeline.runningSummary
+// call: a dial timeout for each round trip.
+const daemonRegistryQueryTimeout = 2 * daemonDialTimeout
+
+// daemonLiveRunIssues is the standalone scheduler's run-registry provider
+// (#3555): no daemon means no other process holds runs (known, empty); a
+// daemon that fails the call is unknown, so orphan recovery holds.
+func daemonLiveRunIssues(workdir string) orchestrator.LiveRunIssuesFunc {
+	return func() ([]orchestrator.RunIssue, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRegistryQueryTimeout)
+		defer cancel()
+		res, dialed, err := queryDaemonRunningPipelines(ctx, workdir)
+		if !dialed {
+			return nil, true
+		}
+		if err != nil {
+			log.Printf("autonomous: running-pipeline registry unreadable: %v", err)
+			return nil, false
+		}
+		out := make([]orchestrator.RunIssue, 0, len(res.Runs))
+		for _, r := range res.Runs {
+			out = append(out, orchestrator.RunIssue{Repo: r.Repo, Number: r.IssueNumber, RunID: r.RunID})
+		}
+		return out, true
+	}
 }
 
 // capitalizeStatus renders a scheduler status for the human status line.

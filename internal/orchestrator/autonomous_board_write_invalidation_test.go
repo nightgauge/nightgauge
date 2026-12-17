@@ -47,6 +47,7 @@ func TestSchedulerStatusMovesInvalidateSharedBoardCache(t *testing.T) {
 			as.moveIssueToInProgress(ctx, "O/a", 1, "test")
 		},
 		"recoverOrphanedRunningItems": func(as *AutonomousScheduler, ctx context.Context) {
+			as.OnLiveRunIssues(noLiveRuns)
 			as.recoverOrphanedRunningItems(ctx, []RunningItem{{Repo: "O/a", Number: 1}})
 		},
 	}

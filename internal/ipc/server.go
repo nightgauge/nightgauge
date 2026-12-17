@@ -1264,7 +1264,8 @@ func (s *Server) SetAutonomousScheduler(as *orchestrator.AutonomousScheduler) {
 		_, live := s.RetireDeadRun(repo, issue, reason, time.Now())
 		return live == 0
 	})
-	as.OnLiveRunIssues(s.LiveRunIssues)
+	// The registry is in-process, so its answer is always known (#3555).
+	as.OnLiveRunIssues(func() ([]orchestrator.RunIssue, bool) { return s.LiveRunIssues(), true })
 
 	// Wire status-change callback: every Status transition (Pause, Resume,
 	// safety_tripped, complete, init) emits `autonomous.statusChanged` so the

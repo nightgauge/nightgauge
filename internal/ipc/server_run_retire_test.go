@@ -23,7 +23,7 @@ func TestSetAutonomousScheduler_WiresRunRetire(t *testing.T) {
 		now.Add(-2*livenessWindow))
 	installRegistryEntry(t, s, state.NewRuntimeState("acme/app", 831, "", newTestRunID()), now)
 
-	if got := as.LiveRunIssues(); len(got) != 2 {
+	if got, known := as.LiveRunIssues(); !known || len(got) != 2 {
 		t.Fatalf("provider not wired: %+v", got)
 	}
 	hook := as.RunNotInFlightHook()
