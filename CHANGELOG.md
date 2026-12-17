@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Pipeline triage recognises the Claude Code auto-mode permission-check outage.** A run
+  stamped `[harness-permission-check-unavailable]` is now classed TRANSIENT with its recovery
+  action instead of falling through to `UNKNOWN`.
 - **The Linux amd64 release CLI is back under its 30 MiB stripped-size limit.** It no longer
   links `log/slog` or `testing/fstest`, which saves about 120 KB. Behaviour is unchanged: the
   Copilot denied-tools warning prints the same line, and the OpenCode plugin tree is served the
