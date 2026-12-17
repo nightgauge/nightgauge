@@ -307,6 +307,7 @@ func TestRecoverOrphanedRunningItems_RespectsTheIssuesOwnOpenPR(t *testing.T) {
 			buf := withCapturedLog(t)
 			as, writes, _ := revertFixture(t, tc.pages...)
 
+			as.OnLiveRunIssues(noLiveRuns)
 			as.recoverOrphanedRunningItems(context.Background(), []RunningItem{{Repo: "O/a", Number: 1}})
 
 			got := buf.String()
@@ -490,6 +491,7 @@ func TestRecoverOrphanedRunningItems_PRQueryFailureQueuesARecheck(t *testing.T) 
 	buf := withCapturedLog(t)
 	as, _, _ := revertFixture(t)
 
+	as.OnLiveRunIssues(noLiveRuns)
 	as.recoverOrphanedRunningItems(context.Background(), []RunningItem{{Repo: "O/a", Number: 1}})
 
 	if _, ok := pendingRecheck(as, "O/a", 1); !ok {
@@ -595,6 +597,7 @@ func TestRevertAndRecovery_ParkedCardOnlyWhenInReviewWriteLands(t *testing.T) {
 					as.revertFailedIssueStatus(as.backgroundContext(), "O/a", 1, "", "pr-merge: required check failed")
 					want = "pr-merge: required check failed"
 				} else {
+					as.OnLiveRunIssues(noLiveRuns)
 					as.recoverOrphanedRunningItems(context.Background(), []RunningItem{{Repo: "O/a", Number: 1}})
 				}
 				cards := parkedCards(t, as, "O/a", 1)

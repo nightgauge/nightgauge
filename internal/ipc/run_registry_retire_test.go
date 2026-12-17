@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
 
@@ -176,7 +175,7 @@ func TestLiveRunIssues_ExcludesTerminalAndRetired(t *testing.T) {
 		t.Fatalf("setup: retire #3: %v", got)
 	}
 	got := s.LiveRunIssues()
-	if len(got) != 1 || got[0] != (orchestrator.RunIssue{Repo: "acme/app", Number: 1}) {
+	if len(got) != 1 || got[0].Repo != "acme/app" || got[0].Number != 1 || got[0].RunID == "" {
 		t.Fatalf("LiveRunIssues = %+v, want only acme/app#1 once", got)
 	}
 }

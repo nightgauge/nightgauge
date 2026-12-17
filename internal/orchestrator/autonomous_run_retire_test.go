@@ -35,12 +35,12 @@ func recordRetiresSettled(as *AutonomousScheduler, settled func(int) bool) *[]re
 
 // liveRuns registers a provider listing the given acme/app issues.
 func liveRuns(as *AutonomousScheduler, issues *[]int) {
-	as.OnLiveRunIssues(func() []RunIssue {
+	as.OnLiveRunIssues(func() ([]RunIssue, bool) {
 		out := make([]RunIssue, 0, len(*issues))
 		for _, n := range *issues {
 			out = append(out, RunIssue{Repo: "acme/app", Number: n})
 		}
-		return out
+		return out, true
 	})
 }
 
@@ -228,7 +228,7 @@ func TestRunRetire_TwoRootsProtectedIssueFiresNothing(t *testing.T) {
 func TestRunRetire_ClosedRunMatchesBareRepoName(t *testing.T) {
 	for _, repo := range []string{"app", "Acme/App"} {
 		as := heldTestScheduler(t)
-		as.OnLiveRunIssues(func() []RunIssue { return []RunIssue{{Repo: repo, Number: 811}} })
+		as.OnLiveRunIssues(func() ([]RunIssue, bool) { return []RunIssue{{Repo: repo, Number: 811}}, true })
 		calls := recordRetires(as)
 		g := buildTestGraph([]*depgraph.Node{{Repo: "acme/app", Number: 811, State: "CLOSED"}}, nil)
 		as.reconcileStateAgainstGraph(g)

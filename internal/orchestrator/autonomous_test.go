@@ -3296,6 +3296,7 @@ func TestRecoverOrphanedRunning_ClearsState(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	as.OnLiveRunIssues(noLiveRuns)
 	as.recoverOrphanedRunning(ctx)
 
 	as.mu.Lock()
@@ -3348,6 +3349,7 @@ func TestRecoverOrphanedRunning_CompletesDespiteCancelledCaller(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel BEFORE calling — the caller context is dead on entry.
+	as.OnLiveRunIssues(noLiveRuns)
 	as.recoverOrphanedRunning(ctx)
 
 	as.mu.Lock()
@@ -3843,6 +3845,7 @@ func TestRecoverOrphanedRunning_ExportedWrapper(t *testing.T) {
 		},
 	}
 
+	as.OnLiveRunIssues(noLiveRuns)
 	as.RecoverOrphanedRunning(context.Background())
 
 	as.mu.Lock()

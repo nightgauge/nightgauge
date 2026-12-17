@@ -192,6 +192,7 @@ func TestSharedSlotPool_RecoveryWakesATrigger(t *testing.T) {
 	pool := NewWorkspaceSlotPool(poolLimits(1, 0), nil)
 	as.SetSlotPool(pool)
 	got := waitForAcquire(t, pool, "o/b")
+	as.OnLiveRunIssues(noLiveRuns)
 	as.recoverOrphanedRunningItems(context.Background(), as.state.Running)
 	requireAcquired(t, got, "recoverOrphanedRunningItems")
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -206,7 +208,7 @@ func (stubRunner) RunStage(context.Context, StageRunParams) (*StageRunResult, er
 func TestProviderKeyGate_BuiltForAnyRunner(t *testing.T) {
 	t.Parallel()
 	s := &Scheduler{stageRunner: stubRunner{}}
-	if s.providerKeyGateFor(t.TempDir()) == nil {
+	if s.providerKeyGateFor() == nil {
 		t.Fatal("no gate for the IPC-shaped runner: a stored key would never reach extension-spawned stages (#3856)")
 	}
 	var nilGate *providerKeyGate
@@ -253,7 +255,7 @@ func TestProviderKeyGate_LedgerOpenFailureFailsClosedAndRetries(t *testing.T) {
 func TestProviderKeyGate_BuiltForTheGoDirectRunner(t *testing.T) {
 	t.Parallel()
 	s := &Scheduler{stageRunner: &ExecutionManagerRunner{}}
-	if s.providerKeyGateFor(t.TempDir()) == nil {
+	if s.providerKeyGateFor() == nil {
 		t.Fatal("no gate for the Go-direct runner: the stored key would never be used")
 	}
 }
@@ -593,5 +595,77 @@ func TestProviderKeyGate_UnresolvedAdapterLogsOnlyWithScope(t *testing.T) {
 	g2.BeforeStage("", "acme/app", "feature-dev", zero)
 	if buf.Len() != 0 {
 		t.Fatalf("logged with no scope: %q", buf.String())
+	}
+}
+
+// TestProviderKeyGate_MachineScopeIndependentOfRoot runs the real loader
+// (#4187): the gate takes no workspace root, and an IPC stage with no Go-side adapter runs
+// in a worktree. Before the fix the scope came from LoadMerged(firstRoot),
+// which failed for that root, so the stage got no_scope and no key.
+//
+// Serial: redirects the standard logger and swaps config's process-wide
+// machine config path (SwapMachineConfigPathForTest).
+func TestProviderKeyGate_MachineScopeIndependentOfRoot(t *testing.T) {
+	machine := filepath.Join(t.TempDir(), "machine", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(machine), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	machineYAML := "provider:\n  anthropic:\n    api_key:\n" +
+		"      use_for:\n        repos: [nightgauge/nightgauge]\n      budget_usd: 180\n" +
+		"      expires: 2099-01-01\n      on_exhausted: fallback\n"
+	if err := os.WriteFile(machine, []byte(machineYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(config.SwapMachineConfigPathForTest(func() (string, error) { return machine, nil }))
+	worktree := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(worktree, ".nightgauge"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, ".nightgauge", "config.yaml"),
+		[]byte("project:\n  owner: nightgauge\n  repo: nightgauge\n  number: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Scheduler{stageRunner: stubRunner{}}
+	g := s.providerKeyGateFor()
+	g.resolver = &providerkey.Resolver{Keys: &gateFakeKeys{}, Getenv: func(string) string { return "" }, Now: time.Now}
+	l, err := providerkey.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.ledger = l
+	cfg, err := config.LoadMerged(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, _ := keyGateAdapter(nil, "feature-dev", "", cfg, func(string) string { return "" })
+
+	grant, scope := g.BeforeStage(adapter, "nightgauge/nightgauge", "feature-dev", zero)
+	if grant.Auth != providerkey.AuthStoredKey || len(grant.Env) == 0 {
+		t.Fatalf("in-scope IPC stage got auth=%q reason=%q, want stored_key with env", grant.Auth, grant.Decision.Reason)
+	}
+	rt := &state.RuntimeState{}
+	s.applyProviderKeyGrant(grant, scope, types.BoardItem{Number: 1, Repo: "nightgauge/nightgauge"}, rt, state.StageFeatureDev)
+	if got := rt.StageProviderAuth["feature-dev"].Auth; got != "stored_key" {
+		t.Fatalf("stageProviderAuth[feature-dev].auth = %q, want stored_key", got)
+	}
+
+	// Out of scope: no key, no provider_auth, one log line naming the stage.
+	var buf strings.Builder
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+	out, oscope := g.BeforeStage(adapter, "acme/other", "feature-dev", zero)
+	if out.Env != nil || out.Granted() {
+		t.Fatal("an out-of-scope repository received the stored key")
+	}
+	rt2 := &state.RuntimeState{}
+	s.applyProviderKeyGrant(out, oscope, types.BoardItem{Number: 2, Repo: "acme/other"}, rt2, state.StageFeatureDev)
+	if got := rt2.StageProviderAuth["feature-dev"].Auth; got != "" {
+		t.Fatalf("out-of-scope stage recorded provider_auth %q", got)
+	}
+	want := `provider key: no stored key for feature-dev in acme/other: adapter "claude" anthropic out_of_scope`
+	if strings.Count(buf.String(), want) != 1 {
+		t.Fatalf("log = %q, want line %q exactly once", buf.String(), want)
 	}
 }

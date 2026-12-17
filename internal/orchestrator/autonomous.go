@@ -1181,7 +1181,12 @@ type AutonomousScheduler struct {
 	// closed trigger is driven from it, a small set, rather than from
 	// Completed/Failed, which grow for the whole session. Guarded by mu;
 	// always called outside it.
-	onLiveRunIssues func() []RunIssue
+	onLiveRunIssues LiveRunIssuesFunc
+	// recoveryRetry holds the Running items orphan recovery kept because a
+	// live pipeline still owns them, or held because the run registry could
+	// not be read (#3555). Each scan cycle re-runs recovery on those still in
+	// Running. Keyed by repo#issue. Guarded by mu.
+	recoveryRetry map[string]bool
 	// closedRetirePending maps repo#issue to when the closure of a live
 	// registry issue was first seen. It is re-asked each reconcile until the
 	// hook answers settled or closedRetireHorizon passes, then moved to
@@ -3229,7 +3234,14 @@ func (as *AutonomousScheduler) SetMaxConcurrent(n int) (int, int) {
 type RunIssue struct {
 	Repo   string
 	Number int
+	// RunID is the registry's run id for the issue, when one is known (#3555).
+	RunID string
 }
+
+// LiveRunIssuesFunc lists the issues the run registry counts as running.
+// known is false when the registry could not be read: the list is then
+// meaningless and callers must not treat it as "nothing is running" (#3555).
+type LiveRunIssuesFunc func() (runs []RunIssue, known bool)
 
 // RunNotInFlightFunc is told an issue has no live run and answers settled:
 // true once nothing for the issue is still counted.
@@ -3244,8 +3256,10 @@ func (as *AutonomousScheduler) OnRunNotInFlight(fn RunNotInFlightFunc) {
 }
 
 // OnLiveRunIssues registers the provider of the issues the run registry still
-// counts; it drives the closed-on-forge trigger (#3567).
-func (as *AutonomousScheduler) OnLiveRunIssues(fn func() []RunIssue) {
+// counts. It drives the closed-on-forge trigger (#3567) and gates orphan
+// recovery (#3555): with no provider, or one answering known=false, recovery
+// holds every orphan and moves nothing.
+func (as *AutonomousScheduler) OnLiveRunIssues(fn LiveRunIssuesFunc) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	as.onLiveRunIssues = fn
@@ -3258,13 +3272,14 @@ func (as *AutonomousScheduler) RunNotInFlightHook() RunNotInFlightFunc {
 	return as.onRunNotInFlight
 }
 
-// LiveRunIssues calls the registered provider outside as.mu; nil when none.
-func (as *AutonomousScheduler) LiveRunIssues() []RunIssue {
+// LiveRunIssues calls the registered provider outside as.mu. known is false
+// when no provider is registered or the provider could not read the registry.
+func (as *AutonomousScheduler) LiveRunIssues() ([]RunIssue, bool) {
 	as.mu.Lock()
 	fn := as.onLiveRunIssues
 	as.mu.Unlock()
 	if fn == nil {
-		return nil
+		return nil, false
 	}
 	return fn()
 }
@@ -3403,7 +3418,7 @@ func (as *AutonomousScheduler) providerKeyGate() *providerKeyGate {
 	if as.scheduler == nil {
 		return nil
 	}
-	return as.scheduler.providerKeyGateFor(as.workspaceRoot)
+	return as.scheduler.providerKeyGateFor()
 }
 
 // PauseRepo halts dispatch for ONE repository (#1148) without touching the
@@ -4220,6 +4235,14 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 	if as.state.Status != "running" {
 		as.mu.Unlock()
 		return // paused or terminal state
+	}
+	as.mu.Unlock()
+	// Items orphan recovery kept or held are retried before dispatch (#3555).
+	as.retryHeldRecovery(ctx)
+	as.mu.Lock()
+	if as.state.Status != "running" {
+		as.mu.Unlock()
+		return
 	}
 	// #3431: global Anthropic-quota cooldown gate. When the upstream
 	// 5-hour rate-limit bucket is known-exhausted, suspend ALL dispatches
@@ -7674,6 +7697,9 @@ func (as *AutonomousScheduler) sidelineHalt(parent context.Context, repo string,
 // items on the GitHub project board as soon as the backend starts, without
 // requiring the user to click "Start Autonomous" first. Idempotent — a no-op
 // when state.Running is empty, safe to call concurrently with Run().
+// Items whose pipeline the run registry still lists stay in Running, and an
+// unreadable registry holds every item; both are retried each scan cycle
+// (#3555).
 //
 // Only the orphan reset runs while the scheduler is stopped. The daemon calls
 // this at every `serve` start — every extension-host reload — before anyone
@@ -7787,6 +7813,43 @@ func (as *AutonomousScheduler) machineHaltSnapshot() (bool, string) {
 // recoverOrphanedRunning so the promotion scan that follows it is reachable
 // unconditionally (#288).
 func (as *AutonomousScheduler) recoverOrphanedRunningItems(ctx context.Context, orphaned []RunningItem) {
+	// Ask the run registry first, outside as.mu: an item whose pipeline is
+	// still executing is not orphaned, and an unread registry is unknown, not
+	// empty (#3555). Neither case may touch the board.
+	liveRuns, known := as.LiveRunIssues()
+	if !known {
+		log.Printf("autonomous: recovery: holding %d orphaned item(s) — the running-pipeline registry is unknown; nothing moved, will retry next cycle",
+			len(orphaned))
+		as.mu.Lock()
+		for _, item := range orphaned {
+			as.markRecoveryRetryLocked(item.Repo, item.Number)
+		}
+		as.mu.Unlock()
+		return
+	}
+	var kept []RunningItem
+	candidates := make([]RunningItem, 0, len(orphaned))
+	for _, item := range orphaned {
+		if run, ok := liveRunFor(liveRuns, item.Repo, item.Number); ok {
+			log.Printf("autonomous: recovery: keeping %s#%d — its pipeline %s is live", item.Repo, item.Number, run.RunID)
+			kept = append(kept, item)
+			continue
+		}
+		candidates = append(candidates, item)
+	}
+	as.mu.Lock()
+	for _, item := range kept {
+		as.markRecoveryRetryLocked(item.Repo, item.Number)
+	}
+	for _, item := range candidates {
+		delete(as.recoveryRetry, recoveryRetryKey(item.Repo, item.Number))
+	}
+	as.mu.Unlock()
+	orphaned = candidates
+	if len(orphaned) == 0 {
+		return
+	}
+
 	log.Printf("autonomous: startup recovery — found %d orphaned running item(s) from previous session", len(orphaned))
 
 	// Decouple the board writes from the caller's context deadline so a GitHub
@@ -7870,15 +7933,76 @@ func (as *AutonomousScheduler) recoverOrphanedRunningItems(ctx context.Context, 
 		recovered++
 	}
 
-	// Clear all running entries — they're all orphaned from the previous session.
+	// Remove only the items processed here; kept (live) items stay in Running.
+	processed := make(map[string]bool, len(orphaned))
+	for _, item := range orphaned {
+		processed[recoveryRetryKey(item.Repo, item.Number)] = true
+	}
 	as.mu.Lock()
-	as.state.Running = nil
+	remaining := as.state.Running[:0:0]
+	for _, ri := range as.state.Running {
+		if !processed[recoveryRetryKey(ri.Repo, ri.Number)] {
+			remaining = append(remaining, ri)
+		}
+	}
+	if len(remaining) == 0 {
+		remaining = nil
+	}
+	as.state.Running = remaining
 	as.mu.Unlock()
 	as.wakeSlotPool()
 	as.persistState()
 
 	if recovered > 0 {
 		log.Printf("autonomous: startup recovery complete — recovered %d orphaned item(s)", recovered)
+	}
+}
+
+// recoveryRetryKey keys the recovery retry set by repo (case-folded) and issue.
+func recoveryRetryKey(repo string, number int) string { return repoIssueKey(repo, number) }
+
+// markRecoveryRetryLocked queues an item for recovery on the next scan cycle.
+// Caller holds as.mu.
+func (as *AutonomousScheduler) markRecoveryRetryLocked(repo string, number int) {
+	if as.recoveryRetry == nil {
+		as.recoveryRetry = map[string]bool{}
+	}
+	as.recoveryRetry[recoveryRetryKey(repo, number)] = true
+}
+
+// liveRunFor finds the live run for repo#number, matching the repo
+// case-insensitively as issueInRunRegistry does.
+func liveRunFor(runs []RunIssue, repo string, number int) (RunIssue, bool) {
+	for _, r := range runs {
+		if r.Number == number && strings.EqualFold(r.Repo, repo) {
+			return r, true
+		}
+	}
+	return RunIssue{}, false
+}
+
+// retryHeldRecovery re-runs orphan recovery on the items an earlier recovery
+// kept or held that are still in Running (#3555). An item that left Running
+// (its pipeline completed) drops out of the set.
+func (as *AutonomousScheduler) retryHeldRecovery(ctx context.Context) {
+	as.mu.Lock()
+	if len(as.recoveryRetry) == 0 {
+		as.mu.Unlock()
+		return
+	}
+	var items []RunningItem
+	still := make(map[string]bool, len(as.recoveryRetry))
+	for _, ri := range as.state.Running {
+		k := recoveryRetryKey(ri.Repo, ri.Number)
+		if as.recoveryRetry[k] {
+			items = append(items, ri)
+			still[k] = true
+		}
+	}
+	as.recoveryRetry = still
+	as.mu.Unlock()
+	if len(items) > 0 {
+		as.recoverOrphanedRunningItems(ctx, items)
 	}
 }
 
@@ -9317,7 +9441,9 @@ func (as *AutonomousScheduler) reconcileStateAgainstGraph(g *depgraph.Graph) []C
 	approvalLabel := as.architectureApprovalLabel()
 
 	// Called before the lock: the provider takes the IPC registry's locks.
-	liveRuns := as.LiveRunIssues()
+	// known is ignored: an unknown registry yields no list, which only means
+	// the closed-on-forge trigger asks about nothing this reconcile.
+	liveRuns, _ := as.LiveRunIssues()
 
 	// Closures to ask the registry about (#3567), collected under as.mu and
 	// fired by this deferred call, which runs AFTER the deferred unlock below.
