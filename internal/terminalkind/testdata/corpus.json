@@ -2251,6 +2251,42 @@
       "rationale": "The result envelope's own text with no marker and no error type: the plain-text clause alone must classify it."
     },
     {
+      "id": "harness-permission-check-unavailable-marker",
+      "input": "[harness-permission-check-unavailable] Claude Code auto-mode permission check unavailable; harness refused tool calls: [auto_mode_unchecked] Auto mode classifier unavailable",
+      "expected": "harness_permission_check_unavailable",
+      "expected_signal": "harness_permission_check_unavailable",
+      "source": "synthetic",
+      "producer": "skillRunner extractStreamJsonError (#3941)",
+      "rationale": "The extension path's stamp from the result envelope's errors array. Without the rule it fell through to subagent_crash, charging a lifetime attempt and halting the repository for a transient harness outage."
+    },
+    {
+      "id": "harness-permission-check-unavailable-raw-cli",
+      "input": "exit 1: [harness-permission-check-unavailable] [auto_mode_unchecked] Auto mode classifier unavailable",
+      "expected": "harness_permission_check_unavailable",
+      "expected_signal": "harness_permission_check_unavailable",
+      "source": "synthetic",
+      "producer": "Go CLI vendorStdoutFailureReason errors entry (#3941)",
+      "rationale": "The Go CLI path's stamped reason quoting the errors entry. The `exit ` prefix pins the rule above the subagent-crash fallback."
+    },
+    {
+      "id": "harness-permission-check-unavailable-billing-wins",
+      "input": "exit 1: [harness-permission-check-unavailable] [auto_mode_unchecked] check skipped billing_error Credit balance is too low",
+      "expected": "provider_billing",
+      "expected_signal": "provider_billing",
+      "source": "synthetic",
+      "producer": "Go CLI reason carrying both faults (#3941)",
+      "rationale": "Billing parks and a retry cannot clear it, so provider-billing sits above the transient harness rule and wins when both appear."
+    },
+    {
+      "id": "harness-permission-check-negative-control",
+      "input": "exit 1: I saw auto_mode_unchecked in a log, so the permission check denied the tool",
+      "expected": "subagent_crash",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "agent prose without the auto_mode_unchecked marker (#3941)",
+      "rationale": "Agent prose naming the raw token, as the CLI path's is_error `result` can carry, must not become a transient outage; only the producers' stamp from the harness's errors array reclassifies."
+    },
+    {
       "id": "provider-billing-grok-usage-balance-stays-quota",
       "input": "API error (status 402 Payment Required): Grok Build usage balance exhausted",
       "expected": "rate_limit_quota_exhausted",

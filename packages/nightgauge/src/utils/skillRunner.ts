@@ -3206,6 +3206,33 @@ export function isProviderBillingRejection(
   return false;
 }
 
+/**
+ * Returns the first entry of an is_error envelope's top-level `errors` array
+ * that names Claude Code's `auto_mode_unchecked` permission-check outage
+ * (#3941), or undefined. Entries are strings or objects whose `type` /
+ * `message` are rendered. Only `errors` is read, never `result`: the agent can
+ * write the token in its own prose.
+ */
+export function findAutoModeUncheckedEntry(envelope: Record<string, unknown>): string | undefined {
+  const errors = envelope["errors"];
+  if (!Array.isArray(errors)) return undefined;
+  for (const entry of errors) {
+    let text = "";
+    if (typeof entry === "string") {
+      text = entry;
+    } else if (entry !== null && typeof entry === "object") {
+      const rec = entry as Record<string, unknown>;
+      text = [rec["type"], rec["message"]]
+        .filter((v): v is string => typeof v === "string")
+        .map((v) => v.trim())
+        .join(" ");
+    }
+    text = text.trim();
+    if (text.toLowerCase().includes("auto_mode_unchecked")) return text;
+  }
+  return undefined;
+}
+
 // Claude Code stream-json emits a terminal envelope `{type:"result", is_error, result, subtype}`
 // when the CLI exits. When is_error is true, `result` carries the real cause. When it is false
 // the CLI succeeded at the protocol level even if the process returned non-zero (e.g. wrapper
@@ -3258,6 +3285,27 @@ export function extractStreamJsonError(stdoutText: string): StreamJsonOutcome {
         return {
           kind: "error",
           error: new Error(`[rate-limit-quota-exhausted] ${message};${resetSuffix}`),
+        };
+      }
+      // Claude Code's auto-mode permission check was unavailable, so the
+      // harness refused tool calls (#3941). The cause is in `errors`, not in
+      // the agent's closing `result`, which would otherwise be booked as
+      // subagent_crash and halt the repository. Transient: retried with a
+      // short backoff. Checked after billing and the session limit, and skipped when the
+      // message names a model cap or quota (the permission check is itself a
+      // model call and fails with them), so their recovery paths still engage.
+      const autoModeEntry = findAutoModeUncheckedEntry(parsed);
+      const claimedKind = classifyTerminalKind(message);
+      if (
+        autoModeEntry !== undefined &&
+        claimedKind !== "model_unavailable" &&
+        claimedKind !== "rate_limit_quota_exhausted"
+      ) {
+        return {
+          kind: "error",
+          error: new Error(
+            `[harness-permission-check-unavailable] Claude Code auto-mode permission check unavailable; harness refused tool calls: ${autoModeEntry}`
+          ),
         };
       }
       // Same normalization for an API-layer failure (#227). The envelope states

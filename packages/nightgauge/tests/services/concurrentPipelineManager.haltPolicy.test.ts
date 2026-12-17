@@ -163,6 +163,12 @@ const SKIP_CASES: { text: string; kind: string; branch: string }[] = [
     branch: "environmental",
   },
   {
+    // #3941 — skillRunner's stamp for Claude Code's auto-mode permission-check outage.
+    text: "[harness-permission-check-unavailable] Claude Code auto-mode permission check unavailable; harness refused tool calls: [auto_mode_unchecked] classifier unavailable",
+    kind: "harness_permission_check_unavailable",
+    branch: "environmental",
+  },
+  {
     text: "[stall-killed] stage exceeded stall idle threshold",
     kind: "stall_kill",
     branch: "transient stall",
@@ -282,6 +288,7 @@ describe("queue-halt policy (ConcurrentPipelineManager)", () => {
       "network_unavailable",
       "adapter_auth_failed",
       "github_rate_limited",
+      "harness_permission_check_unavailable",
     ]) {
       expect(source).toContain(`"${kind}"`);
     }

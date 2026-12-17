@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A Claude Code permission-check outage no longer halts the repository.** When Claude Code's
+  auto-mode permission check is briefly unavailable, the harness refuses tool calls and ends with
+  `[auto_mode_unchecked]` in its result envelope's `errors` array. Both the extension and the Go
+  CLI path now classify that as the new transient `harness_permission_check_unavailable` kind:
+  a short per-issue backoff, no lifetime attempt charged, the board row back to Ready and no queue
+  halt. It was previously booked `subagent_crash` from the agent's closing text (#3941).
 - **The orchestrator stops re-running the same git checks after every stage.**
   The default-base `git diff --name-only`, the protected-path `git status` and
   `git ls-files -v`, and the exit record's `git stash list` are now cached on a

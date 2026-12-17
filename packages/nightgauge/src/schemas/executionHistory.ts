@@ -545,6 +545,7 @@ export type HistoryStageDetail = z.infer<typeof HistoryStageDetailSchema>;
  *  - `github_quota_low` — GitHub API rate-limit bucket below headroom at pipeline-start; transient, cooldown until reset (#3896)
  *  - `model_stream_stalled` — a model request never answered past its endpoint's header/chunk timeout; transient, no pause (#2176)
  *  - `api_connection_lost` — Anthropic API transport drop (socket close / DNS blip mid-stage); transient, no pause (#4002)
+ *  - `harness_permission_check_unavailable` — Claude Code auto-mode permission check outage; harness refused tool calls; transient, no pause (#3941)
  *  - `github_network_outage` — api.github.com unreachable at pipeline-start; transient, short global cooldown (#4002)
  *  - `github_rate_limited` — GitHub throttled a `gh` call mid-stage (secondary rate limit, emptied primary bucket, or 429); transient, short per-issue backoff, no global cooldown (#1391)
  *  - `git_transport_auth_failed` — a git or forge transport refused the credentials the machine offered (go-git's `invalid auth method` against an SSH remote, `Permission denied (publickey)`, `could not read Username` with prompts disabled, the forge API's `Bad credentials`); environmental, and matched above `premature_turn_end` because the post-condition reason retains that rule's symptom phrase (#878)
@@ -606,6 +607,7 @@ export const TerminalFailureKindSchema = z.enum([
   "github_quota_low", // Issue #3896 — GitHub API quota below headroom at pipeline-start; transient, cooldown until reset
   "model_stream_stalled", // Issue #2176 — model request never answered; transient, retried without queue pause
   "api_connection_lost", // Issue #4002 — Anthropic API transport drop (socket close / DNS blip); transient, retried without queue pause
+  "harness_permission_check_unavailable", // Issue #3941 — Claude Code auto-mode permission check outage; transient, retried without queue pause
   "github_network_outage", // Issue #4002 — api.github.com unreachable at pipeline-start; transient, short global cooldown
   "github_rate_limited", // Issue #1391 — GitHub throttled a `gh` call mid-stage (secondary rate limit / emptied primary bucket / 429); transient, short per-issue backoff, no global cooldown
   "model_unavailable", // Issue #42 — API rejected the selected model (not on plan / unknown / model usage cap); triggers tier-downgrade fallback

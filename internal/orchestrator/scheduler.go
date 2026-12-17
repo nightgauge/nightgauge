@@ -500,6 +500,41 @@ type vendorResultEvent struct {
 	IsError bool            `json:"is_error"`
 	Result  string          `json:"result"`
 	Error   json.RawMessage `json:"error"`
+	// Errors is Claude Code's top-level `errors` array. It is read only for
+	// the `auto_mode_unchecked` harness marker (#3941); entries are strings
+	// or objects carrying `type`/`message`.
+	Errors json.RawMessage `json:"errors"`
+}
+
+// autoModeUncheckedEntry returns the first `errors` entry naming Claude Code's
+// `auto_mode_unchecked` permission-check outage, or "" (#3941). Only `errors`
+// is read, never `result`: the agent may write the token in its own prose.
+func (ev vendorResultEvent) autoModeUncheckedEntry() string {
+	if len(ev.Errors) == 0 {
+		return ""
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(ev.Errors, &entries) != nil {
+		return ""
+	}
+	for _, raw := range entries {
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			var obj struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(raw, &obj) != nil {
+				continue
+			}
+			text = strings.TrimSpace(obj.Type) + " " + strings.TrimSpace(obj.Message)
+		}
+		text = strings.TrimSpace(text)
+		if strings.Contains(strings.ToLower(text), "auto_mode_unchecked") {
+			return text
+		}
+	}
+	return ""
 }
 
 // errorText renders the envelope's `error` field. Most CLIs write a string;
@@ -571,8 +606,26 @@ func vendorStdoutFailureReason(stdout string) string {
 		if json.Unmarshal([]byte(t), &ev) != nil || ev.Type != "result" || !ev.IsError {
 			continue
 		}
-		result := strings.TrimSpace(ev.Result)
 		errText, structured := ev.errorText()
+		// A quota, model-cap or billing reason in `result`/`error` outranks
+		// the harness stamp: the permission check is itself a model call, so
+		// it fails alongside them, and their recovery paths must still engage.
+		claimed := false
+		switch ClassifyTerminalKind(strings.TrimSpace(ev.Result + " " + errText)) {
+		case TerminalKindProviderBilling, TerminalKindRateLimitQuotaExhausted, TerminalKindModelUnavailable:
+			claimed = true
+		}
+		if entry := ev.autoModeUncheckedEntry(); entry != "" && !claimed {
+			// #3941: the harness refused tool calls; the agent's `result` is
+			// its own closing prose, not the reason. A structured `error`
+			// rides along so a billing rejection still wins in the table.
+			reason := "[harness-permission-check-unavailable] " + entry
+			if errText != "" {
+				reason += " " + errText
+			}
+			return boundedReasonTail(reason)
+		}
+		result := strings.TrimSpace(ev.Result)
 		if structured && errText != "" && result != "" {
 			return boundedReasonTail(result + " " + errText)
 		}

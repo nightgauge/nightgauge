@@ -108,6 +108,11 @@ const HALT_SKIP_ENVIRONMENTAL: ReadonlySet<string> = new Set([
   // Go manager stopped the stage. Go routes it with api_connection_lost:
   // short per-issue backoff, no lifetime-cap increment, no pause.
   "model_stream_stalled",
+  // #3941 — Claude Code's auto-mode permission check was briefly unavailable
+  // and the harness refused tool calls. A harness outage, not the issue: Go
+  // routes it with api_connection_lost (short backoff, no lifetime charge, no
+  // pause), so halting here would force a manual Resume for a blip.
+  "harness_permission_check_unavailable",
 ]);
 const HALT_SKIP_TRANSIENT_STALL: ReadonlySet<string> = new Set([
   "stall_kill",

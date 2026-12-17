@@ -323,6 +323,14 @@ const (
 	// NO queue pause. A seconds-long Wi-Fi/DNS blip must not halt the
 	// autonomous queue and page the operator. Issue #4002.
 	TerminalKindApiConnectionLost = "api_connection_lost"
+	// TerminalKindHarnessPermissionCheckUnavailable is set when Claude Code's
+	// auto-mode permission check was briefly unavailable: the harness refused
+	// tool calls and ended on an is_error result envelope whose `errors` array
+	// carries `[auto_mode_unchecked] ...`. A harness outage, not an agent
+	// fault, so it is recovered like api_connection_lost: short escalating
+	// backoff, no lifetime-cap increment, board → Ready, no queue pause.
+	// Issue #3941.
+	TerminalKindHarnessPermissionCheckUnavailable = "harness_permission_check_unavailable"
 	// TerminalKindModelStreamStalled is set when execution.Manager's
 	// idle-stream watchdog stops a stage whose model request went silent past
 	// its endpoint's header/chunk timeout while no tool ran (#2176). Distinct

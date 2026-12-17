@@ -173,6 +173,7 @@ import {
   INTERACTIVE_TIMEOUT_MS,
   classifyError,
   extractStreamJsonError,
+  findAutoModeUncheckedEntry,
   resolveTokenForSubprocess,
   resolveSdkCliPath,
   claudeSkillsDirArgs,
@@ -5451,5 +5452,106 @@ describe("skillRunner - Claude plugin gate (#2723)", () => {
     mockProcess.emit("close", 0);
 
     expect(onComplete.mock.calls[0][0]).toMatchObject({ success: true, pluginVersion: "1.25.0" });
+  });
+});
+
+describe("extractStreamJsonError — harness permission-check outage (#3941)", () => {
+  const closing = "I could not finish: every tool call was refused.";
+  const env = (extra: Record<string, unknown>) =>
+    JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: closing,
+      ...extra,
+    });
+
+  it("stamps the marker from errors[], quotes the entry, and drops the result text", () => {
+    const outcome = extractStreamJsonError(
+      env({ errors: ["[auto_mode_unchecked] Auto mode classifier unavailable"] })
+    );
+    expect(outcome.kind).toBe("error");
+    if (outcome.kind !== "error") return;
+    expect(outcome.error.message).toBe(
+      "[harness-permission-check-unavailable] Claude Code auto-mode permission check unavailable; harness refused tool calls: [auto_mode_unchecked] Auto mode classifier unavailable"
+    );
+    expect(outcome.error.message).not.toContain(closing);
+    expect(classifyTerminalKind(outcome.error.message)).toBe(
+      "harness_permission_check_unavailable"
+    );
+  });
+
+  it("renders object entries", () => {
+    const outcome = extractStreamJsonError(
+      env({ errors: [{ type: "auto_mode_unchecked", message: "check down" }] })
+    );
+    expect(outcome.kind === "error" && outcome.error.message).toContain(
+      "harness refused tool calls: auto_mode_unchecked check down"
+    );
+  });
+
+  it("lets billing win over the harness marker", () => {
+    const outcome = extractStreamJsonError(
+      env({ error: { type: "billing_error" }, errors: ["[auto_mode_unchecked] x"] })
+    );
+    expect(outcome.kind === "error" && outcome.error.message).toBe(`[provider-billing] ${closing}`);
+  });
+
+  it("lets a session limit win over the harness marker", () => {
+    const outcome = extractStreamJsonError(
+      env({
+        result: "You've hit your session limit · resets 10:30am (America/Denver)",
+        errors: ["[auto_mode_unchecked] x"],
+      })
+    );
+    expect(outcome.kind === "error" && outcome.error.message).toMatch(
+      /^\[rate-limit-quota-exhausted\]/
+    );
+  });
+
+  it("lets a model cap win over the harness marker", () => {
+    const outcome = extractStreamJsonError(
+      env({ result: "You've reached your Fable limit", errors: ["[auto_mode_unchecked] x"] })
+    );
+    expect(outcome.kind).toBe("error");
+    if (outcome.kind !== "error") return;
+    expect(classifyTerminalKind(outcome.error.message)).toBe("model_unavailable");
+  });
+
+  it("leaves a plain is_error envelope unchanged", () => {
+    const outcome = extractStreamJsonError(env({}));
+    expect(outcome.kind === "error" && outcome.error.message).toBe(closing);
+  });
+
+  it("does not reclassify the token when it appears only in result", () => {
+    const outcome = extractStreamJsonError(
+      JSON.stringify({ type: "result", is_error: true, result: "log said auto_mode_unchecked" })
+    );
+    expect(outcome.kind === "error" && outcome.error.message).toBe("log said auto_mode_unchecked");
+  });
+
+  it("keeps the api-transport normalization when errors[] carries no marker", () => {
+    const outcome = extractStreamJsonError(
+      env({ terminal_reason: "api_error", errors: ["something else"] })
+    );
+    expect(outcome.kind === "error" && outcome.error.message).toBe(
+      `[api_connection_lost] ${closing}`
+    );
+  });
+});
+
+describe("findAutoModeUncheckedEntry (#3941)", () => {
+  it("ignores a non-array errors field and non-string entries", () => {
+    expect(findAutoModeUncheckedEntry({ errors: "auto_mode_unchecked" })).toBeUndefined();
+    expect(findAutoModeUncheckedEntry({ errors: null })).toBeUndefined();
+    expect(findAutoModeUncheckedEntry({ errors: [null, 3] })).toBeUndefined();
+  });
+  it("finds a marker in an object's message and past the first entry", () => {
+    expect(
+      findAutoModeUncheckedEntry({ errors: ["other", { message: "[AUTO_MODE_UNCHECKED] down" }] })
+    ).toBe("[AUTO_MODE_UNCHECKED] down");
+  });
+  it("never reads result", () => {
+    expect(findAutoModeUncheckedEntry({ result: "auto_mode_unchecked" })).toBeUndefined();
   });
 });
