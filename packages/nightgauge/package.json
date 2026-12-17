@@ -1809,7 +1809,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.12",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.85.0",
@@ -1817,8 +1817,8 @@
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "hono": "^5.0.1",
-    "tsx": "^4.23.15",
+    "hono": "^5.0.3",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.0.0"
   },
