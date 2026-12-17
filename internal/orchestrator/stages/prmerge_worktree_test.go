@@ -32,8 +32,7 @@ func setupLinkedWorktreeForMerge(t *testing.T, headBranch string) (mainDir, work
 	}
 	gitRun(t, mainDir, "init")
 	gitRun(t, mainDir, "symbolic-ref", "HEAD", "refs/heads/main")
-	gitRun(t, mainDir, "config", "user.email", "test@nightgauge.dev")
-	gitRun(t, mainDir, "config", "user.name", "Nightgauge Test")
+	gittest.SetConfig(t, mainDir, "user.email", "test@nightgauge.dev", "user.name", "Nightgauge Test")
 	if err := os.WriteFile(filepath.Join(mainDir, "README.md"), []byte("seed\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}

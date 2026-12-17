@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/nightgauge/nightgauge/internal/gitstate"
 	"github.com/nightgauge/nightgauge/internal/layout"
 )
 
@@ -38,11 +39,7 @@ func MeasureLines(worktreeRoot, base string) (int, error) {
 		base = "main"
 	}
 
-	baseRef, err := resolveBaseRef(worktreeRoot, base)
-	if err != nil {
-		return 0, err
-	}
-	mergeBase, err := resolveMergeBase(worktreeRoot, baseRef)
+	mergeBase, err := resolveBase(worktreeRoot, base)
 	if err != nil {
 		return 0, err
 	}
@@ -86,6 +83,23 @@ func MeasureLines(worktreeRoot, base string) (int, error) {
 	return total, nil
 }
 
+// resolveBase returns the merge-base of HEAD and base's resolved ref. The
+// orchestrator measures after every stage against unchanged refs, so the
+// answer is memoized under a fingerprint of HEAD and every candidate base ref
+// (#4196). The numstat diff against the live worktree is never cached: a
+// worktree edit is not in the fingerprint.
+func resolveBase(root, base string) (string, error) {
+	return gitstate.Cached("actualsize.base:"+base, root,
+		gitstate.Inputs{Refs: baseCandidates(base)},
+		func() (string, error) {
+			baseRef, err := resolveBaseRef(root, base)
+			if err != nil {
+				return "", err
+			}
+			return resolveMergeBase(root, baseRef)
+		}, nil)
+}
+
 func resolveMergeBase(root, baseRef string) (string, error) {
 	cmd := exec.Command("git", "merge-base", baseRef, "HEAD")
 	cmd.Dir = root
@@ -100,7 +114,8 @@ func resolveMergeBase(root, baseRef string) (string, error) {
 	return mergeBase, nil
 }
 
-func resolveBaseRef(root, base string) (string, error) {
+// baseCandidates lists the refs base may resolve to, most preferred first.
+func baseCandidates(base string) []string {
 	refs := make([]string, 0, 2)
 	if !strings.HasPrefix(base, "origin/") {
 		// The feature branch is forked from the remote-tracking base. Prefer it
@@ -108,8 +123,11 @@ func resolveBaseRef(root, base string) (string, error) {
 		// with changes that landed upstream before this run began.
 		refs = append(refs, "origin/"+base)
 	}
-	refs = append(refs, base)
-	for _, ref := range refs {
+	return append(refs, base)
+}
+
+func resolveBaseRef(root, base string) (string, error) {
+	for _, ref := range baseCandidates(base) {
 		cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 		cmd.Dir = root
 		if err := cmd.Run(); err == nil {

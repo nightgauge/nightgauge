@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **Fewer git processes per stage and per test fixture.** The post-stage size measurement
+  reuses its merge-base while HEAD and the base ref are unchanged, and test fixtures write
+  repository config without spawning `git config`. The orchestrator suite starts 20908 git
+  processes instead of 23191.
+
 ### Fixed
 
 - **Pipeline triage recognises the Claude Code auto-mode permission-check outage.** A run

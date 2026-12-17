@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 // The five acceptance criteria of #2661, verbatim. PR #2664 met all five
@@ -74,9 +76,7 @@ func changelogRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	writeFile(t, dir, "packages/nightgauge/CHANGELOG.md", extChangelogBase)
 	writeFile(t, dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n- The #2656 fix.\n")
 	gitOut(t, dir, "add", "-A")
@@ -1218,9 +1218,7 @@ func repo3042(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	writeFile(t, dir, "README.md", "base\n")
 	for p, c := range files {
 		writeFile(t, dir, p, c)
@@ -1690,9 +1688,7 @@ func scanRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	writeFile(t, dir, "internal/scan/diffscan.go", diffscanBase)
 	writeFile(t, dir, "internal/scan/diffscan_test.go", diffscanTestBase)
 	writeFile(t, dir, "docs/SCAN.md", "# Scan\n\n* `DiffSecretsExcludePattern` excludes diff headers.\n")
@@ -1955,7 +1951,7 @@ func TestCollectACDiff_PinnedPrefixes(t *testing.T) {
 // A rewritten definition is seen, and unmet, under diff.noprefix (#3505).
 func TestVerifyACOnMerge_NoPrefix(t *testing.T) {
 	dir := slugifyRepo(t)
-	gitOut(t, dir, "config", "diff.noprefix", "true")
+	gittest.SetConfig(t, dir, "diff.noprefix", "true")
 	writeFile(t, dir, "src/index.js", "function slugify(s, sep) {}\n\nmodule.exports = { slugify };\n")
 	gitOut(t, dir, "add", "-A")
 	gitOut(t, dir, "commit", "-qm", "rewrite slugify")
@@ -2112,9 +2108,7 @@ func slugifyRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	writeFile(t, dir, "src/index.js", "function slugify(s) {}\n\nmodule.exports = { slugify };\n")
 	writeFile(t, dir, "README.md", "# Fixture\n\n`src/index.js` exports `slugify`.\n")
 	writeFile(t, dir, "test/slugify.test.js", slugifyTest)
@@ -3077,9 +3071,7 @@ func TestVerifyACAgainstDiff_JestPytestNamedTests(t *testing.T) {
 func TestCollectACDiff_DiffAttributeReadAsText(t *testing.T) {
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	writeFile(t, dir, ".gitattributes", "package-lock.json -diff\n")
 	writeFile(t, dir, "package-lock.json", "{\n  \"name\": \"x\"\n}\n")
 	writeFile(t, dir, "blob.bin", "old\n")
@@ -3122,9 +3114,7 @@ func TestCollectACDiff_DiffAttributeReadAsText(t *testing.T) {
 func TestCollectACDiff_OversizeDiffRejected(t *testing.T) {
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	writeFile(t, dir, "README.md", "base\n")
 	gitOut(t, dir, "add", "-A")
 	gitOut(t, dir, "commit", "-qm", "base")

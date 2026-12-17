@@ -908,8 +908,7 @@ func TestWriteStageExitRecord_NamesUnreclaimedPipelineStashes(t *testing.T) {
 	s := newSchedulerForDeterministicTest()
 	root := t.TempDir()
 	gittest.Run(t, root, "init", "-b", "main")
-	gittest.Run(t, root, "config", "user.email", "test@test")
-	gittest.Run(t, root, "config", "user.name", "test")
+	gittest.SetConfig(t, root, "user.email", "test@test", "user.name", "test")
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

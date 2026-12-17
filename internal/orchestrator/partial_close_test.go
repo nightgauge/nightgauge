@@ -41,9 +41,7 @@ func mergedPartialRepo(t *testing.T, editSpan bool) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	closeGit(t, dir, "init", "-q", "-b", "main")
-	closeGit(t, dir, "config", "user.email", "test@example.com")
-	closeGit(t, dir, "config", "user.name", "Test")
-	closeGit(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	base := "package scan\n\nconst ExcludePattern = `^---`\n\nfunc match(s string) bool {\n\treturn s != \"\"\n}\n"
 	closeWrite(t, dir, "scan/scan.go", base)
 	closeWrite(t, dir, "scan/scan_test.go", "package scan\n")

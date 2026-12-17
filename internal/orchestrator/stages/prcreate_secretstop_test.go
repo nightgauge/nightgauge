@@ -21,8 +21,7 @@ import (
 func secretStopRepo(t *testing.T, content string) (string, string) {
 	t.Helper()
 	repo := gittest.InitRepo(t, t.TempDir(), "-q", "-b", "main")
-	gittest.Run(t, repo, "config", "user.email", "fixture@example.invalid")
-	gittest.Run(t, repo, "config", "user.name", "Fixture")
+	gittest.SetConfig(t, repo, "user.email", "fixture@example.invalid", "user.name", "Fixture")
 	gittest.InitialCommit(t, repo)
 	gittest.Run(t, repo, "checkout", "-q", "-b", "feat/42-pr-create")
 	commitConf(t, repo, content, "feature")
@@ -803,8 +802,7 @@ func gitleaksTokenRepo(t *testing.T, setup func(repo string)) string {
 		t.Skip("gitleaks not installed")
 	}
 	repo := gittest.InitRepo(t, t.TempDir(), "-q", "-b", "main")
-	gittest.Run(t, repo, "config", "user.email", "fixture@example.invalid")
-	gittest.Run(t, repo, "config", "user.name", "Fixture")
+	gittest.SetConfig(t, repo, "user.email", "fixture@example.invalid", "user.name", "Fixture")
 	gittest.InitialCommit(t, repo)
 	gittest.Run(t, repo, "checkout", "-q", "-b", "feat/3828")
 	setup(repo)
@@ -852,8 +850,7 @@ func TestDefaultGitleaksScan_InfoAttributesTextconv(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(gitDir, "info", "attributes"), []byte("* diff=hide\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		gittest.Run(t, repo, "config", "diff.hide.textconv", "sh -c true")
-		gittest.Run(t, repo, "config", "color.ui", "always")
+		gittest.SetConfig(t, repo, "diff.hide.textconv", "sh -c true", "color.ui", "always")
 	})
 	n, err := defaultGitleaksScan(ctx, repo, "main")
 	if err != nil || n != baseline {

@@ -37,9 +37,7 @@ func gitInitRepo(t *testing.T, dir string) {
 	primary := t.TempDir()
 	gittest.Run(t, primary, "init")
 	gittest.Run(t, primary, "checkout", "-b", "main")
-	gittest.Run(t, primary, "config", "user.email", "test@nightgauge.dev")
-	gittest.Run(t, primary, "config", "user.name", "Nightgauge Test")
-	gittest.Run(t, primary, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, primary, "user.email", "test@nightgauge.dev", "user.name", "Nightgauge Test", "commit.gpgsign", "false")
 	if err := os.WriteFile(filepath.Join(primary, "README.md"), []byte("seed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
