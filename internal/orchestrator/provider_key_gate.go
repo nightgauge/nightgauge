@@ -43,15 +43,15 @@ type providerKeyGate struct {
 
 // newProviderKeyGate builds a gate reading scopes through load, over the OS
 // keychain and the machine ledger. Neither is touched here.
-func newProviderKeyGate(load func() (*config.Config, error)) *providerKeyGate {
+func newProviderKeyGate(load func(provider string) (*config.ProviderAPIKeyScope, error)) *providerKeyGate {
 	return &providerKeyGate{
 		scope: func(provider string) *config.ProviderAPIKeyScope {
-			cfg, err := load()
+			sc, err := load(provider)
 			if err != nil {
-				log.Printf("provider key: config unreadable, no stored key is used: %v", err)
+				log.Printf("provider key: machine-tier provider scope unreadable or invalid, no stored key is used: %v", err)
 				return nil
 			}
-			return cfg.ProviderKeyScope(provider)
+			return sc
 		},
 		resolver: providerkey.NewResolver(nil),
 		openLedger: func() (*providerkey.Ledger, error) {
@@ -93,15 +93,12 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 	}
 	provider, ok := providerkey.ProviderForAdapter(adapterName)
 	if !ok {
-		for _, p := range providerkey.Providers() {
-			if g.scope(p) != nil {
-				why := "maps to no key provider"
-				if adapterName == "" {
-					why = "unresolved"
-				}
-				log.Printf("provider key: no stored key considered for %s in %s: adapter %q %s", stage, repo, adapterName, why)
-				break
+		if g.anyScope() {
+			why := "maps to no key provider"
+			if adapterName == "" {
+				why = "unresolved"
 			}
+			log.Printf("provider key: no stored key considered for %s in %s: adapter %q %s", stage, repo, adapterName, why)
 		}
 		return providerkey.Grant{}, nil
 	}
@@ -128,12 +125,26 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 	if grant.Err != nil {
 		// Never carries key material: keychain and ledger errors only.
 		log.Printf("provider key: %s stored key not used for %s (%s): %v", provider, repo, grant.Decision.Reason, grant.Err)
+	} else if !grant.Granted() && !grant.Unusable() && (sc != nil || g.anyScope()) {
+		// no_scope and out_of_scope were silent (#4187); an unusable key is
+		// logged by applyProviderKeyGrant, with the stage.
+		log.Printf("provider key: no stored key for %s in %s: adapter %q %s %s", stage, repo, adapterName, provider, grant.Decision.Reason)
 	}
 	var repos []string
 	if sc != nil {
 		repos = append(repos, sc.UseFor.Repos...)
 	}
 	return grant, repos
+}
+
+// anyScope reports whether any key provider has a scope configured.
+func (g *providerKeyGate) anyScope() bool {
+	for _, p := range providerkey.Providers() {
+		if g.scope(p) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // keyGateAdapter predicts the adapter an extension-run (IPC) stage will use,
@@ -265,14 +276,17 @@ func providerKeyScopeRepos(scope []string, repo string) []string {
 // providerKeyGateFor returns the scheduler's gate, built on first use. Both
 // runners deliver a grant (#3856); a stage that reports the key withheld
 // (StageRunResult.ProviderEnvWithheld) has its reservation released and books
-// no spend.
-func (s *Scheduler) providerKeyGateFor(workspaceRoot string) *providerKeyGate {
+// no spend. The scope is read from the machine tier alone (#4187): the gate is
+// built once, so a scope read through the first caller's workspace root made
+// every later stage depend on that root's project config, and a root with
+// none (the autonomous workspace root) returned no scope at all.
+func (s *Scheduler) providerKeyGateFor() *providerKeyGate {
 	if s == nil {
 		return nil
 	}
 	s.providerKeyOnce.Do(func() {
 		if s.providerKey == nil {
-			s.providerKey = newProviderKeyGate(func() (*config.Config, error) { return config.LoadMerged(workspaceRoot) })
+			s.providerKey = newProviderKeyGate(config.MachineProviderKeyScope)
 		}
 	})
 	return s.providerKey

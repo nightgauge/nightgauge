@@ -3418,7 +3418,7 @@ func (as *AutonomousScheduler) providerKeyGate() *providerKeyGate {
 	if as.scheduler == nil {
 		return nil
 	}
-	return as.scheduler.providerKeyGateFor(as.workspaceRoot)
+	return as.scheduler.providerKeyGateFor()
 }
 
 // PauseRepo halts dispatch for ONE repository (#1148) without touching the

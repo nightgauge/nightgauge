@@ -7892,7 +7892,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// back to the adapter's default login or, under on_exhausted: halt,
 		// stops the run here — booked like the budget refusal above — and
 		// halts dispatch for every repository in the key's scope.
-		pkGate := s.providerKeyGateFor(workspaceRoot)
+		pkGate := s.providerKeyGateFor()
 		// On the IPC path the extension resolves the adapter, so adapterName
 		// is empty: predict it for the key gate only (#4174). Every other
 		// consumer of adapterName keeps its "must not infer" rule.
