@@ -75,6 +75,7 @@ func TestRecoverOrphanedRunningItems_ClosedIssue(t *testing.T) {
 				DefaultAutonomousConfig(), layouttest.Repo(t))
 			as.trustGateOverride = allWritersGate()
 
+			as.OnLiveRunIssues(noLiveRuns)
 			as.recoverOrphanedRunningItems(context.Background(), []RunningItem{{Repo: "O/a", Number: 1}})
 
 			got := buf.String()

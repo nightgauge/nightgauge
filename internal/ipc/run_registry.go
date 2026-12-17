@@ -1097,20 +1097,26 @@ func (s *Server) RetireDeadRun(
 func (s *Server) LiveRunIssues() []orchestrator.RunIssue {
 	type row struct {
 		rs    *state.RuntimeState
+		runID string
 		repo  string
 		issue int
 	}
 	s.runtimesMu.Lock()
 	rows := make([]row, 0, len(s.activeRuntimes))
-	for _, e := range s.activeRuntimes {
+	for id, e := range s.activeRuntimes {
 		if e == nil || e.terminal || e.abandoned {
 			continue
 		}
-		rows = append(rows, row{rs: e.rs, repo: e.repo, issue: e.issue})
+		rows = append(rows, row{rs: e.rs, runID: id, repo: e.repo, issue: e.issue})
 	}
 	s.runtimesMu.Unlock()
 
-	seen := map[orchestrator.RunIssue]bool{}
+	// Deduped on repo#issue alone: RunID differs between runs of one issue.
+	type key struct {
+		repo  string
+		issue int
+	}
+	seen := map[key]bool{}
 	out := make([]orchestrator.RunIssue, 0, len(rows))
 	for _, r := range rows {
 		repo, issue := r.repo, r.issue
@@ -1123,11 +1129,12 @@ func (s *Server) LiveRunIssues() []orchestrator.RunIssue {
 				issue = snap.IssueNumber
 			}
 		}
-		ri := orchestrator.RunIssue{Repo: repo, Number: issue}
-		if issue == 0 || seen[ri] {
+		ri := orchestrator.RunIssue{Repo: repo, Number: issue, RunID: r.runID}
+		k := key{repo, issue}
+		if issue == 0 || seen[k] {
 			continue
 		}
-		seen[ri] = true
+		seen[k] = true
 		out = append(out, ri)
 	}
 	sort.Slice(out, func(i, j int) bool {

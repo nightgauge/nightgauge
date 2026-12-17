@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Restarting the autonomous scheduler no longer reclaims issues whose
+  pipeline is still running.** Orphan recovery now checks the run registry
+  first. An item with a live run stays In progress and in the running set, and
+  the log names its run. When the registry cannot be read, recovery moves
+  nothing and retries on the next scan cycle (#3555).
 - **feature-dev no longer books success when it changed nothing.** The gate
   now compares the stage workspace with its state at dispatch. When the tree
   is unchanged and the plan lists files to change, the stage fails as

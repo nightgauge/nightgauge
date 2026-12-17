@@ -1892,7 +1892,9 @@ different candidate sets:
 autonomous run` start and every `serve` daemon start
   (`cmd/nightgauge/main.go`'s startup goroutine). Recovery of orphaned
   "In progress" items from a crashed session is conditional (only runs when
-  `state.Running` is non-empty); the promotion scan is not — a clean start
+  `state.Running` is non-empty, and skips items whose pipeline the run
+  registry still lists; an unreadable registry holds every item, and kept or
+  held items are retried each scan cycle — #3555); the promotion scan is not — a clean start
   is the overwhelmingly common case, and pre-#288 it was the case that
   silently skipped promotion entirely. It scans **every** Backlog node in
   the freshly-built graph.
