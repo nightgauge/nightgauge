@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -1054,5 +1055,70 @@ func TestClearField(t *testing.T) {
 	err := svc.ClearField(context.Background(), "PVTI_1", "Team")
 	if err == nil || !strings.Contains(err.Error(), `field "Team" not found`) {
 		t.Fatalf("ClearField(Team) = %v, want a field-not-found error", err)
+	}
+}
+
+// SyncStatusReturningPrevious reports the Status the item held before the
+// write, read in the same query that finds the item: one issueProjectItems
+// query, then the mutation (#3670).
+func TestSyncStatusReturningPrevious(t *testing.T) {
+	var lookups, mutations int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(body), "mutation") {
+			mutations++
+			_, _ = w.Write([]byte(`{"data":{"updateProjectV2ItemFieldValue":{}}}`))
+			return
+		}
+		lookups++
+		_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"projectItems":{"nodes":[` +
+			`{"id":"PVTI_other","project":{"number":9},"status":{"name":"Done"}},` +
+			`{"id":"PVTI_1","project":{"number":3},"status":{"name":"In progress"}}]}}}}}`))
+	}))
+	defer srv.Close()
+
+	svc := NewProjectService(NewClientWithURL("test-token", srv.URL), "nightgauge", 3)
+	svc.projectID = "PVT_PROJ_ID"
+	svc.fields["Status"] = projectFieldInfo{
+		ID: "PVTSSF_STATUS", Type: "single_select",
+		Options: map[string]string{"In progress": "opt_ip", "In review": "opt_ir"},
+	}
+
+	prev, err := svc.SyncStatusReturningPrevious(context.Background(), "nightgauge", "nightgauge", 42, "In review")
+	if err != nil {
+		t.Fatalf("SyncStatusReturningPrevious: %v", err)
+	}
+	if prev != "In progress" {
+		t.Errorf("previous = %q, want %q", prev, "In progress")
+	}
+	if lookups != 1 || mutations != 1 {
+		t.Errorf("lookups=%d mutations=%d, want 1 and 1", lookups, mutations)
+	}
+}
+
+// An issue with no row on this board fails with ErrIssueNotOnBoard and sends
+// no mutation (#3670).
+func TestSyncStatusReturningPrevious_NotOnBoard(t *testing.T) {
+	var mutations int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "mutation") {
+			mutations++
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"projectItems":{"nodes":[` +
+			`{"id":"PVTI_other","project":{"number":9},"status":null}]}}}}}`))
+	}))
+	defer srv.Close()
+
+	svc := NewProjectService(NewClientWithURL("test-token", srv.URL), "nightgauge", 3)
+	svc.projectID = "PVT_PROJ_ID"
+	svc.fields["Status"] = projectFieldInfo{ID: "PVTSSF_STATUS", Type: "single_select",
+		Options: map[string]string{"In review": "opt_ir"}}
+
+	prev, err := svc.SyncStatusReturningPrevious(context.Background(), "nightgauge", "nightgauge", 42, "In review")
+	if !errors.Is(err, ErrIssueNotOnBoard) || prev != "" || mutations != 0 {
+		t.Fatalf("prev=%q err=%v mutations=%d, want \"\", ErrIssueNotOnBoard, 0", prev, err, mutations)
 	}
 }

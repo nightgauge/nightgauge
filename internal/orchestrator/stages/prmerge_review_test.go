@@ -3,6 +3,8 @@ package stages
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/cmd/discoveredwork"
 	"github.com/nightgauge/nightgauge/internal/cmd/followup"
 	"github.com/nightgauge/nightgauge/internal/filing"
+	"github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 )
 
@@ -556,5 +559,55 @@ func TestReviewRecord_IDIgnoresTheLine(t *testing.T) {
 	b := reviewRecord(7, 100, ReviewFinding{Severity: "major", Pass: "security", Where: "a.go:99", Claim: "c"}, now)
 	if a.ID != b.ID {
 		t.Fatalf("ids differ: %s %s", a.ID, b.ID)
+	}
+}
+
+// TestQueueReviewRecheck_ForeignRepoBinding is #3670: a re-check bound to a
+// repository other than the checkout's files into that repository and keeps
+// its ledger in memory, so the checkout's ledger for an unrelated issue with
+// the same number is neither read nor written. Bound to the checkout's own
+// repository, the ledger file is used as before.
+func TestQueueReviewRecheck_ForeignRepoBinding(t *testing.T) {
+	for _, foreign := range []bool{true, false} {
+		t.Run(fmt.Sprintf("foreign=%v", foreign), func(t *testing.T) {
+			f := &fakeFiling{}
+			r, root := newReviewRunner(t, &reviewGh{}, f)
+			var gotRepo string
+			r.SetReviewFiling(func(ctx context.Context, wd, repo string, c *discoveredwork.Capture) (*followup.Result, error) {
+				gotRepo = repo
+				return f.file(ctx, wd, repo, c)
+			})
+			r.SetReviewRepo("other/repo", foreign)
+			rc := &stubReviewReader{comment: ReviewComment{Body: reviewFileOnly, UpdatedAt: time.Now()}, found: true}
+			if err := r.QueueReviewRecheck(rc, root, 100, 7, time.Time{})(context.Background(), github.MergeQueueStatus{}); err != nil {
+				t.Fatalf("re-check: %v", err)
+			}
+			if f.calls != 1 || gotRepo != "other/repo" {
+				t.Fatalf("filing calls=%d repo=%q, want 1 call into other/repo", f.calls, gotRepo)
+			}
+			path, err := reviewLedgerPath(root, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, statErr := os.Stat(path)
+			if foreign && statErr == nil {
+				t.Fatalf("a foreign-repo re-check wrote the checkout's ledger %s", path)
+			}
+			if !foreign && statErr != nil {
+				t.Fatalf("a same-repo re-check did not write the checkout's ledger: %v", statErr)
+			}
+			if foreign && len(r.memLedger.Filed) != 1 {
+				t.Fatalf("in-memory ledger = %+v, want the filed finding", *r.memLedger)
+			}
+			// A newer comment with the same finding is not filed again: the
+			// ledger, in memory or on disk, remembers it across polls.
+			rc.comment.UpdatedAt = rc.comment.UpdatedAt.Add(time.Minute)
+			if err := r.QueueReviewRecheck(rc, root, 100, 7, time.Time{})(context.Background(), github.MergeQueueStatus{}); err != nil {
+				t.Fatalf("second re-check: %v", err)
+			}
+			if f.calls != 1 {
+				t.Fatalf("the second poll filed again: %d filing call(s), want 1", f.calls)
+			}
+		})
 	}
 }

@@ -283,26 +283,6 @@ func materializeBlobs(git gitRunner, entries []treeEntry, dir string) error {
 	return nil
 }
 
-// previousStatusToken reads the issue's current board status, folded to the
-// token form automation triggers use ("In progress" → "in-progress"). It is
-// best-effort: an unreadable or empty status yields "" (a warning on stderr
-// for a read error), which the trigger script treats as "no previous status".
-func previousStatusToken(
-	ctx context.Context, stderr io.Writer, reader boardItemReader, owner, repo string, issue int,
-) string {
-	item, err := reader.GetItemWithoutRelations(ctx, owner, repo, issue)
-	if err != nil {
-		fmt.Fprintf(stderr,
-			"warning: could not read the previous status of #%d for automation triggers: %v\n",
-			issue, err)
-		return ""
-	}
-	if item == nil {
-		return ""
-	}
-	return statusTokenFold(item.Status)
-}
-
 // statusTokenFold folds a status label or token to the token form
 // ("In progress" → "in-progress").
 func statusTokenFold(s string) string {

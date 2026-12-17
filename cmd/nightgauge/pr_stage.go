@@ -371,13 +371,22 @@ caller DEFERS instead of running the LLM into an exhausted bucket (#3976).`,
 // newPrStageMergeRunner builds the runner the scheduler would build for cfg, so
 // the queue and CI budgets the budget verb reports are the ones the runner uses.
 func newPrStageMergeRunner(cfg *config.Config) *pmstages.DeterministicRunner {
+	if cfg == nil {
+		return newPrStageMergeRunnerFor(nil, "")
+	}
+	return newPrStageMergeRunnerFor(cfg, cfg.Owner)
+}
+
+// newPrStageMergeRunnerFor is newPrStageMergeRunner with the review-filing
+// client authenticated for owner rather than the config's own owner (#3670).
+func newPrStageMergeRunnerFor(cfg *config.Config, owner string) *pmstages.DeterministicRunner {
 	runner := pmstages.NewDeterministicRunner()
 	var pipeline *config.PipelineConfig
 	var pr *config.PRConfig
 	if cfg != nil {
 		pipeline, pr = cfg.Pipeline, cfg.PR
 		var resolver gh.TokenResolver = cfg
-		if client, err := gh.NewClientFromConfig(resolver, cfg.Owner, ""); err == nil {
+		if client, err := gh.NewClientFromConfig(resolver, owner, ""); err == nil {
 			runner.SetReviewFiling(followup.ReviewFiling(client, cfg, nil))
 		}
 	}

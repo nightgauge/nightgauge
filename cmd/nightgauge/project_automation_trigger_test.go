@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/gittest"
-	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
 func writeScript(t *testing.T, dir, name, body string) string {
@@ -64,36 +63,6 @@ func TestRunAutomationTriggerFailureIsWarning(t *testing.T) {
 	msg := stderr.String()
 	if !strings.Contains(msg, "#9") || !strings.Contains(msg, "status change kept") {
 		t.Fatalf("warning = %q", msg)
-	}
-}
-
-type nilItemReader struct{}
-
-func (nilItemReader) GetItemWithoutRelations(context.Context, string, string, int) (*types.BoardItem, error) {
-	return nil, nil
-}
-
-func TestPreviousStatusToken(t *testing.T) {
-	ctx := context.Background()
-	var stderr bytes.Buffer
-	if got := previousStatusToken(ctx, &stderr, fakeItemReader{status: "In progress"}, "o", "r", 1); got != "in-progress" {
-		t.Fatalf("got %q, want in-progress", got)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("a successful read warned: %q", stderr.String())
-	}
-	if got := previousStatusToken(ctx, &stderr, fakeItemReader{err: errors.New("boom")}, "o", "r", 31); got != "" {
-		t.Fatalf("got %q, want empty on read error", got)
-	}
-	if msg := stderr.String(); !strings.Contains(msg, "#31") || !strings.Contains(msg, "boom") {
-		t.Fatalf("read error warning = %q, want the issue and the cause", msg)
-	}
-	stderr.Reset()
-	if got := previousStatusToken(ctx, &stderr, nilItemReader{}, "o", "r", 1); got != "" {
-		t.Fatalf("got %q, want empty for an issue not on the board", got)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("an issue not on the board warned: %q", stderr.String())
 	}
 }
 

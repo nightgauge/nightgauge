@@ -498,6 +498,13 @@ type DeterministicRunner struct {
 	// reviewFiling files the review findings left open at enqueue (#2730).
 	// nil means this runner cannot file, so such a finding refuses the merge.
 	reviewFiling ReviewFiling
+	// reviewRepo, when set, is the owner/repo review findings are filed in,
+	// in place of the checkout's PR-context repo (#3670). memLedger, when
+	// non-nil, holds the review ledger in memory: a re-check bound to a
+	// repository other than the checkout's must not read or write the
+	// checkout's ledger for an unrelated issue with the same number.
+	reviewRepo string
+	memLedger  *ReviewLedger
 	// queueInfraRetries / queueInfraRetryDelay bound the re-enqueues after a
 	// merge-group removal classified as infrastructure (#3198); queueSleep
 	// waits out the delay and is injectable for tests.
@@ -513,6 +520,19 @@ type DeterministicRunner struct {
 // SetReviewFiling wires the filer the enqueue gate uses for open findings.
 func (r *DeterministicRunner) SetReviewFiling(f ReviewFiling) {
 	r.reviewFiling = f
+}
+
+// SetReviewRepo binds review filing to ownerRepo (#3670). foreign means
+// ownerRepo is not the checkout's repository: the review ledger is then kept
+// in memory for this runner's life, so the checkout's ledger file is neither
+// read nor written. The orchestrator never calls this; its path is unchanged.
+func (r *DeterministicRunner) SetReviewRepo(ownerRepo string, foreign bool) {
+	r.reviewRepo = ownerRepo
+	if foreign {
+		r.memLedger = &ReviewLedger{}
+	} else {
+		r.memLedger = nil
+	}
 }
 
 // SetMergeQueueWaitTimeout sets the merge-queue wait budget (#2214). A

@@ -389,8 +389,9 @@ events.
   `.nightgauge/config.yaml` has no automations; the verb skips the step.
 - A re-sync to the status the issue already holds is not a change: the
   trigger is skipped.
-- The previous status is read before the write, best-effort; when unreadable it
-  is passed empty, so triggers with a `from:` filter do not match.
+- The previous status comes from the write's own item lookup, so the board item
+  is read once. It is empty only when the item has no Status, so triggers with
+  a `from:` filter do not match; `--only-from`, when given, is passed instead.
 - Script output goes to stderr, so `--json` stdout stays parseable. `--json`
   carries `"automation": "ok" | "failed" | "skipped"`.
 - A failing trigger prints a warning and keeps the status change; the verb

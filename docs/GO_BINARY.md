@@ -3440,6 +3440,10 @@ nightgauge pr merge [pr-number] \
 # review already on the PR counts too (no enqueue gate ran). A stop verdict of
 # the enqueue gate's rules dequeues the PR, keeps the branch and exits non-zero;
 # `file` findings are filed and the wait continues; a failed read never holds.
+# The re-check is built on the first queued poll, authenticates as --owner and
+# files `file` findings into --owner/--repo. For a repository other than the
+# checkout's origin it keeps the review ledger in memory for this run instead
+# of the checkout's ledger file for the same issue number (#3670).
 # Ahead of the review, each queued poll re-reads the issue state (#3840): a
 # CLOSED issue whose PR body still closes it dequeues the PR, keeps the branch
 # and exits non-zero with hold_reason "issue-closed"; a failed read never

@@ -4305,24 +4305,29 @@ func writeStatusWithAutomation(cmd *cobra.Command, req statusWriteRequest) (stat
 	// script. --only-from has already proved it.
 	trigger := automationTriggerScript(ctx, cmd.ErrOrStderr(), ownerPart, repoPart)
 	defer trigger.Close()
+	previous, err := syncStatusWrite(ctx, client, ownerPart, repoPart, projectNumber, req.issue, req.status)
+	if err != nil {
+		return statusWriteResult{}, fmt.Errorf("%s #%d in %s/%s: %w", req.verb, req.issue, ownerPart, repoPart, enrichError(err))
+	}
+	// The write's own item lookup returns the status it replaced, so the board
+	// item is read once (#3670). --only-from has already proved the previous
+	// status and wins.
 	prevStatus := req.onlyFrom
 	if trigger != nil && prevStatus == "" {
-		prevStatus = previousStatusToken(ctx, cmd.ErrOrStderr(), gh.NewBoardService(client, ownerPart, projectNumber), ownerPart, repoPart, req.issue)
-	}
-	if err := syncStatusWrite(ctx, client, ownerPart, repoPart, projectNumber, req.issue, req.status); err != nil {
-		return statusWriteResult{}, fmt.Errorf("%s #%d in %s/%s: %w", req.verb, req.issue, ownerPart, repoPart, enrichError(err))
+		prevStatus = statusTokenFold(previous)
 	}
 	automation := runAutomationTrigger(ctx, cmd.ErrOrStderr(), trigger, req.issue, req.status, prevStatus)
 	return statusWriteResult{owner: ownerPart, repo: repoPart, project: projectNumber, automation: automation}, nil
 }
 
-// syncStatusWrite writes the issue's Status on the board. A package var so the
-// sync-status verb test can observe the write's order against the automation
-// trigger without serving the project mutation.
+// syncStatusWrite writes the issue's Status on the board and returns the
+// Status it replaced. A package var so the sync-status verb test can observe
+// the write's order against the automation trigger without serving the
+// project mutation.
 var syncStatusWrite = func(
 	ctx context.Context, client *gh.Client, owner, repo string, project, issue int, status string,
-) error {
-	return gh.NewProjectService(client, owner, project).SyncStatus(ctx, owner, repo, issue, status)
+) (string, error) {
+	return gh.NewProjectService(client, owner, project).SyncStatusReturningPrevious(ctx, owner, repo, issue, status)
 }
 
 // projectReconcileCmd is the board-wide backstop sweep that repairs post-merge
@@ -5701,6 +5706,9 @@ func serveCmd() *cobra.Command {
 		Use:    "serve",
 		Short:  "Start JSON-over-stdio IPC server for VSCode",
 		Hidden: true,
+		// A positional argument ("serve status") would otherwise start a second
+		// daemon that takes over the running one's sidecar (#3670).
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Workspace root: prefer explicit --workspace flag, fall back to CWD
 			workspaceRoot := workspaceDir
@@ -8073,10 +8081,52 @@ type prMergeResult struct {
 // own re-check (DeterministicRunner.QueueReviewRecheck), with reads bound to
 // ownerRepo. seenAt is zero: this verb ran no enqueue gate, so the current
 // review is evaluated on the first queued poll and later polls evaluate only
-// newer comments. A seam so tests can supply a runner with a fake reader.
+// newer comments. The runner is built on the first queued poll (#3670): a
+// merge that never queues loads no config and builds no client. A seam so
+// tests can supply a runner with a fake reader.
 var prMergeReviewRecheck = func(workdir, ownerRepo string, issue, pr int) func(context.Context, gh.MergeQueueStatus) error {
-	runner := newPrStageMergeRunner(authenticatePrStageGh(workdir))
-	return runner.QueueReviewRecheck(pmstages.NewRepoReviewReader(workdir, ownerRepo), workdir, issue, pr, time.Time{})
+	var once sync.Once
+	var hook func(context.Context, gh.MergeQueueStatus) error
+	return func(ctx context.Context, st gh.MergeQueueStatus) error {
+		once.Do(func() {
+			runner := prMergeRecheckRunner(workdir, ownerRepo)
+			hook = runner.QueueReviewRecheck(pmstages.NewRepoReviewReader(workdir, ownerRepo), workdir, issue, pr, time.Time{})
+		})
+		if hook == nil {
+			return nil
+		}
+		return hook(ctx, st)
+	}
+}
+
+// prMergeRecheckRunner builds the review re-check's runner bound to ownerRepo
+// (#3670): the token exported for the runner's `gh` subprocesses and the
+// review-filing client are ownerRepo's owner's, findings are filed in
+// ownerRepo, and when ownerRepo is not the checkout's repository the review
+// ledger is kept in memory instead of the checkout's file for the same issue
+// number. A seam so tests can observe when it is built.
+var prMergeRecheckRunner = func(workdir, ownerRepo string) *pmstages.DeterministicRunner {
+	owner, _, _ := strings.Cut(ownerRepo, "/")
+	cfg, err := config.Load(workdir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "WARNING: queue-wait review re-check: config unreadable, review findings cannot be filed: %v\n", err)
+		cfg = nil
+	} else if cfg != nil {
+		exportConfiguredGitHubToken(cfg, owner)
+	}
+	runner := newPrStageMergeRunnerFor(cfg, owner)
+	runner.SetReviewRepo(ownerRepo, !checkoutIsRepo(workdir, ownerRepo))
+	return runner
+}
+
+// checkoutIsRepo reports whether workdir's origin is ownerRepo. An unreadable
+// origin reports false, so the caller treats the repository as foreign.
+func checkoutIsRepo(workdir, ownerRepo string) bool {
+	svc, err := gitpkg.NewService(workdir)
+	if err != nil {
+		return false
+	}
+	return svc.RequireOriginRepo(ownerRepo) == nil
 }
 
 // prMergeClosedIssueRecheck builds the merge-queue poll hook that holds a
