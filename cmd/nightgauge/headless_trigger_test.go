@@ -216,8 +216,7 @@ func headlessGitWorkspace(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	gittest.Run(t, root, "init", "-b", "main")
-	gittest.Run(t, root, "config", "user.email", "headless@example.com")
-	gittest.Run(t, root, "config", "user.name", "Headless Test")
+	gittest.SetConfig(t, root, "user.email", "headless@example.com", "user.name", "Headless Test")
 	for _, dir := range []string{
 		"nightgauge-issue-pickup", "nightgauge-feature-planning", "nightgauge-feature-dev",
 		"nightgauge-feature-validate", "nightgauge-pr-create", "nightgauge-pr-merge",

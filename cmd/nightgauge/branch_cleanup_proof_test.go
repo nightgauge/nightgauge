@@ -229,8 +229,7 @@ func TestRunBranchCleanup_OriginMovedAfterJudgmentIsKept(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other")
 	origin := strings.TrimSpace(gitIn(t, root, "remote", "get-url", "origin"))
 	gitIn(t, filepath.Dir(other), "clone", "-b", branch, origin, other)
-	gitIn(t, other, "config", "user.email", "t@t")
-	gitIn(t, other, "config", "user.name", "t")
+	gittest.SetConfig(t, other, "user.email", "t@t", "user.name", "t")
 	commitFile(t, other, "late.txt", "late\n")
 	gitIn(t, other, "push", "origin", branch)
 

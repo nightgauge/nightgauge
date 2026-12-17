@@ -27,8 +27,7 @@ func recoverRepo(t *testing.T) string {
 	}
 	run("init")
 	run("checkout", "-b", "main")
-	run("config", "user.email", "recover-test@example.com")
-	run("config", "user.name", "Recover Test")
+	gittest.SetConfig(t, dir, "user.email", "recover-test@example.com", "user.name", "Recover Test")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}

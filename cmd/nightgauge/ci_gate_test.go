@@ -16,11 +16,8 @@ import (
 func gateRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, args := range [][]string{
-		{"init", "-q"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "t"},
-	} {
-		gittest.Run(t, dir, args...)
-	}
+	gittest.Run(t, dir, "init", "-q")
+	gittest.SetConfig(t, dir, "user.email", "t@example.com", "user.name", "t")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

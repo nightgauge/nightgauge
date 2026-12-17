@@ -55,8 +55,7 @@ func branchCleanupFixture(t *testing.T) (svc *gitpkg.Service, root string) {
 		t.Fatal(err)
 	}
 	gitIn(t, seed, "init", "-b", "main")
-	gitIn(t, seed, "config", "user.email", "test@test")
-	gitIn(t, seed, "config", "user.name", "test")
+	gittest.SetConfig(t, seed, "user.email", "test@test", "user.name", "test")
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +65,7 @@ func branchCleanupFixture(t *testing.T) (svc *gitpkg.Service, root string) {
 	gitIn(t, seed, "push", "-u", "origin", "main")
 
 	gitIn(t, base, "clone", origin, clone)
-	gitIn(t, clone, "config", "user.email", "test@test")
-	gitIn(t, clone, "config", "user.name", "test")
+	gittest.SetConfig(t, clone, "user.email", "test@test", "user.name", "test")
 
 	resolved, err := filepath.EvalSymlinks(clone)
 	if err != nil {

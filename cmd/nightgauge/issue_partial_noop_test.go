@@ -38,9 +38,10 @@ func noopRepo(t *testing.T) string {
 		}
 	}
 	noopGit(t, dir, "init", "-q", "-b", "main")
-	noopGit(t, dir, "config", "user.email", "test@example.com")
-	noopGit(t, dir, "config", "user.name", "Test")
-	noopGit(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir,
+		"user.email", "test@example.com",
+		"user.name", "Test",
+		"commit.gpgsign", "false")
 	write("scan/scan.go", "package scan\n\nconst ExcludePattern = `^---`\n\nfunc match() bool { return true }\n")
 	noopGit(t, dir, "add", "-A")
 	noopGit(t, dir, "commit", "-qm", "base")

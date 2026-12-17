@@ -69,8 +69,7 @@ func setupCleanupSweepRepo(t *testing.T) cleanupSweepRepo {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	gitIn(t, primary, "init", "-b", "main")
-	gitIn(t, primary, "config", "user.email", "test@test")
-	gitIn(t, primary, "config", "user.name", "test")
+	gittest.SetConfig(t, primary, "user.email", "test@test", "user.name", "test")
 	writeFileT(t, filepath.Join(primary, "README.md"), "seed\n")
 	gitIn(t, primary, "add", "README.md")
 	gitIn(t, primary, "commit", "-m", "chore: seed")
@@ -94,8 +93,7 @@ func setupCleanupSweepRepo(t *testing.T) cleanupSweepRepo {
 	for _, b := range []string{"fix/701-live", "fix/702-rebasing"} {
 		dir := filepath.Join(root, "wt-"+strings.ReplaceAll(b, "/", "-"))
 		gitIn(t, primary, "worktree", "add", "--force", dir, b)
-		gitIn(t, dir, "config", "user.email", "test@test")
-		gitIn(t, dir, "config", "user.name", "test")
+		gittest.SetConfig(t, dir, "user.email", "test@test", "user.name", "test")
 		r.worktrees[b] = dir
 	}
 
