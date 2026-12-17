@@ -31,7 +31,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"testing/fstest"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/opencodeallow"
@@ -84,13 +83,7 @@ func Files() (fs.FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	// fstest.MapFS is the standard library's in-memory fs.FS; it needs no
-	// testing package. It synthesizes the parent directories of each file.
-	tree := make(fstest.MapFS, len(p.Files))
-	for name, data := range p.Files {
-		tree[name] = &fstest.MapFile{Data: data, Mode: 0o600}
-	}
-	return tree, nil
+	return newMemFS(p.Files), nil
 }
 
 // Write copies the shipped plugin tree into dir (created 0700; every file

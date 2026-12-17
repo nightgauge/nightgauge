@@ -618,7 +618,7 @@ guards in `cmd/release-dwarf-check` keep the dependencies out:
 - `TestReleaseCLIDoesNotLinkGoGitSQLiteOrGoTypes` runs `go list -deps` for the
   linux/amd64 CLI and fails, naming the importer, on any `github.com/go-git/`,
   `modernc.org/`, ProtonMail or circl package, or on an exact entry of
-  `unlinkedPackages` (`go/types`).
+  `unlinkedPackages` (`go/types`, `log/slog`, `testing/fstest`).
 - The checker itself fails (exit `1`) a Linux amd64 binary whose stripped size —
   file size less its DWARF sections, `.symtab` and `.strtab` — exceeds 30 MiB.
   `staging.yml` and `release.yml` already run it on every packaged binary.
@@ -638,6 +638,18 @@ replaced the call; `go list -deps` lost only those eight packages, and the CLI
 built with the release flags measures 28.97 MiB. `go/types` is in
 `unlinkedPackages`, so the guard above fails if it returns. Test files may still
 import it.
+
+#### log/slog and testing/fstest (#4197)
+
+The linux/amd64 CLI measured 31,506,729 bytes stripped at `ecdf1e266`, over the
+31,457,280-byte limit. Each package had one production caller: a `slog.Warn` in
+the Copilot adapter and an `fstest.MapFS` serving the OpenCode plugin tree. A
+`log.Print` of the same line (tested byte for byte against `slog.Warn`) and a
+package-local read-only `fs.FS` (tested with `fstest.TestFS`) replaced them.
+`go list -deps` lost only `log/slog`, `log/slog/internal`,
+`log/slog/internal/buffer`, `testing/fstest` and `testing/iotest`, and the CLI
+built with the release flags measures 31,383,849 bytes (29.93 MiB). Both are in
+`unlinkedPackages`; test files may still import them.
 
 ### Cause measurement: the four required variants
 
