@@ -23,6 +23,7 @@ func reviewCapFixture(t *testing.T, commits int) (checkout, worktree string) {
 	checkout = filepath.Join(root, "clone")
 	worktree = filepath.Join(root, "wt")
 	runCapGit(t, root, "init", "-q", "--bare", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	runCapGit(t, root, "clone", "-q", origin, checkout)
 	runCapGit(t, checkout, "checkout", "-q", "-b", "main")
 	runCapGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "base")

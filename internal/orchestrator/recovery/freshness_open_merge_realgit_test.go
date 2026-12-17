@@ -25,6 +25,7 @@ func openMergeRepo(t *testing.T) (string, string) {
 	root := t.TempDir()
 	bare := filepath.Join(root, "origin.git")
 	gittest.Run(t, root, "init", "-q", "--bare", bare)
+	gittest.DisarmReceiveMaintenance(t, bare)
 	ws := filepath.Join(root, "ws")
 	gittest.Run(t, root, "clone", "-q", bare, ws)
 	write := func(content string) {

@@ -39,6 +39,7 @@ func repoWithOrigin(t *testing.T, parent, owner, name string) (string, string) {
 		t.Fatal(err)
 	}
 	gittest.Run(t, origin, "init", "--bare", "--initial-branch=main")
+	gittest.DisarmReceiveMaintenance(t, origin)
 
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)

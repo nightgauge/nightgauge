@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	gh "github.com/nightgauge/nightgauge/internal/github"
+	"github.com/nightgauge/nightgauge/internal/gittest"
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
@@ -31,6 +32,7 @@ func TestEnsureEpicBranchForItem_EpicMergePolicyGate(t *testing.T) {
 			root := gitWorkspace(t)
 			remote := filepath.Join(t.TempDir(), "origin.git")
 			gitIn(t, root, "init", "--bare", remote)
+			gittest.DisarmReceiveMaintenance(t, remote)
 			gitIn(t, root, "remote", "add", "origin", remote)
 			gitIn(t, root, "push", "origin", "main")
 
@@ -69,6 +71,7 @@ func TestEnsureEpicBranchForItem_EpicMergeProbeErrorFailsOpen(t *testing.T) {
 	root := gitWorkspace(t)
 	remote := filepath.Join(t.TempDir(), "origin.git")
 	gitIn(t, root, "init", "--bare", remote)
+	gittest.DisarmReceiveMaintenance(t, remote)
 	gitIn(t, root, "remote", "add", "origin", remote)
 	gitIn(t, root, "push", "origin", "main")
 	calls := 0

@@ -16,6 +16,23 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **feature-dev no longer books success when it changed nothing.** The gate
+  now compares the stage workspace with its state at dispatch. When the tree
+  is unchanged and the plan lists files to change, the stage fails as
+  `dev_worktree_unchanged`, even if an earlier attempt left an uncommitted
+  diff behind (#3533).
+- **Orchestrator tests no longer leave git maintenance running on their bare
+  origins.** Every bare origin that an `internal/orchestrator` fixture
+  creates by hand now disarms receive-side auto-maintenance, so a push cannot fork
+  a detached `git maintenance` that writes the origin after the test returns
+  and fails its temporary-directory cleanup (#3946).
+
+- **`nightgauge run <N>` runs only issue N.** Without `--auto` it no longer
+  loads, runs or rewrites the checkout's persisted queue, so a run started
+  beside the daemon cannot run the daemon's queued issue or record a false
+  crash for it. It also refuses an issue that the daemon or another live
+  process is already running, naming that process, before any stage starts.
+  (#3937)
 - **`npm audit` is clean again (#4182).** The lockfile now resolves `vite`
   8.4.4, outside the range of critical advisory 1253290 (a network-exposed
   Vite dev server could run remote code); it reached the tree only through

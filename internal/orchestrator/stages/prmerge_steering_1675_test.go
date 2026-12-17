@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/execution/codexprovision"
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 // leakedPR builds a bare remote plus a clone on fix/1179-x whose pushed head
@@ -18,6 +19,7 @@ func leakedPR(t *testing.T) (remote, clone string) {
 	t.Helper()
 	remote = t.TempDir()
 	gitOut(t, remote, "init", "-q", "--bare", "-b", "main")
+	gittest.DisarmReceiveMaintenance(t, remote)
 	clone = initRepo(t)
 	gitOut(t, clone, "remote", "add", "origin", remote)
 	gitOut(t, clone, "push", "-q", "origin", "main")

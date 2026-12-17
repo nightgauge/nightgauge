@@ -550,6 +550,7 @@ export type HistoryStageDetail = z.infer<typeof HistoryStageDetailSchema>;
  *  - `git_transport_auth_failed` — a git or forge transport refused the credentials the machine offered (go-git's `invalid auth method` against an SSH remote, `Permission denied (publickey)`, `could not read Username` with prompts disabled, the forge API's `Bad credentials`); environmental, and matched above `premature_turn_end` because the post-condition reason retains that rule's symptom phrase (#878)
  *  - `premature_turn_end` — stage exited 0 but its post-condition gate reported no state change; agent ended its turn on a promise (#74)
  *  - `dev_produced_no_changes` — feature-dev's gate found the stage workspace empty (clean tree, branch level with base) despite the dev context reporting changed files; work was done somewhere the pipeline never reads (#202)
+ *  - `dev_worktree_unchanged` — feature-dev ended with the stage workspace byte-identical to its start while the plan lists files to change; a leftover diff from an earlier attempt no longer books a do-nothing run as success (#3533)
  *  - `dev_handoff_missing` — the inverse: the dev context is absent or empty and git finds the changed files right there; the stage did the work and ended without writing its handoff, so the work must be preserved rather than re-derived (#223)
  *  - `needs_decomposition` — the planning gate found the plan too large for its issue (more files than max_planned_files, or an L/XL plan for an XS/S/M issue); the issue parks before feature-dev (#3684)
  *  - `review_cap_reached` — the independent review reached its round cap with findings standing; the issue parks and the repository keeps dispatching (#2865)
@@ -611,6 +612,7 @@ export const TerminalFailureKindSchema = z.enum([
   "git_transport_auth_failed", // Issue #878 — a git or forge transport refused the credentials the machine offered (go-git's `invalid auth method` against an SSH remote, `Permission denied (publickey)`, `could not read Username` with prompts disabled, the forge API's `Bad credentials`); environment class, unclearable by rerun or a stronger model
   "premature_turn_end", // Issue #74 — stage exited 0 but its gate reported no state change (agent ended its turn on a promise)
   "dev_produced_no_changes", // Issue #202 — feature-dev's gate found the stage workspace empty despite a truthful dev context; work landed where the pipeline never reads
+  "dev_worktree_unchanged", // Issue #3533 — feature-dev changed nothing in its workspace while the plan listed files to change
   "dev_handoff_missing", // Issue #223 — the inverse of the above: the dev context is absent or empty and git finds the changed files in the workspace; the stage did the work and ended without writing its handoff
   "dev_step_cap_reached", // Issue #1651 — feature-dev ran as bounded sub-sessions and spent its session bound with plan tasks still unchecked
   "dev_step_progress_unproven", // Issue #1651 — the feature-dev step loop could not fingerprint the work tree around a step that checked no plan task; environment class

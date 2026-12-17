@@ -865,6 +865,24 @@
       "rationale": "The uncommitted work stays in the worktree; triage must recover it, not chase a crash."
     },
     {
+      "id": "dev-worktree-unchanged-marker",
+      "input": "[dev-worktree-unchanged] feature-dev ended with the stage workspace byte-identical to its start while the plan lists 16 file(s) to create or modify",
+      "expected": "dev_worktree_unchanged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "FeatureDevGate.Verify unchanged-worktree check (#3533)",
+      "rationale": "A stage that changed nothing over a leftover diff was booked a success on #3510. It must classify as its own agent-class kind, not as dev_produced_no_changes (work IS present) or a crash."
+    },
+    {
+      "id": "dev-worktree-unchanged-kind-name",
+      "input": "exit 1: dev_worktree_unchanged",
+      "expected": "dev_worktree_unchanged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "a record carrying the bare kind name, wrapped as `exit <N>: <text>` by internal/orchestrator/scheduler.go",
+      "rationale": "ORDERING. The `exit ` wrapper matches subagent_crash; the kind's own rule must sit ahead of it."
+    },
+    {
       "id": "permission-denied-marker",
       "input": "[permission-denied] the harness refused a foreground sleep wait loop",
       "expected": "permission_denied",

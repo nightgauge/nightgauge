@@ -19,3 +19,16 @@ func TestStageStart_RoundTrip(t *testing.T) {
 		t.Fatalf("StageStart = %v, %v; want %v, true", got, ok, want)
 	}
 }
+
+func TestStageStartFingerprint_RoundTrip(t *testing.T) {
+	if _, ok := StageStartFingerprint(context.Background()); ok {
+		t.Error("unset context reported a fingerprint")
+	}
+	if _, ok := StageStartFingerprint(WithStageStartFingerprint(context.Background(), "")); ok {
+		t.Error("empty fingerprint reported ok")
+	}
+	got, ok := StageStartFingerprint(WithStageStartFingerprint(context.Background(), "abc123"))
+	if !ok || got != "abc123" {
+		t.Errorf("got %q/%v, want abc123/true", got, ok)
+	}
+}

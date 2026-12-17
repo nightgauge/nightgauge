@@ -771,6 +771,20 @@ export const TERMINAL_KIND_TABLE: TerminalKindTable = {
       "why": "A NARROWER premature turn end (#202), so it MUST be matched first: the scheduler wraps every KindNoOp gate reason into a `premature turn end:` string, which means the generic rule below would swallow this kind on every text-classified path and only the gate path would ever report it."
     },
     {
+      "id": "dev-worktree-unchanged",
+      "kind": "dev_worktree_unchanged",
+      "signal": false,
+      "clauses": [
+        [
+          "[dev-worktree-unchanged]"
+        ],
+        [
+          "dev_worktree_unchanged"
+        ]
+      ],
+      "why": "feature-dev ended with the stage workspace byte-identical to its fingerprint at dispatch while planning-N.json lists files to change (#3533). A leftover diff from an earlier attempt satisfies every 'is some work present?' check, so #3510's 31 s do-nothing run was booked a success. Agent class: the stage claimed success over planned work it did not do. Matched beside dev-produced-no-changes, ahead of the generic premature-turn-end and subagent-crash rules that the scheduler's wrappers would otherwise hand it to."
+    },
+    {
       "id": "dev-handoff-missing",
       "kind": "dev_handoff_missing",
       "signal": false,

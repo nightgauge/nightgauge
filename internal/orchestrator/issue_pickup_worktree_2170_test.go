@@ -31,6 +31,7 @@ func pickupRepo(t *testing.T) string {
 	root := gitWorkspace(t)
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	gitIn(t, root, "init", "--bare", "-q", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	gitIn(t, root, "remote", "add", "origin", origin)
 	gitIn(t, root, "push", "-q", "origin", "main")
 	return root

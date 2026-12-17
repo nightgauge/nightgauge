@@ -456,6 +456,7 @@ func setupPRMergeCleanupFixture(t *testing.T) prMergeCleanupFixture {
 	gitRunForCleanupTest(t, mainDir, "commit", "-m", "chore: seed")
 
 	gitRunForCleanupTest(t, root, "clone", "--bare", mainDir, originDir)
+	gittest.DisarmReceiveMaintenance(t, originDir)
 	gitRunForCleanupTest(t, mainDir, "remote", "add", "origin", originDir)
 	gitRunForCleanupTest(t, mainDir, "fetch", "origin")
 

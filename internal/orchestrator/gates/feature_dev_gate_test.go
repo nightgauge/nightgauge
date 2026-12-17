@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,5 +226,79 @@ func TestFeatureDevGate_NoStageStart_Unchanged(t *testing.T) {
 	gr := FeatureDevGate{}.Verify(context.Background(), 42, ws)
 	if gr.TerminalKind != TerminalKindDevTestsFailed {
 		t.Fatalf("TerminalKind = %q, want %q", gr.TerminalKind, TerminalKindDevTestsFailed)
+	}
+}
+
+// #3533: a workspace holding a leftover uncommitted diff (as #3510's did),
+// a fresh dev context, and a planning context listing `planned` files.
+func unchangedWorktreeFixture(t *testing.T, planned []string) (ws, startFP string) {
+	t.Helper()
+	ws = gitRepo(t)
+	writeFile(t, filepath.Join(ws, "src", "changed.go"), "package src // leftover\n")
+	writeFile(t, filepath.Join(ws, "src", "added.go"), "package src\n")
+	writeJSON(t, filepath.Join(layouttest.PipelineDir(t, ws), "planning-42.json"), map[string]any{
+		"files_to_create": []string{},
+		"files_to_modify": planned,
+	})
+	fp, err := WorkTreeFingerprint(ws)
+	if err != nil {
+		t.Fatalf("fingerprint: %v", err)
+	}
+	devContext(t, ws, 42)
+	return ws, fp
+}
+
+func TestFeatureDevGate_WorktreeUnchanged_PlannedFiles_Fails(t *testing.T) {
+	ws, fp := unchangedWorktreeFixture(t, []string{"src/changed.go"})
+	ctx := WithStageStartFingerprint(context.Background(), fp)
+
+	gr := FeatureDevGate{}.Verify(ctx, 42, ws)
+
+	if gr.Passed {
+		t.Fatalf("expected fail: worktree unchanged since dispatch; reason=%q", gr.Reason)
+	}
+	if gr.Kind != KindFail || gr.TerminalKind != TerminalKindDevWorktreeUnchanged {
+		t.Errorf("got Kind=%q TerminalKind=%q, want %q/%q", gr.Kind, gr.TerminalKind, KindFail, TerminalKindDevWorktreeUnchanged)
+	}
+	if !strings.Contains(gr.Reason, "[dev-worktree-unchanged]") {
+		t.Errorf("reason lacks marker: %q", gr.Reason)
+	}
+	// Control: without the start fingerprint the leftover diff passes, which
+	// is exactly how #3510 was booked a success.
+	if base := (FeatureDevGate{}).Verify(context.Background(), 42, ws); !base.Passed {
+		t.Fatalf("control: expected pass without fingerprint; reason=%q", base.Reason)
+	}
+}
+
+func TestFeatureDevGate_WorktreeChanged_SameVerdictAsWithoutFingerprint(t *testing.T) {
+	ws, fp := unchangedWorktreeFixture(t, []string{"src/changed.go"})
+	writeFile(t, filepath.Join(ws, "src", "changed.go"), "package src // this attempt\n")
+
+	with := FeatureDevGate{}.Verify(WithStageStartFingerprint(context.Background(), fp), 42, ws)
+	without := FeatureDevGate{}.Verify(context.Background(), 42, ws)
+
+	if !with.Passed || with.Passed != without.Passed || with.TerminalKind != without.TerminalKind {
+		t.Errorf("with=%v/%q without=%v/%q; want identical passing verdicts", with.Passed, with.TerminalKind, without.Passed, without.TerminalKind)
+	}
+}
+
+func TestFeatureDevGate_WorktreeUnchanged_NothingPlanned_SameVerdictAsWithoutFingerprint(t *testing.T) {
+	ws, fp := unchangedWorktreeFixture(t, []string{})
+
+	with := FeatureDevGate{}.Verify(WithStageStartFingerprint(context.Background(), fp), 42, ws)
+	without := FeatureDevGate{}.Verify(context.Background(), 42, ws)
+
+	if with.Passed != without.Passed || with.TerminalKind != without.TerminalKind || with.Kind != without.Kind {
+		t.Errorf("with=%v/%q without=%v/%q; want identical verdicts", with.Passed, with.TerminalKind, without.Passed, without.TerminalKind)
+	}
+}
+
+func TestFeatureDevGate_WorktreeUnchanged_NoPlanningFile_Unaffected(t *testing.T) {
+	ws, fp := unchangedWorktreeFixture(t, []string{"src/changed.go"})
+	if err := os.Remove(filepath.Join(layouttest.PipelineDir(t, ws), "planning-42.json")); err != nil {
+		t.Fatal(err)
+	}
+	if gr := (FeatureDevGate{}).Verify(WithStageStartFingerprint(context.Background(), fp), 42, ws); !gr.Passed {
+		t.Errorf("expected pass with no planning file; reason=%q", gr.Reason)
 	}
 }
