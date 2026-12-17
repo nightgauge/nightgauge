@@ -8,6 +8,9 @@
     "protobufjs": false
   },
   "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.10"
+    },
     "brace-expansion": "^5.0.8",
     "esbuild": "^0.28.1",
     "ip-address": "^10.2.0",
