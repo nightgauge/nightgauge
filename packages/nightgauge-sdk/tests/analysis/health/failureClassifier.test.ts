@@ -673,3 +673,14 @@ describe("classifyFailureCategory — return type", () => {
     }
   });
 });
+
+describe("classifyFailureCategory — harness permission-check outage (#3941)", () => {
+  it("scores the skillRunner stamp as infrastructure, not agent", () => {
+    const stamp =
+      "[harness-permission-check-unavailable] Claude Code auto-mode permission check unavailable; harness refused tool calls: [auto_mode_unchecked] x";
+    expect(classifyFailureCategory(stamp, "feature-dev")).toBe("infrastructure");
+    expect(classifyFailureCategory("harness_permission_check_unavailable", "feature-dev")).toBe(
+      "infrastructure"
+    );
+  });
+});

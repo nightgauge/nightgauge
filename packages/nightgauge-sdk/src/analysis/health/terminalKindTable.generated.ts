@@ -446,6 +446,20 @@ export const TERMINAL_KIND_TABLE: TerminalKindTable = {
       "why": "The provider rejected the request for billing (#3761): Anthropic's `API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"Your credit balance is too low ...\"}}`. skillRunner stamps `[provider-billing]` on an is_error result envelope that carries it; the raw `billing_error` / `credit balance is too low` clauses cover the Go CLI path, where the reason is the CLI's own `API Error:` line. Before this rule the text fell through to subagent_crash, which retries and charges the lifetime cap for a fault every retry meets unchanged until an operator adds credit or switches authentication, so the kind PARKS. Placed directly above rate-limit-quota-exhausted: grok's 402 `usage balance exhausted` keeps that window kind, and no earlier rule claims billing text (api-connection-lost's `api error` clauses need a connection error code)."
     },
     {
+      "id": "harness-permission-check-unavailable",
+      "kind": "harness_permission_check_unavailable",
+      "signal": true,
+      "clauses": [
+        [
+          "[harness-permission-check-unavailable]"
+        ],
+        [
+          "harness_permission_check_unavailable"
+        ]
+      ],
+      "why": "Claude Code's auto-mode permission check was briefly unavailable, so the harness refused tool calls and ended on an is_error result envelope whose top-level `errors` array carries `[auto_mode_unchecked] ...` (#3941). Both producers stamp `[harness-permission-check-unavailable]` from that array: skillRunner on the extension path and vendorStdoutFailureReason on the Go CLI path. There is deliberately no raw `auto_mode_unchecked` clause: the agent's own `result` prose can carry the token, and only the harness's `errors` array is evidence. Before this rule the agent's closing `result` text fell through to subagent_crash, which charged a lifetime attempt and halted the repository for an outage the next dispatch usually does not meet. The kind is transient: recovered like api_connection_lost with a short per-issue backoff, no lifetime charge and no queue halt. Placed directly below provider-billing so a reason carrying both resolves to billing, which parks."
+    },
+    {
       "id": "rate-limit-quota-exhausted",
       "kind": "rate_limit_quota_exhausted",
       "signal": true,

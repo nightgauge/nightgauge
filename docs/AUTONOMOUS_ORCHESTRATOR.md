@@ -1298,7 +1298,8 @@ halt data has one wire shape rather than two that can drift.
   close.
 - **Environmental, overload and network terminal kinds**:
   `stream_idle_timeout`, `rate_limit_quota_exhausted`, `network_unavailable`,
-  `api_overloaded`, `api_connection_lost`, `github_network_outage`,
+  `api_overloaded`, `api_connection_lost`,
+  `harness_permission_check_unavailable` (#3941), `github_network_outage`,
   `stall_kill`. Unchanged by #1148 and pinned by test — the Go scheduler
   auto-recovers all of them. This skip set predates #1148 and is
   deliberately untouched by it.

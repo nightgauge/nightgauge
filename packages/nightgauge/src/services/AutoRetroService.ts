@@ -592,6 +592,7 @@ const TERMINAL_KIND_CATEGORY: Record<TerminalFailureKind, RetroFailureCategory> 
   // when it clears, and there is nothing in the repo to fix.
   network_unavailable: "infrastructure-outage",
   api_connection_lost: "infrastructure-outage",
+  harness_permission_check_unavailable: "infrastructure-outage",
   model_stream_stalled: "infrastructure-outage",
   // OpenCode 2.x provider failures past the retry bound (#3305).
   adapter_provider_transport: "infrastructure-outage",

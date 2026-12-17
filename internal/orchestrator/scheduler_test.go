@@ -3233,3 +3233,84 @@ func TestQueueRemoveRemoteRun_DetachesARunFromTheOperatorsItem(t *testing.T) {
 		t.Errorf("Items[1] = %+v, want the dequeued #2 still with its dispatch", state.Items[1])
 	}
 }
+
+// TestVendorStdoutFailureReason_AutoModeUnchecked pins #3941 on the Go CLI
+// path: the harness's `errors` marker, not the agent's `result`, is the reason.
+func TestVendorStdoutFailureReason_AutoModeUnchecked(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		stdout   string
+		wantKind string
+		absent   string
+	}{
+		{
+			name:     "errors string entry",
+			stdout:   `{"type":"result","is_error":true,"result":"I finished what I could.","errors":["[auto_mode_unchecked] classifier unavailable"]}`,
+			wantKind: TerminalKindHarnessPermissionCheckUnavailable,
+			absent:   "I finished what I could",
+		},
+		{
+			name:     "errors object entry",
+			stdout:   `{"type":"result","is_error":true,"result":"done","errors":[{"type":"auto_mode_unchecked","message":"permission check unavailable"}]}`,
+			wantKind: TerminalKindHarnessPermissionCheckUnavailable,
+		},
+		{
+			name:     "billing wins",
+			stdout:   `{"type":"result","is_error":true,"result":"API Error: 400","error":{"type":"billing_error","message":"Your credit balance is too low"},"errors":["[auto_mode_unchecked] x"]}`,
+			wantKind: TerminalKindProviderBilling,
+		},
+		{
+			name:     "billing only in result wins",
+			stdout:   `{"type":"result","is_error":true,"result":"API Error: 400 {\"type\":\"billing_error\"} Your credit balance is too low","errors":["[auto_mode_unchecked] x"]}`,
+			wantKind: TerminalKindProviderBilling,
+		},
+		{
+			name:     "model cap in result wins",
+			stdout:   `{"type":"result","is_error":true,"result":"You've reached your Fable limit","errors":["[auto_mode_unchecked] x"]}`,
+			wantKind: TerminalKindModelUnavailable,
+		},
+		{
+			name:     "quota exhaustion in result wins",
+			stdout:   `{"type":"result","is_error":true,"result":"usage balance exhausted","errors":["[auto_mode_unchecked] x"]}`,
+			wantKind: TerminalKindRateLimitQuotaExhausted,
+		},
+		{
+			name:     "token only in result is not reclassified",
+			stdout:   `{"type":"result","is_error":true,"result":"saw auto_mode_unchecked in a log"}`,
+			wantKind: TerminalKindSubagentCrash,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reason := vendorStdoutFailureReason(tt.stdout)
+			if got := ClassifyTerminalKind("exit 1: " + reason); got != tt.wantKind {
+				t.Errorf("reason %q classified %q, want %q", reason, got, tt.wantKind)
+			}
+			if tt.absent != "" && strings.Contains(reason, tt.absent) {
+				t.Errorf("reason %q carries the agent's result text %q", reason, tt.absent)
+			}
+		})
+	}
+	for _, stdout := range []string{
+		`{"type":"result","is_error":true,"result":"Something broke","errors":"auto_mode_unchecked"}`,
+		`{"type":"result","is_error":true,"result":"Something broke","errors":[null,3]}`,
+	} {
+		if got := vendorStdoutFailureReason(stdout); got != "Something broke" {
+			t.Errorf("malformed errors %s: reason = %q, want the result text", stdout, got)
+		}
+	}
+	msgOnly := `{"type":"result","is_error":true,"result":"x","errors":["other",{"message":"[auto_mode_unchecked] down"}]}`
+	if got := vendorStdoutFailureReason(msgOnly); !strings.HasPrefix(got, "[harness-permission-check-unavailable] [auto_mode_unchecked] down") {
+		t.Errorf("message-only object entry: reason = %q", got)
+	}
+	notErr := `{"type":"result","is_error":false,"result":"ok","errors":["[auto_mode_unchecked] x"]}`
+	if got := vendorStdoutFailureReason(notErr); strings.Contains(got, "harness-permission") {
+		t.Errorf("is_error:false envelope reclassified: %q", got)
+	}
+	plain := `{"type":"result","is_error":true,"result":"Something broke"}`
+	if got := vendorStdoutFailureReason(plain); got != "Something broke" {
+		t.Errorf("plain is_error envelope reason = %q, want unchanged", got)
+	}
+}

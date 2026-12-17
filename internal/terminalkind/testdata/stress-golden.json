@@ -676,6 +676,36 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "exit 1: [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[HARNESS-PERMISSION-CHECK-UNAVAILABLE]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "harness_permission_check_unavailable",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "exit 1: harness_permission_check_unavailable",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "HARNESS_PERMISSION_CHECK_UNAVAILABLE",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -3241,6 +3271,11 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | [harness-permission-check-unavailable]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | [rate-limit-quota-exhausted]",
       "kind": "bin_tamper",
       "signal": ""
@@ -3562,6 +3597,11 @@
     },
     {
       "input": "attention required! cloudflare | [provider-billing]",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "attention required! cloudflare | [harness-permission-check-unavailable]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -3891,6 +3931,11 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | [harness-permission-check-unavailable]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | [rate-limit-quota-exhausted]",
       "kind": "host_slept",
       "signal": ""
@@ -4212,6 +4257,11 @@
     },
     {
       "input": "[merge-conflict] | [provider-billing]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | [harness-permission-check-unavailable]",
       "kind": "merge_conflict",
       "signal": ""
     },
@@ -4541,6 +4591,11 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt] | [harness-permission-check-unavailable]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[commit-contract-halt] | [rate-limit-quota-exhausted]",
       "kind": "commit_contract_halt",
       "signal": ""
@@ -4862,6 +4917,11 @@
     },
     {
       "input": "merge-queue-enqueue-exhausted | [provider-billing]",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | [harness-permission-check-unavailable]",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
     },
@@ -5191,6 +5251,11 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-infra-exhausted | [harness-permission-check-unavailable]",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-infra-exhausted | [rate-limit-quota-exhausted]",
       "kind": "merge_queue_infra_failed",
       "signal": ""
@@ -5512,6 +5577,11 @@
     },
     {
       "input": "stage_budget_exceeded: | [provider-billing]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "stage_budget_exceeded: | [harness-permission-check-unavailable]",
       "kind": "budget_exceeded",
       "signal": ""
     },
@@ -5841,6 +5911,11 @@
       "signal": ""
     },
     {
+      "input": "network unavailable: extended github connectivity loss | [harness-permission-check-unavailable]",
+      "kind": "network_unavailable",
+      "signal": ""
+    },
+    {
       "input": "network unavailable: extended github connectivity loss | [rate-limit-quota-exhausted]",
       "kind": "network_unavailable",
       "signal": ""
@@ -6162,6 +6237,11 @@
     },
     {
       "input": "adapter_incompatible | [provider-billing]",
+      "kind": "adapter_incompatible",
+      "signal": ""
+    },
+    {
+      "input": "adapter_incompatible | [harness-permission-check-unavailable]",
       "kind": "adapter_incompatible",
       "signal": ""
     },
@@ -6491,6 +6571,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | [harness-permission-check-unavailable]",
+      "kind": "adapter_provider_no_route",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_no_route | [rate-limit-quota-exhausted]",
       "kind": "adapter_provider_no_route",
       "signal": ""
@@ -6812,6 +6897,11 @@
     },
     {
       "input": "[opencode-provider-failure] adapter_provider_transport | [provider-billing]",
+      "kind": "adapter_provider_transport",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_transport | [harness-permission-check-unavailable]",
       "kind": "adapter_provider_transport",
       "signal": ""
     },
@@ -7141,6 +7231,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_error | [harness-permission-check-unavailable]",
+      "kind": "adapter_provider_error",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_error | [rate-limit-quota-exhausted]",
       "kind": "adapter_provider_error",
       "signal": ""
@@ -7462,6 +7557,11 @@
     },
     {
       "input": "[model-stream-stalled] | [provider-billing]",
+      "kind": "model_stream_stalled",
+      "signal": ""
+    },
+    {
+      "input": "[model-stream-stalled] | [harness-permission-check-unavailable]",
       "kind": "model_stream_stalled",
       "signal": ""
     },
@@ -7791,6 +7891,11 @@
       "signal": "stream_idle_timeout"
     },
     {
+      "input": "stream idle timeout | [harness-permission-check-unavailable]",
+      "kind": "stream_idle_timeout",
+      "signal": "stream_idle_timeout"
+    },
+    {
       "input": "stream idle timeout | [rate-limit-quota-exhausted]",
       "kind": "stream_idle_timeout",
       "signal": "stream_idle_timeout"
@@ -8112,6 +8217,11 @@
     },
     {
       "input": "overloaded | [provider-billing]",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "overloaded | [harness-permission-check-unavailable]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -8441,6 +8551,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "socket connection was closed | [harness-permission-check-unavailable]",
+      "kind": "api_connection_lost",
+      "signal": "api_connection_lost"
+    },
+    {
       "input": "socket connection was closed | [rate-limit-quota-exhausted]",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
@@ -8766,6 +8881,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "[provider-billing] | [harness-permission-check-unavailable]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
       "input": "[provider-billing] | [rate-limit-quota-exhausted]",
       "kind": "provider_billing",
       "signal": "provider_billing"
@@ -9006,6 +9126,336 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[harness-permission-check-unavailable] | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | attention required! cloudflare",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [host-slept]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | merge-queue-enqueue-exhausted",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | merge-queue-infra-exhausted",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | stage_budget_exceeded:",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | network unavailable: extended github connectivity loss",
+      "kind": "network_unavailable",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | adapter_incompatible",
+      "kind": "adapter_incompatible",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "adapter_provider_no_route",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "adapter_provider_transport",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [opencode-provider-failure] adapter_provider_error",
+      "kind": "adapter_provider_error",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [model-stream-stalled]",
+      "kind": "model_stream_stalled",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | stream idle timeout",
+      "kind": "stream_idle_timeout",
+      "signal": "stream_idle_timeout"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | overloaded",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | socket connection was closed",
+      "kind": "api_connection_lost",
+      "signal": "api_connection_lost"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [rate-limit-quota-exhausted]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [adapter-auth-failed]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [environment-halt]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [gate-plugin-missing]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | ai_apicallerror context_length_exceeded",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | not_found_error model",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | pipeline-start-failure issue-closed",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [blocked-dependency]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | architecture approval required",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | github-quota-low",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | github-network-outage",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | secondary rate limit",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [pr-merge-unmerged",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [stage:worktree-containment]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [not-pipeline-actionable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [dev-produced-no-changes]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [dev-worktree-unchanged]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [dev-handoff-missing]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [dev-step-cap-reached]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [dev-step-progress-unproven]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [push-auth-failed]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | premature turn end",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | worktree_uncommitted",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | budget_ceiling_hit",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [runaway-progress-exceeded]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [runaway-ceiling-exceeded]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [cost-cap-exceeded]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | stage-no-output-timeout",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [stage-cap-killed]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [stall-killed]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | pipeline_budget_exceeded",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | schema validation",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [no-changes-produced]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [needs-decomposition]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [review-cap-reached]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [validation-failed]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [validation-inconclusive]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [branch-forked]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [commit-orphaned]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [adapter-permission-rejected]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [permission-denied]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | stage_context_unreadable",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | dev_build_verification_missing",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | dev_build_verification_failed",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [dev-context-stale]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | dev_tests_failed",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | pr_merge_lookup_failed",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | subagent crash",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[rate-limit-quota-exhausted] | [bin-tamper]",
       "kind": "bin_tamper",
       "signal": ""
@@ -9094,6 +9544,11 @@
       "input": "[rate-limit-quota-exhausted] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[rate-limit-quota-exhausted] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[rate-limit-quota-exhausted] | [adapter-auth-failed]",
@@ -9421,6 +9876,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[adapter-auth-failed] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[adapter-auth-failed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -9744,6 +10204,11 @@
       "input": "[environment-halt] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[environment-halt] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[environment-halt] | [rate-limit-quota-exhausted]",
@@ -10071,6 +10536,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[gate-plugin-missing] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[gate-plugin-missing] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -10394,6 +10864,11 @@
       "input": "ai_apicallerror context_length_exceeded | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "ai_apicallerror context_length_exceeded | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "ai_apicallerror context_length_exceeded | [rate-limit-quota-exhausted]",
@@ -10721,6 +11196,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "not_found_error model | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "not_found_error model | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -11044,6 +11524,11 @@
       "input": "pipeline-start-failure issue-closed | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "pipeline-start-failure issue-closed | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "pipeline-start-failure issue-closed | [rate-limit-quota-exhausted]",
@@ -11371,6 +11856,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[blocked-dependency] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[blocked-dependency] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -11694,6 +12184,11 @@
       "input": "architecture approval required | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "architecture approval required | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "architecture approval required | [rate-limit-quota-exhausted]",
@@ -12021,6 +12516,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "github-quota-low | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "github-quota-low | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -12344,6 +12844,11 @@
       "input": "github-network-outage | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "github-network-outage | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "github-network-outage | [rate-limit-quota-exhausted]",
@@ -12671,6 +13176,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "secondary rate limit | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "secondary rate limit | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -12994,6 +13504,11 @@
       "input": "[pr-merge-unmerged | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[pr-merge-unmerged | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[pr-merge-unmerged | [rate-limit-quota-exhausted]",
@@ -13321,6 +13836,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[stage:worktree-containment] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[stage:worktree-containment] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -13644,6 +14164,11 @@
       "input": "[not-pipeline-actionable] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[not-pipeline-actionable] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[not-pipeline-actionable] | [rate-limit-quota-exhausted]",
@@ -13971,6 +14496,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[dev-produced-no-changes] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[dev-produced-no-changes] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -14294,6 +14824,11 @@
       "input": "[dev-worktree-unchanged] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[dev-worktree-unchanged] | [rate-limit-quota-exhausted]",
@@ -14621,6 +15156,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[dev-handoff-missing] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[dev-handoff-missing] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -14944,6 +15484,11 @@
       "input": "[dev-step-cap-reached] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[dev-step-cap-reached] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[dev-step-cap-reached] | [rate-limit-quota-exhausted]",
@@ -15271,6 +15816,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[dev-step-progress-unproven] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[dev-step-progress-unproven] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -15594,6 +16144,11 @@
       "input": "[push-auth-failed] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[push-auth-failed] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[push-auth-failed] | [rate-limit-quota-exhausted]",
@@ -15921,6 +16476,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "premature turn end | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "premature turn end | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -16244,6 +16804,11 @@
       "input": "worktree_uncommitted | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "worktree_uncommitted | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "worktree_uncommitted | [rate-limit-quota-exhausted]",
@@ -16571,6 +17136,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "budget_ceiling_hit | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "budget_ceiling_hit | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -16894,6 +17464,11 @@
       "input": "[runaway-progress-exceeded] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[runaway-progress-exceeded] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[runaway-progress-exceeded] | [rate-limit-quota-exhausted]",
@@ -17221,6 +17796,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[runaway-ceiling-exceeded] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[runaway-ceiling-exceeded] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -17542,6 +18122,11 @@
     },
     {
       "input": "[cost-cap-exceeded] | [provider-billing]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[cost-cap-exceeded] | [harness-permission-check-unavailable]",
       "kind": "budget_exceeded",
       "signal": ""
     },
@@ -17871,6 +18456,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "stage-no-output-timeout | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "stage-no-output-timeout | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -18194,6 +18784,11 @@
       "input": "[stage-cap-killed] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[stage-cap-killed] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[stage-cap-killed] | [rate-limit-quota-exhausted]",
@@ -18521,6 +19116,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[stall-killed] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[stall-killed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -18844,6 +19444,11 @@
       "input": "pipeline_budget_exceeded | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "pipeline_budget_exceeded | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "pipeline_budget_exceeded | [rate-limit-quota-exhausted]",
@@ -19171,6 +19776,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "schema validation | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "schema validation | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -19494,6 +20104,11 @@
       "input": "[no-changes-produced] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[no-changes-produced] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[no-changes-produced] | [rate-limit-quota-exhausted]",
@@ -19821,6 +20436,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[needs-decomposition] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[needs-decomposition] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -20144,6 +20764,11 @@
       "input": "[review-cap-reached] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[review-cap-reached] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[review-cap-reached] | [rate-limit-quota-exhausted]",
@@ -20471,6 +21096,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[validation-failed] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[validation-failed] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -20794,6 +21424,11 @@
       "input": "[validation-inconclusive] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[validation-inconclusive] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[validation-inconclusive] | [rate-limit-quota-exhausted]",
@@ -21121,6 +21756,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[branch-forked] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[branch-forked] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -21444,6 +22084,11 @@
       "input": "[commit-orphaned] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[commit-orphaned] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[commit-orphaned] | [rate-limit-quota-exhausted]",
@@ -21771,6 +22416,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "[adapter-permission-rejected] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "[adapter-permission-rejected] | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -22094,6 +22744,11 @@
       "input": "[permission-denied] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[permission-denied] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[permission-denied] | [rate-limit-quota-exhausted]",
@@ -22421,6 +23076,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "stage_context_unreadable | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "stage_context_unreadable | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -22744,6 +23404,11 @@
       "input": "dev_build_verification_missing | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "dev_build_verification_missing | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "dev_build_verification_missing | [rate-limit-quota-exhausted]",
@@ -23071,6 +23736,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "dev_build_verification_failed | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "dev_build_verification_failed | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -23394,6 +24064,11 @@
       "input": "[dev-context-stale] | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[dev-context-stale] | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[dev-context-stale] | [rate-limit-quota-exhausted]",
@@ -23721,6 +24396,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "dev_tests_failed | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "dev_tests_failed | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -24046,6 +24726,11 @@
       "signal": "provider_billing"
     },
     {
+      "input": "pr_merge_lookup_failed | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
       "input": "pr_merge_lookup_failed | [rate-limit-quota-exhausted]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -24369,6 +25054,11 @@
       "input": "subagent crash | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "subagent crash | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "subagent crash | [rate-limit-quota-exhausted]",
@@ -24704,6 +25394,26 @@
       "input": "usage limit | [provider-billing]",
       "kind": "provider_billing",
       "signal": "provider_billing"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | session limit",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "session limit | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | usage limit",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
+    },
+    {
+      "input": "usage limit | [harness-permission-check-unavailable]",
+      "kind": "harness_permission_check_unavailable",
+      "signal": "harness_permission_check_unavailable"
     },
     {
       "input": "[rate-limit-quota-exhausted] | session limit",

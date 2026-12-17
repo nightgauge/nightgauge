@@ -1151,6 +1151,7 @@ func TestTransientFailuresNeverTripTheCircuitBreaker(t *testing.T) {
 	nonFaultKinds := []string{
 		TerminalKindApiOverloaded,
 		TerminalKindApiConnectionLost,
+		TerminalKindHarnessPermissionCheckUnavailable,
 		TerminalKindStallKill,
 		TerminalKindGitHubQuotaLow,
 		TerminalKindGitHubNetworkOutage,
@@ -6261,5 +6262,56 @@ func TestCompletionTerminalKind_PartialNoOp(t *testing.T) {
 	rs.StageErrors = map[string]string{"feature-dev": "exit 143"}
 	if kind, _, _ := completionTerminalKind(rs, false); kind != TerminalKindOperatorStop {
 		t.Errorf("kind = %q, want %q", kind, TerminalKindOperatorStop)
+	}
+}
+
+// TestOnPipelineComplete_HarnessPermissionCheckUnavailable_TransientNoPause
+// pins #3941: a Claude Code auto-mode permission check outage routes like
+// api_connection_lost — short per-issue backoff, no lifetime-cap increment,
+// no pause, board → Ready.
+func TestOnPipelineComplete_HarnessPermissionCheckUnavailable_TransientNoPause(t *testing.T) {
+	t.Parallel()
+
+	as := &AutonomousScheduler{
+		trustGateOverride: allWritersGate(),
+		config:            AutonomousConfig{MaxConcurrent: 3},
+		state: &AutonomousState{
+			Status:                "running",
+			Running:               []RunningItem{{Repo: "nightgauge/nightgauge", Number: 3941, Title: "harness outage"}},
+			LifetimeIssueFailures: map[string]int{},
+		},
+		rescanCh:             make(chan struct{}, 1),
+		perIssueFailureCount: map[string]int{},
+		retryBackoff:         map[string]retryPlan{},
+	}
+
+	reason := "[harness-permission-check-unavailable] [auto_mode_unchecked] classifier unavailable"
+	if kind := ClassifyTerminalKind(reason); kind != TerminalKindHarnessPermissionCheckUnavailable {
+		t.Fatalf("ClassifyTerminalKind(%q) = %q, want %q", reason, kind, TerminalKindHarnessPermissionCheckUnavailable)
+	}
+	before := time.Now()
+	as.onPipelineComplete("nightgauge/nightgauge", 3941, false, false,
+		TerminalKindHarnessPermissionCheckUnavailable, reason, false)
+	as.drainBackground()
+
+	key := "nightgauge/nightgauge#3941"
+	if got := as.state.LifetimeIssueFailures[key]; got != 0 {
+		t.Errorf("LifetimeIssueFailures = %d, want 0 (transient)", got)
+	}
+	if got := as.perIssueFailureCount[key]; got != 0 {
+		t.Errorf("perIssueFailureCount = %d, want 0", got)
+	}
+	if as.state.Status == "paused" {
+		t.Errorf("autonomous paused; a harness permission-check outage must not halt the queue")
+	}
+	retryAt, ok := retryDeadline(as, key)
+	if !ok {
+		t.Fatalf("expected a per-issue backoff for %q", key)
+	}
+	if wait := retryAt.Sub(before); wait < 3*time.Minute || wait > 8*time.Minute {
+		t.Errorf("backoff = %v, want ~5min", wait)
+	}
+	if !isTransientRevertKind(TerminalKindHarnessPermissionCheckUnavailable) {
+		t.Errorf("isTransientRevertKind = false, want true (board returns to Ready)")
 	}
 }

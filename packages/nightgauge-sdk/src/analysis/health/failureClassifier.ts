@@ -132,6 +132,9 @@ export function classifyFailureCategory(
     // score makes the dogfooding metric describe Anthropic's uptime rather
     // than the pipeline's.
     t.includes("api_connection_lost") ||
+    // #3941: Claude Code's permission-check outage is the harness's, not the agent's.
+    t.includes("harness_permission_check_unavailable") ||
+    t.includes("[harness-permission-check-unavailable]") ||
     (t.includes("api error") && t.includes("connection closed"))
   ) {
     return "infrastructure";
@@ -234,6 +237,7 @@ export type TerminalFailureKind =
   | "github_quota_low" // Issue #3896 — GitHub API quota below headroom at pipeline-start; transient, cooldown until reset
   | "model_stream_stalled" // Issue #2176 — model request never answered past the endpoint's header/chunk timeout; transient, retried without queue pause
   | "api_connection_lost" // Issue #4002 — Anthropic API transport drop (socket close / DNS blip); transient, retried without queue pause
+  | "harness_permission_check_unavailable" // Issue #3941 — Claude Code auto-mode permission check outage; transient, retried without queue pause
   | "github_network_outage" // Issue #4002 — api.github.com unreachable at pipeline-start; transient, short global cooldown
   | "github_rate_limited" // Issue #1391 — GitHub throttled a `gh` call mid-stage (secondary rate limit / emptied primary bucket / 429); transient, short per-issue backoff, no global cooldown
   | "model_unavailable" // Issue #42 — API rejected the selected model (not on plan / unknown / model usage cap); triggers tier-downgrade fallback
@@ -317,6 +321,7 @@ export const ALL_TERMINAL_FAILURE_KINDS: readonly TerminalFailureKind[] = [
   "api_overloaded",
   "github_quota_low",
   "api_connection_lost",
+  "harness_permission_check_unavailable",
   "model_stream_stalled",
   "github_network_outage",
   "github_rate_limited",

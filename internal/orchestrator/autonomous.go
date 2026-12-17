@@ -647,6 +647,7 @@ func isTransientRevertKind(kind string) bool {
 		TerminalKindRateLimitQuotaExhausted,
 		TerminalKindApiOverloaded,
 		TerminalKindApiConnectionLost,
+		TerminalKindHarnessPermissionCheckUnavailable,
 		TerminalKindModelStreamStalled,
 		TerminalKindGitHubRateLimited,
 		TerminalKindGitHubQuotaLow,
@@ -6598,14 +6599,22 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 		// model_stream_stalled (#2176) is the local-endpoint sibling: one
 		// model request went silent past its endpoint's timeout while the
 		// server still answers fresh requests.
+		//
+		// harness_permission_check_unavailable (#3941) is the harness-side
+		// sibling: Claude Code's auto-mode permission check was out, so the
+		// harness refused tool calls. The issue is not at fault.
 		if terminalFailureKind == TerminalKindApiOverloaded ||
 			terminalFailureKind == TerminalKindApiConnectionLost ||
+			terminalFailureKind == TerminalKindHarnessPermissionCheckUnavailable ||
 			terminalFailureKind == TerminalKindModelStreamStalled ||
 			terminalFailureKind == TerminalKindGitHubRateLimited {
 			label := "api-overloaded (Anthropic 529, transient)"
 			switch terminalFailureKind {
 			case TerminalKindApiConnectionLost:
 				label = "api-connection-lost (Anthropic transport drop, transient)"
+			case TerminalKindHarnessPermissionCheckUnavailable:
+				// #3941: Claude Code's auto-mode permission check outage.
+				label = "harness-permission-check-unavailable (Claude Code auto-mode permission check outage, transient)"
 			case TerminalKindModelStreamStalled:
 				label = "model-stream-stalled (model request never answered, transient)"
 			case TerminalKindGitHubRateLimited:
