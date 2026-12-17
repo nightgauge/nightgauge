@@ -27,8 +27,7 @@ func newWipCLIRepo(t *testing.T) *wipCLIRepo {
 	dir := t.TempDir()
 	r := &wipCLIRepo{t: t, dir: dir}
 	r.git("init", "-b", "main")
-	r.git("config", "user.email", "test@test")
-	r.git("config", "user.name", "test")
+	gittest.SetConfig(t, r.dir, "user.email", "test@test", "user.name", "test")
 	r.write("README", "base\n")
 	r.git("add", ".")
 	r.git("commit", "-m", "initial")

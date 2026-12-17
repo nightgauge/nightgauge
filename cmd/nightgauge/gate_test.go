@@ -29,9 +29,10 @@ func gitTestRepo(t *testing.T) string {
 	}
 	run("init")
 	run("checkout", "-b", "main")
-	run("config", "user.email", "gate-test@example.com")
-	run("config", "user.name", "Gate Test")
-	run("config", "status.showUntrackedFiles", "normal")
+	gittest.SetConfig(t, dir,
+		"user.email", "gate-test@example.com",
+		"user.name", "Gate Test",
+		"status.showUntrackedFiles", "normal")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -55,8 +55,7 @@ func sweepRepo(t *testing.T, issue int) (root, worktree string) {
 		t.Fatal(err)
 	}
 	git(seed, "init", "-b", "main")
-	git(seed, "config", "user.email", "test@test")
-	git(seed, "config", "user.name", "test")
+	gittest.SetConfig(t, seed, "user.email", "test@test", "user.name", "test")
 	write(filepath.Join(seed, "README"), "hello\n")
 	git(seed, "add", ".")
 	git(seed, "commit", "-m", "initial")
@@ -64,8 +63,7 @@ func sweepRepo(t *testing.T, issue int) (root, worktree string) {
 	git(seed, "push", "-u", "origin", "main")
 
 	git(base, "clone", origin, clone)
-	git(clone, "config", "user.email", "test@test")
-	git(clone, "config", "user.name", "test")
+	gittest.SetConfig(t, clone, "user.email", "test@test", "user.name", "test")
 
 	resolved, err := filepath.EvalSymlinks(clone)
 	if err != nil {

@@ -29,8 +29,7 @@ func scaffoldWorktreeFixture(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	gittest.Run(t, root, "init", "-b", "main")
-	gittest.Run(t, root, "config", "user.email", "test@test")
-	gittest.Run(t, root, "config", "user.name", "test")
+	gittest.SetConfig(t, root, "user.email", "test@test", "user.name", "test")
 	if err := os.WriteFile(filepath.Join(root, "README"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

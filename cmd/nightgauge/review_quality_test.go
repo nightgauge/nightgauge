@@ -198,7 +198,7 @@ func TestQualityReviewSkipsPathScopedUnitOnGoOnlyDiff(t *testing.T) {
 func TestQualityReviewRunsPathScopedUnitOnNonASCIIPath(t *testing.T) {
 	q, _ := qualityFixture(t, "ui/café/Button.tsx")
 	// Pinned so a git config with core.quotePath=false cannot hide the defect.
-	gittest.Run(t, q.Root, "config", "core.quotePath", "true")
+	gittest.SetConfig(t, q.Root, "core.quotePath", "true")
 	var spawned atomic.Bool
 	q.Runner, q.Stderr = fakeReviewer{agentic: true}, &bytes.Buffer{}
 	q.Spawn = func(_ context.Context, _ adapters.SkillRunner, o adapters.RunOptions, _ string) error {
