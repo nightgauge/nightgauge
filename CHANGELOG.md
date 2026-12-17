@@ -494,6 +494,14 @@ roots` and `skill render` print `plugin refused: <reason>`, the scheduler
 
 ### Security
 
+- **`@vscode/vsce` now resolves a patched `minimatch` (#3808).** vsce 4.1.1 pins
+  `minimatch` `^10.2.6`, inside GHSA-c859-jr93-m5j4 (`>=7.4.0 <=11.0.7`), so the
+  root `package.json` carries a scoped override, `"@vscode/vsce": { "minimatch": "^11.0.10" }`.
+  The floor is 11.0.10 rather than 11.0.8 because GHSA-3924-r96c-gp9w also covers
+  11.0.6 through 11.0.9. Every copy of `minimatch` in the tree is now 11.0.13, and the
+  packaged VSIX file list is unchanged. `npm ls` marks the overridden copy `invalid`
+  against vsce's declared range. That is how npm reports an override, not a broken
+  tree. Remove the override once a `@vscode/vsce` release accepts `minimatch` `>=11.0.10`.
 - **The bin-dir guard now denies every executing sed script it cannot
   evaluate (#4047).** A `sed -f` script the guard can read, alone or joined
   with other `-f` files and `-e` scripts in argument order, is judged as the
