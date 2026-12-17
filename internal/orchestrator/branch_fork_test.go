@@ -51,8 +51,7 @@ func newForkFixture(t *testing.T) *forkFixture {
 
 	work := filepath.Join(root, "work")
 	gittest.Run(t, root, "clone", origin, work)
-	gittest.Run(t, work, "config", "user.email", "test@example.com")
-	gittest.Run(t, work, "config", "user.name", "Test")
+	gittest.SetConfig(t, work, "user.email", "test@example.com", "user.name", "Test")
 	commitFile(t, work, "README.md", "base\n", "base")
 	gittest.Run(t, work, "push", "origin", "main")
 
@@ -68,8 +67,7 @@ func (f *forkFixture) clone() string {
 		dir = filepath.Join(f.root, "other"+string(rune('0'+f.n)))
 	}
 	gittest.Run(f.t, f.root, "clone", f.origin, dir)
-	gittest.Run(f.t, dir, "config", "user.email", "other@example.com")
-	gittest.Run(f.t, dir, "config", "user.name", "Other")
+	gittest.SetConfig(f.t, dir, "user.email", "other@example.com", "user.name", "Other")
 	return dir
 }
 

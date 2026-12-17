@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 // ── Pure rule ─────────────────────────────────────────────────────────────
@@ -248,9 +250,7 @@ func initRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	gitOut(t, dir, "init", "-q", "-b", "main")
-	gitOut(t, dir, "config", "user.email", "test@example.com")
-	gitOut(t, dir, "config", "user.name", "Test")
-	gitOut(t, dir, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, dir, "user.email", "test@example.com", "user.name", "Test", "commit.gpgsign", "false")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

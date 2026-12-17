@@ -137,3 +137,56 @@ func TestMeasureLinesExcludesChangesAddedOnlyToAnAdvancedBase(t *testing.T) {
 		t.Fatalf("MeasureLines with advanced origin/main = %d, %v; want only the 1 feature line", got, err)
 	}
 }
+
+// TestMeasureLinesMemoizesBaseResolution pins #4196: repeated measurements
+// against unchanged refs resolve the merge-base once, a commit or a moved
+// base ref re-resolves it, and the numstat diff always reads the live tree.
+func TestMeasureLinesMemoizesBaseResolution(t *testing.T) {
+	root := t.TempDir()
+	gittest.Run(t, root, "init", "-q", "-b", "main")
+	path := filepath.Join(root, "file.txt")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base\n")
+	gittest.Run(t, root, "add", ".")
+	gittest.Run(t, root, "commit", "-q", "-m", "base")
+	gittest.Run(t, root, "checkout", "-q", "-b", "feature")
+	log := gittest.CountSpawns(t)
+
+	measure := func(want int) {
+		t.Helper()
+		if got, err := MeasureLines(root, "main"); err != nil || got != want {
+			t.Fatalf("MeasureLines = %d, %v; want %d", got, err, want)
+		}
+	}
+	measure(0)
+	write("base\none\n")
+	measure(1) // worktree edit: same merge-base, fresh diff
+	if n := log.Count("merge-base"); n != 1 {
+		t.Fatalf("merge-base spawns on unchanged refs = %d, want 1", n)
+	}
+
+	gittest.Run(t, root, "commit", "-q", "-am", "feature")
+	measure(1)
+	if n := log.Count("merge-base"); n != 2 {
+		t.Fatalf("merge-base spawns after a HEAD commit = %d, want 2", n)
+	}
+
+	// Moving the base ref to the feature tip moves the merge-base with it.
+	gittest.Run(t, root, "update-ref", "refs/heads/main", "HEAD")
+	measure(0)
+	if n := log.Count("merge-base"); n != 3 {
+		t.Fatalf("merge-base spawns after the base ref moved = %d, want 3", n)
+	}
+
+	// A fetch creating the preferred origin/main candidate re-resolves too.
+	gittest.Run(t, root, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+	measure(1)
+	if n := log.Count("merge-base"); n != 4 {
+		t.Fatalf("merge-base spawns after origin/main appeared = %d, want 4", n)
+	}
+}

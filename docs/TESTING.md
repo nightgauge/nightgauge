@@ -887,6 +887,16 @@ the per-stage checks memoized by `internal/gitstate` (#4192): over
 spawns and `diff --name-only` from 2326 to 878, and dropped `stash list`
 (737), `status --porcelain=v1` (719) and `ls-files -v` (704) out of the top 25.
 
+Set fixture config with `gittest.SetConfig(t, dir, k1, v1, k2, v2, …)`, not one
+`git config` per key. It appends to the repository's config file without
+spawning git, and falls back to `git config` for a layout it cannot identify (a
+linked worktree), a missing config file or an unrenderable value. Set each key
+once, on a key the repository does not have: the fast path appends. Moving the
+orchestrator fixtures onto it, and memoizing `actualsize`'s per-stage base and merge-base resolution, took the total from
+23191 to 20908 spawns and `config` from 2304 out of the top 25 (#4196).
+`rev-parse --verify --quiet` (1191 to 1175) and `merge-base` (887 to 879) are
+dominated by branch-fork checks and fixture setup that stay uncached.
+
 ### A test that passes alone and fails in the suite is order-dependent, not flaky
 
 "Flaky" invites a re-run. Order dependence does not go away on a re-run — it

@@ -37,8 +37,7 @@ func mergedWorktreeRepo(t *testing.T, issue int) (string, string) {
 		t.Fatal(err)
 	}
 	gittest.Run(t, seed, "init", "-b", "main")
-	gittest.Run(t, seed, "config", "user.email", "test@test")
-	gittest.Run(t, seed, "config", "user.name", "test")
+	gittest.SetConfig(t, seed, "user.email", "test@test", "user.name", "test")
 	write(filepath.Join(seed, "README"), "hello\n")
 	gittest.Run(t, seed, "add", ".")
 	gittest.Run(t, seed, "commit", "-m", "initial")
@@ -46,8 +45,7 @@ func mergedWorktreeRepo(t *testing.T, issue int) (string, string) {
 	gittest.Run(t, seed, "push", "-u", "origin", "main")
 
 	gittest.Run(t, base, "clone", origin, clone)
-	gittest.Run(t, clone, "config", "user.email", "test@test")
-	gittest.Run(t, clone, "config", "user.name", "test")
+	gittest.SetConfig(t, clone, "user.email", "test@test", "user.name", "test")
 
 	root, err := filepath.EvalSymlinks(clone)
 	if err != nil {

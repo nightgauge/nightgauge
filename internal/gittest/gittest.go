@@ -262,15 +262,13 @@ func ClonedRepo(t testing.TB) (string, string) {
 	seedDir := t.TempDir()
 	ReportWritersOnCleanup(t, seedDir)
 	seed := InitRepo(t, seedDir, "-q", "-b", "main")
-	Run(t, seed, "config", "user.email", "fixture@example.invalid")
-	Run(t, seed, "config", "user.name", "Fixture")
+	SetConfig(t, seed, "user.email", "fixture@example.invalid", "user.name", "Fixture")
 	Run(t, seed, "commit", "-q", "--allow-empty", "-m", "init")
 	Run(t, seed, "push", "-q", origin, "main")
 	clone := t.TempDir()
 	ReportWritersOnCleanup(t, clone)
 	Run(t, clone, "clone", "-q", origin, ".")
-	Run(t, clone, "config", "user.email", "fixture@example.invalid")
-	Run(t, clone, "config", "user.name", "Fixture")
+	SetConfig(t, clone, "user.email", "fixture@example.invalid", "user.name", "Fixture")
 	return clone, origin
 }
 
@@ -292,9 +290,11 @@ var receiveDisarm = [][2]string{
 // regardless of the environment, so it is the only place the disarm holds.
 func DisarmReceiveMaintenance(t testing.TB, repo string) {
 	t.Helper()
-	for _, kv := range receiveDisarm {
-		Run(t, repo, "config", kv[0], kv[1])
+	kv := make([]string, 0, 2*len(receiveDisarm))
+	for _, p := range receiveDisarm {
+		kv = append(kv, p[0], p[1])
 	}
+	SetConfig(t, repo, kv...)
 }
 
 // InitialCommit writes an empty .gitkeep into the checkout at dir and commits

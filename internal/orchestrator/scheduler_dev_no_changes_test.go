@@ -255,8 +255,7 @@ func gitWorkspace(t *testing.T) string {
 	dir := t.TempDir()
 	gitIn(t, dir, "init")
 	gitIn(t, dir, "checkout", "-b", "main")
-	gitIn(t, dir, "config", "user.email", "sched-test@example.com")
-	gitIn(t, dir, "config", "user.name", "Scheduler Test")
+	gittest.SetConfig(t, dir, "user.email", "sched-test@example.com", "user.name", "Scheduler Test")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644); err != nil {
 		t.Fatalf("write README: %v", err)
 	}

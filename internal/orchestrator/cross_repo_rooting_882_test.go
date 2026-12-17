@@ -45,9 +45,7 @@ func repoWithOrigin(t *testing.T, parent, owner, name string) (string, string) {
 		t.Fatal(err)
 	}
 	gittest.Run(t, root, "init", "--initial-branch=main")
-	gittest.Run(t, root, "config", "user.email", "cross-repo-test@example.com")
-	gittest.Run(t, root, "config", "user.name", "Cross Repo Test")
-	gittest.Run(t, root, "config", "commit.gpgsign", "false")
+	gittest.SetConfig(t, root, "user.email", "cross-repo-test@example.com", "user.name", "Cross Repo Test", "commit.gpgsign", "false")
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(name+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

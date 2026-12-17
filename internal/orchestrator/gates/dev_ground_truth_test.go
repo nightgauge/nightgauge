@@ -25,15 +25,14 @@ func gitRepo(t *testing.T) string {
 	dir := t.TempDir()
 	git(t, dir, "init")
 	git(t, dir, "checkout", "-b", "main")
-	git(t, dir, "config", "user.email", "gate-test@example.com")
-	git(t, dir, "config", "user.name", "Gate Test")
+	gittest.SetConfig(t, dir, "user.email", "gate-test@example.com", "user.name", "Gate Test")
 	// Pin the CI default explicitly (#223). A developer machine with
 	// `status.showUntrackedFiles=all` set globally makes porcelain enumerate
 	// untracked files, while CI's default collapses them to a directory entry —
 	// so a gate asserting on file names passed locally and failed in CI. Setting
 	// the restrictive value here means the tests exercise the shape the fleet
 	// actually runs against, on every machine.
-	git(t, dir, "config", "status.showUntrackedFiles", "normal")
+	gittest.SetConfig(t, dir, "status.showUntrackedFiles", "normal")
 	writeFile(t, filepath.Join(dir, "README.md"), "base\n")
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-m", "base")
@@ -276,8 +275,7 @@ func TestFeatureDevGate_GroundTruth_UnresolvableBasePassesOpen(t *testing.T) {
 	ws := t.TempDir()
 	git(t, ws, "init")
 	git(t, ws, "checkout", "-b", "trunk")
-	git(t, ws, "config", "user.email", "gate-test@example.com")
-	git(t, ws, "config", "user.name", "Gate Test")
+	gittest.SetConfig(t, ws, "user.email", "gate-test@example.com", "user.name", "Gate Test")
 	writeFile(t, filepath.Join(ws, "README.md"), "base\n")
 	git(t, ws, "add", ".")
 	git(t, ws, "commit", "-m", "base")
