@@ -435,6 +435,14 @@ const (
 	// not the issue. Issue #202.
 	TerminalKindDevProducedNoChanges = "dev_produced_no_changes"
 
+	// TerminalKindDevWorktreeUnchanged: feature-dev ended with the stage
+	// workspace byte-identical to its fingerprint at dispatch while
+	// planning-N.json lists files to create or modify. Distinct from
+	// DevProducedNoChanges, which asks whether ANY work is present: a leftover
+	// diff from an earlier attempt satisfies that and still booked a 31 s
+	// do-nothing run as success (#3510). Classified `agent`. Issue #3533.
+	TerminalKindDevWorktreeUnchanged = "dev_worktree_unchanged"
+
 	// TerminalKindDevStepCapReached: feature-dev ran as bounded sub-sessions
 	// (#1651) and spent its session bound — the unchecked-task count it
 	// started with, never more than the hard cap — with plan tasks still

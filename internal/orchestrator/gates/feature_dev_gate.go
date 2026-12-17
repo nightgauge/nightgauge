@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -123,6 +124,16 @@ func (FeatureDevGate) Verify(ctx context.Context, issueNumber int, workspace str
 				return false, "[dev-context-stale] dev context is from a prior attempt — not judged on its contents",
 					evidence, KindFail, TerminalKindDevContextStale, nil, 0
 			}
+		}
+
+		// #3533: ask whether THIS attempt changed anything. Every check below
+		// asks only whether some work is present, so a leftover diff from an
+		// earlier attempt passed a stage that exited after 31 s having done
+		// nothing (#3510). Checked before ensureDevHandoff, which would derive
+		// a passing handoff from that leftover diff.
+		if evidence, unchanged := devWorktreeUnchanged(ctx, workspace, issueNumber); unchanged {
+			return false, fmt.Sprintf("[dev-worktree-unchanged] feature-dev ended with the stage workspace byte-identical to its start while the plan lists %s", evidence[len(evidence)-1]),
+				evidence[:len(evidence)-1], KindFail, TerminalKindDevWorktreeUnchanged, nil, 0
 		}
 
 		// #1076: guarantee the handoff EXISTS before judging what it says.
@@ -311,4 +322,52 @@ func (FeatureDevGate) Verify(ctx context.Context, issueNumber int, workspace str
 		}
 		return true, "dev context records file changes, a recorded build verification, and no failing tests", passEvidence, KindOK, "", handoff.Files, handoff.FileCount
 	})
+}
+
+// devWorktreeUnchanged reports whether the stage workspace is byte-identical
+// to its fingerprint at dispatch while planning-{N}.json lists at least one
+// file to create or modify and a diff from an earlier attempt is present
+// (#3533). It fails open: no start fingerprint, an unfingerprintable tree, no
+// work present, or an absent, unreadable or empty plan all report false. With
+// no work present the gate's no-op paths (#202, #3163) own the verdict, and
+// pre-empting them would skip the partial-re-run relap (#1051). On true, the last evidence element is the "N file(s) to create or
+// modify" phrase the reason quotes.
+func devWorktreeUnchanged(ctx context.Context, workspace string, issueNumber int) ([]string, bool) {
+	start, ok := StageStartFingerprint(ctx)
+	if !ok {
+		return nil, false
+	}
+	end, err := WorkTreeFingerprint(workspace)
+	if err != nil || end != start {
+		return nil, false
+	}
+	if work := inspectDevWork(workspace, nil); !work.Determined || !work.HasWork {
+		return nil, false
+	}
+	data, err := os.ReadFile(contextFilePath(workspace, "planning", issueNumber))
+	if err != nil {
+		return nil, false
+	}
+	var plan struct {
+		FilesToCreate []string `json:"files_to_create"`
+		FilesToModify []string `json:"files_to_modify"`
+	}
+	if json.Unmarshal(data, &plan) != nil {
+		return nil, false
+	}
+	planned := append(append([]string{}, plan.FilesToCreate...), plan.FilesToModify...)
+	if len(planned) == 0 {
+		return nil, false
+	}
+	sample := planned
+	if len(sample) > 5 {
+		sample = sample[:5]
+	}
+	return []string{
+		fmt.Sprintf("workspace: %s", workspace),
+		fmt.Sprintf("start tree: %s", start),
+		fmt.Sprintf("end tree: %s", end),
+		fmt.Sprintf("planned files: %d (%s)", len(planned), strings.Join(sample, ", ")),
+		fmt.Sprintf("%d file(s) to create or modify", len(planned)),
+	}, true
 }

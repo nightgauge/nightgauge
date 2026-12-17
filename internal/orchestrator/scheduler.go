@@ -7924,6 +7924,17 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// when the TS SkillRunner doesn't forward its own ElapsedMs (e.g.
 		// deterministic-merge fast path or pre-TS-update builds). Issue #3605.
 		stageStartedAt := time.Now()
+		// #3533: fingerprint the feature-dev workspace before the stage runs,
+		// so its gate can tell "this attempt changed nothing" from "a leftover
+		// diff is present". Fails open: no fingerprint, no check.
+		var stageStartFingerprint string
+		if stage == state.StageFeatureDev {
+			if fp, fpErr := gates.WorkTreeFingerprint(stageWorkspace(runtime, workspaceRoot)); fpErr == nil {
+				stageStartFingerprint = fp
+			} else {
+				log.Printf("[scheduler] #%d feature-dev start fingerprint unavailable: %v", item.Number, fpErr)
+			}
+		}
 
 		// Deterministic-first hook for pr-merge (Issue #3264). Pre-flight via
 		// `gh pr view`; if the PR is already MERGED or clean+mergeable+CI-green,
@@ -8294,7 +8305,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				// the classification runs on the real changed files.
 				// #2637: gates judging a context file need to know whether this
 				// attempt wrote it.
-				gateCtx := gates.WithStageStart(ctx, stageStartedAt)
+				gateCtx := gates.WithStageStartFingerprint(gates.WithStageStart(ctx, stageStartedAt), stageStartFingerprint)
 				if stage == state.StagePRCreate || stage == state.StagePRMerge {
 					gateCtx = s.gateRelaxContext(gateCtx, stage, workspaceRoot, item, runtime)
 				}
@@ -8526,7 +8537,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// error instead of failing, paging, and retrying completed work.
 		if (err != nil || exitCode != 0) && !gateRan && isTerminalStage(stage) {
 			if gate, ok := s.stageGates[stage]; ok && gate != nil {
-				recon := gate.Verify(gates.WithStageStart(ctx, stageStartedAt), item.Number, stageWorkspace(runtime, workspaceRoot))
+				recon := gate.Verify(gates.WithStageStartFingerprint(gates.WithStageStart(ctx, stageStartedAt), stageStartFingerprint), item.Number, stageWorkspace(runtime, workspaceRoot))
 				gateRan = true
 				gateRes = recon
 				runtime.AppendStageGateResult(stage, recon.ToStageGateResult())

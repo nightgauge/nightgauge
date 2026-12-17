@@ -584,6 +584,7 @@ const TERMINAL_KIND_CATEGORY: Record<TerminalFailureKind, RetroFailureCategory> 
   pr_merge_unmerged: "skill-no-op",
   premature_turn_end: "skill-no-op",
   dev_produced_no_changes: "skill-no-op",
+  dev_worktree_unchanged: "skill-no-op",
   dev_build_verification_missing: "skill-no-op",
   dev_handoff_missing: "skill-no-op",
 

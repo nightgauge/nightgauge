@@ -268,6 +268,14 @@ When it fails it reports `dev_produced_no_changes` and names any sibling
 worktree still holding uncommitted work, so the stranded implementation can be
 recovered from the failure record instead of by hand.
 
+A second check asks whether **this attempt** changed anything (#3533). The
+scheduler fingerprints the stage workspace (`WorkTreeFingerprint`) when it
+dispatches feature-dev. If the tree is byte-identical at verify time and
+`planning-N.json` lists files to create or modify, the gate fails with
+`dev_worktree_unchanged` (`KindFail`) before any handoff is derived, so a
+leftover diff from an earlier attempt no longer passes a stage that did
+nothing. No start fingerprint, or a plan listing no files, skips the check.
+
 ## Which statuses satisfy a `blockedBy` edge (#281)
 
 Same theme as the section above — board status is not ground truth without

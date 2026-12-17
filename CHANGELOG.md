@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **feature-dev no longer books success when it changed nothing.** The gate
+  now compares the stage workspace with its state at dispatch. When the tree
+  is unchanged and the plan lists files to change, the stage fails as
+  `dev_worktree_unchanged`, even if an earlier attempt left an uncommitted
+  diff behind (#3533).
 - **Orchestrator tests no longer leave git maintenance running on their bare
   origins.** Every bare origin that an `internal/orchestrator` fixture
   creates by hand now disarms receive-side auto-maintenance, so a push cannot fork
