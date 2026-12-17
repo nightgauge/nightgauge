@@ -3379,7 +3379,9 @@ nightgauge pr-stage resume-point <issue> [--workdir W]
 
 # Refresh a resumed worktree onto origin/<base> before its stages run (#2962);
 # a branch on a merged PR's head is reset to the base, outcome reset_to_base (#4080);
-# exit 0 when it ran, JSON with outcome, merged_pr, skipped and stop_reason
+# a commitless branch's overlapping uncommitted work is stashed, outcome set_aside,
+# naming the entry in stash and the paths in set_aside (#3669);
+# exit 0 when it ran, JSON with outcome, merged_pr, stash, set_aside, skipped and stop_reason
 nightgauge pr-stage refresh-base <issue> [--workdir W]
 
 # Re-check a stage-declared blocked verdict that names a closed issue or PR (#3618):

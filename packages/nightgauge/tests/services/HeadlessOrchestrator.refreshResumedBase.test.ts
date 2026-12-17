@@ -122,6 +122,18 @@ describe("HeadlessOrchestrator — resumed-worktree base refresh (#2962)", () =>
     );
   });
 
+  it("sets aside uncommitted work and continues (#3669)", async () => {
+    const stash = "nightgauge #42: set aside uncommitted work before refreshing onto origin/main";
+    reply({ behind: 1, outcome: "set_aside", stash, set_aside: ["a.txt", "new.txt"] });
+    await expect(orch.refreshResumedBase(42)).resolves.toBeNull();
+    await expect(orch.baseRefreshStop(42, Date.now())).resolves.toBeNull();
+    expect(logger.info).toHaveBeenCalledWith(
+      "Resumed worktree set aside uncommitted work",
+      expect.objectContaining({ stash, paths: ["a.txt", "new.txt"] })
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it("a conflict stops the run before any stage dispatches", async () => {
     reply({
       behind: 1,

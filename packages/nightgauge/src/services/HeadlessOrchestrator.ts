@@ -43,6 +43,9 @@ import { promisify } from "util";
 // rule in eslint.config.js blocks re-introducing the sync variants for
 // any file under packages/nightgauge/src/services/.
 const execFileAsync = promisify(execFile);
+/** `pr-stage refresh-base` outcome for stashed uncommitted work (git.BaseMergeSetAside, #3669). */
+const BASE_REFRESH_SET_ASIDE = "set_aside";
+
 /** Budget for `pr-stage refresh-base`: a fetch plus a merge (#2962). */
 const BASE_REFRESH_TIMEOUT_MS = 120_000;
 /** Budget for `pr-stage recheck-blocker`: up to 10 forge reads plus a base refresh (#3618). */
@@ -6651,6 +6654,8 @@ export class HeadlessOrchestrator implements vscode.Disposable {
         outcome?: unknown;
         skipped?: unknown;
         stop_reason?: unknown;
+        stash?: unknown;
+        set_aside?: unknown;
       };
       if (typeof parsed.skipped === "string" && parsed.skipped !== "") {
         this.logger.warn(BASE_REFRESH_SKIPPED, {
@@ -6665,6 +6670,15 @@ export class HeadlessOrchestrator implements vscode.Disposable {
         behind: parsed.behind,
         outcome: parsed.outcome,
       });
+      if (parsed.outcome === BASE_REFRESH_SET_ASIDE) {
+        // A branch with no commits had uncommitted work overlapping the base;
+        // the binary stashed it and fast-forwarded, so the run continues (#3669).
+        this.logger.info("Resumed worktree set aside uncommitted work", {
+          issueNumber,
+          stash: parsed.stash,
+          paths: parsed.set_aside,
+        });
+      }
       return typeof parsed.stop_reason === "string" && parsed.stop_reason !== ""
         ? parsed.stop_reason
         : null;

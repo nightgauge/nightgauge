@@ -37,6 +37,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -1548,13 +1550,81 @@ func PluginSkillsRootDisplay() string { return pluginSkillsRootDisplay }
 // returns ("", nil) when there is none, ("", *BundleRefusal) when one exists
 // but the bundle trust rule refused it (#4008), and (root, nil) when trusted.
 // The Claude directory follows Claude Code's own rule: $CLAUDE_CONFIG_DIR when
-// set, else ~/.claude.
+// set, else ~/.claude. A found root or a refusal is reused for rootCacheTTL
+// per Claude directory and home (#3669); an absent tree is checked every call.
 func PluginSkillsRoot() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""
 	}
-	return pluginSkillsRoot(os.Getenv(ClaudeConfigDirEnv), home)
+	claudeConfigDir := os.Getenv(ClaudeConfigDirEnv)
+	return pluginRootCache.get(claudeConfigDir+"\x00"+home, func() (string, error) {
+		return pluginSkillsRootFn(claudeConfigDir, home)
+	})
+}
+
+// rootCacheTTL bounds how long a judged skills root is reused. Every stage of
+// every run asks for the bundle and plugin roots, and each answer walks and
+// trust-checks a whole tree (#3669). The trees change only on an extension or
+// plugin update, so a short reuse window removes the repeated walks while a
+// replaced tree is judged again within seconds.
+const rootCacheTTL = 30 * time.Second
+
+// rootCache memoizes one judged skills root per key, the refusal included.
+// "No tree" is not cached: finding that is one stat, and caching it would hide
+// a plugin installed moments later.
+type rootCache struct {
+	mu      sync.Mutex
+	entries map[string]rootCacheEntry
+}
+
+type rootCacheEntry struct {
+	root    string
+	err     error
+	expires time.Time
+}
+
+// rootCacheNow is the clock the caches read; a variable so a test can expire
+// an entry without sleeping.
+var rootCacheNow = time.Now
+
+func (c *rootCache) get(key string, judge func() (string, error)) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := rootCacheNow()
+	if e, ok := c.entries[key]; ok && now.Before(e.expires) {
+		return e.root, e.err
+	}
+	root, err := judge()
+	if root == "" && err == nil {
+		return root, err
+	}
+	if c.entries == nil {
+		c.entries = map[string]rootCacheEntry{}
+	}
+	c.entries[key] = rootCacheEntry{root: root, err: err, expires: now.Add(rootCacheTTL)}
+	return root, err
+}
+
+func (c *rootCache) reset() {
+	c.mu.Lock()
+	c.entries = nil
+	c.mu.Unlock()
+}
+
+var (
+	bundleRootCache rootCache
+	pluginRootCache rootCache
+	// bundleSkillsRootFn and pluginSkillsRootFn are the uncached judges; seams
+	// so a test can count the walks the caches save.
+	bundleSkillsRootFn = bundleSkillsRoot
+	pluginSkillsRootFn = pluginSkillsRoot
+)
+
+// resetRootCaches drops every cached root, for tests.
+func resetRootCaches() {
+	bundleRootCache.reset()
+	pluginRootCache.reset()
 }
 
 // pluginSkillsRoot is PluginSkillsRoot with its environment injected.
@@ -1637,12 +1707,13 @@ func ResolveRoots(in RootInputs) []string {
 // ExecutableBundleRoot is the skills tree beside the running binary. It
 // returns ("", nil) when there is no bundle, ("", *BundleRefusal) when one
 // exists but a trust rule refused it (#3790), and (root, nil) when trusted.
+// A found root or a refusal is reused for rootCacheTTL (#3669).
 func ExecutableBundleRoot() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", nil
 	}
-	return bundleSkillsRoot(exe)
+	return bundleRootCache.get(exe, func() (string, error) { return bundleSkillsRootFn(exe) })
 }
 
 // defaultRoots is DefaultRoots with the executable path, the override and the

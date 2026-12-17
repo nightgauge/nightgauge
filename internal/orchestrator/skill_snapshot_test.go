@@ -462,3 +462,31 @@ func TestStageSkillRootsFreezesThePluginTree(t *testing.T) {
 		t.Fatalf("render after a mid-run install = %q; want the absence frozen", r.Content)
 	}
 }
+
+// TestFrozenPluginSkillsRootLocatesTheLiveTreeOnce is #3669 Part C: once a run
+// has frozen the plugin tree, later stages do not locate (and trust-walk) the
+// live marketplace clone again.
+func TestFrozenPluginSkillsRootLocatesTheLiveTreeOnce(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	thawOnCleanup(t, root)
+	layouttest.MkCheckoutDir(t, root)
+	live := t.TempDir()
+	writeTestFile(t, filepath.Join(live, "nightgauge-x", "SKILL.md"), "v1")
+	calls := 0
+	locate := func() string { calls++; return live }
+
+	first := frozenPluginSkillsRoot(root, locate, 7, "run-p")
+	if first == "" {
+		t.Fatal("first render did not freeze the plugin tree")
+	}
+	for i := 0; i < 3; i++ {
+		if got := frozenPluginSkillsRoot(root, locate, 7, "run-p"); got != first {
+			t.Fatalf("render %d = %q, want the frozen %q", i, got, first)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("live tree located %d times, want once per run", calls)
+	}
+}

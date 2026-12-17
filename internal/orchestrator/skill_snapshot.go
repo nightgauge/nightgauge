@@ -70,7 +70,8 @@ func runSkillSnapshot(workspaceRoot, liveRoot string, issueNumber int, runID str
 	// A worktree with no skills/ at run start is frozen as an empty copy, not
 	// skipped: skipping would let the first render after an earlier stage
 	// created skills/ copy that stage's files into the run's snapshot.
-	return snapshotSkillTree(skillSnapshotsDir, workspaceRoot, filepath.Join(liveRoot, "skills"), issueNumber, runID)
+	live := filepath.Join(liveRoot, "skills")
+	return snapshotSkillTree(skillSnapshotsDir, workspaceRoot, func() string { return live }, issueNumber, runID)
 }
 
 // pluginSnapshotsDir holds the per-run copy of the Claude Code marketplace
@@ -81,30 +82,22 @@ const pluginSnapshotsDir = "skillsnap-plugin"
 // runPluginSkillSnapshot freezes the plugin's skills tree for runID, as
 // runSkillSnapshot freezes the worktree's: Claude Code updates the `#stable`
 // clone in place, so without it a mid-run update would change what later
-// stages of the same run execute (#2813). pluginSkills is the live tree, or ""
-// when the plugin is not installed, which freezes as an empty tree.
-func runPluginSkillSnapshot(workspaceRoot, pluginSkills string, issueNumber int, runID string) (string, error) {
+// stages of the same run execute (#2813). pluginSkills yields the live tree, or
+// "" when the plugin is not installed, which freezes as an empty tree. It is
+// called only when the run has no snapshot yet, so the marketplace tree is
+// located and trust-walked once per run, not once per stage (#3669).
+func runPluginSkillSnapshot(workspaceRoot string, pluginSkills func() string, issueNumber int, runID string) (string, error) {
 	return snapshotSkillTree(pluginSnapshotsDir, workspaceRoot, pluginSkills, issueNumber, runID)
 }
 
 // snapshotSkillTree copies the skills tree at skillsDir ("" or missing: an
 // empty tree) to <checkout>/<kind>/<issue>/<key>/skills once per run.
-func snapshotSkillTree(kind, workspaceRoot, skillsDir string, issueNumber int, runID string) (string, error) {
+// skillsDir is called only when that snapshot does not exist yet.
+func snapshotSkillTree(kind, workspaceRoot string, skillsDir func() string, issueNumber int, runID string) (string, error) {
 	if runID == "" {
 		return "", fmt.Errorf("empty run id")
 	}
 	key := snapshotKey(runID)
-	src, err := "", fmt.Errorf("no skills tree")
-	if skillsDir != "" {
-		src, err = filepath.EvalSymlinks(skillsDir)
-	}
-	if err == nil {
-		if info, statErr := os.Stat(src); statErr != nil || !info.IsDir() {
-			src = ""
-		}
-	} else {
-		src = ""
-	}
 	if issueNumber <= 0 {
 		return "", fmt.Errorf("invalid issue number %d", issueNumber)
 	}
@@ -121,6 +114,14 @@ func snapshotSkillTree(kind, workspaceRoot, skillsDir string, issueNumber int, r
 	dst := filepath.Join(base, key)
 	if info, err := os.Stat(filepath.Join(dst, "skills")); err == nil && info.IsDir() {
 		return dst, nil
+	}
+	src := ""
+	if dir := skillsDir(); dir != "" {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			if info, statErr := os.Stat(resolved); statErr == nil && info.IsDir() {
+				src = resolved
+			}
+		}
 	}
 
 	tmp, err := os.MkdirTemp(base, key+".tmp-")

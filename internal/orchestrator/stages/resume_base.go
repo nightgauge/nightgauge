@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	gitpkg "github.com/nightgauge/nightgauge/internal/git"
 )
@@ -35,12 +36,17 @@ type BaseRefresh struct {
 	// MergedPR is the merged PR whose head the branch sat on when the refresh
 	// reset it to the base (git.BaseMergeResetToBase, #4080).
 	MergedPR int `json:"merged_pr,omitempty"`
+	// Stash is the message of the stash entry holding uncommitted work the
+	// refresh set aside (git.BaseMergeSetAside, #3669).
+	Stash string `json:"stash,omitempty"`
+	// SetAside lists every uncommitted or untracked path that was stashed.
+	SetAside []string `json:"set_aside,omitempty"`
 }
 
 // Advanced reports whether the refresh moved the branch onto a newer base.
 func (r BaseRefresh) Advanced() bool {
 	return r.Outcome == gitpkg.BaseMergeMerged || r.Outcome == gitpkg.BaseMergeChangelogResolved ||
-		r.Outcome == gitpkg.BaseMergeResetToBase
+		r.Outcome == gitpkg.BaseMergeResetToBase || r.Outcome == gitpkg.BaseMergeSetAside
 }
 
 // ConflictReason is the stop reason for a conflicting refresh, or "" when
@@ -80,6 +86,11 @@ func (r BaseRefresh) ConflictReason() string {
 // that work as a squash commit, so merging it again conflicts on any later
 // edit to the same files. See resetMergedHead for the exact conditions; it
 // deletes origin/<branch> only when that ref is the merged PR's head.
+//
+// A branch with no commits of its own whose uncommitted work overlaps the
+// base (a run stopped at the review cap, #3669) sets that work aside in a
+// stash entry named for the issue and the date, then fast-forwards; see
+// setAside. A branch with commits still stops on such an overlap.
 //
 // Conflicts confined to CHANGELOG.md files are resolved as a union
 // (git.ResolveChangelogUnion, #2560). Any other conflict aborts the merge,
@@ -127,6 +138,9 @@ func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (B
 	if overlap, err := dirtyOverlap(ctx, workdir, remote); err != nil {
 		return res, fmt.Errorf("compare uncommitted work with %s: %w", remote, err)
 	} else if len(overlap) > 0 {
+		if res.Ahead == 0 {
+			return setAside(ctx, workdir, issueNumber, res, remote, time.Now()), nil
+		}
 		res.ConflictFiles = overlap
 		return stopped(res, "uncommitted changes touch files the base also changed"), nil
 	}
@@ -278,6 +292,35 @@ func resetMergedHead(ctx context.Context, workdir, branch, remote string) (int, 
 	return pr, true
 }
 
+// setAside stashes every uncommitted and untracked path of a branch with no
+// commits of its own, then fast-forwards it to remote (#3669). The work was
+// left by an earlier run, typically one stopped at the review cap, and would
+// otherwise stop every resume at pipeline-start. The stash entry is never
+// popped; its message names the issue and the date so `git stash list` finds
+// it. A failed stash leaves the tree as found; a failed fast-forward after the
+// stash stops the run with a reason naming the entry.
+func setAside(ctx context.Context, workdir string, issueNumber int, res BaseRefresh, remote string, now time.Time) BaseRefresh {
+	paths, err := dirtyPaths(ctx, workdir)
+	if err != nil {
+		return stopped(res, "cannot list uncommitted work to set aside: "+err.Error())
+	}
+	msg := fmt.Sprintf("nightgauge #%d: set aside uncommitted work before refreshing onto %s (%s UTC)",
+		issueNumber, remote, now.UTC().Format("2006-01-02"))
+	if out, err := gitCombined(ctx, workdir, "stash", "push", "-u", "-m", msg); err != nil {
+		return stopped(res, "could not stash uncommitted work: "+firstLine(out))
+	}
+	if out, err := gitCombined(ctx, workdir, "merge", "--ff-only", remote); err != nil {
+		return stopped(res, fmt.Sprintf("uncommitted work was stashed as %q but the fast-forward failed: %s",
+			msg, firstLine(out)))
+	}
+	res.Outcome = gitpkg.BaseMergeSetAside
+	res.Stash = msg
+	res.SetAside = paths
+	log.Printf("#%d: set aside uncommitted work in stash %q before refreshing onto %s: %s",
+		issueNumber, msg, remote, strings.Join(paths, ", "))
+	return res
+}
+
 // stopped books a merge git refused without naming a conflicted path.
 func stopped(res BaseRefresh, why string) BaseRefresh {
 	res.Outcome = gitpkg.BaseMergeConflict
@@ -298,30 +341,13 @@ func autostashLeftover(out string) string {
 // dirtyOverlap lists the uncommitted or untracked paths that remote changed
 // since it forked from HEAD.
 func dirtyOverlap(ctx context.Context, workdir, remote string) ([]string, error) {
-	// Untrimmed: a porcelain entry's leading status column may be a space.
-	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain", "-z", "--untracked-files=all")
-	cmd.Dir = workdir
-	raw, err := cmd.Output()
-	if err != nil {
+	paths, err := dirtyPaths(ctx, workdir)
+	if err != nil || len(paths) == 0 {
 		return nil, err
 	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
 	dirty := map[string]bool{}
-	entries := strings.Split(string(raw), "\x00")
-	for i := 0; i < len(entries); i++ {
-		e := entries[i]
-		if len(e) < 4 {
-			continue
-		}
-		dirty[e[3:]] = true
-		if e[0] == 'R' || e[0] == 'C' {
-			i++ // the rename's source path follows
-			if i < len(entries) {
-				dirty[entries[i]] = true
-			}
-		}
+	for _, p := range paths {
+		dirty[p] = true
 	}
 	changed, err := gitOutput(ctx, workdir, "diff", "--name-only", "-z", "HEAD..."+remote)
 	if err != nil {
@@ -334,6 +360,37 @@ func dirtyOverlap(ctx context.Context, workdir, remote string) ([]string, error)
 		}
 	}
 	return overlap, nil
+}
+
+// dirtyPaths lists the uncommitted and untracked paths, a rename's source
+// included, in status order.
+func dirtyPaths(ctx context.Context, workdir string) ([]string, error) {
+	// Untrimmed: a porcelain entry's leading status column may be a space.
+	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain", "-z", "--untracked-files=all")
+	cmd.Dir = workdir
+	raw, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var paths []string
+	entries := strings.Split(string(raw), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		paths = append(paths, e[3:])
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // the rename's source path follows
+			if i < len(entries) && entries[i] != "" {
+				paths = append(paths, entries[i])
+			}
+		}
+	}
+	return paths, nil
 }
 
 func mergeInProgress(ctx context.Context, workdir string) bool {

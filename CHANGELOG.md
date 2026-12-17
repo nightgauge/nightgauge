@@ -16,6 +16,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A resumed run no longer fails on work an earlier run left uncommitted.**
+  When a run stopped at the review cap left uncommitted edits to files the base
+  has since changed, and its branch had no commits of its own, the restart
+  failed at pipeline-start with a merge conflict. The refresh now stashes that
+  work under a message naming the issue and the date (find it with
+  `git stash list`), fast-forwards to the base, logs what it set aside, and
+  continues. A run also locates the plugin skills tree once instead of once
+  per stage, and reuses a trust verdict on the bundled or plugin tree for up to
+  30 seconds (#3669).
+
 - **Extension-run stages now receive the stored provider key.** The key gate
   read its machine-tier scope through the first workspace root it saw, and the
   autonomous scheduler's root has no project config, so every stage got no
