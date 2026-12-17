@@ -16,6 +16,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The orchestrator stops re-running the same git checks after every stage.**
+  The default-base `git diff --name-only`, the protected-path `git status` and
+  `git ls-files -v`, and the exit record's `git stash list` are now cached on a
+  fingerprint of the repository state (HEAD, index, refs, the protected files
+  and the stash reflog), read from files after one cached git-dir lookup. Any change to that state
+  re-runs them; a repository the fingerprint cannot describe runs them every
+  time, as before (#4192).
 - **`nightgauge serve status` no longer starts a second daemon.** `serve` and
   `forge webhook serve` take no positional arguments, so a stray word such as
   `status` now fails with a usage error before anything starts. Previously it

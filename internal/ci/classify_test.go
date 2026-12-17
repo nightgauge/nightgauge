@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 func TestClassifyForCIPRHeavy(t *testing.T) {
@@ -138,5 +140,32 @@ func TestWorkflowReadingTestPackagesComplete(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #4192: the default-base diff is memoized. A commit between two calls must
+// be observed by the second.
+func TestChangedFilesAgainstDefaultBase_ObservesACommitBetweenCalls(t *testing.T) {
+	ws := t.TempDir()
+	gittest.Run(t, ws, "init", "-q", "-b", "main")
+	gittest.InitialCommit(t, ws)
+	gittest.Run(t, ws, "checkout", "-q", "-b", "feat")
+	if files, ok := ChangedFilesAgainstDefaultBaseResolved(ws); !ok || len(files) != 0 {
+		t.Fatalf("fresh branch: files=%v resolved=%v", files, ok)
+	}
+	if added := AddedFilesAgainstDefaultBase(ws); len(added) != 0 {
+		t.Fatalf("fresh branch: added = %v", added)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "new.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, ws, "add", "new.go")
+	gittest.Run(t, ws, "commit", "-q", "-m", "add")
+	files, ok := ChangedFilesAgainstDefaultBaseResolved(ws)
+	if !ok || len(files) != 1 || files[0] != "new.go" {
+		t.Fatalf("after commit: files=%v resolved=%v, want [new.go]", files, ok)
+	}
+	if added := AddedFilesAgainstDefaultBase(ws); len(added) != 1 || added[0] != "new.go" {
+		t.Fatalf("added = %v, want [new.go]", added)
 	}
 }

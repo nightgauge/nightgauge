@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/nightgauge/nightgauge/internal/gitstate"
 	changeClassifier "github.com/nightgauge/nightgauge/internal/intelligence/changeClassifier"
 )
 
@@ -216,15 +217,35 @@ func ChangedFilesAgainstDefaultBase(workdir string) []string {
 // for it an unresolvable base must mean "cannot verify, pass" rather than
 // "verified empty, fail". Collapsing the two there would fail every dev stage
 // in any repo whose default branch is not main.
+//
+// The answer is memoized on the repository state it reads (#4192): the
+// orchestrator asks it several times after every stage, and the workspace
+// rarely moves between asks. A commit, an index write, a base-ref update or a
+// packed-refs rewrite invalidates it; a state gitstate cannot fingerprint
+// runs git every time.
 func ChangedFilesAgainstDefaultBaseResolved(workdir string) (files []string, resolved bool) {
-	for _, base := range DefaultDiffBases {
-		files, err := ChangedFilesFromGit(workdir, base, "HEAD")
-		if err != nil {
-			continue
-		}
-		return files, true
-	}
-	return nil, false
+	r, _ := gitstate.Cached("ci.changed", workdir, gitstate.Inputs{Refs: DefaultDiffBases},
+		func() (baseDiff, error) {
+			for _, base := range DefaultDiffBases {
+				files, err := ChangedFilesFromGit(workdir, base, "HEAD")
+				if err != nil {
+					continue
+				}
+				return baseDiff{files: files, resolved: true}, nil
+			}
+			return baseDiff{}, nil
+		}, cloneBaseDiff)
+	return r.files, r.resolved
+}
+
+// baseDiff is a memoized default-base diff.
+type baseDiff struct {
+	files    []string
+	resolved bool
+}
+
+func cloneBaseDiff(d baseDiff) baseDiff {
+	return baseDiff{files: gitstate.CloneSlice[string](d.files), resolved: d.resolved}
 }
 
 // AddedFilesAgainstDefaultBase lists only the files the checked-out branch
@@ -232,15 +253,20 @@ func ChangedFilesAgainstDefaultBaseResolved(workdir string) (files []string, res
 // (`--diff-filter=A`). A file that already exists on the base is not here, so a
 // modified test is never reported as one this change introduced (#2941).
 // Fail-safe like ChangedFilesAgainstDefaultBase: no resolvable base is nil.
+// Memoized like ChangedFilesAgainstDefaultBaseResolved.
 func AddedFilesAgainstDefaultBase(workdir string) []string {
-	for _, base := range DefaultDiffBases {
-		files, err := diffNames(workdir, base, "HEAD", "--diff-filter=A")
-		if err != nil {
-			continue
-		}
-		return files
-	}
-	return nil
+	files, _ := gitstate.Cached("ci.added", workdir, gitstate.Inputs{Refs: DefaultDiffBases},
+		func() ([]string, error) {
+			for _, base := range DefaultDiffBases {
+				files, err := diffNames(workdir, base, "HEAD", "--diff-filter=A")
+				if err != nil {
+					continue
+				}
+				return files, nil
+			}
+			return nil, nil
+		}, gitstate.CloneSlice[string])
+	return files
 }
 
 // ChangedFilesFromGit returns the files changed between base and head via

@@ -2,10 +2,12 @@ package gates
 
 import (
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/ci"
+	"github.com/nightgauge/nightgauge/internal/gitstate"
 )
 
 // ProtectedPathsGateName names the protected-path check on the run record.
@@ -44,9 +46,7 @@ func CheckProtectedPaths(workspace string) GateResult {
 	}
 
 	hits := map[string]bool{}
-	args := append([]string{"status", "--porcelain=v1", "--untracked-files=all", "--"},
-		PipelineProtectedPaths...)
-	status, err := gitOutput(workspace, args...)
+	local, err := protectedWorktreeHits(workspace)
 	if err != nil {
 		res.Passed = true
 		res.Kind = KindOK
@@ -54,21 +54,8 @@ func CheckProtectedPaths(workspace string) GateResult {
 		res.DurationMs = time.Since(start).Milliseconds()
 		return res
 	}
-	for _, p := range statusPaths(status) {
-		if isPipelineProtected(p) {
-			hits[p] = true
-		}
-	}
-	// A skip-worktree or assume-unchanged bit hides a working-tree edit from
-	// `git status`; `ls-files -v` prints any tag other than `H` for such a
-	// path, so a hidden protected path counts as changed.
-	lsArgs := append([]string{"ls-files", "-v", "--"}, PipelineProtectedPaths...)
-	if ls, lsErr := gitOutput(workspace, lsArgs...); lsErr == nil {
-		for _, line := range strings.Split(strings.TrimRight(ls, "\n"), "\n") {
-			if len(line) > 2 && line[0] != 'H' && isPipelineProtected(line[2:]) {
-				hits[line[2:]] = true
-			}
-		}
+	for _, p := range local {
+		hits[p] = true
 	}
 	if committed, ok := ci.ChangedFilesAgainstDefaultBaseResolved(workspace); ok {
 		for _, p := range committed {
@@ -108,4 +95,62 @@ func isPipelineProtected(path string) bool {
 		}
 	}
 	return false
+}
+
+// protectedStateInputs are the files beyond HEAD, the index and the refs that
+// `git status` and `ls-files -v` read for the protected paths: the paths
+// themselves, and the repository's ignore files that could hide an untracked
+// one (each .gitignore from the root down to the path's directory, and
+// info/exclude). A global core.excludesFile is not hashed.
+func protectedStateInputs() gitstate.Inputs {
+	seen := map[string]bool{}
+	var files []string
+	for _, p := range PipelineProtectedPaths {
+		for d := path.Dir(p); ; d = path.Dir(d) {
+			ignore := path.Join(d, ".gitignore")
+			if !seen[ignore] {
+				seen[ignore] = true
+				files = append(files, ignore)
+			}
+			if d == "." || d == "/" {
+				break
+			}
+		}
+	}
+	files = append(files, PipelineProtectedPaths...)
+	return gitstate.Inputs{WorktreeFiles: files, CommonFiles: []string{"info/exclude"}}
+}
+
+// protectedWorktreeHits lists the protected paths the working tree or index
+// changes: `git status` covers an edit, a staged change and a deletion, and
+// `ls-files -v` a skip-worktree or assume-unchanged bit that hides an edit
+// from status. The pair is memoized on the repository state and the protected
+// files' content (#4192), because the scheduler runs it after every stage. An
+// error means status failed: the workspace is not a git repository.
+func protectedWorktreeHits(workspace string) ([]string, error) {
+	return gitstate.Cached("gates.protected", workspace, protectedStateInputs(),
+		func() ([]string, error) {
+			args := append([]string{"status", "--porcelain=v1", "--untracked-files=all", "--"},
+				PipelineProtectedPaths...)
+			status, err := gitOutput(workspace, args...)
+			if err != nil {
+				return nil, err
+			}
+			var hits []string
+			for _, p := range statusPaths(status) {
+				if isPipelineProtected(p) {
+					hits = append(hits, p)
+				}
+			}
+			// `ls-files -v` prints any tag other than `H` for a hidden path.
+			lsArgs := append([]string{"ls-files", "-v", "--"}, PipelineProtectedPaths...)
+			if ls, lsErr := gitOutput(workspace, lsArgs...); lsErr == nil {
+				for _, line := range strings.Split(strings.TrimRight(ls, "\n"), "\n") {
+					if len(line) > 2 && line[0] != 'H' && isPipelineProtected(line[2:]) {
+						hits = append(hits, line[2:])
+					}
+				}
+			}
+			return hits, nil
+		}, gitstate.CloneSlice[string])
 }
