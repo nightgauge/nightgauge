@@ -432,13 +432,24 @@ func (p *ProjectService) SetIterationField(ctx context.Context, itemID, fieldNam
 
 // SyncStatus updates the Status field for an issue identified by number.
 func (p *ProjectService) SyncStatus(ctx context.Context, owner, repo string, issueNumber int, status string) error {
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
-	if err != nil {
-		return err
-	}
+	_, err := p.SyncStatusReturningPrevious(ctx, owner, repo, issueNumber, status)
+	return err
+}
 
-	mapped := mapStatusLabel(status)
-	return p.SetSingleSelectField(ctx, itemID, "Status", mapped)
+// SyncStatusReturningPrevious updates the Status field like SyncStatus and
+// returns the Status the item held before the write. The previous value comes
+// from the same query that finds the item, so the board item is read once.
+func (p *ProjectService) SyncStatusReturningPrevious(
+	ctx context.Context, owner, repo string, issueNumber int, status string,
+) (string, error) {
+	itemID, previous, err := p.findItem(ctx, owner, repo, issueNumber)
+	if err != nil {
+		return "", err
+	}
+	if err := p.SetSingleSelectField(ctx, itemID, "Status", mapStatusLabel(status)); err != nil {
+		return "", err
+	}
+	return previous, nil
 }
 
 // SyncIteration updates the Iteration field for an issue identified by number.
@@ -748,15 +759,22 @@ func (p *ProjectService) SnapshotFields(ctx context.Context) (*FieldsSnapshot, e
 // Uses the issue's projectItems connection for O(1) lookup instead of
 // paginating through all project items.
 func (p *ProjectService) findItemID(ctx context.Context, owner, repo string, issueNumber int) (string, error) {
+	id, _, err := p.findItem(ctx, owner, repo, issueNumber)
+	return id, err
+}
+
+// findItem returns the issue's project item ID and its current Status name
+// ("" when unset) from one issueProjectItems query.
+func (p *ProjectService) findItem(ctx context.Context, owner, repo string, issueNumber int) (string, string, error) {
 	if err := p.ensureFields(ctx); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	// Fast path: query the issue's projectItems connection directly.
 	// This is a single API call regardless of how many items are on the board.
 	graphQLIssueNumber, err := checkedGraphQLInt("issue number", issueNumber)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var q issueProjectItemsQuery
 	vars := map[string]interface{}{
@@ -766,16 +784,16 @@ func (p *ProjectService) findItemID(ctx context.Context, owner, repo string, iss
 	}
 
 	if err := p.client.query(ctx, &q, vars); err != nil {
-		return "", fmt.Errorf("find project item for issue #%d: %w", issueNumber, err)
+		return "", "", fmt.Errorf("find project item for issue #%d: %w", issueNumber, err)
 	}
 
 	for _, item := range q.Repository.Issue.ProjectItems.Nodes {
 		if int(item.Project.Number) == p.projectNumber {
-			return string(item.ID), nil
+			return string(item.ID), string(item.Status.SingleSelect.Name), nil
 		}
 	}
 
-	return "", fmt.Errorf("%w: issue #%d (%s/%s) on project board %s/%d",
+	return "", "", fmt.Errorf("%w: issue #%d (%s/%s) on project board %s/%d",
 		ErrIssueNotOnBoard, issueNumber, owner, repo, p.owner, p.projectNumber)
 }
 

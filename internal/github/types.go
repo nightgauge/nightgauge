@@ -874,6 +874,13 @@ type issueProjectItemsQuery struct {
 					Project struct {
 						Number graphql.Int
 					}
+					// The item's current Status, read in the same query so a
+					// status write can report what it replaced (#3670).
+					Status struct {
+						SingleSelect struct {
+							Name graphql.String
+						} `graphql:"... on ProjectV2ItemFieldSingleSelectValue"`
+					} `graphql:"status: fieldValueByName(name: \"Status\")"`
 				}
 			} `graphql:"projectItems(first: 10)"`
 		} `graphql:"issue(number: $number)"`

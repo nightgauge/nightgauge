@@ -466,6 +466,41 @@ type queueReviewHold struct{ out ReviewGateOutcome }
 
 func (h *queueReviewHold) Error() string { return "review holds the merge: " + h.out.Reason }
 
+// readLedger reads the review ledger, from memory when the runner is
+// bound to a foreign repository (SetReviewRepo).
+func (r *DeterministicRunner) readLedger(workdir string, issueNumber int) (ReviewLedger, error) {
+	if r.memLedger != nil {
+		l := *r.memLedger
+		if l.Filed != nil {
+			filed := make(map[string]int, len(l.Filed))
+			for k, v := range l.Filed {
+				filed[k] = v
+			}
+			l.Filed = filed
+		}
+		return l, nil
+	}
+	return LoadReviewLedger(workdir, issueNumber)
+}
+
+// writeLedger writes the review ledger, to memory when the runner is
+// bound to a foreign repository (SetReviewRepo).
+func (r *DeterministicRunner) writeLedger(workdir string, issueNumber int, l ReviewLedger) error {
+	if r.memLedger != nil {
+		*r.memLedger = l
+		return nil
+	}
+	return saveReviewLedger(workdir, issueNumber, l)
+}
+
+// reviewFilingRepo is the owner/repo review findings are filed in.
+func (r *DeterministicRunner) reviewFilingRepo(workdir string, issueNumber int) string {
+	if r.reviewRepo != "" {
+		return r.reviewRepo
+	}
+	return readPRContextRepo(workdir, issueNumber)
+}
+
 // QueueReviewRecheck returns the merge-queue poll hook (#2834), or nil for a
 // nil reader. Both the orchestrator's awaitMergeQueue and `nightgauge pr
 // merge` install it, so there is one re-check (#3482). The enqueue gate reads the review once,
@@ -487,7 +522,7 @@ func (r *DeterministicRunner) QueueReviewRecheck(rc ReviewReader, workdir string
 		if !found || !comment.UpdatedAt.After(seenAt) {
 			return nil
 		}
-		ledger, err := LoadReviewLedger(workdir, issueNumber)
+		ledger, err := r.readLedger(workdir, issueNumber)
 		if err != nil {
 			log.Printf("pr-merge: queue-wait review ledger for #%d unreadable, not holding: %v", issueNumber, err)
 			return nil
@@ -604,7 +639,7 @@ func (r *DeterministicRunner) fileReviewFindings(ctx context.Context, workdir st
 		return filed, errors.New("no issue filer is configured")
 	}
 
-	res, fileErr := r.reviewFiling(ctx, workdir, readPRContextRepo(workdir, issueNumber), capture)
+	res, fileErr := r.reviewFiling(ctx, workdir, r.reviewFilingRepo(workdir, issueNumber), capture)
 	if res == nil {
 		if fileErr == nil {
 			fileErr = errors.New("filer returned no result")
@@ -637,7 +672,7 @@ func (r *DeterministicRunner) fileReviewFindings(ctx context.Context, workdir st
 			problems = append(problems, fmt.Sprintf("%s %s %s", it.Outcome, it.ID, it.Detail))
 		}
 	}
-	if err := saveReviewLedger(workdir, issueNumber, ledger); err != nil {
+	if err := r.writeLedger(workdir, issueNumber, ledger); err != nil {
 		log.Printf("pr-merge: could not record filed review findings for #%d: %v", issueNumber, err)
 	}
 	if fileErr != nil {

@@ -62,14 +62,20 @@ func statusVerbRun(t *testing.T, verb, boardStatus, workDir, events string, args
 	stubFollowupClient(t, client, nil)
 
 	prevWrite := syncStatusWrite
-	syncStatusWrite = func(_ context.Context, _ *gh.Client, owner, repo string, project, issue int, status string) error {
+	// The write returns the status it replaced, as SyncStatusReturningPrevious
+	// does from its one item lookup (#3670).
+	syncStatusWrite = func(_ context.Context, _ *gh.Client, owner, repo string, project, issue int, status string) (string, error) {
 		f, err := os.OpenFile(events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer f.Close()
 		_, err = f.WriteString("write " + owner + "/" + repo + " #" + strconv.Itoa(issue) + " " + status + "\n")
-		return err
+		previous := boardStatus
+		if stubbedPreviousStatus != "" {
+			previous = stubbedPreviousStatus
+		}
+		return previous, err
 	}
 	t.Cleanup(func() { syncStatusWrite = prevWrite })
 
@@ -90,6 +96,17 @@ func statusVerbRun(t *testing.T, verb, boardStatus, workDir, events string, args
 	return stdout, stderr.String(), log, runErr
 }
 
+// stubbedPreviousStatus, when set, is the previous status the stubbed write
+// returns instead of the fake forge's, so a test can tell the write's return
+// value from a second board read (#3670).
+var stubbedPreviousStatus string
+
+func stubPreviousStatus(t *testing.T, s string) {
+	t.Helper()
+	stubbedPreviousStatus = s
+	t.Cleanup(func() { stubbedPreviousStatus = "" })
+}
+
 // automationField parses --json stdout, which must hold exactly one JSON
 // object: trigger output on stdout would break it.
 func automationField(t *testing.T, stdout string) string {
@@ -103,14 +120,15 @@ func automationField(t *testing.T, stdout string) string {
 }
 
 func TestProjectSyncStatusRunsTriggerAfterWrite(t *testing.T) {
+	stubPreviousStatus(t, "Ready")
 	stdout, stderr, log, err := syncStatusAutomationRun(t, "exit 0\n",
 		"42", "done", "--repo", "acme/widgets", "--project", "7", "--json")
 	if err != nil {
 		t.Fatalf("sync-status: %v\nstderr: %s", err, stderr)
 	}
-	want := []string{"write acme/widgets #42 done", "trigger 42 done in-progress"}
+	want := []string{"write acme/widgets #42 done", "trigger 42 done ready"}
 	if strings.Join(log, "|") != strings.Join(want, "|") {
-		t.Fatalf("events = %q, want %q (write first, then the trigger with the board's previous status)", log, want)
+		t.Fatalf("events = %q, want %q (write first, then the trigger with the status the write replaced)", log, want)
 	}
 	if got := automationField(t, stdout); got != automationOK {
 		t.Fatalf("automation = %q, want %q", got, automationOK)
@@ -121,6 +139,7 @@ func TestProjectSyncStatusRunsTriggerAfterWrite(t *testing.T) {
 }
 
 func TestProjectSyncStatusTriggerFailureKeepsStatus(t *testing.T) {
+	stubPreviousStatus(t, "Ready") // --only-from wins over the write's previous status
 	stdout, stderr, log, err := syncStatusAutomationRun(t, "exit 1\n",
 		"42", "done", "--repo", "acme/widgets", "--project", "7",
 		"--only-from", "In progress", "--json")

@@ -38,6 +38,7 @@ func webhookServeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the GitLab webhook receiver",
+		Args:  cobra.NoArgs,
 		Long: `Start the GitLab webhook receiver.
 
 The server listens for POST requests from GitLab project hooks (Pipeline, MR,

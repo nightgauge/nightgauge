@@ -16,6 +16,21 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`nightgauge serve status` no longer starts a second daemon.** `serve` and
+  `forge webhook serve` take no positional arguments, so a stray word such as
+  `status` now fails with a usage error before anything starts. Previously it
+  started a second daemon that took over the running one's state file and
+  deleted it on exit. The VS Code extension's flag-only launch is unchanged
+  (#3670).
+- **`nightgauge pr merge --repo` re-checks the review as that repository.**
+  The merge-queue review re-check is built only once the PR is queued,
+  authenticates as `--owner`, and files findings into `--owner`/`--repo`. For a
+  repository other than the checkout's, it no longer reads or writes the
+  checkout's review record for an issue with the same number (#3670).
+- **`project sync-status` reads the board item once.** The status it replaces
+  comes from the same lookup as the write, which saves one GitHub query per
+  call. A failed lookup now fails the write instead of passing the automation
+  trigger an empty previous status (#3670).
 - **A resumed run no longer fails on work an earlier run left uncommitted.**
   When a run stopped at the review cap left uncommitted edits to files the base
   has since changed, and its branch had no commits of its own, the restart

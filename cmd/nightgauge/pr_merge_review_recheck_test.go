@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/cmd/discoveredwork"
+	"github.com/nightgauge/nightgauge/internal/cmd/followup"
 	"github.com/nightgauge/nightgauge/internal/config"
 	gh "github.com/nightgauge/nightgauge/internal/github"
+	"github.com/nightgauge/nightgauge/internal/gittest"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 )
@@ -240,5 +243,113 @@ func TestPRMergeReviewIssue_FlagThenBranch(t *testing.T) {
 	}
 	if got := prMergeReviewIssue(7, "feat/3482-slug"); got != 7 {
 		t.Fatalf("--issue must win: %d", got)
+	}
+}
+
+// TestPRMergeReviewRecheck_BuildsRunnerOnFirstPoll is #3670: building the hook
+// loads no config and builds no client; the runner is built once, on the
+// first queued poll.
+func TestPRMergeReviewRecheck_BuildsRunnerOnFirstPoll(t *testing.T) {
+	builds := 0
+	prev := prMergeRecheckRunner
+	prMergeRecheckRunner = func(string, string) *pmstages.DeterministicRunner {
+		builds++
+		return pmstages.NewDeterministicRunner()
+	}
+	t.Cleanup(func() { prMergeRecheckRunner = prev })
+
+	hook := prMergeReviewRecheck(t.TempDir(), "acme/widget", 3670, 24)
+	if builds != 0 {
+		t.Fatalf("building the hook built %d runner(s), want 0", builds)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the review read fails fast; a failed read never holds
+	_ = hook(ctx, gh.MergeQueueStatus{})
+	_ = hook(ctx, gh.MergeQueueStatus{})
+	if builds != 1 {
+		t.Fatalf("two polls built %d runner(s), want 1", builds)
+	}
+}
+
+// fileOnlyReview is a pipeline review with one finding the gate files.
+const fileOnlyReview = `<!-- nightgauge:pr-review -->
+## Nightgauge review
+
+0 blocker, 1 major, 0 nitpick.
+
+- **major** (security) ` + "`internal/x/y.go:9`" + ` — Token logged at debug level.
+  - Fix: Remove the log line.
+`
+
+// TestPRMergeRecheckRunner_BindsToTheTargetRepo is #3670: a re-check for
+// --repo other/repo files into other/repo and leaves the checkout's ledger
+// for the same issue number untouched; for the checkout's own repository the
+// ledger records the filed finding as before.
+func TestPRMergeRecheckRunner_BindsToTheTargetRepo(t *testing.T) {
+	for _, tc := range []struct {
+		ownerRepo string
+		foreign   bool
+	}{{"other/repo", true}, {"acme/widget", false}} {
+		t.Run(tc.ownerRepo, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CI", "")
+			t.Setenv("NIGHTGAUGE_HOST_CI", "")
+			t.Setenv("GH_TOKEN", "test-token")
+			t.Setenv("GITHUB_TOKEN", "test-token")
+			workdir := layouttest.Repo(t)
+			gittest.SetRemote(t, workdir, "https://github.com/acme/widget.git")
+			runner := prMergeRecheckRunner(workdir, tc.ownerRepo)
+			var gotRepo string
+			runner.SetReviewFiling(func(_ context.Context, _, repo string, c *discoveredwork.Capture) (*followup.Result, error) {
+				gotRepo = repo
+				res := &followup.Result{Issue: c.IssueNumber}
+				for i, rec := range c.Records {
+					res.Items = append(res.Items, followup.Item{ID: rec.ID, Outcome: followup.OutcomeFiled, IssueNumber: 900 + i})
+				}
+				return res, nil
+			})
+			rc := fixedReviewReader{body: fileOnlyReview}
+			if err := runner.QueueReviewRecheck(rc, workdir, 3670, 24, time.Time{})(context.Background(), gh.MergeQueueStatus{}); err != nil {
+				t.Fatalf("re-check: %v", err)
+			}
+			if gotRepo != tc.ownerRepo {
+				t.Fatalf("filed into %q, want %q", gotRepo, tc.ownerRepo)
+			}
+			ledger, err := pmstages.LoadReviewLedger(workdir, 3670)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.foreign && len(ledger.Filed) != 0 {
+				t.Fatalf("a foreign-repo re-check wrote the checkout's ledger: %+v", ledger)
+			}
+			if !tc.foreign && len(ledger.Filed) != 1 {
+				t.Fatalf("a same-repo re-check did not record the finding: %+v", ledger)
+			}
+		})
+	}
+}
+
+// TestPRMergeRecheckRunner_ExportsTheTargetOwnersToken is #3670: the token
+// exported for the runner's subprocesses is --owner's, not the workdir
+// config owner's.
+func TestPRMergeRecheckRunner_ExportsTheTargetOwnersToken(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CI", "")
+	t.Setenv("NIGHTGAUGE_HOST_CI", "")
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("TOK_ACME_3670", "tok-acme")
+	t.Setenv("TOK_OTHER_3670", "tok-other")
+	workdir := layouttest.Repo(t)
+	if err := os.MkdirAll(filepath.Join(workdir, ".nightgauge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := "owner: acme\ngithub_auth:\n  tokens:\n    acme: env:TOK_ACME_3670\n    other: env:TOK_OTHER_3670\n"
+	if err := os.WriteFile(filepath.Join(workdir, ".nightgauge", "config.yaml"), []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prMergeRecheckRunner(workdir, "other/repo")
+	if got := os.Getenv("GH_TOKEN"); got != "tok-other" {
+		t.Fatalf("GH_TOKEN = %q, want the --owner token tok-other", got)
 	}
 }
