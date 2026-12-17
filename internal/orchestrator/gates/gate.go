@@ -73,6 +73,12 @@ const TerminalKindValidationFailed = "validation_failed"
 // finds the stage workspace empty despite the skill reporting changes.
 const TerminalKindDevProducedNoChanges = "dev_produced_no_changes"
 
+// TerminalKindDevWorktreeUnchanged mirrors
+// orchestrator.TerminalKindDevWorktreeUnchanged (Issue #3533) for the same
+// import-cycle reason. Set when feature-dev ends with the stage workspace
+// byte-identical to its start while the plan lists files to change.
+const TerminalKindDevWorktreeUnchanged = "dev_worktree_unchanged"
+
 // TerminalKindDevHandoffMissing mirrors
 // orchestrator.TerminalKindDevHandoffMissing (Issue #223) for the same
 // import-cycle reason. The exact inverse of DevProducedNoChanges: the dev

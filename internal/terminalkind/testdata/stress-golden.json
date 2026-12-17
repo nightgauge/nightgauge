@@ -1686,6 +1686,36 @@
       "signal": ""
     },
     {
+      "input": "[dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[DEV-WORKTREE-UNCHANGED]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "dev_worktree_unchanged",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: dev_worktree_unchanged",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "DEV_WORKTREE_UNCHANGED",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -3291,6 +3321,11 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | [dev-worktree-unchanged]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | [dev-handoff-missing]",
       "kind": "bin_tamper",
       "signal": ""
@@ -3607,6 +3642,11 @@
     },
     {
       "input": "attention required! cloudflare | [dev-produced-no-changes]",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "attention required! cloudflare | [dev-worktree-unchanged]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -3931,6 +3971,11 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | [dev-worktree-unchanged]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | [dev-handoff-missing]",
       "kind": "host_slept",
       "signal": ""
@@ -4247,6 +4292,11 @@
     },
     {
       "input": "[merge-conflict] | [dev-produced-no-changes]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | [dev-worktree-unchanged]",
       "kind": "merge_conflict",
       "signal": ""
     },
@@ -4571,6 +4621,11 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt] | [dev-worktree-unchanged]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[commit-contract-halt] | [dev-handoff-missing]",
       "kind": "commit_contract_halt",
       "signal": ""
@@ -4887,6 +4942,11 @@
     },
     {
       "input": "merge-queue-enqueue-exhausted | [dev-produced-no-changes]",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | [dev-worktree-unchanged]",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
     },
@@ -5211,6 +5271,11 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-infra-exhausted | [dev-worktree-unchanged]",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-infra-exhausted | [dev-handoff-missing]",
       "kind": "merge_queue_infra_failed",
       "signal": ""
@@ -5527,6 +5592,11 @@
     },
     {
       "input": "stage_budget_exceeded: | [dev-produced-no-changes]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "stage_budget_exceeded: | [dev-worktree-unchanged]",
       "kind": "budget_exceeded",
       "signal": ""
     },
@@ -5851,6 +5921,11 @@
       "signal": ""
     },
     {
+      "input": "network unavailable: extended github connectivity loss | [dev-worktree-unchanged]",
+      "kind": "network_unavailable",
+      "signal": ""
+    },
+    {
       "input": "network unavailable: extended github connectivity loss | [dev-handoff-missing]",
       "kind": "network_unavailable",
       "signal": ""
@@ -6167,6 +6242,11 @@
     },
     {
       "input": "adapter_incompatible | [dev-produced-no-changes]",
+      "kind": "adapter_incompatible",
+      "signal": ""
+    },
+    {
+      "input": "adapter_incompatible | [dev-worktree-unchanged]",
       "kind": "adapter_incompatible",
       "signal": ""
     },
@@ -6491,6 +6571,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | [dev-worktree-unchanged]",
+      "kind": "adapter_provider_no_route",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_no_route | [dev-handoff-missing]",
       "kind": "adapter_provider_no_route",
       "signal": ""
@@ -6807,6 +6892,11 @@
     },
     {
       "input": "[opencode-provider-failure] adapter_provider_transport | [dev-produced-no-changes]",
+      "kind": "adapter_provider_transport",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_transport | [dev-worktree-unchanged]",
       "kind": "adapter_provider_transport",
       "signal": ""
     },
@@ -7131,6 +7221,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_error | [dev-worktree-unchanged]",
+      "kind": "adapter_provider_error",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_error | [dev-handoff-missing]",
       "kind": "adapter_provider_error",
       "signal": ""
@@ -7447,6 +7542,11 @@
     },
     {
       "input": "[model-stream-stalled] | [dev-produced-no-changes]",
+      "kind": "model_stream_stalled",
+      "signal": ""
+    },
+    {
+      "input": "[model-stream-stalled] | [dev-worktree-unchanged]",
       "kind": "model_stream_stalled",
       "signal": ""
     },
@@ -7771,6 +7871,11 @@
       "signal": "stream_idle_timeout"
     },
     {
+      "input": "stream idle timeout | [dev-worktree-unchanged]",
+      "kind": "stream_idle_timeout",
+      "signal": "stream_idle_timeout"
+    },
+    {
       "input": "stream idle timeout | [dev-handoff-missing]",
       "kind": "stream_idle_timeout",
       "signal": "stream_idle_timeout"
@@ -8087,6 +8192,11 @@
     },
     {
       "input": "overloaded | [dev-produced-no-changes]",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "overloaded | [dev-worktree-unchanged]",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -8411,6 +8521,11 @@
       "signal": "api_connection_lost"
     },
     {
+      "input": "socket connection was closed | [dev-worktree-unchanged]",
+      "kind": "api_connection_lost",
+      "signal": "api_connection_lost"
+    },
+    {
       "input": "socket connection was closed | [dev-handoff-missing]",
       "kind": "api_connection_lost",
       "signal": "api_connection_lost"
@@ -8727,6 +8842,11 @@
     },
     {
       "input": "[provider-billing] | [dev-produced-no-changes]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[provider-billing] | [dev-worktree-unchanged]",
       "kind": "provider_billing",
       "signal": "provider_billing"
     },
@@ -9051,6 +9171,11 @@
       "signal": "rate_limit_quota_exhausted"
     },
     {
+      "input": "[rate-limit-quota-exhausted] | [dev-worktree-unchanged]",
+      "kind": "rate_limit_quota_exhausted",
+      "signal": "rate_limit_quota_exhausted"
+    },
+    {
       "input": "[rate-limit-quota-exhausted] | [dev-handoff-missing]",
       "kind": "rate_limit_quota_exhausted",
       "signal": "rate_limit_quota_exhausted"
@@ -9367,6 +9492,11 @@
     },
     {
       "input": "[adapter-auth-failed] | [dev-produced-no-changes]",
+      "kind": "adapter_auth_failed",
+      "signal": "adapter_auth_failed"
+    },
+    {
+      "input": "[adapter-auth-failed] | [dev-worktree-unchanged]",
       "kind": "adapter_auth_failed",
       "signal": "adapter_auth_failed"
     },
@@ -9691,6 +9821,11 @@
       "signal": "environment_halt"
     },
     {
+      "input": "[environment-halt] | [dev-worktree-unchanged]",
+      "kind": "environment_halt",
+      "signal": "environment_halt"
+    },
+    {
       "input": "[environment-halt] | [dev-handoff-missing]",
       "kind": "environment_halt",
       "signal": "environment_halt"
@@ -10007,6 +10142,11 @@
     },
     {
       "input": "[gate-plugin-missing] | [dev-produced-no-changes]",
+      "kind": "gate_plugin_missing",
+      "signal": "gate_plugin_missing"
+    },
+    {
+      "input": "[gate-plugin-missing] | [dev-worktree-unchanged]",
       "kind": "gate_plugin_missing",
       "signal": "gate_plugin_missing"
     },
@@ -10331,6 +10471,11 @@
       "signal": ""
     },
     {
+      "input": "ai_apicallerror context_length_exceeded | [dev-worktree-unchanged]",
+      "kind": "context_window_exceeded",
+      "signal": ""
+    },
+    {
       "input": "ai_apicallerror context_length_exceeded | [dev-handoff-missing]",
       "kind": "context_window_exceeded",
       "signal": ""
@@ -10647,6 +10792,11 @@
     },
     {
       "input": "not_found_error model | [dev-produced-no-changes]",
+      "kind": "model_unavailable",
+      "signal": ""
+    },
+    {
+      "input": "not_found_error model | [dev-worktree-unchanged]",
       "kind": "model_unavailable",
       "signal": ""
     },
@@ -10971,6 +11121,11 @@
       "signal": ""
     },
     {
+      "input": "pipeline-start-failure issue-closed | [dev-worktree-unchanged]",
+      "kind": "issue_closed",
+      "signal": ""
+    },
+    {
       "input": "pipeline-start-failure issue-closed | [dev-handoff-missing]",
       "kind": "issue_closed",
       "signal": ""
@@ -11287,6 +11442,11 @@
     },
     {
       "input": "[blocked-dependency] | [dev-produced-no-changes]",
+      "kind": "blocked_dependency",
+      "signal": ""
+    },
+    {
+      "input": "[blocked-dependency] | [dev-worktree-unchanged]",
       "kind": "blocked_dependency",
       "signal": ""
     },
@@ -11611,6 +11771,11 @@
       "signal": "architecture_approval_required"
     },
     {
+      "input": "architecture approval required | [dev-worktree-unchanged]",
+      "kind": "architecture_approval_required",
+      "signal": "architecture_approval_required"
+    },
+    {
       "input": "architecture approval required | [dev-handoff-missing]",
       "kind": "architecture_approval_required",
       "signal": "architecture_approval_required"
@@ -11927,6 +12092,11 @@
     },
     {
       "input": "github-quota-low | [dev-produced-no-changes]",
+      "kind": "github_quota_low",
+      "signal": "github_quota_low"
+    },
+    {
+      "input": "github-quota-low | [dev-worktree-unchanged]",
       "kind": "github_quota_low",
       "signal": "github_quota_low"
     },
@@ -12251,6 +12421,11 @@
       "signal": "github_network_outage"
     },
     {
+      "input": "github-network-outage | [dev-worktree-unchanged]",
+      "kind": "github_network_outage",
+      "signal": "github_network_outage"
+    },
+    {
       "input": "github-network-outage | [dev-handoff-missing]",
       "kind": "github_network_outage",
       "signal": "github_network_outage"
@@ -12567,6 +12742,11 @@
     },
     {
       "input": "secondary rate limit | [dev-produced-no-changes]",
+      "kind": "github_rate_limited",
+      "signal": ""
+    },
+    {
+      "input": "secondary rate limit | [dev-worktree-unchanged]",
       "kind": "github_rate_limited",
       "signal": ""
     },
@@ -12891,6 +13071,11 @@
       "signal": ""
     },
     {
+      "input": "[pr-merge-unmerged | [dev-worktree-unchanged]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[pr-merge-unmerged | [dev-handoff-missing]",
       "kind": "pr_merge_unmerged",
       "signal": ""
@@ -13207,6 +13392,11 @@
     },
     {
       "input": "[stage:worktree-containment] | [dev-produced-no-changes]",
+      "kind": "containment_breach",
+      "signal": ""
+    },
+    {
+      "input": "[stage:worktree-containment] | [dev-worktree-unchanged]",
       "kind": "containment_breach",
       "signal": ""
     },
@@ -13531,6 +13721,11 @@
       "signal": ""
     },
     {
+      "input": "[not-pipeline-actionable] | [dev-worktree-unchanged]",
+      "kind": "not_pipeline_actionable",
+      "signal": ""
+    },
+    {
       "input": "[not-pipeline-actionable] | [dev-handoff-missing]",
       "kind": "not_pipeline_actionable",
       "signal": ""
@@ -13851,6 +14046,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-produced-no-changes] | [dev-worktree-unchanged]",
+      "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
       "input": "[dev-produced-no-changes] | [dev-handoff-missing]",
       "kind": "dev_produced_no_changes",
       "signal": ""
@@ -14003,6 +14203,331 @@
     {
       "input": "[dev-produced-no-changes] | subagent crash",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | attention required! cloudflare",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [host-slept]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | merge-queue-enqueue-exhausted",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | merge-queue-infra-exhausted",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | stage_budget_exceeded:",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | network unavailable: extended github connectivity loss",
+      "kind": "network_unavailable",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | adapter_incompatible",
+      "kind": "adapter_incompatible",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "adapter_provider_no_route",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "adapter_provider_transport",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [opencode-provider-failure] adapter_provider_error",
+      "kind": "adapter_provider_error",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [model-stream-stalled]",
+      "kind": "model_stream_stalled",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | stream idle timeout",
+      "kind": "stream_idle_timeout",
+      "signal": "stream_idle_timeout"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | overloaded",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | socket connection was closed",
+      "kind": "api_connection_lost",
+      "signal": "api_connection_lost"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [provider-billing]",
+      "kind": "provider_billing",
+      "signal": "provider_billing"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [rate-limit-quota-exhausted]",
+      "kind": "rate_limit_quota_exhausted",
+      "signal": "rate_limit_quota_exhausted"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [adapter-auth-failed]",
+      "kind": "adapter_auth_failed",
+      "signal": "adapter_auth_failed"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [environment-halt]",
+      "kind": "environment_halt",
+      "signal": "environment_halt"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [gate-plugin-missing]",
+      "kind": "gate_plugin_missing",
+      "signal": "gate_plugin_missing"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | ai_apicallerror context_length_exceeded",
+      "kind": "context_window_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | not_found_error model",
+      "kind": "model_unavailable",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | pipeline-start-failure issue-closed",
+      "kind": "issue_closed",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [blocked-dependency]",
+      "kind": "blocked_dependency",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | architecture approval required",
+      "kind": "architecture_approval_required",
+      "signal": "architecture_approval_required"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | github-quota-low",
+      "kind": "github_quota_low",
+      "signal": "github_quota_low"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | github-network-outage",
+      "kind": "github_network_outage",
+      "signal": "github_network_outage"
+    },
+    {
+      "input": "[dev-worktree-unchanged] | secondary rate limit",
+      "kind": "github_rate_limited",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [pr-merge-unmerged",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [stage:worktree-containment]",
+      "kind": "containment_breach",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [not-pipeline-actionable]",
+      "kind": "not_pipeline_actionable",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [dev-produced-no-changes]",
+      "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [dev-handoff-missing]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [dev-step-cap-reached]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [dev-step-progress-unproven]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [push-auth-failed]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | premature turn end",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | worktree_uncommitted",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | budget_ceiling_hit",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [runaway-progress-exceeded]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [runaway-ceiling-exceeded]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [cost-cap-exceeded]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | stage-no-output-timeout",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [stage-cap-killed]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [stall-killed]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | pipeline_budget_exceeded",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | schema validation",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [no-changes-produced]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [needs-decomposition]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [review-cap-reached]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [validation-failed]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [validation-inconclusive]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [branch-forked]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [commit-orphaned]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [adapter-permission-rejected]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [permission-denied]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | stage_context_unreadable",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | dev_build_verification_missing",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | dev_build_verification_failed",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | [dev-context-stale]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | dev_tests_failed",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | pr_merge_lookup_failed",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | subagent crash",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -14173,6 +14698,11 @@
     {
       "input": "[dev-handoff-missing] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[dev-handoff-missing] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -14496,6 +15026,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-step-cap-reached] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[dev-step-cap-reached] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -14813,6 +15348,11 @@
     {
       "input": "[dev-step-progress-unproven] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-progress-unproven] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -15136,6 +15676,11 @@
       "signal": ""
     },
     {
+      "input": "[push-auth-failed] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[push-auth-failed] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -15453,6 +15998,11 @@
     {
       "input": "premature turn end | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "premature turn end | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -15776,6 +16326,11 @@
       "signal": ""
     },
     {
+      "input": "worktree_uncommitted | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "worktree_uncommitted | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -16093,6 +16648,11 @@
     {
       "input": "budget_ceiling_hit | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "budget_ceiling_hit | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -16416,6 +16976,11 @@
       "signal": ""
     },
     {
+      "input": "[runaway-progress-exceeded] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[runaway-progress-exceeded] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -16736,6 +17301,11 @@
       "signal": ""
     },
     {
+      "input": "[runaway-ceiling-exceeded] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[runaway-ceiling-exceeded] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -17052,6 +17622,11 @@
     },
     {
       "input": "[cost-cap-exceeded] | [dev-produced-no-changes]",
+      "kind": "budget_exceeded",
+      "signal": ""
+    },
+    {
+      "input": "[cost-cap-exceeded] | [dev-worktree-unchanged]",
       "kind": "budget_exceeded",
       "signal": ""
     },
@@ -17376,6 +17951,11 @@
       "signal": ""
     },
     {
+      "input": "stage-no-output-timeout | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "stage-no-output-timeout | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -17693,6 +18273,11 @@
     {
       "input": "[stage-cap-killed] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[stage-cap-killed] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -18016,6 +18601,11 @@
       "signal": ""
     },
     {
+      "input": "[stall-killed] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[stall-killed] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -18333,6 +18923,11 @@
     {
       "input": "pipeline_budget_exceeded | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "pipeline_budget_exceeded | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -18656,6 +19251,11 @@
       "signal": ""
     },
     {
+      "input": "schema validation | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "schema validation | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -18973,6 +19573,11 @@
     {
       "input": "[no-changes-produced] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[no-changes-produced] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -19296,6 +19901,11 @@
       "signal": ""
     },
     {
+      "input": "[needs-decomposition] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[needs-decomposition] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -19613,6 +20223,11 @@
     {
       "input": "[review-cap-reached] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[review-cap-reached] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -19936,6 +20551,11 @@
       "signal": ""
     },
     {
+      "input": "[validation-failed] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[validation-failed] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -20253,6 +20873,11 @@
     {
       "input": "[validation-inconclusive] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[validation-inconclusive] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -20576,6 +21201,11 @@
       "signal": ""
     },
     {
+      "input": "[branch-forked] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[branch-forked] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -20893,6 +21523,11 @@
     {
       "input": "[commit-orphaned] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[commit-orphaned] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -21216,6 +21851,11 @@
       "signal": ""
     },
     {
+      "input": "[adapter-permission-rejected] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "[adapter-permission-rejected] | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -21533,6 +22173,11 @@
     {
       "input": "[permission-denied] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[permission-denied] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -21856,6 +22501,11 @@
       "signal": ""
     },
     {
+      "input": "stage_context_unreadable | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "stage_context_unreadable | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -22173,6 +22823,11 @@
     {
       "input": "dev_build_verification_missing | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_missing | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -22496,6 +23151,11 @@
       "signal": ""
     },
     {
+      "input": "dev_build_verification_failed | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "dev_build_verification_failed | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -22813,6 +23473,11 @@
     {
       "input": "[dev-context-stale] | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "[dev-context-stale] | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {
@@ -23136,6 +23801,11 @@
       "signal": ""
     },
     {
+      "input": "dev_tests_failed | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "dev_tests_failed | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -23456,6 +24126,11 @@
       "signal": ""
     },
     {
+      "input": "pr_merge_lookup_failed | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
+      "signal": ""
+    },
+    {
       "input": "pr_merge_lookup_failed | [dev-handoff-missing]",
       "kind": "dev_handoff_missing",
       "signal": ""
@@ -23773,6 +24448,11 @@
     {
       "input": "subagent crash | [dev-produced-no-changes]",
       "kind": "dev_produced_no_changes",
+      "signal": ""
+    },
+    {
+      "input": "subagent crash | [dev-worktree-unchanged]",
+      "kind": "dev_worktree_unchanged",
       "signal": ""
     },
     {

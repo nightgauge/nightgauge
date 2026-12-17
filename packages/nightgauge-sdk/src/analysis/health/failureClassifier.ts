@@ -66,6 +66,8 @@ export function classifyFailureCategory(
     t.includes("premature_turn_end") ||
     t.includes("[dev-produced-no-changes]") ||
     t.includes("dev_produced_no_changes") ||
+    t.includes("[dev-worktree-unchanged]") ||
+    t.includes("dev_worktree_unchanged") ||
     t.includes("[dev-handoff-missing]") ||
     t.includes("dev_handoff_missing") ||
     // Leaving the assigned worktree is the stage's own behavior, not the
@@ -241,6 +243,7 @@ export type TerminalFailureKind =
   | "containment_breach" // Issue #230 — the write-containment check (#129) found the stage wrote into a repository it does not own; it exits 0 and reports success, so nothing else marks it failed
   | "dev_handoff_missing" // Issue #223 — the inverse of the above: the dev context is absent or empty and git finds the changed files right there; the stage did the work and ended without writing its handoff, so the work must be preserved rather than re-derived
   | "dev_step_cap_reached" // Issue #1651 — feature-dev ran as bounded sub-sessions and spent its session bound with plan tasks still unchecked; the finished steps' work is on disk and a retry resumes from the next unchecked task
+  | "dev_worktree_unchanged" // Issue #3533 — feature-dev ended with the stage workspace byte-identical to its start while the plan lists files to change; a leftover diff from an earlier attempt no longer books a do-nothing run as success
   | "dev_step_progress_unproven" // Issue #1651 — the feature-dev step loop could not fingerprint the work tree around a sub-session that checked no plan task, so it could not prove the step made progress and stopped; environment class, the earlier steps' work is on disk
   | "adapter_auth_failed" // Issue #312 — adapter auth pre-flight failed (probe timed out after retry, or definitively logged out); retryable infra
   | "no_changes_produced" // Issue #317 — pr-create's deterministic fallback confirmed zero commits ahead of base; genuinely nothing to open a PR for (e.g. a dispatched human-only issue)
@@ -324,6 +327,7 @@ export const ALL_TERMINAL_FAILURE_KINDS: readonly TerminalFailureKind[] = [
   "containment_breach",
   "dev_handoff_missing",
   "dev_step_cap_reached",
+  "dev_worktree_unchanged",
   "dev_step_progress_unproven",
   "adapter_auth_failed",
   "no_changes_produced",
