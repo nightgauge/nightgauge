@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The Linux amd64 release CLI is back under its 30 MiB stripped-size limit.** It no longer
+  links `log/slog` or `testing/fstest`, which saves about 120 KB. Behaviour is unchanged: the
+  Copilot denied-tools warning prints the same line, and the OpenCode plugin tree is served the
+  same way.
 - **A Claude Code permission-check outage no longer halts the repository.** When Claude Code's
   auto-mode permission check is briefly unavailable, the harness refuses tool calls and ends with
   `[auto_mode_unchecked]` in its result envelope's `errors` array. Both the extension and the Go

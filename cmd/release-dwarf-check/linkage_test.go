@@ -24,9 +24,13 @@ var unlinkedModulePrefixes = []string{
 // unlinkedPackages are exact import paths the release CLI must not link.
 // go/types (with go/constant, go/version and the packages only it imports)
 // cost over 1 MiB stripped and pushed linux/amd64 past the limit, for one
-// ExprString call that a package-local printer now does (#3675).
+// ExprString call that a package-local printer now does (#3675). log/slog
+// and testing/fstest each had one production caller, replaced by
+// parity-tested package-local code when linux/amd64 crossed it again (#4197).
 var unlinkedPackages = []string{
 	"go/types",
+	"log/slog",
+	"testing/fstest",
 }
 
 // TestReleaseCLIDoesNotLinkGoGitSQLiteOrGoTypes lists the linux/amd64 release CLI's

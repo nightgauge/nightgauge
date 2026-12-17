@@ -2,9 +2,12 @@ package adapters
 
 import (
 	"fmt"
-	"log/slog"
+	"log"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nightgauge/nightgauge/internal/models"
 )
@@ -86,8 +89,7 @@ func (a *CopilotAdapter) BuildCommand(opts RunOptions) (string, []string, map[st
 
 	args, dropped := copilotToolPolicy(opts.AllowedTools)
 	if len(dropped) > 0 {
-		slog.Warn("copilot: allowed-tools entries have no Copilot equivalent and are denied",
-			"stage", opts.Stage, "dropped", dropped)
+		log.Print(copilotDroppedToolsWarning(opts.Stage, dropped))
 	}
 
 	// Inject model routing — the scheduler emits Claude tiers/ids that copilot
@@ -139,4 +141,50 @@ func (a *CopilotAdapter) BuildCommand(opts RunOptions) (string, []string, map[st
 	}
 
 	return cmd, args, env
+}
+
+// copilotDroppedToolsMsg is the message of the denied allowed-tools warning.
+const copilotDroppedToolsMsg = "copilot: allowed-tools entries have no Copilot equivalent and are denied"
+
+// copilotDroppedToolsWarning renders the line slog.Warn's default handler
+// wrote for denied allowed-tools entries, byte for byte, so the release CLI
+// need not link log/slog (#4197). log.Print adds the same prefix and flags
+// the default handler did; copilot_warn_test.go pins parity with slog.
+func copilotDroppedToolsWarning(stage string, dropped []string) string {
+	return "WARN " + copilotDroppedToolsMsg + " stage=" +
+		slogTextValue(stage) + " dropped=" + slogTextValue(fmt.Sprintf("%+v", dropped))
+}
+
+// slogTextValue quotes s exactly when slog's text handler would: when it is
+// empty or holds a space, '=', '"', a byte below 0x20, invalid UTF-8, or
+// a non-ASCII rune that is a space or not printable.
+func slogTextValue(s string) string {
+	if slogNeedsQuoting(s) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// slogNeedsQuoting ports log/slog's text-handler needsQuoting. DEL (0x7f) and
+// backslash are left unquoted, as slog leaves them.
+func slogNeedsQuoting(s string) bool {
+	if s == "" {
+		return true
+	}
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == ' ' || b == '=' || b == '"' || b < ' ' {
+				return true
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError || unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return true
+		}
+		i += size
+	}
+	return false
 }
