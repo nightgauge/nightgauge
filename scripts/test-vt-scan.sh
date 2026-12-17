@@ -510,6 +510,11 @@ replay() {
   EPOCH=$((EPOCH + 1)); echo "$EPOCH" >"$STATE/epoch"
   # Deadlines count from each submission (#4064), and 31 lookups and
   # submissions outlast the suite's 2s default; the replay counts requests.
+  # #3994: before #4067 this scan inherited scan()'s 2s default, so under
+  # parallel gate load gate-background.sh's analysis missed it and the step
+  # read as INFRASTRUCTURE. 120s keeps the replay off the wall clock: it
+  # asserts request counts, never a deadline. Only cases that assert a
+  # deadline ("within 2s", "within 10s") still rely on the short default.
   KEEP_VT=1 scan VT_ANALYSIS_TIMEOUT=120 "$@" -- "${REPLAY_FILES[@]}"
   rm -f "$STATE/seed"
 }
