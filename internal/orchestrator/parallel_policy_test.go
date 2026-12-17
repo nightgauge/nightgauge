@@ -57,6 +57,7 @@ var parallelEnvCalls = map[string]map[string]bool{
 	// does not read other packages, so a new one is listed here; testing
 	// panics when a parallel test reaches one, so the miss is loud.
 	"github.com/nightgauge/nightgauge/internal/github/githubtest": {"New": true},
+	"github.com/nightgauge/nightgauge/internal/gittest":           {"CountSpawns": true},
 }
 
 // parallelEnvMethods are the testing.T/B methods t.Parallel() cannot be

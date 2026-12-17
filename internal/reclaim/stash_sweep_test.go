@@ -456,3 +456,28 @@ func TestStashName_RoundTrips(t *testing.T) {
 		t.Error("a stash written with an unknown stage must still be reclaimable")
 	}
 }
+
+// #4192: ListStashes is memoized on the stash reflog, so a push or drop
+// between two listings must be observed, never served from the cache.
+func TestListStashes_ObservesPushAndDropBetweenListings(t *testing.T) {
+	r := newStashRepo(t)
+	count := func() int {
+		t.Helper()
+		entries, err := ListStashes(r.dir)
+		if err != nil {
+			t.Fatalf("ListStashes: %v", err)
+		}
+		return len(entries)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("fresh repo lists %d stashes", n)
+	}
+	r.stashWork("one\n", StashName(StashBaseline, 7, "feature-dev"))
+	if n := count(); n != 1 {
+		t.Fatalf("after push: %d stashes, want 1", n)
+	}
+	r.git("stash", "drop")
+	if n := count(); n != 0 {
+		t.Fatalf("after drop: %d stashes, want 0", n)
+	}
+}

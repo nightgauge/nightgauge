@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nightgauge/nightgauge/internal/gitstate"
 )
 
 // Pipeline stashes — the other half of "machine state nobody reclaims".
@@ -138,7 +140,18 @@ func StashBranch(message string) string {
 // A repo with no stashes returns an empty slice and no error — nothing to be
 // wrong about. A failing `git stash list` returns an error, and callers must
 // treat that as "I could not find out" rather than "there are none".
+//
+// The listing is memoized on the repository state and the stash ref and
+// reflog (#4192): the scheduler lists after every stage. A push, drop or pop
+// rewrites logs/refs/stash and so invalidates it.
 func ListStashes(repoRoot string) ([]StashEntry, error) {
+	return gitstate.Cached("reclaim.stashes", repoRoot,
+		gitstate.Inputs{CommonFiles: []string{"refs/stash", "logs/refs/stash"}},
+		func() ([]StashEntry, error) { return listStashes(repoRoot) },
+		gitstate.CloneSlice[StashEntry])
+}
+
+func listStashes(repoRoot string) ([]StashEntry, error) {
 	cmd := exec.Command("git", "stash", "list", "--format=%gd%x1f%gs%x1f%ct")
 	cmd.Dir = repoRoot
 	out, err := cmd.Output()

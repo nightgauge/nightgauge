@@ -878,6 +878,15 @@ ones, run `scripts/git-spawn-count.sh [pkg]`. It counts every `git` process one
 shape. Quote its before and after output when a change targets that cost
 (#4107).
 
+To assert a count inside a test, call `gittest.CountSpawns(t)` (serial: it
+rewrites `PATH`) and read `Count("diff", "--name-only")`. It records only the
+git that production code starts through `PATH`; fixtures exec the git
+resolved at init. `internal/orchestrator/git_spawn_memo_test.go` uses it to pin
+the per-stage checks memoized by `internal/gitstate` (#4192): over
+`./internal/orchestrator/...` that change took the total from 26075 to 23151
+spawns and `diff --name-only` from 2326 to 878, and dropped `stash list`
+(737), `status --porcelain=v1` (719) and `ls-files -v` (704) out of the top 25.
+
 ### A test that passes alone and fails in the suite is order-dependent, not flaky
 
 "Flaky" invites a re-run. Order dependence does not go away on a re-run — it
