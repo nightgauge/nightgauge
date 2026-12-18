@@ -444,9 +444,9 @@ expect "a reanalysis that completes at once -> exit 0" 0 "reanalysed report"
   jq -e '.files[0].source == "reanalysed" and .requests_by_class.poll == 1' "$REPORT" >/dev/null &&
   ok "instant reanalysis: 4 requests in ${instant_secs}s, source reanalysed" ||
   bad "instant reanalysis: ${instant_secs}s, requests $(tr '\n' ' ' <"$STATE/requests.log")"
-# 19-fold. 2026-11-11 (#3202): VirusTotal completed a reanalysis without moving
-# the file's last_analysis_date; the stub folds a refresh re-upload the same
-# way (#4213). The scan stops at once (exit 2, re-run) and never judges the
+# 19-fold (#4213, AC 2). 2026-11-11 (#3202): VirusTotal completed a reanalysis
+# without moving the file's last_analysis_date; the stub folds a refresh
+# re-upload the same way (#4213). The scan stops at once (exit 2, re-run) and never judges the
 # lookup's report as the reanalysis, however fresh it is.
 scan -- "$CLEAN"
 touch "$STATE/fold-analyse"
@@ -457,10 +457,10 @@ rm -f "$STATE/fold-analyse"
 expect "a completed analysis with no newer report -> exit 2 at once" 2 "that report is not accepted as a reanalysis"
 reuploaded "$CLEAN_SHA" && [ "$(jq -r '.requests' "$REPORT")" -le 6 ] && [ "$fold_secs" -lt 15 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
-  ok "no newer report: stopped in ${fold_secs}s after $(jq -r '.requests' "$REPORT") requests, nothing judged reanalysed" ||
-  bad "no newer report: ${fold_secs}s, report $(jq -c '{requests, files}' "$REPORT" 2>/dev/null)"
-# 19-fold-dated. The same fold, with the analysis dated at its creation (newer
-# than the lookup): the file is read a bounded number of times, then the scan
+  ok "AC 2 strictly later: no newer report: stopped in ${fold_secs}s after $(jq -r '.requests' "$REPORT") requests, nothing judged reanalysed" ||
+  bad "AC 2 strictly later: no newer report: ${fold_secs}s, report $(jq -c '{requests, files}' "$REPORT" 2>/dev/null)"
+# 19-fold-dated (#4213, AC 2). The same fold, with the analysis dated at its
+# creation (newer than the lookup): the file is read a bounded number of times, then the scan
 # stops; it never polls to the timeout.
 scan -- "$CLEAN"
 touch "$STATE/fold-analyse" "$STATE/fold-analyse-dated"
@@ -471,10 +471,10 @@ rm -f "$STATE/fold-analyse" "$STATE/fold-analyse-dated"
 expect "a folded analysis dated newer -> exit 2 after bounded file reads" 2 "after 3 file reads"
 [ "$fold_secs" -lt 30 ] && [ "$(jq -r '.requests_by_class.poll' "$REPORT")" -le 5 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
-  ok "dated fold: stopped in ${fold_secs}s after $(jq -r '.requests_by_class.poll' "$REPORT") polls, nothing judged reanalysed" ||
-  bad "dated fold: ${fold_secs}s, report $(jq -c '{requests_by_class, files}' "$REPORT" 2>/dev/null)"
-# 19-fold-stale. The operator's case: an executable whose report is 3 days old
-# is re-analysed, and its old report never passes as reanalysed.
+  ok "AC 2 strictly later: dated fold: stopped in ${fold_secs}s after $(jq -r '.requests_by_class.poll' "$REPORT") polls, nothing judged reanalysed" ||
+  bad "AC 2 strictly later: dated fold: ${fold_secs}s, report $(jq -c '{requests_by_class, files}' "$REPORT" 2>/dev/null)"
+# 19-fold-stale (#4213, AC 2). The operator's case: an executable whose report
+# is 3 days old is re-analysed, and its old report never passes as reanalysed.
 touch "$STATE/fold-analyse"
 fold_start="$(date +%s)"
 seed_scan 259200 "$ELF" VT_ANALYSIS_TIMEOUT=30
@@ -483,9 +483,9 @@ rm -f "$STATE/fold-analyse"
 expect "a 3-day-old executable report with no newer one -> exit 2" 2 "that report is not accepted as a reanalysis"
 reuploaded "$ELF_SHA" && [ "$fold_secs" -lt 15 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
-  ok "stale executable: re-uploaded, stopped in ${fold_secs}s, never judged reanalysed" ||
-  bad "stale executable: ${fold_secs}s, requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
-# 19-window. A newer report still has to fall inside the file's window: an
+  ok "AC 2 strictly later: stale executable: re-uploaded, stopped in ${fold_secs}s, never judged reanalysed" ||
+  bad "AC 2 strictly later: stale executable: ${fold_secs}s, requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
+# 19-window (#4213, AC 2). A newer report still has to fall inside the file's window: an
 # executable's reanalysis dated two days ago (newer than its 3-day-old lookup)
 # is not judged reanalysed; the poll runs on to the timeout. The report moved,
 # so it is not lagging: the timeout outlasts the lag bound's 3 file reads
@@ -499,8 +499,8 @@ grep -qF 'newer than the lookup' <<<"$OUT" && ! grep -qF 'its report stayed at' 
   [ "$(awk -v p="POST /api/v3/files " -v f="GET /api/v3/files/$ELF_SHA " \
     'index($0, p) == 1 { a = 1 } a && index($0, f) == 1 { n++ } END { print n + 0 }' "$STATE/requests.log")" -gt 4 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
-  ok "window guard: a 2-day-old reanalysis of an executable never passes" ||
-  bad "window guard: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
+  ok "AC 2 inside window: window guard: a 2-day-old reanalysis of an executable never passes" ||
+  bad "AC 2 inside window: window guard: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 # 19-refresh-outside-window (#4213, AC 2). The same refresh re-upload, whose
 # report is newer than the lookup's but outside today's window, ends
 # analysis-pending with source reanalysed and the lookup's date kept.
@@ -528,7 +528,7 @@ rm -f "$STATE/analysis-status" "$STATE/pending-polls"
 expect "an analysis in an unknown status -> exit 2" 2 "answered status 'bogus'"
 expect "a harness error still prints the requests by class" 2 "vt-scan: 5 requests (quota 1, lookups 1, uploads 1, reanalyses 0, polls 2)"
 
-# 19-refresh-pending (#4213). A stale known binary whose re-upload never
+# 19-refresh-pending (#4213, AC 2). A stale known binary whose re-upload never
 # completes ends analysis-pending: its source stays reanalysed, its lookup's
 # date is kept (not replaced by the re-upload), and nothing is judged. Arm (e)
 # covers the same record through --prior-report; this one is a plain scan.
@@ -541,9 +541,9 @@ reuploaded "$ELF_SHA" && [ "$(report_status)" = "analysis-pending" ] &&
   jq -e --argjson d "$SEEDED_DATE" '.files == [] and (.analysis_pending | length) == 1
     and .analysis_pending[0].source == "reanalysed"
     and (.analysis_pending[0].lookup_analysis_date | fromdate) == $d' "$REPORT" >/dev/null &&
-  ok "pending refresh: source reanalysed, lookup_analysis_date is the seeded date, nothing judged" ||
-  bad "pending refresh: seeded $SEEDED_DATE, report $(jq -c '{status, files, analysis_pending}' "$REPORT" 2>/dev/null)"
-# 19-refresh-budget (#4213). A refresh re-upload is counted against
+  ok "AC 2 pending refresh: source reanalysed, lookup_analysis_date is the seeded date, nothing judged" ||
+  bad "AC 2 pending refresh: seeded $SEEDED_DATE, report $(jq -c '{status, files, analysis_pending}' "$REPORT" 2>/dev/null)"
+# 19-refresh-budget (#4213, AC 5). A refresh re-upload is counted against
 # VT_MAX_REQUESTS like any upload: with room for the quota read and the lookup
 # only, the scan stops before the upload and posts nothing.
 seed_scan "$STALE_AGE" "$ELF" VT_MAX_REQUESTS=2
@@ -551,9 +551,9 @@ expect "VT_MAX_REQUESTS reached before a refresh re-upload -> exit 2" 2 \
   "request budget spent: VT_MAX_REQUESTS=2 reached before POST /api/v3/files"
 [ "$(uploads_of "$ELF_SHA")" = 0 ] && [ ! -s "$STATE/analyses.log" ] &&
   ! grep -q '^POST' "$STATE/requests.log" &&
-  ok "refresh budget: no upload and no POST .../analyse past VT_MAX_REQUESTS" ||
-  bad "refresh budget: requests $(tr '\n' ' ' <"$STATE/requests.log" 2>/dev/null)"
-# 19-refresh-classes (#4213). A refresh keeps all five requests_by_class keys,
+  ok "AC 5 VT_MAX_REQUESTS: refresh budget: no upload and no POST .../analyse past VT_MAX_REQUESTS" ||
+  bad "AC 5 VT_MAX_REQUESTS: refresh budget: requests $(tr '\n' ' ' <"$STATE/requests.log" 2>/dev/null)"
+# 19-refresh-classes (#4213, AC 5). A refresh keeps all five requests_by_class keys,
 # counts its re-upload as upload (never reanalysis), sums to requests, sends no
 # more than its quota estimate, which stays within VT_MAX_REQUESTS, and prints
 # the same counts on its stdout summary line.
@@ -703,10 +703,12 @@ printf '21\n' >"$STATE/quota-remaining"
 scan -- "$CLEAN" "$MAL"
 rm -f "$STATE/quota-remaining"
 expect "quota exactly fits -> the scan runs (exit 1 on the finding)" 1 "engine StubEngineA: malicious"
+# The quota estimate is capped at VT_MAX_REQUESTS, so it still bounds the run
+# (#4213, AC 5).
 scan VT_MAX_REQUESTS=5 -- "$CLEAN" "$MAL"
-jq -e '.quota_estimate == 5' "$REPORT" >/dev/null &&
-  ok "the estimate is capped at VT_MAX_REQUESTS" ||
-  bad "estimate cap: $(jq -c '.quota_estimate' "$REPORT" 2>/dev/null)"
+jq -e '.quota_estimate == 5 and .requests <= .quota_estimate' "$REPORT" >/dev/null &&
+  ok "AC 5 quota estimate bounds the run: the estimate is capped at VT_MAX_REQUESTS, requests within it" ||
+  bad "AC 5 quota estimate bounds the run: $(jq -c '{requests, quota_estimate}' "$REPORT" 2>/dev/null)"
 for unreadable in fail-quota garble-quota quota-shapeless; do
   touch "${STATE:?}/${unreadable:?}"
   scan -- "$CLEAN"
@@ -765,14 +767,14 @@ grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLF
     and (.judged_on_reanalysis[0].first_sight_findings[0] | contains("Microsoft"))' "$REPORT" >/dev/null &&
   ok "first-sight !ml: one re-check upload, no POST .../analyse, report and summary name the file" ||
   bad "first-sight !ml: out $OUT, report $(jq -c '{status, requests_by_class, judged_on_reanalysis, sources}' "$REPORT" 2>/dev/null)"
-# The re-check upload leaves first_sight alone (#4213): it still carries the
+# The re-check upload leaves first_sight alone (#4213, AC 2): it still carries the
 # first report's !ml finding and date, earlier than the clean reanalysis.
 jq -e '.judged_on_reanalysis[0] as $j
   | ($j.first_sight_findings | length) == 1 and ($j.first_sight_findings[0] | contains("!ml"))
   and ($j.first_sight_at | fromdate) < ($j.reanalysed_at | fromdate)
   and .files[0].findings == []' "$REPORT" >/dev/null &&
-  ok "first-sight !ml: first_sight keeps the first report's finding and an earlier date" ||
-  bad "first-sight !ml first_sight: $(jq -c '{judged_on_reanalysis, f: .files[0].findings}' "$REPORT" 2>/dev/null)"
+  ok "AC 2 first_sight kept: first-sight !ml: first_sight keeps the first report's finding and an earlier date" ||
+  bad "AC 2 first_sight kept: first-sight !ml first_sight: $(jq -c '{judged_on_reanalysis, f: .files[0].findings}' "$REPORT" 2>/dev/null)"
 # 19-ml-not-newer (#4213, AC 2). The re-check re-upload is folded into the
 # file's existing analysis, so no report is strictly later than the lookup's:
 # the re-check is never judged, and the scan stops (exit 2, re-run).
