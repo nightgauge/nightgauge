@@ -1086,7 +1086,7 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 	case acIsPreservation(c) && !preflight.ACAsksAddition(c.Raw):
 		// A preservation names a span to keep, so it is judged on the span
 		// being present and untouched, never on added content (#3423).
-		return acPreserved(c, d)
+		return acPreserved(c, d, tests)
 	case acIsPreservation(c):
 		// "keep `X` and add `Y`" is judged on the addition only: no unmet
 		// comes from the preserved span (#3423).
@@ -3183,7 +3183,10 @@ func acAdditionPart(c acClause) acClause {
 // verdict: the scope turns a strict unmet into met only on tests it has read,
 // beside no touched file that may be a test it does not know.
 // A path the clause names need only exist.
-func acPreserved(c acClause, d *ACDiff) acResult {
+// tests.Passed exempts test-file lines from the strict check only when no span
+// is test-scoped: a clause about tests stays strict about them. A merged diff
+// has no test state, so its callers pass ACTestState{} (#4219).
+func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 	spans := acPreservedSpans(c)
 	if len(spans) == 0 {
 		return acResult{}
@@ -3206,9 +3209,9 @@ func acPreserved(c acClause, d *ACDiff) acResult {
 		}
 	}
 	if len(scoped) == 0 {
-		return acPreservedStrict(tokens, c.Paths, d)
+		return acPreservedStrict(tokens, c.Paths, d, tests.Passed)
 	}
-	strict := func() acResult { return acPreservedStrict(acPreservedTokens(c), c.Paths, d) }
+	strict := func() acResult { return acPreservedStrict(acPreservedTokens(c), c.Paths, d, false) }
 
 	// Every scoped span is judged before any falls back, so an edited test is
 	// named whatever the others answer.
@@ -3244,7 +3247,7 @@ func acPreserved(c acClause, d *ACDiff) acResult {
 		return r
 	}
 	if len(tokens) > 0 {
-		r := acPreservedStrict(tokens, c.Paths, d)
+		r := acPreservedStrict(tokens, c.Paths, d, false)
 		switch {
 		case !r.ok:
 			return strict()
@@ -3260,8 +3263,15 @@ func acPreserved(c acClause, d *ACDiff) acResult {
 // each exists on the branch and no non-comment line the diff adds or removes
 // contains it; unmet naming the changed line when one does, or when a search
 // that ran finds no such span. A search that did not run answers nothing.
-func acPreservedStrict(tokens, paths []string, d *ACDiff) acResult {
-	if r := acChangedLine(tokens, d); r.ok {
+// When testsPassed, a test file's added lines, and its removed lines the same
+// file re-adds the span on, are not changes to the span: a test that gains
+// assertions about a kept span under a passing gate does not break it (#4219).
+func acPreservedStrict(tokens, paths []string, d *ACDiff, testsPassed bool) acResult {
+	check := acChangedLine
+	if testsPassed {
+		check = acChangedNonTestLine
+	}
+	if r := check(tokens, d); r.ok {
 		return r
 	}
 	var ev []string
@@ -3275,7 +3285,61 @@ func acPreservedStrict(tokens, paths []string, d *ACDiff) acResult {
 		}
 		ev = append(ev, fmt.Sprintf("`%s` at `%s`", tok, loc))
 	}
+	if testsPassed && acTestFileTouches(tokens, d) {
+		return acAnswer(ACMet, "the diff changes no non-test line containing "+acList(tokens, 5)+
+			"; test-file lines changed under passing tests; kept: "+strings.Join(ev, ", "))
+	}
 	return acAnswer(ACMet, "the diff changes no line containing "+acList(tokens, 5)+"; kept: "+strings.Join(ev, ", "))
+}
+
+// acChangedNonTestLine is acChangedLine with a test file's added lines exempt,
+// and its removed lines exempt only when the same file adds a line with the
+// same span, one added line per removed line: an assertion rewritten, not
+// dropped (#4219).
+func acChangedNonTestLine(tokens []string, d *ACDiff) acResult {
+	for _, tok := range tokens {
+		match := acSpanMatcher(tok)
+		for _, p := range d.sortedPaths() {
+			f := d.Files[p]
+			test, readded := acIsTestFile(p), 0
+			for _, l := range f.Added {
+				if !match(l.Text) || acCommentLine(p, l.Text) {
+					continue
+				}
+				if !test {
+					return acAnswer(ACUnmet, fmt.Sprintf("the diff changes a line containing `%s` at `%s:%d`", tok, p, l.N), p)
+				}
+				readded++
+			}
+			// Each re-added line answers for one removed line, so dropping two
+			// assertions and keeping one is still a drop.
+			for _, l := range f.Removed {
+				if !match(l) || acCommentLine(p, l) {
+					continue
+				}
+				if !test || readded == 0 {
+					return acAnswer(ACUnmet, fmt.Sprintf("the diff removes a line containing `%s` from `%s`", tok, p), p)
+				}
+				readded--
+			}
+		}
+	}
+	return acResult{}
+}
+
+// acTestFileTouches reports whether a test file's non-comment changed line
+// contains one of tokens.
+func acTestFileTouches(tokens []string, d *ACDiff) bool {
+	for _, p := range d.sortedPaths() {
+		if !acIsTestFile(p) {
+			continue
+		}
+		dd := &ACDiff{Files: map[string]*ACFileDiff{p: d.Files[p]}}
+		if acChangedLine(tokens, dd).ok {
+			return true
+		}
+	}
+	return false
 }
 
 // acChangedLine is unmet naming the first non-comment line the diff adds or
@@ -3301,10 +3365,11 @@ func acChangedLine(tokens []string, d *ACDiff) acResult {
 }
 
 // acTestFileRE matches a test file by a whole directory name or by its base
-// name, so testdata/, specs/ and testing.go are not test files.
+// name, so testdata/, specs/ and testing.go are not test files; a test_ or
+// test- prefixed base name (scripts/test-vt-scan.sh) is one (#4219).
 var acTestFileRE = regexp.MustCompile(`(?:^|/)(?:tests?|__tests__|spec)/` +
 	`|(?:_test|\.test|\.spec)\.[^/]*$` +
-	`|(?:^|/)test_[^/]*\.[^/]*$`)
+	`|(?:^|/)test[_-][^/]*\.[^/]*$`)
 
 // acDocExtRE matches a document by its extension, the only thing that keeps a
 // path from being a test file or test-like. A docs directory does not.
@@ -3805,7 +3870,8 @@ func acJudgeOnMerge(c acClause, d *ACDiff) (bool, string) {
 	}
 	switch {
 	case acIsPreservation(c):
-		r := acPreserved(c, d)
+		// No test state on a merged diff: the judge stays strict (#4219).
+		r := acPreserved(c, d, ACTestState{})
 		switch {
 		case !r.ok:
 			return false, fmt.Sprintf("undecidable: %s could not be found at %s", acList(c.Tokens, 3), ShortRev(d.ToRev))

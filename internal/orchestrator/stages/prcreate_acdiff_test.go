@@ -2521,7 +2521,7 @@ func TestACTestsPreserved_NoBase(t *testing.T) {
 		if r := acTestsPreserved("slugify", d); r.ok {
 			t.Errorf("%s: got %+v, want no decision", name, r)
 		}
-		r := acPreserved(parseACClause(g1ACs[1]), d)
+		r := acPreserved(parseACClause(g1ACs[1]), d, ACTestState{})
 		if r.status != ACUnmet || !strings.Contains(r.evidence, "changes a line containing") {
 			t.Errorf("%s: got %+v, want the strict unmet", name, r)
 		}
@@ -2553,9 +2553,12 @@ func TestACTestsPreserved_UnreadableBlob(t *testing.T) {
 			if err := os.Remove(filepath.Join(dir, ".git", "objects", sha[:2], sha[2:])); err != nil {
 				t.Fatal(err)
 			}
-			r := acPreserved(parseACClause("The `slugify` tests are untouched"), d)
-			if r.status != ACUnmet || !strings.Contains(r.evidence, "changes a line containing") {
-				t.Errorf("got %+v, want the strict unmet", r)
+			// Passing tests do not relax a clause about the tests (#4219).
+			for _, ts := range []ACTestState{{}, {Passed: true}} {
+				r := acPreserved(parseACClause("The `slugify` tests are untouched"), d, ts)
+				if r.status != ACUnmet || !strings.Contains(r.evidence, "changes a line containing") {
+					t.Errorf("tests %+v: got %+v, want the strict unmet", ts, r)
+				}
 			}
 		})
 	}
@@ -2742,7 +2745,7 @@ func TestACTestsPreserved_QuotedPath(t *testing.T) {
 	if r := acTestsPreserved("greet", d); r.ok {
 		t.Errorf("got %+v, want no decision", r)
 	}
-	r := acPreserved(parseACClause("The `greet` tests are untouched"), d)
+	r := acPreserved(parseACClause("The `greet` tests are untouched"), d, ACTestState{})
 	if r.status != ACMet || !strings.Contains(r.evidence, "changes no line containing") {
 		t.Errorf("got %+v, want the strict met", r)
 	}
@@ -2831,7 +2834,7 @@ func TestACTestsPreserved_TestLikeQuotedPath(t *testing.T) {
 		if r := acTestsPreserved("slugify", d); r.ok {
 			t.Errorf("%s: got %+v, want no decision", name, r)
 		}
-		if r := acPreserved(parseACClause(g1ACs[1]), d); r.status != ACUnmet {
+		if r := acPreserved(parseACClause(g1ACs[1]), d, ACTestState{}); r.status != ACUnmet {
 			t.Errorf("%s: got %+v, want the strict unmet", name, r)
 		}
 	}
