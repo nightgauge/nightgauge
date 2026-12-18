@@ -312,7 +312,8 @@ reuploaded "$CLEAN_SHA" && [ "$(jq -r '.requests' "$REPORT")" = "4" ] &&
 seed_scan() {
   local age="$1" f="$2"
   shift 2
-  echo "$(shasum -a 256 "$f" | cut -d' ' -f1) $(($(date +%s) - age)) $f" >"$STATE/seed"
+  SEEDED_DATE=$(($(date +%s) - age))
+  echo "$(shasum -a 256 "$f" | cut -d' ' -f1) $SEEDED_DATE $f" >"$STATE/seed"
   EPOCH=$((EPOCH + 1)); echo "$EPOCH" >"$STATE/epoch"
   KEEP_VT=1 scan "$@" -- "$f"
   rm -f "$STATE/seed"
@@ -499,6 +500,43 @@ rm -f "$STATE/analysis-status" "$STATE/pending-polls"
 expect "an analysis in an unknown status -> exit 2" 2 "answered status 'bogus'"
 expect "a harness error still prints the requests by class" 2 "vt-scan: 5 requests (quota 1, lookups 1, uploads 1, reanalyses 0, polls 2)"
 
+# 19-refresh-pending (#4213). A stale known binary whose re-upload never
+# completes ends analysis-pending: its source stays reanalysed, its lookup's
+# date is kept (not replaced by the re-upload), and nothing is judged. Arm (e)
+# covers the same record through --prior-report; this one is a plain scan.
+STALE_AGE=172800
+touch "$STATE/never-complete"
+seed_scan "$STALE_AGE" "$ELF"
+rm -f "$STATE/never-complete"
+expect "a refresh re-upload that never completes -> exit 2" 2 "did not complete within 2s"
+reuploaded "$ELF_SHA" && [ "$(report_status)" = "analysis-pending" ] &&
+  jq -e --argjson d "$SEEDED_DATE" '.files == [] and (.analysis_pending | length) == 1
+    and .analysis_pending[0].source == "reanalysed"
+    and (.analysis_pending[0].lookup_analysis_date | fromdate) == $d' "$REPORT" >/dev/null &&
+  ok "pending refresh: source reanalysed, lookup_analysis_date is the seeded date, nothing judged" ||
+  bad "pending refresh: seeded $SEEDED_DATE, report $(jq -c '{status, files, analysis_pending}' "$REPORT" 2>/dev/null)"
+# 19-refresh-budget (#4213). A refresh re-upload is counted against
+# VT_MAX_REQUESTS like any upload: with room for the quota read and the lookup
+# only, the scan stops before the upload and posts nothing.
+seed_scan "$STALE_AGE" "$ELF" VT_MAX_REQUESTS=2
+expect "VT_MAX_REQUESTS reached before a refresh re-upload -> exit 2" 2 \
+  "request budget spent: VT_MAX_REQUESTS=2 reached before POST /api/v3/files"
+[ "$(uploads_of "$ELF_SHA")" = 0 ] && [ ! -s "$STATE/analyses.log" ] &&
+  ! grep -q '^POST' "$STATE/requests.log" &&
+  ok "refresh budget: no upload and no POST .../analyse past VT_MAX_REQUESTS" ||
+  bad "refresh budget: requests $(tr '\n' ' ' <"$STATE/requests.log" 2>/dev/null)"
+# 19-refresh-classes (#4213). A refresh keeps all five requests_by_class keys,
+# counts its re-upload as upload (never reanalysis), sums to requests, and its
+# quota estimate stays within VT_MAX_REQUESTS.
+seed_scan "$STALE_AGE" "$ELF" VT_MAX_REQUESTS=6
+expect "a refresh under a 6-request budget -> exit 0" 0 "every file clean"
+jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
+  and .requests_by_class.upload == 1 and .requests_by_class.reanalysis == 0
+  and ([.requests_by_class[]] | add) == .requests
+  and .quota_estimate <= 6 and .files[0].source == "reanalysed"' "$REPORT" >/dev/null &&
+  ok "refresh classes: five keys, re-upload counted as upload, sum is requests, estimate within budget" ||
+  bad "refresh classes: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null)"
+
 # 19-replay. rc.3 (run 43029170580) through the stub (#3202): its 31 files,
 # their kinds, recorded sources, ages and polls. Under yesterday's 24-hour
 # rule for every file the replay spends rc.3's classes again; under the
@@ -668,6 +706,14 @@ grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLF
     and (.judged_on_reanalysis[0].first_sight_findings[0] | contains("Microsoft"))' "$REPORT" >/dev/null &&
   ok "first-sight !ml: one re-check upload, no POST .../analyse, report and summary name the file" ||
   bad "first-sight !ml: out $OUT, report $(jq -c '{status, requests_by_class, judged_on_reanalysis, sources}' "$REPORT" 2>/dev/null)"
+# The re-check upload leaves first_sight alone (#4213): it still carries the
+# first report's !ml finding and date, earlier than the clean reanalysis.
+jq -e '.judged_on_reanalysis[0] as $j
+  | ($j.first_sight_findings | length) == 1 and ($j.first_sight_findings[0] | contains("!ml"))
+  and ($j.first_sight_at | fromdate) < ($j.reanalysed_at | fromdate)
+  and .files[0].findings == []' "$REPORT" >/dev/null &&
+  ok "first-sight !ml: first_sight keeps the first report's finding and an earlier date" ||
+  bad "first-sight !ml first_sight: $(jq -c '{judged_on_reanalysis, f: .files[0].findings}' "$REPORT" 2>/dev/null)"
 MLKEEP="$(art ml-keep.bin 'payload VT-STUB-MS-ML')"
 MLKEEP_SHA="$(shasum -a 256 "$MLKEEP" | cut -d' ' -f1)"
 scan VT_ML_RECHECK_DELAY=1 -- "$MLKEEP"
