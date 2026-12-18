@@ -16,6 +16,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The extension's headless pipeline now runs its stages on the stored
+  provider key.** When the daemon advertises `provider_key_grant`, each LLM
+  stage asks for a grant before it spawns and is handed a one-shot env file's
+  path — never the key itself — which the spawner consumes into the stage's
+  environment. The grant settles exactly once when the stage ends, on every
+  exit path (clean exit, kill, budget ceiling, stall, auto-retry), booking the
+  stage's cost against the key; a `[provider-billing]` rejection settles with
+  the exhausted signal so the daemon stops handing out the key. A gate halt
+  stops the stage before the spawn, and an older daemon, an acquire error, or
+  no grant leaves the stage running on the adapter's default login exactly as
+  before (#4227).
 - **The daemon can now grant the stored provider key to a stage the extension
   runs.** Two IPC methods, `providerKey.acquire` and `providerKey.settle`, run
   the same provider-key gate the scheduler uses: a grant writes the key to a

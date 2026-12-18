@@ -47,6 +47,8 @@ vi.mock("../../src/services/IpcClient", () => ({
   IpcClient: {
     getInstance: () => ({
       diagnosticsRecordStageExit: recordStageExit,
+      // An older daemon: no `provider_key_grant`, so #4227's acquire stays out.
+      supportsFeature: vi.fn(() => false),
       call: vi.fn().mockResolvedValue({}),
       on: vi.fn(() => ({ dispose: vi.fn() })),
     }),

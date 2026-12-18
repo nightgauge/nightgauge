@@ -17220,6 +17220,97 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       (await this.operatorRevisionPromptTrailer(issueNumber, stage)) +
       this.takePartialNoOpSteer(issueNumber, stage);
 
+    // ── Provider-key grant (#4227, step 3 of #4222) ─────────────────────────
+    // When the daemon advertises `provider_key_grant`, ask it for the stored
+    // Anthropic key before the spawn, exactly as the Go scheduler does for its
+    // own stages (`services/SkillRunner.ts` passes `providerEnvFile` the same
+    // way). The grant carries a one-shot 0600 env file's PATH, never the key;
+    // the key value never passes through this code. Every resolution path of
+    // the stage settles the grant exactly once (see `settleProviderGrant`
+    // below); a halt stops the stage before the spawn; no grant, an acquire
+    // error, or an older daemon leaves the stage running exactly as today.
+    const ipc = IpcClient.getInstance();
+    let providerGrant: { grantId: string; file: string } | null = null;
+    /** The delivery object handed to the spawner; it mutates `applied` in place. */
+    let providerEnvDelivery: import("../utils/providerEnvFile").ProviderEnvDelivery | undefined;
+    let providerBillingRejected = false;
+    if (ipc.supportsFeature("provider_key_grant")) {
+      const runId = this.stateService?.getRunId() ?? null;
+      const repo = await this.resolveRunRepoSlug();
+      if (runId !== null && repo !== "") {
+        try {
+          const acquired = await ipc.providerKeyAcquire(
+            runId,
+            repo,
+            issueNumber,
+            stage,
+            getExecutionAdapter(this.getWorkingDirectory())
+          );
+          if (acquired.halt) {
+            // The daemon's own path halts the scope here; the stage must not
+            // run and must not charge a lifetime attempt for it.
+            this.logger.warn("providerKey.acquire halted the stage", {
+              stage,
+              issueNumber,
+              reason: acquired.reason,
+            });
+            const haltError = new Error(
+              `[provider-key-halt] ${stage} not started: ${acquired.reason ?? "the provider-key gate halted the stage"}`
+            );
+            if (this.stateService) {
+              try {
+                await this.stateService.failStage(stage, haltError.message);
+              } catch (err) {
+                this.logger.warn("Failed to update state on provider-key halt", { stage, err });
+              }
+            }
+            this.eventDispatcher.onStageError(stage, haltError);
+            return { success: false, stage, durationMs: Date.now() - startTime, error: haltError };
+          }
+          if (acquired.grantId && acquired.providerEnvFile) {
+            providerGrant = { grantId: acquired.grantId, file: acquired.providerEnvFile };
+            providerEnvDelivery = { file: acquired.providerEnvFile, applied: false };
+            this.logger.info("providerKey.acquire granted a stage key", {
+              stage,
+              issueNumber,
+              fingerprint: acquired.fingerprint,
+            });
+          }
+        } catch (err) {
+          // An acquire error never blocks the stage: it runs on the adapter's
+          // default login, as before this wiring.
+          this.logger.warn("providerKey.acquire failed — the stage runs without the stored key", {
+            stage,
+            err,
+          });
+        }
+      }
+    }
+
+    /**
+     * Settle the stage's provider-key grant exactly once, on every exit path:
+     * success, failure, kill, budget overrun, billing rejection, throw. The
+     * grant id is removed daemon-side on the first settle, so a second call
+     * (the daemon refuses an unknown id) is a no-op warning, never a crash.
+     */
+    let providerGrantSettled = false;
+    const settleProviderGrant = (costUsd: number): void => {
+      if (!providerGrant || providerGrantSettled) return;
+      providerGrantSettled = true;
+      const grant = providerGrant;
+      void IpcClient.getInstance()
+        .providerKeySettle(
+          grant.grantId,
+          this.stateService?.getRunId() ?? "",
+          providerEnvDelivery?.applied ?? false,
+          costUsd,
+          providerBillingRejected
+        )
+        .catch((err: unknown) => {
+          this.logger.warn("providerKey.settle failed", { stage, err });
+        });
+    };
+
     return new Promise((resolveStage) => {
       /**
        * Resolve with this attempt's stage-exit telemetry attached (Issue #109).
@@ -17235,12 +17326,17 @@ export class HeadlessOrchestrator implements vscode.Disposable {
        */
       const resolve = (result: StageRunResult): void => {
         const nested = result.exitTelemetry;
-        resolveStage({
-          ...result,
-          exitTelemetry: nested
-            ? { ...nested, tokenUsage: sumTokenUsage(exitTelemetry.tokenUsage, nested.tokenUsage) }
-            : { ...exitTelemetry },
-        });
+        const mergedTelemetry = nested
+          ? { ...nested, tokenUsage: sumTokenUsage(exitTelemetry.tokenUsage, nested.tokenUsage) }
+          : { ...exitTelemetry };
+        // #4227: settle the provider-key grant on EVERY exit path — clean
+        // exit, budget kill, stall kill, zombie watchdog, auto-retry, throw.
+        // The cost is the stage's BOOKED total — the same figure the resolved
+        // result carries (this attempt's accumulator, plus the nested retry's
+        // when one ran). A billing-rejected stage is the one signal that
+        // marks the stored key exhausted daemon-side.
+        settleProviderGrant(mergedTelemetry.tokenUsage?.costUsd ?? 0);
+        resolveStage({ ...result, exitTelemetry: mergedTelemetry });
       };
 
       // ── First-output watchdog (#252 — zombie-run guard) ──────────────────
@@ -18219,6 +18315,13 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           },
           onComplete: async (result: SkillRunResult) => {
             markStageOutput();
+            // #4227: skillRunner stamps `[provider-billing]` on an is_error
+            // envelope that is a provider billing rejection (#3761). That is
+            // the one signal that marks the stored key exhausted, so settle
+            // must carry it. Read from the terminal error only, never prose.
+            if (result.error?.message?.includes("[provider-billing]")) {
+              providerBillingRejected = true;
+            }
             // #252: the first-output watchdog already failed this stage and
             // resolved the promise — a late completion (e.g. from the kill we
             // issued) must not double-fire terminal events.
@@ -19006,7 +19109,13 @@ export class HeadlessOrchestrator implements vscode.Disposable {
         // #1656: a remote run request's adapter, pinned strictly on every stage.
         this.requestedPin?.adapter,
         this.requestedPin ? true : undefined,
-        promptTrailer
+        promptTrailer,
+        // #4227: the granted provider key's one-shot env file, consumed at
+        // spawn. The spawner mutates `applied` in place (skillRunner sets it
+        // when the file's variables reach the spawn env), so the same object
+        // settle reads later carries the outcome. Undefined when no grant was
+        // acquired — the stage runs exactly as it did before this wiring.
+        providerEnvDelivery
       );
 
       // ADR-017 §7.2: the ONE `running` transition for this stage attempt,
