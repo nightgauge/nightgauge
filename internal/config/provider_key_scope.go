@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,61 @@ type ProviderAPIKeyScope struct {
 type ProviderKeyUseFor struct {
 	// Repos lists owner/name repositories. Empty means no run uses the key.
 	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+	// Adapters lists the adapters a stage must run on to be handed the key
+	// (#4225). Empty means DefaultProviderKeyAdapters. Each entry must be an
+	// adapter that uses this provider's key.
+	Adapters []string `yaml:"adapters,omitempty" json:"adapters,omitempty"`
+}
+
+// providerKeyAdapters maps each adapter whose harness authenticates with a
+// provider API key from its environment to that provider (#3852). Only these
+// adapters are ever handed a stored key: the opencode adapter withholds every
+// other model service's key by design (ADR-022 § 8), and a codex or gemini
+// stage has no use for an Anthropic key. It lives here, not in providerkey,
+// so use_for.adapters validation can read it without an import cycle (#4225).
+var providerKeyAdapters = map[string]string{
+	"claude":     "anthropic",
+	"claude-sdk": "anthropic",
+}
+
+// DefaultProviderKeyAdapters is use_for.adapters when unset (#4225). The
+// Claude Code CLI adapter is left out: plan-included API credits cover the
+// Claude API and the Agent SDK but not Claude Code, so a `claude -p` stage
+// handed such a key fails every request with "Credit balance is too low".
+var DefaultProviderKeyAdapters = []string{"claude-sdk"}
+
+// ProviderKeyAdapterProvider returns the provider whose stored key adapter
+// may be handed, and false for an adapter that is never handed one.
+func ProviderKeyAdapterProvider(adapter string) (string, bool) {
+	p, ok := providerKeyAdapters[adapter]
+	return p, ok
+}
+
+// ProviderKeyProviders returns the distinct providers any adapter may be
+// handed a key for, sorted.
+func ProviderKeyProviders() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range providerKeyAdapters {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// providerKeyAdaptersFor returns the adapters that use provider's key, sorted.
+func providerKeyAdaptersFor(provider string) []string {
+	var out []string
+	for a, p := range providerKeyAdapters {
+		if p == provider {
+			out = append(out, a)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // UnmarshalYAML refuses a scalar or sequence at `provider.<name>.api_key`
@@ -114,7 +170,63 @@ func (s *ProviderAPIKeyScope) Validate(name string) error {
 			return fmt.Errorf("%s.use_for.repos entries must be owner/name, got %q", path, redactCredentialShaped(r))
 		}
 	}
+	for _, a := range s.UseFor.Adapters {
+		if p, ok := ProviderKeyAdapterProvider(strings.TrimSpace(a)); !ok || p != name {
+			allowed := strings.Join(providerKeyAdaptersFor(name), ", ")
+			if allowed == "" {
+				allowed = "none"
+			}
+			return fmt.Errorf("%s.use_for.adapters entries must be adapters that use the %s key (%s), got %q",
+				path, redactCredentialShaped(name), allowed, adapterNameForError(a))
+		}
+	}
 	return nil
+}
+
+// adapterNameRE is the shape of an adapter name. An entry of any other shape
+// is never echoed: credshape does not recognise every provider's key, and a
+// pasted key is not an adapter name either way.
+var adapterNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// adapterNameForError is a use_for.adapters entry as an error may quote it.
+func adapterNameForError(a string) string {
+	a = strings.TrimSpace(a)
+	if !adapterNameRE.MatchString(a) {
+		return "<redacted: not an adapter name>"
+	}
+	return redactCredentialShaped(a)
+}
+
+// EffectiveAdapters is UseFor.Adapters trimmed, or DefaultProviderKeyAdapters
+// when it names none.
+func (s *ProviderAPIKeyScope) EffectiveAdapters() []string {
+	var out []string
+	if s != nil {
+		for _, a := range s.UseFor.Adapters {
+			if a = strings.TrimSpace(a); a != "" {
+				out = append(out, a)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return append([]string(nil), DefaultProviderKeyAdapters...)
+	}
+	return out
+}
+
+// AllowsAdapter reports whether a stage on adapter may be handed the key: the
+// adapter is in EffectiveAdapters.
+func (s *ProviderAPIKeyScope) AllowsAdapter(adapter string) bool {
+	adapter = strings.TrimSpace(adapter)
+	if adapter == "" {
+		return false
+	}
+	for _, a := range s.EffectiveAdapters() {
+		if a == adapter {
+			return true
+		}
+	}
+	return false
 }
 
 // Mode is OnExhausted with its default applied.

@@ -23,6 +23,10 @@ func TestProviderAPIKeyScopeValidate(t *testing.T) {
 		{"expires datetime", ProviderAPIKeyScope{BudgetUSD: f64(1), Expires: "2026-12-15T00:00:00Z"}, "expires must be a date"},
 		{"bad on_exhausted", ProviderAPIKeyScope{BudgetUSD: f64(1), OnExhausted: "retry"}, "on_exhausted must be"},
 		{"bad repo", ProviderAPIKeyScope{UseFor: ProviderKeyUseFor{Repos: []string{"app"}}, BudgetUSD: f64(1)}, "owner/name"},
+		{"adapters claude", ProviderAPIKeyScope{BudgetUSD: f64(1), UseFor: ProviderKeyUseFor{Adapters: []string{"claude"}}}, ""},
+		{"adapters both", ProviderAPIKeyScope{BudgetUSD: f64(1), UseFor: ProviderKeyUseFor{Adapters: []string{"claude-sdk", "claude"}}}, ""},
+		{"adapters codex", ProviderAPIKeyScope{BudgetUSD: f64(1), UseFor: ProviderKeyUseFor{Adapters: []string{"codex"}}}, "use_for.adapters entries must be adapters that use the anthropic key (claude, claude-sdk)"},
+		{"adapters unknown", ProviderAPIKeyScope{BudgetUSD: f64(1), UseFor: ProviderKeyUseFor{Adapters: []string{"claude-cli"}}}, "use_for.adapters"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,4 +110,59 @@ func TestProviderAPIKeyScopeInScope(t *testing.T) {
 	if nilScope.InScope("acme/app") || nilScope.Mode() != OnExhaustedFallback {
 		t.Error("nil scope must select nothing and default to fallback")
 	}
+}
+
+func TestProviderAPIKeyScopeAdapters(t *testing.T) {
+	t.Run("credential-shaped entry is not echoed", func(t *testing.T) {
+		key := "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
+		sc := ProviderAPIKeyScope{BudgetUSD: f64(1), UseFor: ProviderKeyUseFor{Adapters: []string{key}}}
+		err := sc.Validate("anthropic")
+		if err == nil || !strings.Contains(err.Error(), "use_for.adapters") {
+			t.Fatalf("Validate = %v, want a use_for.adapters error", err)
+		}
+		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "abcdefghijklmnop") {
+			t.Fatalf("error echoes the credential: %v", err)
+		}
+	})
+	t.Run("an adapter of another provider is rejected", func(t *testing.T) {
+		sc := ProviderAPIKeyScope{BudgetUSD: f64(1), UseFor: ProviderKeyUseFor{Adapters: []string{"claude"}}}
+		if err := sc.Validate("openai"); err == nil || !strings.Contains(err.Error(), "use_for.adapters") {
+			t.Fatalf("Validate(openai) = %v, want a use_for.adapters error", err)
+		}
+	})
+	t.Run("default is claude-sdk only", func(t *testing.T) {
+		var nilScope *ProviderAPIKeyScope
+		for _, sc := range []*ProviderAPIKeyScope{nilScope, {}, {UseFor: ProviderKeyUseFor{Adapters: []string{" "}}}} {
+			if got := sc.EffectiveAdapters(); len(got) != 1 || got[0] != "claude-sdk" {
+				t.Fatalf("EffectiveAdapters = %v, want [claude-sdk]", got)
+			}
+			if sc.AllowsAdapter("claude") || !sc.AllowsAdapter("claude-sdk") {
+				t.Fatal("default list must allow claude-sdk and refuse claude")
+			}
+		}
+	})
+	t.Run("listed adapters are allowed", func(t *testing.T) {
+		sc := &ProviderAPIKeyScope{UseFor: ProviderKeyUseFor{Adapters: []string{" claude "}}}
+		if !sc.AllowsAdapter("claude") || sc.AllowsAdapter("claude-sdk") || sc.AllowsAdapter("") {
+			t.Fatalf("AllowsAdapter wrong for %v", sc.EffectiveAdapters())
+		}
+	})
+	t.Run("parses from yaml", func(t *testing.T) {
+		cfg, err := parseYAML([]byte("owner: acme\nprovider:\n  anthropic:\n    api_key:\n" +
+			"      use_for: {repos: [acme/app], adapters: [claude]}\n      budget_usd: 5\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc := cfg.ProviderKeyScope("anthropic")
+		if sc == nil || !sc.AllowsAdapter("claude") || len(sc.UseFor.Repos) != 1 {
+			t.Fatalf("parsed scope = %+v", sc)
+		}
+	})
+	t.Run("unknown adapter rejected at load", func(t *testing.T) {
+		_, err := parseYAML([]byte("owner: acme\nprovider:\n  anthropic:\n    api_key:\n" +
+			"      use_for: {adapters: [gemini]}\n      budget_usd: 5\n"))
+		if err == nil || !strings.Contains(err.Error(), "use_for.adapters") {
+			t.Fatalf("parseYAML = %v; want a use_for.adapters error", err)
+		}
+	})
 }

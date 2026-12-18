@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"fmt"
 	"log"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -10,13 +11,15 @@ import (
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/keychain"
 	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/state"
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
 // providerKeyGate is the scheduler's use of the providerkey package: before a
-// stage it decides whether the stage gets the keychain-stored key, and after
+// stage it decides whether the stage gets the keychain-stored key (only on an
+// adapter in use_for.adapters, #4225), and after
 // it books the stage's cost to the key's ledger.
 type providerKeyGate struct {
 	// scope returns the machine-tier scope for a provider, nil for none.
@@ -81,7 +84,9 @@ func (g *providerKeyGate) currentLedger(open bool) *providerkey.Ledger {
 }
 
 // BeforeStage decides one stage and returns the scope's repositories, which a
-// halt pauses. estimate is called only for a run the scope selects. An adapter
+// halt pauses. estimate is called only for a run the scope selects. A stage
+// whose adapter is not in the scope's use_for.adapters (default claude-sdk) is
+// refused with adapter_not_opted_in and runs on its default login (#4225). An adapter
 // that maps to no key provider is logged once per stage when any provider
 // scope is configured (#4174), so an unresolved adapter is never silent.
 func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate func() float64) (providerkey.Grant, []string) {
@@ -103,6 +108,19 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 		return providerkey.Grant{}, nil
 	}
 	sc := g.scope(provider)
+	if sc.InScope(repo) && !sc.AllowsAdapter(adapterName) && !g.providerEnvSet(provider) {
+		// #4225: the stage's adapter is not opted in, so the key is withheld
+		// before the keychain or the ledger is read. The provider's env var,
+		// when set, still wins through ResolveWith below.
+		grant := providerkey.Grant{Provider: provider, Decision: providerkey.Decision{
+			Reason: providerkey.ReasonAdapterNotOptedIn, OnExhausted: sc.Mode(), CapUSD: sc.CapUSD()}}
+		if p, ok := keychain.LookupProvider(provider); ok {
+			grant.EnvVar = p.EnvVar
+		}
+		log.Printf("provider key: no stored %s key for %s in %s: adapter %q is not in provider.%s.api_key.use_for.adapters (%s); it runs on the adapter's default login",
+			provider, stage, repo, adapterName, provider, strings.Join(sc.EffectiveAdapters(), ", "))
+		return grant, append([]string(nil), sc.UseFor.Repos...)
+	}
 	est := 0.0
 	var ledger *providerkey.Ledger
 	if sc.InScope(repo) {
@@ -137,6 +155,20 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 	return grant, repos
 }
 
+// providerEnvSet reports whether provider's environment variable is set, read
+// through the resolver's Getenv: a set variable wins over any scope.
+func (g *providerKeyGate) providerEnvSet(provider string) bool {
+	p, ok := keychain.LookupProvider(provider)
+	if !ok {
+		return false
+	}
+	getenv := os.Getenv
+	if g.resolver != nil && g.resolver.Getenv != nil {
+		getenv = g.resolver.Getenv
+	}
+	return strings.TrimSpace(getenv(p.EnvVar)) != ""
+}
+
 // anyScope reports whether any key provider has a scope configured.
 func (g *providerKeyGate) anyScope() bool {
 	for _, p := range providerkey.Providers() {
@@ -152,6 +184,9 @@ func (g *providerKeyGate) anyScope() bool {
 // itself, so the Go side has none. Precedence, best evidence first: the
 // dispatch pin, the adapter the extension reported for this stage's previous
 // attempt, the shared config chain, then the extension's default "claude".
+// A predicted claude is refused the key unless use_for.adapters opts claude in
+// (#4225), so an IPC stage gets the key by default only when the pin, the
+// runtime record or the config names claude-sdk.
 // Predicting claude for a stage the extension runs on another adapter is safe:
 // the extension withholds the env and the withhold path books nothing. The
 // reverse (predicting a non-key adapter for a stage that runs claude) sends no
@@ -310,7 +345,9 @@ const haltTagProviderKey = "providerKeyExhausted"
 // the key's scope and raises the card; the caller books the stage.
 func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []string, item types.BoardItem, runtime *state.RuntimeState, stage state.PipelineStage) (halt bool, reason string) {
 	repos := providerKeyScopeRepos(scope, item.Repo)
-	if runtime != nil {
+	// A stage withheld the key for its adapter is recorded with its reason
+	// and no auth, so the run record and doctor can name it (#4225).
+	if runtime != nil && (grant.Auth != providerkey.AuthNone || grant.Decision.Reason == providerkey.ReasonAdapterNotOptedIn) {
 		runtime.RecordProviderAuth(stage, string(grant.Auth), grant.Fingerprint, providerKeyRecordReason(grant), grant.Provider, repos)
 	}
 	if !grant.Unusable() {

@@ -16,6 +16,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A stored Anthropic key now reaches only `claude-sdk` stages unless you opt the
+  CLI adapter in.** Plan-included API credits cover the Agent SDK but not Claude
+  Code, so `claude -p` stages handed such a key failed with `Credit balance is too
+low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
+  (default `[claude-sdk]`) names the adapters that get the key; add `claude` for a
+  key with purchased credits. Other stages run on the adapter's default login and
+  record `adapter_not_opted_in`, and `nightgauge doctor` (NGD053) names the
+  stages it withholds the key from (#4225).
+
 - **pr-create no longer marks a "stays"/"keeps" criterion unmet because a passing test
   names the kept value.** With the stage's tests passed, lines a test file adds
   about a preserved span, or rewrites with it, no longer count as changing it, so the PR
