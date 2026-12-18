@@ -1,5 +1,6 @@
 // Package credshape recognises strings shaped like the credentials Nightgauge
-// handles: GitHub tokens and the license keys the platform issues.
+// handles: GitHub tokens, Anthropic API keys and the license keys the
+// platform issues.
 //
 // It is the one list both the config loader (which refuses a credential-shaped
 // value where only an environment-variable name belongs) and `nightgauge
@@ -48,6 +49,14 @@ func build() []Pattern {
 		Name:   "github-fine-grained-token",
 		Prefix: "github_pat_",
 		re:     regexp.MustCompile(`github_pat_[A-Za-z0-9_]{22,}`),
+	})
+	// Anthropic API keys (#4226): the stored provider key's shape, as the
+	// egress scanner already knows it, so a config error that quotes a value
+	// through Contains never echoes one.
+	out = append(out, Pattern{
+		Name:   "anthropic-api-key",
+		Prefix: "sk-ant-",
+		re:     regexp.MustCompile(`sk-ant-[A-Za-z0-9]{2,10}-[A-Za-z0-9_-]{20,}`),
 	})
 	for _, p := range platform.LicenseKeyPrefixes() {
 		out = append(out, Pattern{

@@ -90,6 +90,7 @@ import type {
   PlatformStatus,
   PlatformSyncTelemetryResult,
   PortalSessionResult,
+  ProviderKeyAcquireResult,
   PullRequestDetail,
   QueueDropProcessingResult,
   QueueRemoveRemoteRunResult,
@@ -861,6 +862,19 @@ export class IpcClientGenerated extends IpcClientBase {
 
   async notificationsCheckAuthorization(mattermostUserId: string, commandType: string, repoSlug?: string, channelId?: string, args?: string, callOptions?: IpcCallOptions): Promise<CheckAuthorizationResult> {
     return this.call<CheckAuthorizationResult>('notifications.checkAuthorization', { mattermostUserId, commandType, repoSlug, channelId, args }, callOptions);
+  }
+
+
+  // -------------------------------------------------------------------------
+  // ProviderKey
+  // -------------------------------------------------------------------------
+
+  async providerKeyAcquire(runId: string, repo: string, issueNumber: number, stage: string, adapter?: string, estimateUsd?: number, callOptions?: IpcCallOptions): Promise<ProviderKeyAcquireResult> {
+    return this.call<ProviderKeyAcquireResult>('providerKey.acquire', { runId, repo, issueNumber, stage, adapter, estimateUsd }, callOptions);
+  }
+
+  async providerKeySettle(grantId: string, runId: string, applied: boolean, costUsd: number, billingRejected?: boolean, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('providerKey.settle', { grantId, runId, applied, costUsd, billingRejected }, callOptions);
   }
 
 

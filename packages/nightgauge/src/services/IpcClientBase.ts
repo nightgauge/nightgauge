@@ -1168,6 +1168,19 @@ export interface RecoveryExecuteResult {
   skippedSteps: string[];
 }
 
+/**
+ * Result from providerKey.acquire (#4226). A grant carries grantId and
+ * providerEnvFile, the one-shot 0600 file holding the key; the key itself is
+ * never in this payload. halt means the stage must not run.
+ */
+export interface ProviderKeyAcquireResult {
+  grantId?: string;
+  providerEnvFile?: string;
+  fingerprint?: string;
+  halt: boolean;
+  reason?: string;
+}
+
 /** Result from autonomous.* methods — autonomous scheduler state snapshot. */
 export interface AutonomousStatusResult {
   status: string;
