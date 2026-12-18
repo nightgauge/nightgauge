@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- **pr-create no longer marks a "stays"/"keeps" criterion unmet because a passing test
+  names the kept value.** With the stage's tests passed, lines a test file adds
+  about a preserved span, or rewrites with it, no longer count as changing it, so the PR
+  can say `Closes` instead of `Refs`. A dropped test line or a change outside tests still
+  answers unmet, and `test-` prefixed scripts such as `scripts/test-vt-scan.sh` are now
+  recognised as test files (#4219).
+
 ### Changed
 
 - **Fewer git processes per stage and per test fixture.** The post-stage size measurement
