@@ -23,6 +23,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The VirusTotal scan refreshes a known file by re-uploading it** (#4213). On the v0.8.13
+  scan VirusTotal accepted `POST /files/{sha256}/analyse` for five unchanged VSIX text files
+  and never ran it, so those files could not be judged. A stale known file and a first-sight
+  `!ml` re-check are now uploaded again, as an unknown file is. Judging, sources, exit codes
+  and the report schema are unchanged; `requests_by_class.reanalysis` reads 0. Refreshing a
+  file over 32 MB costs one more request (`upload_url`), and the quota estimate counts it.
 - **The VirusTotal scan test no longer names an unobserved cause for its rc.3 replay timeout**
   (#3994). Five loaded runs each of the current tree and the pre-#4067 tree did not reproduce a
   missed 2-second analysis. The comment now states that result.

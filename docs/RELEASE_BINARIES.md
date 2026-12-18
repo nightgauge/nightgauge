@@ -225,19 +225,33 @@ the file's `first_submission_date + VT_ML_RECHECK_DELAY`. The default delay is
 The test uses VirusTotal's own dates, so it holds whether this run uploaded the
 file or VirusTotal already knew it: a re-run behaves like the first run. A
 pending report is not judged. After the poll pass the scan sleeps once, until
-the latest due time among the pending files, then asks for one reanalysis of
-every one of them before it polls any (#3519). The re-checks share one
-deadline, `VT_ML_RECHECK_TIMEOUT` (default 3600 seconds) after the last
-reanalysis request, and every report that arrives by then is judged by every
+the latest due time among the pending files, then re-uploads every one of them
+before it polls any (#3519; a re-upload since #4213, below). The re-checks
+share one deadline, `VT_ML_RECHECK_TIMEOUT` (default 3600 seconds) after the
+last re-check upload, and every report that arrives by then is judged by every
 rule. A finding that persists in any of them fails the scan (exit 1).
 Otherwise a re-check that missed the deadline is exit 2, one HARNESS ERROR
 naming every such file, and the report's status is `ml-recheck-pending`. Its
 `ml_recheck_pending` lists each such file: path, sha256,
 `first_submission_date`, due time, deadline, first-sight findings and when its
-reanalysis was requested.
+re-check was requested.
+
+**A refresh is a re-upload (#4213).** A known file whose report is not reused,
+and every first-sight `!ml` re-check, is refreshed by uploading its bytes again
+(`POST /files`, through `upload_url` over 32 MB), as an unknown file is. The
+scan never sends `POST /files/{sha256}/analyse`. On the v0.8.13 scan
+VirusTotal accepted that reanalysis request for five byte-identical VSIX text
+files and never processed it: each analysis object answered 404 and each
+file's dates stayed unchanged, while uploads in the same run were analysed in
+minutes. Only the request changed: the `source` stays `reanalysed` or
+`reanalysed-after-ml`, `lookup_analysis_date` is the lookup's, and a report is
+judged only when it is newer than the lookup's and inside the file's window.
+A refresh counts as an upload, so `requests_by_class.reanalysis` keeps its key
+and reads 0, and `ml_recheck_pending[].reanalysis_requested_at` keeps its name
+and records when the re-check upload was sent.
 
 **An analysis that misses its deadline (#4064).** Each file submitted in the
-first pass, uploaded or sent for reanalysis, must have its report within
+first pass, uploaded or re-uploaded for a refresh, must have its report within
 `VT_ANALYSIS_TIMEOUT` (default 1800 seconds) of its own submission; every file
 gets at least one poll, so several slow analyses cost one timeout, not one
 each. A file that misses its deadline no longer stops the scan: the other files
@@ -253,7 +267,7 @@ still written beside it. Every other harness error (an HTTP error, a 429,
 report, an unknown analysis status) still stops the scan with status `error`.
 
 **The lookup re-judge (#3803).** A re-run of that scan would find the same
-first-sight report, request a new reanalysis and wait the same hour, so it
+first-sight report, re-upload it and wait the same hour, so it
 could fail the same way forever. Re-judge it by lookup instead, naming the
 dispatched staging run whose scan ended `ml-recheck-pending` or
 `analysis-pending`:
@@ -274,7 +288,7 @@ sha256s).
 
 A file listed in `analysis_pending` is looked up once. With no report (404),
 or a `last_analysis_date` no later than the recorded `lookup_analysis_date`, it
-is still pending: nothing is uploaded or reanalysed for it, its record is
+is still pending: nothing is uploaded or sent for it, its record is
 carried into the new report unchanged, and without a finding the run is exit 2,
 status `analysis-pending`. Otherwise it is judged as any known file is, by
 `VT_MIN_ENGINES`, the first-sight `!ml` rule, the reuse windows, engine
@@ -282,7 +296,7 @@ findings, YARA and Code insights. When a re-judge stays pending, a normal scan
 (dispatch without `rejudge-run`) is the recourse.
 
 A file listed in `ml_recheck_pending` is looked up once, with no new
-reanalysis. Its lookup must carry the
+upload. Its lookup must carry the
 `first_submission_date` the report recorded, or the scan exits 2: it is not the
 file that was first seen.
 
@@ -305,11 +319,11 @@ re-judged; dispatch a normal scan.
 
 A Microsoft `!ml`-only report dated at or after its due time is not deferred:
 the measured window has passed. A report fresh enough to reuse fails at once
-(exit 1) with no reanalysis; an older one gets the usual first-pass reanalysis
-and is judged on that. A would-be pending report with no numeric
+(exit 1) with no refresh; an older one gets the usual first-pass refresh
+re-upload and is judged on that. A would-be pending report with no numeric
 `first_submission_date`, or one later than its last analysis, is exit 2 naming
 the file. Each
-file gets at most one reanalysis per run, and there is never a second
+file gets at most one refresh per run, and there is never a second
 re-check. A Microsoft `!ml` finding beside any other finding fails at once as
 before. The report lists each re-checked file under `judged_on_reanalysis`
 (first-sight findings and both dates), its `source` is `reanalysed-after-ml`,
@@ -729,8 +743,9 @@ Before its first lookup, every `vt-scan.sh` run reads the key's remaining
 daily quota (one request, `GET /users/{key}/overall_quotas`). It estimates its
 own cost as if VirusTotal knew none of its files: one lookup, one upload (two
 over 32 MB) and one poll per unique file, seven more per unique file of any
-kind for a first-sight `!ml` re-check (a reanalysis and the six polls sent at
-the default backoff when it completes within 15 minutes), plus the quota read,
+kind for a first-sight `!ml` re-check (a re-upload and the six polls sent at
+the default backoff when it completes within 15 minutes; one more, for
+`upload_url`, over 32 MB), plus the quota read,
 capped at
 `VT_MAX_REQUESTS`. When fewer requests remain today, the scan stops with a
 HARNESS ERROR naming both numbers, before it spends anything else. An answer
@@ -756,8 +771,8 @@ ERROR. The report records `quota_remaining` and `quota_estimate`.
 - **The six margin binaries: about 24.** Each is new to VirusTotal: a lookup,
   `upload_url` (they are over 32 MB), the upload and a poll.
 - **Headroom: about 26**, shared by first-sight `!ml` re-checks (#3398) and
-  polls of slow analyses. A re-check is a reanalysis plus up to six polls
-  within 15 minutes, so the headroom holds about three when the text window
+  polls of slow analyses. A re-check is a re-upload (two requests over 32 MB)
+  plus up to six polls within 15 minutes, so the headroom holds about three when the text window
   has run out;
   more re-checks than that end the scan at the budget with a HARNESS ERROR.
   The budget stays at 160 so two RC scans and a release fit in the day's 500:
@@ -784,7 +799,8 @@ ERROR. The report records `quota_remaining` and `quota_estimate`.
   scan times out with exit 2.
 
 Every `vt-scan.sh` run ends with a line counting its requests by class
-(quota, lookups, uploads, reanalyses, polls), and the report carries the same counts
+(quota, lookups, uploads, reanalyses, polls; refresh re-uploads count as uploads and
+reanalyses reads 0 since #4213), and the report carries the same counts
 as `requests_by_class`; each entry records the reuse window that applied
 (`reuse_window`) and the analysis date.
 

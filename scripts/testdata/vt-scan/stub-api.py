@@ -18,8 +18,11 @@ Like VirusTotal, the stub remembers every file it has analysed. GET
 file object with `first_submission_date`, `last_analysis_date`,
 `last_analysis_stats` and `last_analysis_results` for one it does. A file's
 first_submission_date is the date of its first completed analysis (an upload),
-or its seeded date, and never moves (#3541). An upload (POST /files) or a
-reanalysis (POST /files/{sha256}/analyse) starts an analysis; it completes on
+or its seeded date, and never moves (#3541). An upload (POST /files) starts an
+analysis, whether or not the stub knows the file; vt-scan.sh refreshes a known
+file by re-uploading it (#4213). A reanalysis (POST /files/{sha256}/analyse)
+also starts one and is logged to analyses.log, so a suite can prove vt-scan.sh
+never sends it; it completes on
 a later GET of the file (see pending-polls), which sets last_analysis_date to
 a value above the previous one. A suite starts each scan against an empty
 VirusTotal by writing a new value to <state-dir>/epoch; the stub forgets every
@@ -78,10 +81,12 @@ Run-wide state and failures are selected by files in <state-dir>:
   fold-analyse-dated   with fold-analyse, the completed analysis is dated now
                        (VirusTotal dates an analysis at creation); the file's
                        date still does not move
-  fold-analyse         a reanalysis (POST /files/{sha256}/analyse) is folded
-                       into the file's existing analysis: GET /analyses/{id}
-                       answers completed at once, and the file's
-                       last_analysis_date never moves (2026-11-11, #3202)
+  fold-analyse         a reanalysis (POST /files/{sha256}/analyse), or an
+                       upload of a file the stub already knows (a refresh
+                       re-upload, #4213), is folded into the file's existing
+                       analysis: GET /analyses/{id} answers completed at once,
+                       and the file's last_analysis_date never moves
+                       (2026-11-11, #3202)
   file-lag             holds N: when an analysis completes, the file object
                        keeps its old last_analysis_date for the next N GETs
                        of it, while GET /analyses/{id} already answers
@@ -290,6 +295,13 @@ def sync_state():
         ANALYSIS_COUNT[sha] = 1
 
 
+def fold_analysis(sha):
+    """fold-analyse: the analysis exists and is complete, and the file's date
+    is the one it already had (dated now with fold-analyse-dated)."""
+    UPLOADS["an-" + sha] = sha
+    ANALYSED[sha] = int(time.time()) if flag("fold-analyse-dated") else DATES[sha]
+
+
 def start_analysis(sha):
     PENDING[sha] = 0
     UPLOADS["an-" + sha] = sha
@@ -400,7 +412,11 @@ class Handler(BaseHTTPRequestHandler):
                 "upload", 500, {"error": {"code": "StubNoSubmit", "message": sha}}
             )
         CONTENTS[sha] = content
-        start_analysis(sha)
+        if sha in DATES and flag("fold-analyse"):
+            # A re-upload of a file the stub knows folds like a reanalysis (#4213).
+            fold_analysis(sha)
+        else:
+            start_analysis(sha)
         with open(os.path.join(STATE, "uploads.log"), "a", encoding="utf-8") as f:
             f.write(f"{endpoint} {sha} {len(content)}\n")
         self.answer("upload", 200, {"data": {"type": "analysis", "id": "an-" + sha}})
@@ -424,10 +440,7 @@ class Handler(BaseHTTPRequestHandler):
             if sha not in DATES:
                 return self.answer("analyse", 404, {"error": {"code": "NotFoundError"}})
             if flag("fold-analyse"):
-                # Folded: the analysis exists and is complete, the file's date
-                # is the one it already had.
-                UPLOADS["an-" + sha] = sha
-                ANALYSED[sha] = int(time.time()) if flag("fold-analyse-dated") else DATES[sha]
+                fold_analysis(sha)
             else:
                 start_analysis(sha)
             with open(os.path.join(STATE, "analyses.log"), "a", encoding="utf-8") as f:

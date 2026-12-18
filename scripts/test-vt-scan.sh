@@ -276,7 +276,17 @@ jq -e '.requests_by_class == {quota: 1, lookup: 1, upload: 1, reanalysis: 0, pol
 
 # 19a-19h. Reuse (session 86): a file VirusTotal analysed within
 # VT_REUSE_MAX_AGE is judged from that analysis in 1 request; an older one is
-# re-analysed without a re-upload; every report is judged by the same rules.
+# refreshed by re-uploading its bytes, never POST /files/{sha}/analyse (#4213);
+# every report is judged by the same rules.
+# uploads_of SHA: uploads (POST /files, small or large) of SHA's bytes in the
+# last run.
+uploads_of() {
+  [ -f "$STATE/uploads.log" ] || { echo 0; return; }
+  awk -v s="$1" '$2 == s { n++ } END { print n + 0 }' "$STATE/uploads.log"
+}
+# reuploaded SHA: the last run refreshed SHA by exactly one upload and sent no
+# POST /files/{sha}/analyse at all (the stub logs those to analyses.log).
+reuploaded() { [ "$(uploads_of "$1")" = 1 ] && [ ! -s "$STATE/analyses.log" ]; }
 CLEAN_SHA="$(shasum -a 256 "$CLEAN" | cut -d' ' -f1)"
 KEEP_VT=1 scan -- "$CLEAN"
 expect "a fresh analysis is reused -> exit 0" 0 "reused report, analysed"
@@ -293,9 +303,9 @@ expect "a reused report with a detection -> exit 1" 1 "engine StubEngineA: malic
 scan -- "$CLEAN"
 KEEP_VT=1 scan VT_REUSE_MAX_AGE=0 -- "$CLEAN"
 expect "VT_REUSE_MAX_AGE=0 re-analyses a fresh file -> exit 0" 0 "reanalysed report"
-grep -q "^POST /api/v3/files/$CLEAN_SHA/analyse " "$STATE/requests.log" && [ ! -s "$STATE/uploads.log" ] &&
-  [ "$(jq -r '.requests' "$REPORT")" = "4" ] &&
-  ok "VT_REUSE_MAX_AGE=0: reanalysed, not re-uploaded, 4 requests" ||
+reuploaded "$CLEAN_SHA" && [ "$(jq -r '.requests' "$REPORT")" = "4" ] &&
+  jq -e '.requests_by_class.upload == 1 and .requests_by_class.reanalysis == 0' "$REPORT" >/dev/null &&
+  ok "VT_REUSE_MAX_AGE=0: re-uploaded, never POST .../analyse, 4 requests" ||
   bad "reuse off: requests $(tr '\n' ' ' <"$STATE/requests.log")"
 # seed_scan AGE FILE [env...] — FILE is known to VirusTotal, last analysed AGE
 # seconds ago, and is scanned against that.
@@ -311,11 +321,24 @@ ELF="$(art tool 'payload stub binary')"
 printf '\177ELF' | cat - "$ELF" >"$ELF.tmp" && mv "$ELF.tmp" "$ELF"
 ELF_SHA="$(shasum -a 256 "$ELF" | cut -d' ' -f1)"
 seed_scan 172800 "$ELF"
-expect "a binary analysed more than VT_REUSE_MAX_AGE ago is re-analysed -> exit 0" 0 "reanalysing $ELF ($ELF_SHA): last analysed"
-grep -qx "$ELF_SHA" "$STATE/analyses.log" && [ ! -s "$STATE/uploads.log" ] &&
+expect "a binary analysed more than VT_REUSE_MAX_AGE ago is re-analysed -> exit 0" 0 "re-uploading $ELF ($ELF_SHA) for a refresh: last analysed"
+reuploaded "$ELF_SHA" &&
   jq -e '.files[0].source == "reanalysed" and .files[0].reuse_window == {kind: "binary", applied: null, max_age: 86400}' "$REPORT" >/dev/null &&
-  ok "stale binary: POST /files/{sha256}/analyse, no upload, source reanalysed, kind binary" ||
+  ok "stale binary: re-uploaded, no POST .../analyse, source reanalysed, kind binary" ||
   bad "stale binary: requests $(tr '\n' ' ' <"$STATE/requests.log"), entry $(jq -c '.files[0].reuse_window' "$REPORT" 2>/dev/null)"
+# A stale known file over 32 MB is refreshed through upload_url, like a first
+# upload: two upload requests. The quota estimate prices it at 5 + 7 + 1 (an
+# upload_url read for its first upload and one for a re-check) plus the quota
+# read: 14 (#4213).
+BIG_SHA="$(shasum -a 256 "$BIG" | cut -d' ' -f1)"
+seed_scan 172800 "$BIG"
+expect "a stale known file over 32 MB is re-uploaded -> exit 0" 0 "re-uploading $BIG ($BIG_SHA) for a refresh"
+grep -q '^GET /api/v3/files/upload_url' "$STATE/requests.log" && grep -qx "large $BIG_SHA [0-9]*" "$STATE/uploads.log" &&
+  reuploaded "$BIG_SHA" &&
+  jq -e '.files[0].source == "reanalysed" and .requests_by_class.upload == 2
+    and .requests_by_class.reanalysis == 0 and .quota_estimate == 14' "$REPORT" >/dev/null &&
+  ok "stale large file: upload_url then POST, no POST .../analyse, 2 uploads, quota estimate 14" ||
+  bad "stale large file: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{quota_estimate, requests_by_class, f: .files[0].source}' "$REPORT" 2>/dev/null)"
 # 19-windows. The long window (#3202): a clean text file VirusTotal analysed
 # within VT_REUSE_MAX_AGE_TEXT (14 days) is judged in 1 request; a binary, a
 # report with a finding, or an older report is re-analysed.
@@ -329,17 +352,21 @@ expect "a clean text file analysed 3 days ago is reused -> exit 0" 0 "reused rep
   bad "long window: requests $(tr '\n' ' ' <"$STATE/requests.log"), entry $(jq -c '.files[0] | {source, reuse_window, analysed_at}' "$REPORT" 2>/dev/null)"
 seed_scan 259200 "$ELF"
 expect "a binary analysed 3 days ago is re-analysed -> exit 0" 0 "reanalysed report"
-grep -qx "$ELF_SHA" "$STATE/analyses.log" && ok "long window: never for a binary" ||
+reuploaded "$ELF_SHA" && ok "long window: never for a binary; it is re-uploaded" ||
   bad "long window applied to a binary: $(tr '\n' ' ' <"$STATE/requests.log")"
 TEXT_MAL="$(art old-mal.js 'payload VT-STUB-MALICIOUS old text')"
 TEXT_MAL_SHA="$(shasum -a 256 "$TEXT_MAL" | cut -d' ' -f1)"
 seed_scan 259200 "$TEXT_MAL"
 expect "a text file whose 3-day-old report has a finding -> re-analysed, exit 1" 1 "carries a finding, so it is re-analysed"
-grep -qx "$TEXT_MAL_SHA" "$STATE/analyses.log" && jq -e '.files[0].source == "reanalysed"' "$REPORT" >/dev/null &&
-  ok "long window: a finding is never reused, it is re-analysed" ||
+reuploaded "$TEXT_MAL_SHA" && jq -e '.files[0].source == "reanalysed"' "$REPORT" >/dev/null &&
+  ok "long window: a finding is never reused, it is re-uploaded" ||
   bad "finding reused under the long window: $(tr '\n' ' ' <"$STATE/requests.log")"
 seed_scan 1296000 "$TEXT_OLD"
 expect "a text file analysed 15 days ago is re-analysed -> exit 0" 0 "reanalysed report"
+reuploaded "$(shasum -a 256 "$TEXT_OLD" | cut -d' ' -f1)" &&
+  jq -e '.files[0].source == "reanalysed" and .files[0].reuse_window.kind == "text"' "$REPORT" >/dev/null &&
+  ok "stale clean text file: re-uploaded, no POST .../analyse, source reanalysed" ||
+  bad "stale clean text file: requests $(tr '\n' ' ' <"$STATE/requests.log"), analyses $(cat "$STATE/analyses.log" 2>/dev/null)"
 seed_scan 259200 "$TEXT_OLD" VT_REUSE_MAX_AGE_TEXT=86400
 expect "VT_REUSE_MAX_AGE_TEXT=86400 re-analyses a 3-day-old text file" 0 "reanalysed report"
 seed_scan 259200 "$TEXT_OLD" VT_REUSE_MAX_AGE=0
@@ -377,13 +404,16 @@ touch "$STATE/few-engines-once"
 KEEP_VT=1 scan -- "$CLEAN"
 expect "a fresh report with too few engines is re-analysed, not reused" 0 "reanalysed report"
 scan -- "$CLEAN"
-touch "$STATE/fail-analyse"
+touch "$STATE/fail-upload"
 KEEP_VT=1 scan VT_REUSE_MAX_AGE=0 -- "$CLEAN"
-rm -f "$STATE/fail-analyse"
-expect "HTTP 500 on reanalysis -> exit 2" 2 "HARNESS ERROR: POST /api/v3/files/$CLEAN_SHA/analyse: HTTP 500"
+rm -f "$STATE/fail-upload"
+expect "HTTP 500 on a refresh re-upload -> exit 2" 2 "HARNESS ERROR: POST /api/v3/files: HTTP 500"
+grep -qF "re-uploading $CLEAN ($CLEAN_SHA) for a refresh" <<<"$OUT" && [ ! -s "$STATE/analyses.log" ] &&
+  ok "the failed upload was the known file's refresh, not a first upload" ||
+  bad "refresh 500: out $OUT"
 
-# 19-instant. A reanalysis VirusTotal completes at once ends on the first file
-# poll: 4 requests (quota, lookup, reanalysis, one poll), never a poll to the
+# 19-instant. A refresh VirusTotal completes at once ends on the first file
+# poll: 4 requests (quota, lookup, re-upload, one poll), never a poll to the
 # timeout.
 scan -- "$CLEAN"
 instant_start="$(date +%s)"
@@ -395,8 +425,9 @@ expect "a reanalysis that completes at once -> exit 0" 0 "reanalysed report"
   ok "instant reanalysis: 4 requests in ${instant_secs}s, source reanalysed" ||
   bad "instant reanalysis: ${instant_secs}s, requests $(tr '\n' ' ' <"$STATE/requests.log")"
 # 19-fold. 2026-11-11 (#3202): VirusTotal completed a reanalysis without moving
-# the file's last_analysis_date. The scan stops at once (exit 2, re-run) and
-# never judges the lookup's report as the reanalysis, however fresh it is.
+# the file's last_analysis_date; the stub folds a refresh re-upload the same
+# way (#4213). The scan stops at once (exit 2, re-run) and never judges the
+# lookup's report as the reanalysis, however fresh it is.
 scan -- "$CLEAN"
 touch "$STATE/fold-analyse"
 fold_start="$(date +%s)"
@@ -404,7 +435,7 @@ KEEP_VT=1 scan VT_REUSE_MAX_AGE=0 VT_ANALYSIS_TIMEOUT=30 -- "$CLEAN"
 fold_secs=$(($(date +%s) - fold_start))
 rm -f "$STATE/fold-analyse"
 expect "a completed analysis with no newer report -> exit 2 at once" 2 "that report is not accepted as a reanalysis"
-[ "$(jq -r '.requests' "$REPORT")" -le 6 ] && [ "$fold_secs" -lt 15 ] &&
+reuploaded "$CLEAN_SHA" && [ "$(jq -r '.requests' "$REPORT")" -le 6 ] && [ "$fold_secs" -lt 15 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
   ok "no newer report: stopped in ${fold_secs}s after $(jq -r '.requests' "$REPORT") requests, nothing judged reanalysed" ||
   bad "no newer report: ${fold_secs}s, report $(jq -c '{requests, files}' "$REPORT" 2>/dev/null)"
@@ -430,22 +461,22 @@ seed_scan 259200 "$ELF" VT_ANALYSIS_TIMEOUT=30
 fold_secs=$(($(date +%s) - fold_start))
 rm -f "$STATE/fold-analyse"
 expect "a 3-day-old executable report with no newer one -> exit 2" 2 "that report is not accepted as a reanalysis"
-grep -q "^POST /api/v3/files/$ELF_SHA/analyse " "$STATE/requests.log" && [ "$fold_secs" -lt 15 ] &&
+reuploaded "$ELF_SHA" && [ "$fold_secs" -lt 15 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
-  ok "stale executable: re-analysed, stopped in ${fold_secs}s, never judged reanalysed" ||
+  ok "stale executable: re-uploaded, stopped in ${fold_secs}s, never judged reanalysed" ||
   bad "stale executable: ${fold_secs}s, requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 # 19-window. A newer report still has to fall inside the file's window: an
 # executable's reanalysis dated two days ago (newer than its 3-day-old lookup)
 # is not judged reanalysed; the poll runs on to the timeout. The report moved,
 # so it is not lagging: the timeout outlasts the lag bound's 3 file reads
 # (LAG_FILE_POLLS, about 5s at 1s polls). The old code stopped after at most 4
-# file reads past the reanalysis request; this one must read on to the timeout.
+# file reads past the refresh request; this one must read on to the timeout.
 printf '172800\n' >"$STATE/analysis-age"
 seed_scan 259200 "$ELF" VT_MIN_INTERVAL=1 VT_POLL_MAX_INTERVAL=1 VT_ANALYSIS_TIMEOUT=10
 rm -f "$STATE/analysis-age"
 expect "a newer executable report outside 24 hours is not judged -> exit 2" 2 "did not complete within 10s"
-grep -qF 'newer than the lookup' <<<"$OUT" && ! grep -qF 'its report stayed at' <<<"$OUT" &&
-  [ "$(awk -v p="POST /api/v3/files/$ELF_SHA/analyse " -v f="GET /api/v3/files/$ELF_SHA " \
+grep -qF 'newer than the lookup' <<<"$OUT" && ! grep -qF 'its report stayed at' <<<"$OUT" && reuploaded "$ELF_SHA" &&
+  [ "$(awk -v p="POST /api/v3/files " -v f="GET /api/v3/files/$ELF_SHA " \
     'index($0, p) == 1 { a = 1 } a && index($0, f) == 1 { n++ } END { print n + 0 }' "$STATE/requests.log")" -gt 4 ] &&
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
   ok "window guard: a 2-day-old reanalysis of an executable never passes" ||
@@ -459,7 +490,7 @@ rm -f "$STATE/file-lag"
 expect "a lagging file object is polled until its date moves -> exit 0" 0 "polling analysis of"
 [ "$(jq -r '.requests' "$REPORT")" = "7" ] &&
   jq -e '.files[0].source == "reanalysed" and .requests_by_class.poll == 4' "$REPORT" >/dev/null &&
-  ok "lagging file object: 7 requests (quota, lookup, reanalysis, file, analysis, file, file), the new report judged" ||
+  ok "lagging file object: 7 requests (quota, lookup, re-upload, file, analysis, file, file), the new report judged" ||
   bad "lagging file object: report $(jq -c '{requests, requests_by_class, f: .files[0]}' "$REPORT" 2>/dev/null), requests $(tr '\n' ' ' <"$STATE/requests.log")"
 printf 'bogus\n' >"$STATE/analysis-status"
 printf '5\n' >"$STATE/pending-polls"
@@ -478,7 +509,8 @@ REPLAY_FILES=()
 REPLAY_SEED="$WORK/rc3-seed"
 : >"$REPLAY_SEED"
 rm -f "$STATE"/pending-*
-rec_lookups=0 rec_upload=0 rec_reanalysis=0 rec_polls=0 rec_slow=0
+LARGE_BYTES=33554432 # vt-scan.sh's LARGE_FILE_BYTES: over it, uploads take upload_url
+rec_lookups=0 rec_upload=0 rec_reanalysis=0 rec_polls=0 rec_slow=0 rec_big_refresh=0
 while read -r name kind size source age polls; do
   case "$name" in '#'* | '') continue ;; esac
   f="$REPLAY/$name"
@@ -492,14 +524,17 @@ while read -r name kind size source age polls; do
     esac
     printf 'rc3 replay %s\n' "$name" >>"$f"
   fi
-  [ "$size" -le 33554432 ] || dd if=/dev/zero of="$f" bs=1 count=1 seek=33554432 conv=notrunc 2>/dev/null
+  [ "$size" -le "$LARGE_BYTES" ] || dd if=/dev/zero of="$f" bs=1 count=1 seek=33554432 conv=notrunc 2>/dev/null
   sha="$(shasum -a 256 "$f" | cut -d' ' -f1)"
   rec_lookups=$((rec_lookups + 1))
   rec_polls=$((rec_polls + polls))
   [ "$polls" -le 1 ] || { printf '%s\n' "$((polls - 1))" >"$STATE/pending-$sha"; rec_slow=$((rec_slow + 1)); }
   case "$source" in
-  uploaded) rec_upload=$((rec_upload + 1)); [ "$size" -le 33554432 ] || rec_upload=$((rec_upload + 1)) ;;
-  reanalysed) rec_reanalysis=$((rec_reanalysis + 1)) ;;
+  uploaded) rec_upload=$((rec_upload + 1)); [ "$size" -le "$LARGE_BYTES" ] || rec_upload=$((rec_upload + 1)) ;;
+  reanalysed)
+    rec_reanalysis=$((rec_reanalysis + 1))
+    [ "$size" -le "$LARGE_BYTES" ] || rec_big_refresh=$((rec_big_refresh + 1))
+    ;;
   esac
   [ "$age" = - ] || printf '%s %s %s\n' "$sha" "$age" "$f" >>"$REPLAY_SEED"
   REPLAY_FILES+=("$f")
@@ -529,10 +564,12 @@ expect "rc.3 replay under the 24-hour rule -> exit 0" 0 "every file clean"
 before="$(jq -r '.requests' "$REPORT")"
 # Every rc.3 file that took more than one poll completes on an analysis-object
 # poll in the replay, so each takes one more file poll than rc.3's file-only
-# loop to read the report.
-jq -e --argjson l "$rec_lookups" --argjson u "$rec_upload" --argjson r "$rec_reanalysis" --argjson p "$rec_polls" --argjson s "$rec_slow" \
-  '.requests_by_class == {quota: 1, lookup: $l, upload: $u, reanalysis: $r, poll: ($p + $s)}' "$REPORT" >/dev/null &&
-  ok "rc.3 replay before: $before requests, rc.3's recorded $rec_total plus $rec_slow file reads after a completed analysis and the quota read" ||
+# loop to read the report. rc.3's reanalyses are refresh re-uploads now
+# (#4213): each counts as an upload, two over 32 MB, and none as a reanalysis.
+jq -e --argjson l "$rec_lookups" --argjson u "$rec_upload" --argjson r "$rec_reanalysis" --argjson b "$rec_big_refresh" \
+  --argjson p "$rec_polls" --argjson s "$rec_slow" \
+  '.requests_by_class == {quota: 1, lookup: $l, upload: ($u + $r + $b), reanalysis: 0, poll: ($p + $s)}' "$REPORT" >/dev/null &&
+  ok "rc.3 replay before: $before requests, rc.3's recorded $rec_total plus $rec_big_refresh upload_url read(s) for large refreshes, $rec_slow file reads after a completed analysis and the quota read" ||
   bad "rc.3 replay before: $(jq -c '{requests, requests_by_class}' "$REPORT" 2>/dev/null)"
 replay
 expect "rc.3 replay under the defaults -> exit 0" 0 "every file clean"
@@ -616,24 +653,25 @@ expect "analysis 404 and no newer file report -> exit 2 on the timeout" 2 \
 
 # 19-ml. First-sight Microsoft !ml findings (#3398, #3541): a file whose report
 # carries only such findings and predates first_submission_date +
-# VT_ML_RECHECK_DELAY is judged on one reanalysis. A delay of 0 puts every
+# VT_ML_RECHECK_DELAY is judged on one re-check, a re-upload (#4213). A delay of 0 puts every
 # report outside that window, so these arms use 1 second.
 MLFIRST="$(art ml-first.bin 'payload VT-STUB-MS-ML-FIRST')"
 MLFIRST_SHA="$(shasum -a 256 "$MLFIRST" | cut -d' ' -f1)"
 scan VT_ML_RECHECK_DELAY=1 -- "$MLFIRST"
 expect "first-sight !ml, clean on reanalysis -> exit 0" 0 "every file clean"
 grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLFIRST ($MLFIRST_SHA)" <<<"$OUT" &&
-  [ "$(wc -l <"$STATE/analyses.log" | tr -d ' ')" = 1 ] &&
+  [ "$(uploads_of "$MLFIRST_SHA")" = 2 ] && [ ! -s "$STATE/analyses.log" ] &&
   jq -e --arg f "$MLFIRST" '.status == "clean" and .files[0].source == "reanalysed-after-ml"
-    and .requests_by_class.reanalysis == 1
+    and .requests_by_class.reanalysis == 0 and .requests_by_class.upload == 2
     and (.judged_on_reanalysis | length) == 1 and .judged_on_reanalysis[0].file == $f
     and (.judged_on_reanalysis[0].first_sight_findings[0] | contains("Microsoft"))' "$REPORT" >/dev/null &&
-  ok "first-sight !ml: one reanalysis, report and summary name the file" ||
+  ok "first-sight !ml: one re-check upload, no POST .../analyse, report and summary name the file" ||
   bad "first-sight !ml: out $OUT, report $(jq -c '{status, requests_by_class, judged_on_reanalysis, sources}' "$REPORT" 2>/dev/null)"
 MLKEEP="$(art ml-keep.bin 'payload VT-STUB-MS-ML')"
+MLKEEP_SHA="$(shasum -a 256 "$MLKEEP" | cut -d' ' -f1)"
 scan VT_ML_RECHECK_DELAY=1 -- "$MLKEEP"
 expect "persisting !ml -> exit 1 after one re-check" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(wc -l <"$STATE/analyses.log" | tr -d ' ')" = 1 ] && [ "$(report_status)" = "findings" ] &&
+[ "$(uploads_of "$MLKEEP_SHA")" = 2 ] && [ ! -s "$STATE/analyses.log" ] && [ "$(report_status)" = "findings" ] &&
   jq -e '.files[0].source == "reanalysed-after-ml"' "$REPORT" >/dev/null &&
   grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLKEEP" <<<"$OUT" &&
   jq -e '(.judged_on_reanalysis | length) == 1' "$REPORT" >/dev/null &&
@@ -641,7 +679,7 @@ expect "persisting !ml -> exit 1 after one re-check" 1 "engine Microsoft: malici
   bad "persisting !ml: analyses $(cat "$STATE/analyses.log" 2>/dev/null), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 scan VT_ML_RECHECK_DELAY=1 -- "$MLFIRST" "$MLKEEP"
 expect "two first-sight !ml files -> one batch, the persisting one fails" 1 "2 file(s) with a first-sight Microsoft !ml finding"
-[ "$(wc -l <"$STATE/analyses.log" | tr -d ' ')" = 2 ] &&
+[ "$(uploads_of "$MLFIRST_SHA")" = 2 ] && [ "$(uploads_of "$MLKEEP_SHA")" = 2 ] && [ ! -s "$STATE/analyses.log" ] &&
   jq -e '[.files[].source] == ["reanalysed-after-ml", "reanalysed-after-ml"] and (.judged_on_reanalysis | length) == 2' "$REPORT" >/dev/null &&
   ok "two first-sight !ml files: each re-checked once, both named" ||
   bad "two first-sight !ml files: analyses $(cat "$STATE/analyses.log" 2>/dev/null), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
@@ -649,31 +687,36 @@ for combo in "VT-STUB-MALICIOUS" "VT-STUB-YARA" "VT-STUB-AI-SUSP"; do
   MLMIX="$(art "ml-mix-$combo.bin" "payload VT-STUB-MS-ML-FIRST $combo")"
   scan VT_ML_RECHECK_DELAY=1 -- "$MLMIX"
   expect "first-sight !ml with $combo -> exit 1" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-  [ ! -s "$STATE/analyses.log" ] && jq -e '.files[0].source == "uploaded" and .judged_on_reanalysis == []' "$REPORT" >/dev/null &&
+  [ ! -s "$STATE/analyses.log" ] && [ "$(wc -l <"$STATE/uploads.log" | tr -d ' ')" = 1 ] &&
+    jq -e '.files[0].source == "uploaded" and .judged_on_reanalysis == []' "$REPORT" >/dev/null &&
     ok "first-sight !ml with $combo: judged at once, no re-check" ||
-    bad "first-sight !ml with $combo: analyses $(cat "$STATE/analyses.log" 2>/dev/null)"
+    bad "first-sight !ml with $combo: uploads $(cat "$STATE/uploads.log" 2>/dev/null), analyses $(cat "$STATE/analyses.log" 2>/dev/null)"
 done
 # With a delay of 0 the known file's report is past its window: judged now.
 scan VT_ML_RECHECK_DELAY=0 -- "$MLKEEP"
 KEEP_VT=1 scan VT_ML_RECHECK_DELAY=0 VT_REUSE_MAX_AGE=0 -- "$MLKEEP"
 expect "a known file with !ml past its window -> exit 1, no re-check" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(wc -l <"$STATE/analyses.log" | tr -d ' ')" = 1 ] &&
+reuploaded "$MLKEEP_SHA" &&
   jq -e '.files[0].source == "reanalysed" and .judged_on_reanalysis == []' "$REPORT" >/dev/null &&
-  ok "known file with !ml: its reanalysis is judged, never a second" ||
+  ok "known file with !ml: its refresh re-upload is judged, never a second" ||
   bad "known file with !ml: analyses $(cat "$STATE/analyses.log" 2>/dev/null), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 scan VT_ML_RECHECK_DELAY=1h -- "$CLEAN"
 expect "VT_ML_RECHECK_DELAY not in seconds -> exit 2" 2 "HARNESS ERROR: VT_ML_RECHECK_DELAY"
 
-# 19-ml batch (#3519): every reanalysis is requested before any re-check is
+# 19-ml batch (#3519): every re-check upload is sent before any re-check is
 # polled, and the re-checks share one deadline. A slow one is named as
 # incomplete (exit 2) without stopping the others from being judged.
-# recheck_posts_before_polls N: the last run sent exactly N reanalysis requests
-# (POST /files/{sha}/analyse), and every one of them before any GET, so no
-# re-check was polled until every pending file had been submitted (AC1).
+# recheck_posts_before_polls N TOTAL: the last run sent TOTAL uploads (POST
+# /files) and no POST /files/{sha}/analyse; its last N uploads, the re-checks,
+# went to N distinct files with no GET between them, so no re-check was polled
+# until every pending file had been re-uploaded (AC1).
 recheck_posts_before_polls() {
-  local pat='^POST /api/v3/files/[0-9a-f]*/analyse' first_post last_post first_get
-  [ "$(grep -c "$pat" "$STATE/requests.log")" = "$1" ] || return 1
-  first_post="$(grep -n "$pat" "$STATE/requests.log" | sed -n 1p | cut -d: -f1)"
+  local pat='^POST /api/v3/files ' total first_post last_post first_get
+  [ ! -s "$STATE/analyses.log" ] || return 1
+  total="$(grep -c "$pat" "$STATE/requests.log")"
+  [ "$total" = "$2" ] || return 1
+  [ "$(tail -n "$1" "$STATE/uploads.log" | awk '{ print $2 }' | sort -u | wc -l | tr -d ' ')" = "$1" ] || return 1
+  first_post="$(grep -n "$pat" "$STATE/requests.log" | sed -n "$((total - $1 + 1))p" | cut -d: -f1)"
   last_post="$(grep -n "$pat" "$STATE/requests.log" | tail -1 | cut -d: -f1)"
   first_get="$(awk -v n="$first_post" 'NR > n && /^GET / { print NR; exit }' "$STATE/requests.log")"
   [ -n "$first_get" ] && [ "$last_post" -lt "$first_get" ]
@@ -685,43 +728,43 @@ ML_BATCH_TIMEOUT=3
 ML_BATCH_ENV=(VT_MIN_INTERVAL=1 VT_POLL_MAX_INTERVAL=1 VT_ML_RECHECK_DELAY=1 "VT_ML_RECHECK_TIMEOUT=$ML_BATCH_TIMEOUT")
 touch "$STATE/recheck-never-complete-$MLSLOW_SHA"
 scan "${ML_BATCH_ENV[@]}" -- "$MLSLOW" "$MLFIRST"
-expect "a slow re-check beside a clean one -> exit 2 naming the slow file" 2 "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $MLSLOW ($MLSLOW_SHA)"
-recheck_posts_before_polls 2 &&
-  ! grep -qF "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $MLSLOW ($MLSLOW_SHA), " <<<"$OUT" &&
+expect "a slow re-check beside a clean one -> exit 2 naming the slow file" 2 "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $MLSLOW ($MLSLOW_SHA)"
+recheck_posts_before_polls 2 4 &&
+  ! grep -qF "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $MLSLOW ($MLSLOW_SHA), " <<<"$OUT" &&
   grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLFIRST ($MLFIRST_SHA)" <<<"$OUT" &&
   jq -e --arg f "$MLFIRST" '.status == "ml-recheck-pending" and (.judged_on_reanalysis | length) == 1
     and .judged_on_reanalysis[0].file == $f
     and ([.files[] | select(.file == $f)][0] | .source == "reanalysed-after-ml" and (.findings | length) == 0)' \
     "$REPORT" >/dev/null &&
-  ok "slow re-check: both reanalyses sent before any re-check poll; the clean one is judged" ||
+  ok "slow re-check: both re-check uploads sent before any re-check poll; the clean one is judged" ||
   bad "slow re-check: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, error, files}' "$REPORT" 2>/dev/null)"
 scan "${ML_BATCH_ENV[@]}" -- "$MLSLOW" "$MLKEEP"
 expect "a slow re-check beside a persisting finding -> exit 1" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(report_status)" = "findings" ] && recheck_posts_before_polls 2 &&
-  grep -qF "did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $MLSLOW ($MLSLOW_SHA)" <<<"$OUT" &&
+[ "$(report_status)" = "findings" ] && recheck_posts_before_polls 2 4 &&
+  grep -qF "did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $MLSLOW ($MLSLOW_SHA)" <<<"$OUT" &&
   ok "slow re-check beside a finding: the finding wins, the slow file is still named" ||
   bad "slow re-check beside a finding: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, error}' "$REPORT" 2>/dev/null)"
 MLSLOW2="$(art ml-slow-two.bin 'payload VT-STUB-MS-ML-FIRST slow two')"
 MLSLOW2_SHA="$(shasum -a 256 "$MLSLOW2" | cut -d' ' -f1)"
 touch "$STATE/recheck-never-complete-$MLSLOW2_SHA"
 scan "${ML_BATCH_ENV[@]}" -- "$MLSLOW" "$MLSLOW2"
-expect "two slow re-checks -> exit 2, one HARNESS ERROR naming both" 2 "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $MLSLOW ($MLSLOW_SHA), $MLSLOW2 ($MLSLOW2_SHA)"
-[ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] && recheck_posts_before_polls 2 &&
-  ok "two slow re-checks: a single HARNESS ERROR line, both reanalyses sent before any poll" ||
+expect "two slow re-checks -> exit 2, one HARNESS ERROR naming both" 2 "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $MLSLOW ($MLSLOW_SHA), $MLSLOW2 ($MLSLOW2_SHA)"
+[ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] && recheck_posts_before_polls 2 4 &&
+  ok "two slow re-checks: a single HARNESS ERROR line, both re-check uploads sent before any poll" ||
   bad "two slow re-checks: $(grep '^HARNESS ERROR:' <<<"$OUT"), requests $(tr '\n' ' ' <"$STATE/requests.log")"
 rm -f "$STATE/recheck-never-complete-$MLSLOW_SHA" "$STATE/recheck-never-complete-$MLSLOW2_SHA"
 scan "${ML_BATCH_ENV[@]}" -- "$MLFIRST" "$MLFIRST2"
 expect "two first-sight !ml files clean on re-check -> exit 0" 0 "every file clean"
-[ "$(wc -l <"$STATE/analyses.log" | tr -d ' ')" = 2 ] && recheck_posts_before_polls 2 &&
+recheck_posts_before_polls 2 4 &&
   jq -e '[.files[].source] == ["reanalysed-after-ml", "reanalysed-after-ml"]' "$REPORT" >/dev/null &&
-  ok "batch re-check, all clean: each file reanalysed once and judged" ||
+  ok "batch re-check, all clean: each file re-uploaded once and judged" ||
   bad "batch re-check, all clean: requests $(tr '\n' ' ' <"$STATE/requests.log"), analyses $(cat "$STATE/analyses.log" 2>/dev/null), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 MLFIRST3="$(art ml-first-three.bin 'payload VT-STUB-MS-ML-FIRST three')"
 scan "${ML_BATCH_ENV[@]}" -- "$MLFIRST" "$MLFIRST2" "$MLFIRST3"
 expect "three first-sight !ml files clean on re-check -> exit 0" 0 "every file clean"
-recheck_posts_before_polls 3 &&
+recheck_posts_before_polls 3 6 &&
   jq -e '[.files[].source] == ["reanalysed-after-ml", "reanalysed-after-ml", "reanalysed-after-ml"]' "$REPORT" >/dev/null &&
-  ok "three-file batch: all three reanalyses sent before any re-check poll, each judged" ||
+  ok "three-file batch: all three re-check uploads sent before any re-check poll, each judged" ||
   bad "three-file batch: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 scan VT_ML_RECHECK_TIMEOUT=1h -- "$CLEAN"
 expect "VT_ML_RECHECK_TIMEOUT not in seconds -> exit 2" 2 "HARNESS ERROR: VT_ML_RECHECK_TIMEOUT"
@@ -729,8 +772,9 @@ expect "VT_ML_RECHECK_TIMEOUT not in seconds -> exit 2" 2 "HARNESS ERROR: VT_ML_
 # 19-ml known (#3541): pending is decided from VirusTotal's dates, so a file
 # VirusTotal already knew (lookup 200) waits for the same one re-check as an
 # upload. rc.34's re-run saw its files as known and could never pass.
-# analyse_posts SHA: POST /files/{SHA}/analyse requests in the last run.
-analyse_posts() { grep -c "^POST /api/v3/files/$1/analyse " "$STATE/requests.log"; }
+# refreshes SHA: re-check or refresh uploads of SHA in the last run, printed
+# only when no POST /files/{sha}/analyse was sent at all (#4213).
+refreshes() { [ ! -s "$STATE/analyses.log" ] && uploads_of "$1"; }
 # seed_ml FILE AGE [FIRST]: FILE is known, last analysed AGE seconds ago, with
 # first_submission_date FIRST (default: that analysis date; or none, odd).
 seed_ml() {
@@ -745,18 +789,18 @@ MLKNOWN_SHA="$(shasum -a 256 "$MLKNOWN" | cut -d' ' -f1)"
 seed_reset; seed_ml "$MLKNOWN" 1
 KEEP_VT=1 scan VT_ML_RECHECK_DELAY=3 -- "$MLKNOWN"
 expect "known file inside its window, clean on re-check -> exit 0" 0 "every file clean"
-[ "$(analyse_posts "$MLKNOWN_SHA")" = 1 ] && [ ! -s "$STATE/uploads.log" ] &&
+[ "$(refreshes "$MLKNOWN_SHA")" = 1 ] &&
   grep -qF "pending $MLKNOWN ($MLKNOWN_SHA): first-sight Microsoft !ml finding(s)" <<<"$OUT" &&
   jq -e --arg f "$MLKNOWN" '.files[0].source == "reanalysed-after-ml" and .judged_on_reanalysis[0].file == $f
-    and .requests_by_class.reanalysis == 1' "$REPORT" >/dev/null &&
-  ok "known in-window !ml: deferred, not reused; one reanalysis, judged clean" ||
+    and .requests_by_class.reanalysis == 0 and .requests_by_class.upload == 1' "$REPORT" >/dev/null &&
+  ok "known in-window !ml: deferred, not reused; one re-check upload, judged clean" ||
   bad "known in-window !ml: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 MLKNOWNKEEP="$(art ml-known-keep.bin 'payload VT-STUB-MS-ML known')"
 MLKNOWNKEEP_SHA="$(shasum -a 256 "$MLKNOWNKEEP" | cut -d' ' -f1)"
 seed_reset; seed_ml "$MLKNOWNKEEP" 1
 KEEP_VT=1 scan VT_ML_RECHECK_DELAY=3 -- "$MLKNOWNKEEP"
 expect "known file inside its window, still flagged on re-check -> exit 1" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(analyse_posts "$MLKNOWNKEEP_SHA")" = 1 ] && [ "$(report_status)" = "findings" ] &&
+[ "$(refreshes "$MLKNOWNKEEP_SHA")" = 1 ] && [ "$(report_status)" = "findings" ] &&
   jq -e '.files[0].source == "reanalysed-after-ml" and (.judged_on_reanalysis | length) == 1' "$REPORT" >/dev/null &&
   ok "known in-window persisting !ml: exactly one reanalysis, the label still fails" ||
   bad "known in-window persisting !ml: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
@@ -768,7 +812,7 @@ echo "$MLKNOWN_SHA $((NOW - 100)) $MLKNOWN" >"$STATE/seed"
 echo "$((NOW - 150))" >"$STATE/first-$MLKNOWN_SHA"
 KEEP_VT=1 scan VT_ML_RECHECK_DELAY=50 -- "$MLKNOWN"
 expect "known !ml report at its due time -> exit 1 at once" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(analyse_posts "$MLKNOWN_SHA")" = 0 ] && grep -qF "not deferred for a re-check" <<<"$OUT" &&
+[ "$(refreshes "$MLKNOWN_SHA")" = 0 ] && grep -qF "not deferred for a re-check" <<<"$OUT" &&
   jq -e '.files[0].source == "reused" and .judged_on_reanalysis == []' "$REPORT" >/dev/null &&
   ok "known !ml past its window: judged on its report, zero reanalysis requests" ||
   bad "known !ml past its window: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
@@ -777,7 +821,7 @@ for first in none odd; do
   seed_reset; seed_ml "$MLKNOWN" 1 "$first"
   KEEP_VT=1 scan VT_ML_RECHECK_DELAY=3 -- "$MLKNOWN"
   expect "known !ml with first_submission_date $first -> exit 2 naming the file" 2 "HARNESS ERROR: report for $MLKNOWN ($MLKNOWN_SHA) has no numeric first_submission_date"
-  [ "$(analyse_posts "$MLKNOWN_SHA")" = 0 ] && [ "$(report_status)" = "error" ] &&
+  [ "$(refreshes "$MLKNOWN_SHA")" = 0 ] && [ "$(report_status)" = "error" ] &&
     ok "first_submission_date $first: no reanalysis, report status error" ||
     bad "first_submission_date $first: requests $(tr '\n' ' ' <"$STATE/requests.log")"
 done
@@ -788,8 +832,8 @@ expect "known !ml with first_submission_date after its last analysis -> exit 2" 
 # already passed is re-checked with no sleep.
 seed_reset; seed_ml "$MLKNOWN" 100 "$(($(date +%s) - 200))"
 KEEP_VT=1 scan VT_ML_RECHECK_DELAY=150 -- "$MLKNOWN"
-expect "known !ml report inside its window, due time passed -> exit 0" 0 "reanalysing after 0s"
-[ "$(analyse_posts "$MLKNOWN_SHA")" = 1 ] &&
+expect "known !ml report inside its window, due time passed -> exit 0" 0 "re-uploading after 0s"
+[ "$(refreshes "$MLKNOWN_SHA")" = 1 ] &&
   jq -e '.files[0].source == "reanalysed-after-ml"' "$REPORT" >/dev/null &&
   ok "due time passed: re-checked at once, one reanalysis" ||
   bad "due time passed: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
@@ -801,7 +845,7 @@ touch "$STATE/few-engines-once"
 KEEP_VT=1 scan VT_ML_RECHECK_DELAY=5 -- "$MLKNOWNKEEP"
 rm -f "$STATE/few-engines-once"
 expect "first-pass reanalysis inside the window -> exit 1, judged" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(analyse_posts "$MLKNOWNKEEP_SHA")" = 1 ] &&
+[ "$(refreshes "$MLKNOWNKEEP_SHA")" = 1 ] &&
   jq -e '.files[0].source == "reanalysed" and .judged_on_reanalysis == []' "$REPORT" >/dev/null &&
   ok "first-pass reanalysis: judged on it, never a second reanalysis" ||
   bad "first-pass reanalysis: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
@@ -825,9 +869,9 @@ echo "$((NOW - 5))" >"$STATE/first-$MLKNOWN_SHA"
 LATEST_DUE=$((NOW - 1 + ML_DUE_DELAY))
 KEEP_VT=1 scan "VT_ML_RECHECK_DELAY=$ML_DUE_DELAY" -- "$MLKNOWN" "$MLKNOWN2"
 expect "two known in-window !ml files -> exit 0" 0 "every file clean"
-[ "$(analyse_posts "$MLKNOWN_SHA")" = 1 ] && [ "$(analyse_posts "$MLKNOWN2_SHA")" = 1 ] &&
-  recheck_posts_before_polls 2 && [ "$(date +%s)" -ge "$LATEST_DUE" ] &&
-  [ "$(grep -c 'reanalysing after' <<<"$OUT")" = 1 ] &&
+[ "$(refreshes "$MLKNOWN_SHA")" = 1 ] && [ "$(refreshes "$MLKNOWN2_SHA")" = 1 ] &&
+  recheck_posts_before_polls 2 2 && [ "$(date +%s)" -ge "$LATEST_DUE" ] &&
+  [ "$(grep -c 're-uploading after' <<<"$OUT")" = 1 ] &&
   grep -qF "at $(date -u -r "$LATEST_DUE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$LATEST_DUE" +%Y-%m-%dT%H:%M:%SZ) (the latest first_submission_date + ${ML_DUE_DELAY}s)" <<<"$OUT" &&
   ok "two pending files: one sleep to the latest due time, then one reanalysis each before any poll" ||
   bad "latest due: out $OUT, requests $(tr '\n' ' ' <"$STATE/requests.log")"
@@ -866,7 +910,7 @@ jq -e --arg f "$RJ1" --arg s "$RJ1_SHA" '.status == "ml-recheck-pending" and (.m
 rm -f "$STATE/recheck-never-complete-$RJ1_SHA"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJ1"
 expect "re-judge: the listed file's report is now due and clean -> exit 0" 0 "every file clean"
-[ "$(analyse_posts "$RJ1_SHA")" = 0 ] && [ ! -s "$STATE/uploads.log" ] &&
+[ "$(refreshes "$RJ1_SHA")" = 0 ] && [ ! -s "$STATE/uploads.log" ] &&
   [ "$(jq -r '.requests_by_class | "\(.lookup) \(.reanalysis) \(.poll)"' "$REPORT")" = "1 0 0" ] &&
   jq -e '.files[0].source == "reanalysed-after-ml" and (.judged_on_reanalysis | length) == 1
     and .ml_recheck_pending == [] and .status == "clean"' "$REPORT" >/dev/null &&
@@ -880,7 +924,7 @@ expect "a persisting !ml whose re-check stalled -> exit 2 first" 2 "HARNESS ERRO
 rm -f "$STATE/recheck-never-complete-$RJ2_SHA"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJ2"
 expect "re-judge: a standing !ml label on the due report -> exit 1" 1 "engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"
-[ "$(analyse_posts "$RJ2_SHA")" = 0 ] && [ "$(report_status)" = "findings" ] &&
+[ "$(refreshes "$RJ2_SHA")" = 0 ] && [ "$(report_status)" = "findings" ] &&
   ok "re-judge with a finding: judged by every rule, zero reanalysis requests" ||
   bad "re-judge finding: requests $(tr '\n' ' ' <"$STATE/requests.log"), status $(report_status)"
 
@@ -891,14 +935,14 @@ rejudge_first "$RJ3"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJ3"
 expect "re-judge: the report still predates its due time -> exit 2 naming file and deadline" 2 \
   "HARNESS ERROR: first-sight !ml re-check still pending: $RJ3 ($RJ3_SHA): report of"
-grep -qF "$(jq -r '.ml_recheck_pending[0].deadline' "$PRIOR")" <<<"$OUT" && [ "$(analyse_posts "$RJ3_SHA")" = 0 ] &&
+grep -qF "$(jq -r '.ml_recheck_pending[0].deadline' "$PRIOR")" <<<"$OUT" && [ "$(refreshes "$RJ3_SHA")" = 0 ] &&
   jq -e --slurpfile p "$PRIOR" '.status == "ml-recheck-pending"
     and .ml_recheck_pending == $p[0].ml_recheck_pending' "$REPORT" >/dev/null &&
   ok "re-judge still pending: deadline named, no reanalysis, the same record carried forward" ||
   bad "re-judge pending: out $OUT, report $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
 KEEP_VT=1 scan "${RJ_ENV[@]}" VT_ML_RECHECK_DEADLINE=1 -- --prior-report "$PRIOR" "$RJ3"
 expect "re-judge past VT_ML_RECHECK_DEADLINE -> exit 2, expired" 2 "HARNESS ERROR: first-sight !ml re-check expired"
-[ "$(report_status)" = "ml-recheck-expired" ] && [ "$(analyse_posts "$RJ3_SHA")" = 0 ] &&
+[ "$(report_status)" = "ml-recheck-expired" ] && [ "$(refreshes "$RJ3_SHA")" = 0 ] &&
   ok "re-judge expired: status ml-recheck-expired, no reanalysis" ||
   bad "re-judge expired: status $(report_status), requests $(tr '\n' ' ' <"$STATE/requests.log")"
 rm -f "$STATE/recheck-never-complete-$RJ3_SHA"
@@ -913,8 +957,8 @@ jq --arg s "$RJB_SHA" '.files += [{sha256: $s}] | .ml_recheck_pending |= map(sel
   "$PRIOR" >"$PRIOR.tmp" && mv "$PRIOR.tmp" "$PRIOR"
 rm -f "$STATE/recheck-never-complete-$RJA_SHA"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJA" "$RJB"
-expect "re-judge: an unlisted pending file is re-checked as usual" 2 "did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $RJB ($RJB_SHA)"
-[ "$(analyse_posts "$RJA_SHA")" = 0 ] && [ "$(analyse_posts "$RJB_SHA")" = 1 ] &&
+expect "re-judge: an unlisted pending file is re-checked as usual" 2 "did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $RJB ($RJB_SHA)"
+[ "$(refreshes "$RJA_SHA")" = 0 ] && [ "$(refreshes "$RJB_SHA")" = 1 ] &&
   jq -e --arg a "$RJA_SHA" --arg b "$RJB_SHA" '.status == "ml-recheck-pending"
     and [.ml_recheck_pending[].sha256] == [$b]
     and ([.files[] | select(.sha256 == $a)][0].source == "reanalysed-after-ml")' "$REPORT" >/dev/null &&
@@ -947,7 +991,7 @@ done
 jq '.ml_recheck_pending[0].first_submission_date = "2000-01-01T00:00:00Z"' "$PRIOR" >"$WORK/prior-first.json"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-first.json" "$RJA" "$RJB"
 expect "re-judge: another first_submission_date -> exit 2" 2 "the prior report recorded"
-[ "$(analyse_posts "$RJA_SHA")" = 0 ] && [ "$(analyse_posts "$RJB_SHA")" = 0 ] && [ "$(report_status)" = "error" ] &&
+[ "$(refreshes "$RJA_SHA")" = 0 ] && [ "$(refreshes "$RJB_SHA")" = 0 ] && [ "$(report_status)" = "error" ] &&
   ok "another first_submission_date: nothing reanalysed, status error" ||
   bad "first_submission_date mismatch: status $(report_status), requests $(tr '\n' ' ' <"$STATE/requests.log")"
 jq '.tool = "other.sh"' "$PRIOR" >"$WORK/prior-tool.json"
@@ -967,7 +1011,7 @@ jq --arg s "$RJB_SHA" '.files += [{sha256: $s}] | .ml_recheck_pending |= map(sel
   "$PRIOR" >"$PRIOR.tmp" && mv "$PRIOR.tmp" "$PRIOR"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$PRIOR" "$RJA" "$RJB"
 expect "re-judge: listed still pending and unlisted stalled -> exit 2, one line naming both" 2 \
-  "of the last reanalysis request: $RJB ($RJB_SHA)"
+  "of the last re-check upload: $RJB ($RJB_SHA)"
 grep -qF "first-sight !ml re-check still pending: $RJA ($RJA_SHA)" <<<"$OUT" &&
   [ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] &&
   jq -e --arg a "$RJA_SHA" --arg b "$RJB_SHA" '.status == "ml-recheck-pending"
@@ -982,7 +1026,7 @@ rm -f "$STATE/recheck-never-complete-$RJB_SHA"
 KEEP_VT=1 scan "${RJ_ENV[@]}" -- --prior-report "$WORK/prior-k.json" "$RJA" "$RJB" "$RJK"
 expect "re-judge: a finding beside a still-pending listed file -> exit 1" 1 "engine StubEngineA: malicious Stub.Forced.Detection"
 grep -qF "first-sight !ml re-check still pending: $RJA ($RJA_SHA)" <<<"$OUT" &&
-  [ "$(analyse_posts "$RJA_SHA")" = 0 ] &&
+  [ "$(refreshes "$RJA_SHA")" = 0 ] &&
   jq -e --arg a "$RJA_SHA" '.status == "findings" and [.ml_recheck_pending[].sha256] == [$a]' "$REPORT" >/dev/null &&
   ok "finding beside a pending file: the finding wins, the pending file is still named and recorded" ||
   bad "finding beside pending: out $OUT, report $(jq -c '{status, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
@@ -1089,10 +1133,10 @@ touch "$STATE/first-never-complete-$APQ3_SHA" "$STATE/recheck-never-complete-$AP
 KEEP_VT=1 scan "${AP_ENV[@]}" VT_REUSE_MAX_AGE=0 -- "$APQ3" "$APS"
 cp "$REPORT" "$PRIOR_AP"
 expect "(e) a queued upload and a stalled reanalysis -> exit 2" 2 "HARNESS ERROR: analysis did not complete within 2s"
-jq -e --arg s "$APS_SHA" --argjson d "$APS_DATE" '.status == "analysis-pending"
+reuploaded "$APS_SHA" && jq -e --arg s "$APS_SHA" --argjson d "$APS_DATE" '.status == "analysis-pending"
   and ([.analysis_pending[] | select(.sha256 == $s)][0]
        | .source == "reanalysed" and (.lookup_analysis_date | fromdateiso8601) == $d)' "$REPORT" >/dev/null &&
-  ok "(e) a reanalysis that missed its deadline records the lookup's analysis date" ||
+  ok "(e) a refresh re-upload with no newer report: analysis-pending, the lookup's date recorded, no POST .../analyse" ||
   bad "(e) report $(jq -c '{status, analysis_pending}' "$REPORT" 2>/dev/null)"
 touch "$STATE/no-submit-$APQ3_SHA" "$STATE/no-submit-$APS_SHA"
 KEEP_VT=1 scan "${AP_ENV[@]}" VT_REUSE_MAX_AGE=0 -- --prior-report "$PRIOR_AP" "$APQ3" "$APS"
@@ -1156,7 +1200,7 @@ touch "$STATE/first-never-complete-$APB_SHA" "$STATE/recheck-never-complete-$APM
 scan "${AP_ML_ENV[@]}" -- "$APB" "$APML"
 cp "$REPORT" "$PRIOR_AP"
 expect "a pending analysis beside a stalled re-check -> exit 2, analysis-pending" 2 \
-  "HARNESS ERROR: analysis did not complete within 2s of its submission, or a re-judge found no newer report: $APB ($APB_SHA); re-judge by lookup with --prior-report <this report>, or run a normal scan; first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last reanalysis request: $APML ($APML_SHA)"
+  "HARNESS ERROR: analysis did not complete within 2s of its submission, or a re-judge found no newer report: $APB ($APB_SHA); re-judge by lookup with --prior-report <this report>, or run a normal scan; first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $APML ($APML_SHA)"
 [ "$(grep -c '^HARNESS ERROR:' <<<"$OUT")" = 1 ] &&
   jq -e --arg b "$APB_SHA" --arg m "$APML_SHA" '.status == "analysis-pending"
     and [.analysis_pending[].sha256] == [$b] and [.ml_recheck_pending[].sha256] == [$m]' "$REPORT" >/dev/null &&

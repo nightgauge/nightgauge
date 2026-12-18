@@ -13,14 +13,26 @@
 #
 # THE FREE KEY IS ENOUGH
 #
-# The public API serves GET /files/{sha256}, POST /files, POST
-# /files/{sha256}/analyse, and GET /files/upload_url for files over 32 MB, at 4
-# requests/min and 500/day:
+# The public API serves GET /files/{sha256}, POST /files, and GET
+# /files/upload_url for files over 32 MB, at 4 requests/min and 500/day:
 #   https://docs.virustotal.com/reference/public-vs-premium-api
 #   https://docs.virustotal.com/reference/file-info
 #   https://docs.virustotal.com/reference/files-scan
-#   https://docs.virustotal.com/reference/files-analyse
 #   https://docs.virustotal.com/reference/files-upload-url
+#
+# REFRESH BY RE-UPLOAD (#4213)
+#
+# A known file whose report is not reused, and a first-sight !ml re-check
+# (below), is refreshed by uploading its bytes again (POST /files, through
+# upload_url over 32 MB), exactly as an unknown file is uploaded. The scan
+# never sends POST /files/{sha256}/analyse. On the v0.8.13 scan VirusTotal
+# accepted that reanalysis request for five byte-identical VSIX text files and
+# never processed it: each analysis object answered 404 and each file's dates
+# stayed unchanged, while uploads in the same run were analysed in minutes.
+# Such a refresh keeps the source `reanalysed` (or `reanalysed-after-ml`) and
+# the lookup's date, and is judged by the same newer-than-lookup and window
+# rules below; only the request differs. requests_by_class keeps its
+# `reanalysis` key, which now reads 0: a refresh counts as an upload.
 #
 # REQUESTS PER FILE
 #
@@ -45,16 +57,16 @@
 #     keep the 24-hour window: a classifier verdict on them (Microsoft's !ml)
 #     moves without a byte changing on our side. A report with a finding is
 #     never reused under the long window; it is re-analysed.
-#   - VirusTotal knows it, but neither window reuses it: POST
-#     /files/{sha256}/analyse re-analyses it without a re-upload. 3 requests:
-#     lookup, reanalysis, and at least one poll.
+#   - VirusTotal knows it, but neither window reuses it: it is re-uploaded
+#     for a refresh (REFRESH BY RE-UPLOAD, above). 3 requests: lookup, upload,
+#     and at least one poll; 4 over 32 MB.
 #   - VirusTotal does not know it (404): it is uploaded. 3 requests, or 4 over
 #     32 MB.
 #
-# Two more (a reanalysis and at least one poll) for any file, uploaded or
-# known, whose report carries only Microsoft !ml findings and predates the
-# end of its first-sight window (below). That file is never also reanalysed
-# in the first pass, so it spends at most one reanalysis per run.
+# Two more (a re-upload and at least one poll; three over 32 MB) for any file,
+# uploaded or known, whose report carries only Microsoft !ml findings and
+# predates the end of its first-sight window (below). That file is never also
+# refreshed in the first pass, so it spends at most one refresh per run.
 #
 # A submitted file is polled with GET /files/{sha256} until its
 # last_analysis_date is later than the one the lookup saw. That one answer
@@ -89,7 +101,7 @@
 # AN ANALYSIS THAT MISSES ITS DEADLINE (#4064)
 #
 # Each submitted file's deadline is VT_ANALYSIS_TIMEOUT after its own
-# submission (the upload or the POST .../analyse), and it is checked after each
+# submission (its upload or refresh re-upload), and it is checked after each
 # poll, so every file gets at least one poll. Submissions all happen in the
 # first pass, so several slow analyses add one timeout to the run, not one
 # each. A file that reaches its deadline without a qualifying report does not
@@ -101,9 +113,9 @@
 # naming every such file; re-judge it by lookup (LOOKUP RE-JUDGE, below).
 #
 # Every run ends with one line counting its requests by class: the quota read,
-# lookups (the first GET of each file), uploads (upload_url and POST /files),
-# reanalyses (POST .../analyse) and polls (every later GET). The report carries
-# the same counts as requests_by_class.
+# lookups (the first GET of each file), uploads (upload_url and POST /files,
+# refreshes included), reanalyses (always 0 since #4213) and polls (every later
+# GET). The report carries the same counts as requests_by_class.
 #
 # THE DAILY QUOTA
 #
@@ -158,25 +170,25 @@
 # first_submission_date + VT_ML_RECHECK_DELAY (the file's due time). That is
 # decided from VirusTotal's own dates, whether this run uploaded the file or
 # VirusTotal already knew it (lookup 200), so a re-run behaves like the first
-# run. A known file is tested before it is reused or reanalysed in the first
-# pass; a report this run's first-pass reanalysis produced is judged, never
+# run. A known file is tested before it is reused or refreshed in the first
+# pass; a report this run's first-pass refresh produced is judged, never
 # deferred. A pending report is not judged. After the poll pass the scan sleeps
-# once, until the latest due time among the pending files, then asks for one
-# reanalysis of every one of them (POST .../analyse, counted as a reanalysis)
+# once, until the latest due time among the pending files, then re-uploads
+# every one of them (POST /files, counted as an upload: REFRESH BY RE-UPLOAD)
 # before it polls any. The re-checks share one deadline, VT_ML_RECHECK_TIMEOUT
-# after the last reanalysis request; each report that arrives is judged by
+# after the last re-check upload; each report that arrives is judged by
 # every rule above (#3519). A finding that persists in any of them is exit 1.
 # Otherwise a re-check that did not complete by the deadline is exit 2, one
 # HARNESS ERROR naming every such file, and the report's status is
 # ml-recheck-pending; no finding is waived and nothing incomplete passes. The
 # report's ml_recheck_pending lists each such file with its path, sha256,
 # first_submission_date, due time, deadline, first-sight findings and the time
-# its reanalysis was requested (#3803).
+# its re-check upload was sent (#3803).
 #
 # LOOKUP RE-JUDGE (--prior-report, #3803)
 #
 # A re-run of the scan above would find the same first-sight report, sleep,
-# request a new reanalysis and wait the same bounded time, so it could fail the
+# re-upload it and wait the same bounded time, so it could fail the
 # same way forever. Given the failed attempt's report (--prior-report FILE,
 # status ml-recheck-pending or analysis-pending), the scan first checks, before
 # any request, that the report lists at least one entry across
@@ -195,8 +207,8 @@
 # first-sight !ml rule, the reuse windows, findings, YARA and Code insights.
 #
 # A file listed in ml_recheck_pending is looked up once and never
-# reanalysed (no POST /files/{sha}/analyse): its reanalysis was already
-# requested. Its lookup must carry the recorded first_submission_date.
+# re-uploaded: its re-check was already requested. Its lookup must carry the
+# recorded first_submission_date.
 #   - The report is dated at or after the recorded due time: it is judged by
 #     every rule above, whatever its age; a standing !ml label is exit 1.
 #   - It is older, and now is no later than first_submission_date +
@@ -211,8 +223,8 @@
 # A Microsoft !ml-only report dated at or after its due time is not deferred:
 # the window in which such labels were measured to clear has passed. It takes
 # the usual path, so a report fresh enough to reuse is judged at once (exit 1)
-# with no reanalysis, and an older one gets the first-pass reanalysis and is
-# judged on that. A would-be pending report whose file object has no numeric
+# with no refresh, and an older one gets the first-pass refresh re-upload and
+# is judged on that. A would-be pending report whose file object has no numeric
 # first_submission_date, or one later than its last analysis, is exit 2 naming
 # the file: its window cannot be placed, and the gate fails closed. There is never a second re-check. Any
 # other finding, and a Microsoft !ml finding beside any other, are judged at
@@ -273,7 +285,7 @@
 #                          its first-sight Microsoft !ml findings are
 #                          re-checked. Default 10800, the longest measured gap
 #                          before such a finding cleared.
-#   VT_ML_RECHECK_TIMEOUT  Seconds after the last re-check reanalysis request
+#   VT_ML_RECHECK_TIMEOUT  Seconds after the last re-check upload
 #                          within which every re-checked file's report must
 #                          arrive. Default 3600.
 #   VT_ML_RECHECK_DEADLINE Seconds after a file's first_submission_date within
@@ -689,7 +701,7 @@ if [ -n "$PRIOR_REPORT" ]; then
     EXTRA="$(LC_ALL=C comm -13 <(printf '%s\n' "$PRIOR_SET") <(printf '%s\n' "$THIS_SET") | tr '\n' ' ')"
     harness "these files are not the ones --prior-report $PRIOR_REPORT scanned: missing [${MISSING% }], extra [${EXTRA% }]; nothing was sent to VirusTotal"
   fi
-  echo "vt-scan: lookup re-judge of $(jq 'length' "$ML_LISTED") pending first-sight !ml re-check(s) and $(jq 'length' "$AP_LISTED") pending analysis(es) from $PRIOR_REPORT; no new upload or reanalysis is requested for them unless their lookup shows a newer report"
+  echo "vt-scan: lookup re-judge of $(jq 'length' "$ML_LISTED") pending first-sight !ml re-check(s) and $(jq 'length' "$AP_LISTED") pending analysis(es) from $PRIOR_REPORT; no new upload is sent for them unless their lookup shows a newer report"
 fi
 # listed SHA — the prior report's record for SHA, or nothing (return 1).
 listed() { jq -ce --arg s "$1" 'first(.[] | select(.sha256 == $s))' "$ML_LISTED" 2>/dev/null; }
@@ -715,12 +727,15 @@ ML_STILL_PENDING="$WORK/ml-still-pending.tsv"
 # the first-sight ML re-check (any kind: the !ml findings seen include
 # Trojan:Script labels on text files), plus this quota read, capped at
 # VT_MAX_REQUESTS because the run never sends more.
-# One re-check is a reanalysis plus the polls await_report sends at the default
-# backoff (gaps of 15, 30, 60, 120, 240, 300 s, so polls at 15, 45, 105, 225,
-# 465 and 765 s) when the re-check completes within 15 minutes: six polls.
+# One re-check of a file up to 32 MB is a re-upload plus the polls
+# await_report sends at the default backoff (gaps of 15, 30, 60, 120, 240,
+# 300 s, so polls at 15, 45, 105, 225, 465 and 765 s) when the re-check
+# completes within 15 minutes: six polls. Over 32 MB the first upload and the
+# re-check's re-upload each add one GET /files/upload_url, so such a file
+# costs 5 + RECHECK_REQUESTS + 1 (#4213).
 RECHECK_REQUESTS=7
 QUOTA_ESTIMATE="$(awk -F'\t' -v big="$LARGE_FILE_BYTES" -v max="$MAX_REQUESTS" -v rc="$RECHECK_REQUESTS" '
-  !seen[$1]++ { n += (($2 > big) ? 4 : 3) + rc }
+  !seen[$1]++ { n += (($2 > big) ? 5 + rc + 1 : 3 + rc) }
   END { n += 1; print (n < max) ? n : max }' "$INDEX")"
 REQ_CLASS=quota
 SOFT_FAIL=1
@@ -969,7 +984,7 @@ ml_defer() {
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$adate" "$due" "$(jq -c '{analysed_at, findings}' <<<"$entry")" \
     "$((due - ML_RECHECK_DELAY))" >>"$ML_PENDING"
-  echo "  pending $path ($sha): first-sight Microsoft !ml finding(s) ($(jq -r '.findings | join("; ")' <<<"$entry")); re-checked on a reanalysis at $(utc "$due")"
+  echo "  pending $path ($sha): first-sight Microsoft !ml finding(s) ($(jq -r '.findings | join("; ")' <<<"$entry")); re-checked by a re-upload at $(utc "$due")"
   return 0
 }
 
@@ -1018,7 +1033,7 @@ for sha in $UNIQUE; do
   engines="${facts##*$'\t'}"
   age=$(($(date +%s) - adate))
   # Lookup re-judge (#3803): a file the prior report left pending is decided
-  # by this one lookup. Its reanalysis was requested then; none is sent now.
+  # by this one lookup. Its re-check was requested then; none is sent now.
   if rec="$(listed "$sha")"; then
     r_first="$(jq -r '.first' <<<"$rec")"
     r_due="$(jq -r '.due' <<<"$rec")"
@@ -1045,7 +1060,7 @@ for sha in $UNIQUE; do
   fi
   # A known file's first-sight Microsoft !ml report waits for the same one
   # re-check as an upload's (#3541). It is tested before reuse and before any
-  # first-pass reanalysis, so the file spends at most one reanalysis this run.
+  # first-pass refresh, so the file spends at most one refresh this run.
   if [ "$adate" -gt 0 ] && [ "$engines" -ge "$MIN_ENGINES" ] && ml_defer "$sha" reused; then
     continue
   fi
@@ -1067,15 +1082,16 @@ for sha in $UNIQUE; do
     fi
     echo "  $path ($sha): its ${age}s-old report carries a finding, so it is re-analysed, not reused"
   fi
-  REQ_CLASS=reanalysis
-  vt_request POST "$API_BASE/files/$sha/analyse"
-  expect_analysis "POST /files/$sha/analyse for $path"
-  printf '%s\t%s\treanalysed\t%s\t%s\n' "$sha" "$adate" "$ANALYSIS_ID" "$LAST_REQUEST" >>"$SUBMITTED"
+  # Refreshed by re-uploading its bytes, never POST /files/{sha}/analyse
+  # (#4213, REFRESH BY RE-UPLOAD in the header). Named before the upload, so a
+  # failed one reads as a refresh.
   if [ "$adate" -gt 0 ]; then
-    echo "  reanalysing $path ($sha): last analysed $(utc "$adate"), ${age}s ago"
+    echo "  re-uploading $path ($sha) for a refresh: last analysed $(utc "$adate"), ${age}s ago"
   else
-    echo "  reanalysing $path ($sha): VirusTotal has no complete analysis of it"
+    echo "  re-uploading $path ($sha) for a refresh: VirusTotal has no complete analysis of it"
   fi
+  upload "$path" "$size"
+  printf '%s\t%s\treanalysed\t%s\t%s\n' "$sha" "$adate" "$ANALYSIS_ID" "$LAST_REQUEST" >>"$SUBMITTED"
 done
 
 # File reads allowed after a completed, newer analysis before the scan stops.
@@ -1135,7 +1151,7 @@ await_report() {
         if [ "$pdate" -gt "$before" ]; then
           if [ $(($(date +%s) - pdate)) -le "$(reanalysis_window "$sha")" ]; then
             # Only an upload's first report can be deferred here: a report a
-            # reanalysis produced is the one reanalysis this run spends on it.
+            # refresh produced is the one refresh this run spends on it.
             if [ "$source" = uploaded ] && ml_defer "$sha" "$source"; then
               break
             fi
@@ -1223,11 +1239,11 @@ done <"$AP_MISSED"
 # --- 3. One re-check of each first-sight Microsoft !ml finding ---------------
 # One sleep for the whole batch, until the latest due time
 # (first_submission_date + VT_ML_RECHECK_DELAY) among the pending files, by
-# VirusTotal's dates; none when every due time has passed. Then the
-# reanalysis request (POST /files/{sha}/analyse) is sent for every pending
-# file before any re-check is polled, and the polls share one deadline,
-# ML_RECHECK_TIMEOUT after the last request: one slow reanalysis cannot stop
-# the run before the others are requested (#3519).
+# VirusTotal's dates; none when every due time has passed. Then every pending
+# file's bytes are re-uploaded (POST /files, never POST /files/{sha}/analyse:
+# #4213) before any re-check is polled, and the polls share one deadline,
+# ML_RECHECK_TIMEOUT after the last upload: one slow re-check cannot stop the
+# run before the others are requested (#3519).
 # Every report that arrives is judged by the full rules. Never a second.
 # ML_SUBMITTED lines: "sha256<TAB>last_analysis_date<TAB>first-sight JSON
 # <TAB>analysis id<TAB>request epoch<TAB>first_submission_date<TAB>due epoch".
@@ -1240,20 +1256,19 @@ if [ -s "$ML_PENDING" ]; then
   ML_WAKE="$(awk -F'\t' 'NR == 1 || $3 > m { m = $3 } END { print m }' "$ML_PENDING")"
   ML_WAIT=$((ML_WAKE - $(date +%s)))
   [ "$ML_WAIT" -gt 0 ] || ML_WAIT=0
-  echo "vt-scan: $(wc -l <"$ML_PENDING" | tr -d ' ') file(s) with a first-sight Microsoft !ml finding; reanalysing after ${ML_WAIT}s, at $(utc "$ML_WAKE") (the latest first_submission_date + ${ML_RECHECK_DELAY}s)"
+  echo "vt-scan: $(wc -l <"$ML_PENDING" | tr -d ' ') file(s) with a first-sight Microsoft !ml finding; re-uploading after ${ML_WAIT}s, at $(utc "$ML_WAKE") (the latest first_submission_date + ${ML_RECHECK_DELAY}s)"
   sleep "$ML_WAIT"
   while IFS=$'\t' read -r sha before due first first_sub; do
     path="$(awk -F'\t' -v s="$sha" '$1 == s { print $3; exit }' "$INDEX")"
-    REQ_CLASS=reanalysis
-    vt_request POST "$API_BASE/files/$sha/analyse"
-    expect_analysis "POST /files/$sha/analyse for $path"
-    echo "  reanalysing $path ($sha): its report of $(utc "$before") carries only Microsoft !ml findings"
+    size="$(awk -F'\t' -v s="$sha" '$1 == s { print $2; exit }' "$INDEX")"
+    echo "  re-uploading $path ($sha): its report of $(utc "$before") carries only Microsoft !ml findings"
+    upload "$path" "$size"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$sha" "$before" "$first" "$ANALYSIS_ID" \
       "$LAST_REQUEST" "$first_sub" "$due" >>"$ML_SUBMITTED"
   done <"$ML_PENDING"
   AWAIT_DEADLINE=$(($(date +%s) + ML_RECHECK_TIMEOUT))
   AWAIT_SINK="$ML_INCOMPLETE"
-  echo "vt-scan: every reanalysis requested; re-checks must complete by $(utc "$AWAIT_DEADLINE") (${ML_RECHECK_TIMEOUT}s)"
+  echo "vt-scan: every re-check re-uploaded; re-checks must complete by $(utc "$AWAIT_DEADLINE") (${ML_RECHECK_TIMEOUT}s)"
   while IFS=$'\t' read -r sha before first aid _req _first_sub _due; do
     await_report "$sha" "$before" reanalysed-after-ml "$aid" "$(jq -c '{first_sight: .}' <<<"$first")"
   done <"$ML_SUBMITTED"
@@ -1269,7 +1284,7 @@ while IFS=$'\t' read -r sha path; do
 done <"$ML_INCOMPLETE"
 # One "path (sha)" per re-check that missed the batch deadline, comma-joined.
 ML_INCOMPLETE_LIST="$(awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }' "$ML_INCOMPLETE")"
-ML_INCOMPLETE_MSG="first-sight !ml re-check did not complete within ${ML_RECHECK_TIMEOUT}s of the last reanalysis request: $ML_INCOMPLETE_LIST; re-judge by lookup with --prior-report <this report> before first_submission_date + ${ML_RECHECK_DEADLINE}s"
+ML_INCOMPLETE_MSG="first-sight !ml re-check did not complete within ${ML_RECHECK_TIMEOUT}s of the last re-check upload: $ML_INCOMPLETE_LIST; re-judge by lookup with --prior-report <this report> before first_submission_date + ${ML_RECHECK_DEADLINE}s"
 # Lookup re-judge: listed files whose report still predates its due time, and
 # those past their deadline, each "path (sha): ..., deadline ...".
 ML_STILL_LIST="$(while IFS=$'\t' read -r sha path adate dl; do
