@@ -287,6 +287,22 @@ uploads_of() {
 # reuploaded SHA: the last run refreshed SHA by exactly one upload and sent no
 # POST /files/{sha}/analyse at all (the stub logs those to analyses.log).
 reuploaded() { [ "$(uploads_of "$1")" = 1 ] && [ ! -s "$STATE/analyses.log" ]; }
+# request_classes UPLOADS [MAX] (#4213, AC 5): the last report keeps the five
+# requests_by_class keys, counts UPLOADS uploads and no reanalysis, sums to
+# requests, stays within its quota estimate (itself within MAX when given), and
+# the run's stdout summary line prints the same counts.
+request_classes() {
+  local max="${2:-null}" line
+  jq -e --argjson u "$1" --argjson max "$max" '
+    (.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
+    and .requests_by_class.upload == $u and .requests_by_class.reanalysis == 0
+    and ([.requests_by_class[]] | add) == .requests
+    and .requests <= .quota_estimate and ($max == null or .quota_estimate <= $max)' \
+    "$REPORT" >/dev/null || return 1
+  line="$(jq -r '.requests_by_class as $c | "vt-scan: \(.requests) requests (quota \($c.quota),"
+    + " lookups \($c.lookup), uploads \($c.upload), reanalyses 0, polls \($c.poll))"' "$REPORT")"
+  grep -qxF -- "$line" <<<"$OUT"
+}
 CLEAN_SHA="$(shasum -a 256 "$CLEAN" | cut -d' ' -f1)"
 KEEP_VT=1 scan -- "$CLEAN"
 expect "a fresh analysis is reused -> exit 0" 0 "reused report, analysed"
@@ -538,16 +554,22 @@ expect "VT_MAX_REQUESTS reached before a refresh re-upload -> exit 2" 2 \
   ok "refresh budget: no upload and no POST .../analyse past VT_MAX_REQUESTS" ||
   bad "refresh budget: requests $(tr '\n' ' ' <"$STATE/requests.log" 2>/dev/null)"
 # 19-refresh-classes (#4213). A refresh keeps all five requests_by_class keys,
-# counts its re-upload as upload (never reanalysis), sums to requests, and its
-# quota estimate stays within VT_MAX_REQUESTS.
+# counts its re-upload as upload (never reanalysis), sums to requests, sends no
+# more than its quota estimate, which stays within VT_MAX_REQUESTS, and prints
+# the same counts on its stdout summary line.
 seed_scan "$STALE_AGE" "$ELF" VT_MAX_REQUESTS=6
 expect "a refresh under a 6-request budget -> exit 0" 0 "every file clean"
-jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
-  and .requests_by_class.upload == 1 and .requests_by_class.reanalysis == 0
-  and ([.requests_by_class[]] | add) == .requests
-  and .quota_estimate <= 6 and .files[0].source == "reanalysed"' "$REPORT" >/dev/null &&
-  ok "refresh classes: five keys, re-upload counted as upload, sum is requests, estimate within budget" ||
-  bad "refresh classes: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null)"
+request_classes 1 6 && jq -e '.files[0].source == "reanalysed"' "$REPORT" >/dev/null &&
+  ok "AC 5 refresh classes: five keys, re-upload counted as upload, sum is requests, estimate within budget, summary line agrees" ||
+  bad "refresh classes: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null), summary $(grep '^vt-scan: .* requests (' <<<"$OUT")"
+# 19-refresh-judged (#4213, AC 2). The same refresh, judged: source stays
+# reanalysed, and the report it was judged on is strictly later than the
+# lookup's (the seeded date) and inside the file's window.
+jq -e --argjson d "$SEEDED_DATE" '.files[0] | .source == "reanalysed"
+  and (.analysed_at | fromdate) > $d
+  and (now - (.analysed_at | fromdate)) <= .reuse_window.max_age' "$REPORT" >/dev/null &&
+  ok "AC 2 judged refresh: source reanalysed, judged report strictly later than the lookup's and inside its window" ||
+  bad "judged refresh: seeded $SEEDED_DATE, entry $(jq -c '.files[0] | {source, analysed_at, reuse_window}' "$REPORT" 2>/dev/null)"
 # 19-refresh-quota (#4213, AC 5). The quota gate runs before any lookup, so a
 # stale known file is priced like any file (3 + RECHECK_REQUESTS (7) + the
 # quota read = 11) and 10 left today stops the run before its refresh can be
@@ -571,13 +593,10 @@ MLFIRST_SHA="$(shasum -a 256 "$MLFIRST" | cut -d' ' -f1)"
 seed_scan "$STALE_AGE" "$ELF" VT_ML_RECHECK_DELAY=1 -- "$MLFIRST"
 expect "AC 5 refresh plus !ml re-check in one scan -> exit 0" 0 "every file clean"
 [ "$(uploads_of "$ELF_SHA")" = 1 ] && [ "$(uploads_of "$MLFIRST_SHA")" = 2 ] && [ ! -s "$STATE/analyses.log" ] &&
-  jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
-    and .requests_by_class.upload == 3 and .requests_by_class.reanalysis == 0
-    and ([.requests_by_class[]] | add) == .requests
-    and .quota_estimate == 21 and .requests <= .quota_estimate
+  request_classes 3 && jq -e '.quota_estimate == 21
     and ([.files[].source] | sort) == ["reanalysed", "reanalysed-after-ml"]' "$REPORT" >/dev/null &&
   ok "AC 5 refresh + re-check: 3 uploads counted as upload, sum is requests, requests <= quota_estimate" ||
-  bad "refresh + re-check: uploads $(cat "$STATE/uploads.log" 2>/dev/null), report $(jq -c '{requests, requests_by_class, quota_estimate, s: [.files[].source]}' "$REPORT" 2>/dev/null)"
+  bad "refresh + re-check: uploads $(cat "$STATE/uploads.log" 2>/dev/null), report $(jq -c '{requests, requests_by_class, quota_estimate, s: [.files[].source]}' "$REPORT" 2>/dev/null), summary $(grep '^vt-scan: .* requests (' <<<"$OUT")"
 
 # 19-replay. rc.3 (run 43029170580) through the stub (#3202): its 31 files,
 # their kinds, recorded sources, ages and polls. Under yesterday's 24-hour
@@ -893,6 +912,17 @@ expect "known file inside its window, clean on re-check -> exit 0" 0 "every file
     and .requests_by_class.reanalysis == 0 and .requests_by_class.upload == 1' "$REPORT" >/dev/null &&
   ok "known in-window !ml: deferred, not reused; one re-check upload, judged clean" ||
   bad "known in-window !ml: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
+# AC 2 judged !ml re-check (#4213): source stays reanalysed-after-ml, first_sight
+# is the lookup's own report (its seeded date, not the re-check upload's time),
+# and the judged report is strictly later than it and inside the window.
+MLK_DATE="$(awk -v s="$MLKNOWN_SHA" '$1 == s { print $2 }' "$STATE/seed")"
+[ -n "$MLK_DATE" ] && jq -e --argjson d "$MLK_DATE" '.files[0] as $f | .judged_on_reanalysis[0] as $j
+  | $f.source == "reanalysed-after-ml" and ($j.first_sight_at | fromdate) == $d
+  and ($j.reanalysed_at | fromdate) > $d and ($f.analysed_at | fromdate) > $d
+  and (now - ($f.analysed_at | fromdate)) <= $f.reuse_window.max_age' "$REPORT" >/dev/null &&
+  request_classes 1 &&
+  ok "AC 2 judged !ml re-check: source reanalysed-after-ml, first_sight_at is the lookup's date, judged report later and in window" ||
+  bad "judged !ml re-check: seeded ${MLK_DATE:-<no seed line>}, report $(jq -c '{judged_on_reanalysis, f: .files[0] | {source, analysed_at, reuse_window}, requests_by_class}' "$REPORT" 2>/dev/null), summary $(grep '^vt-scan: .* requests (' <<<"$OUT")"
 MLKNOWNKEEP="$(art ml-known-keep.bin 'payload VT-STUB-MS-ML known')"
 MLKNOWNKEEP_SHA="$(shasum -a 256 "$MLKNOWNKEEP" | cut -d' ' -f1)"
 seed_reset; seed_ml "$MLKNOWNKEEP" 1
@@ -1002,12 +1032,9 @@ expect "known !ml re-check re-upload that never completes -> exit 2 naming the f
     "$REPORT" >/dev/null &&
   ok "AC 2 pending !ml re-check: not judged, first_submission_date and first_sight_at are the lookup's" ||
   bad "pending !ml re-check: seeded $MLP_DATE first $MLP_FIRST, requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, files, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
-jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
-  and .requests_by_class.upload == 1 and .requests_by_class.reanalysis == 0
-  and ([.requests_by_class[]] | add) == .requests
-  and .requests <= .quota_estimate' "$REPORT" >/dev/null &&
+request_classes 1 &&
   ok "AC 5 pending !ml re-check: five keys, re-upload counted as upload, sum is requests, within the estimate" ||
-  bad "AC 5 pending !ml re-check: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null)"
+  bad "AC 5 pending !ml re-check: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null), summary $(grep '^vt-scan: .* requests (' <<<"$OUT")"
 seed_reset
 
 # 19-rejudge (#3803): a re-check that did not complete leaves the scan at
