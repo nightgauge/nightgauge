@@ -2875,9 +2875,11 @@ func (a StageProviderAuth) apply(d *V2StageDetail) {
 // RecordProviderAuth records how stage authenticated with the model provider.
 // provider and scopeRepos name the key's provider and the repositories its
 // scope covers (#3925); scopeRepos is copied, and a caller with no scope
-// passes nil. An empty auth records nothing.
+// passes nil. An empty auth and reason records nothing; an empty auth with a
+// reason records a stage the key was withheld from (adapter_not_opted_in,
+// #4225).
 func (rs *RuntimeState) RecordProviderAuth(stage PipelineStage, auth, fingerprint, reason, provider string, scopeRepos []string) {
-	if auth == "" {
+	if auth == "" && reason == "" {
 		return
 	}
 	rs.mu.Lock()

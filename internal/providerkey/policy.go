@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +41,10 @@ const (
 	// not receive it (#3856), so it ran on the adapter's default login and no
 	// spend is booked to the key.
 	ReasonNotDelivered Reason = "not_delivered"
+	// ReasonAdapterNotOptedIn: in scope, but the stage's adapter is not in
+	// use_for.adapters (#4225), so it runs on the adapter's default login. It
+	// is not Unusable(): the key is fine, so on_exhausted never applies.
+	ReasonAdapterNotOptedIn Reason = "adapter_not_opted_in"
 )
 
 // Unusable reports whether r is a reason the scope's on_exhausted mode
@@ -54,37 +57,18 @@ func (r Reason) Unusable() bool {
 	return false
 }
 
-// adapterProviders maps each adapter whose harness authenticates with a
-// provider API key from its environment to that provider (#3852). Only these
-// adapters are ever handed a stored key: the opencode adapter withholds every
-// other model service's key by design (ADR-022 § 8), and a codex or gemini
-// stage has no use for an Anthropic key.
-var adapterProviders = map[string]string{
-	"claude":     "anthropic",
-	"claude-sdk": "anthropic",
-}
-
 // ProviderForAdapter returns the provider whose stored key adapter may be
 // handed, and false for an adapter that is never handed one. The scheduler's
-// gate and the doctor's auth section both read it (#3853).
+// gate and the doctor's auth section both read it (#3853). The map itself is
+// config's, the one source of truth (#4225).
 func ProviderForAdapter(adapter string) (string, bool) {
-	p, ok := adapterProviders[adapter]
-	return p, ok
+	return config.ProviderKeyAdapterProvider(adapter)
 }
 
 // Providers returns the distinct providers any adapter may be handed a key
 // for, sorted.
 func Providers() []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range adapterProviders {
-		if !seen[p] {
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return config.ProviderKeyProviders()
 }
 
 // DecisionInput is everything Decide reads. It holds no key material.

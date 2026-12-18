@@ -86,6 +86,9 @@ type Server struct {
 	methods   map[string]Handler
 	execMgr   *execution.Manager
 	scheduler *orchestrator.Scheduler
+	// providerGrants holds the provider-key grants providerKey.acquire handed
+	// out and providerKey.settle has not ended (#4226).
+	providerGrants providerGrants
 	// busyChecks: see AddIssueBusyCheck; guarded by busyMu.
 	busyMu     sync.Mutex
 	busyChecks []func(repo string, issueNumber int) bool
@@ -1431,7 +1434,7 @@ func (s *Server) Run(ctx context.Context) error {
 		"protocolVersion": ProtocolVersion,
 		// features lets an extension host gate UI on server capability
 		// without a protocol-version bump (#794).
-		"features": map[string]bool{"recovery_transactions": true},
+		"features": map[string]bool{"recovery_transactions": true, featureProviderKeyGrant: true},
 	})
 
 	// The stdio loop runs on its own goroutine so this one can select on the
@@ -1672,6 +1675,24 @@ func (s *Server) registerMethods() {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		return s.recoveryExecuteRun(p)
+	}
+
+	// --- Provider-key grant methods (#4226) ---
+	//ipc:method providerKeyAcquire params:ProviderKeyAcquireParams result:ProviderKeyAcquireResult
+	s.methods["providerKey.acquire"] = func(ctx context.Context, raw json.RawMessage) (interface{}, error) {
+		var p ProviderKeyAcquireParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		return s.providerKeyAcquire(ctx, p)
+	}
+	//ipc:method providerKeySettle params:ProviderKeySettleParams result:void
+	s.methods["providerKey.settle"] = func(_ context.Context, raw json.RawMessage) (interface{}, error) {
+		var p ProviderKeySettleParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		return nil, s.providerKeySettle(p)
 	}
 
 	// --- Workspace methods ---

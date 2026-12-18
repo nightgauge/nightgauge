@@ -529,6 +529,42 @@ type RecoveryReleaseParams struct {
 	Token string `json:"token"`
 }
 
+// ProviderKeyAcquireParams are parameters for providerKey.acquire (#4226):
+// one extension-run stage asking the provider-key gate for the stored key.
+// Adapter is the adapter the extension will spawn (empty predicts it);
+// EstimateUSD is the stage's cost estimate (zero asks the router).
+type ProviderKeyAcquireParams struct {
+	RunID       string  `json:"runId"`
+	Repo        string  `json:"repo"`
+	IssueNumber int     `json:"issueNumber"`
+	Stage       string  `json:"stage"`
+	Adapter     string  `json:"adapter,omitempty"`
+	EstimateUSD float64 `json:"estimateUsd,omitempty"`
+}
+
+// ProviderKeyAcquireResult is the gate's answer. A grant carries GrantID and
+// ProviderEnvFile, the one-shot 0600 file holding the key; the key itself is
+// never in this payload. Halt means the stage must not run (on_exhausted:
+// halt). Reason is the gate's reason code.
+type ProviderKeyAcquireResult struct {
+	GrantID         string `json:"grantId,omitempty"`
+	ProviderEnvFile string `json:"providerEnvFile,omitempty"`
+	Fingerprint     string `json:"fingerprint,omitempty"`
+	Halt            bool   `json:"halt"`
+	Reason          string `json:"reason,omitempty"`
+}
+
+// ProviderKeySettleParams are parameters for providerKey.settle: Applied says
+// whether the stage ran with the granted env, CostUSD is its cost and
+// BillingRejected whether the provider refused it for billing.
+type ProviderKeySettleParams struct {
+	GrantID         string  `json:"grantId"`
+	RunID           string  `json:"runId"`
+	Applied         bool    `json:"applied"`
+	CostUSD         float64 `json:"costUsd"`
+	BillingRejected bool    `json:"billingRejected,omitempty"`
+}
+
 // RecoveryExecuteParams are parameters for pipeline.recoveryExecute.
 type RecoveryExecuteParams struct {
 	RunID  string `json:"runId"`
