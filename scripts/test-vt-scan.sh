@@ -12,6 +12,27 @@
 # a parsed, clean report must be exit 2 with a HARNESS ERROR line, never 0.
 #
 # Run: bash scripts/test-vt-scan.sh   (also run by scripts/ci-local.sh)
+#
+# AC traceability (#4213). Each clause of AC 2 and AC 5 maps to the arms whose
+# ok lines carry that label:
+#   AC 2, source stays reanalysed / reanalysed-after-ml:
+#     "AC 2 pending refresh", "AC 2 judged refresh", "AC 2 judged !ml re-check"
+#   AC 2, lookup_analysis_date unchanged:
+#     "AC 2 pending refresh", "AC 2 refresh outside its window"
+#   AC 2, first_sight unchanged:
+#     "AC 2 first_sight kept", "AC 2 judged !ml re-check", "AC 2 pending !ml re-check"
+#   AC 2, judged only when last_analysis_date is strictly later than the lookup's:
+#     "AC 2 strictly later" (three arms), "AC 2 !ml re-check not newer"
+#   AC 2, judged only inside today's reanalysis_window:
+#     "AC 2 inside window", "AC 2 refresh outside its window"
+#   AC 5, each re-upload counted as upload:
+#     "AC 5 refresh classes", "AC 5 refresh + re-check", "AC 5 pending !ml re-check"
+#   AC 5, counted against VT_MAX_REQUESTS:
+#     "AC 5 VT_MAX_REQUESTS", "AC 5 quota gate before a refresh"
+#   AC 5, requests_by_class keeps its five keys:
+#     the request_classes helper, "AC 5 refresh classes"
+#   AC 5, the quota estimate still bounds the run:
+#     "AC 5 quota estimate bounds the run", "AC 5 refresh + re-check"
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
