@@ -307,15 +307,18 @@ reuploaded "$CLEAN_SHA" && [ "$(jq -r '.requests' "$REPORT")" = "4" ] &&
   jq -e '.requests_by_class.upload == 1 and .requests_by_class.reanalysis == 0' "$REPORT" >/dev/null &&
   ok "VT_REUSE_MAX_AGE=0: re-uploaded, never POST .../analyse, 4 requests" ||
   bad "reuse off: requests $(tr '\n' ' ' <"$STATE/requests.log")"
-# seed_scan AGE FILE [env...] — FILE is known to VirusTotal, last analysed AGE
-# seconds ago, and is scanned against that.
+# seed_scan AGE FILE [env...] [-- more files...] — FILE is known to VirusTotal,
+# last analysed AGE seconds ago, and is scanned against that, beside any more
+# files, which VirusTotal does not know.
 seed_scan() {
-  local age="$1" f="$2"
+  local age="$1" f="$2" envs=()
   shift 2
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  [ $# -gt 0 ] && shift
   SEEDED_DATE=$(($(date +%s) - age))
   echo "$(shasum -a 256 "$f" | cut -d' ' -f1) $SEEDED_DATE $f" >"$STATE/seed"
   EPOCH=$((EPOCH + 1)); echo "$EPOCH" >"$STATE/epoch"
-  KEEP_VT=1 scan "$@" -- "$f"
+  KEEP_VT=1 scan ${envs[@]+"${envs[@]}"} -- "$f" "$@"
   rm -f "$STATE/seed"
 }
 ELF="$(art tool 'payload stub binary')"
@@ -482,6 +485,15 @@ grep -qF 'newer than the lookup' <<<"$OUT" && ! grep -qF 'its report stayed at' 
   jq -e '[.files[] | select(.source == "reanalysed")] | length == 0' "$REPORT" >/dev/null &&
   ok "window guard: a 2-day-old reanalysis of an executable never passes" ||
   bad "window guard: requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
+# 19-refresh-outside-window (#4213, AC 2). The same refresh re-upload, whose
+# report is newer than the lookup's but outside today's window, ends
+# analysis-pending with source reanalysed and the lookup's date kept.
+[ "$(report_status)" = "analysis-pending" ] &&
+  jq -e --argjson d "$SEEDED_DATE" '.files == [] and (.analysis_pending | length) == 1
+    and .analysis_pending[0].source == "reanalysed"
+    and (.analysis_pending[0].lookup_analysis_date | fromdate) == $d' "$REPORT" >/dev/null &&
+  ok "AC 2 refresh outside its window: not judged, pending as reanalysed with the lookup's date" ||
+  bad "refresh outside its window: seeded $SEEDED_DATE, report $(jq -c '{status, files, analysis_pending}' "$REPORT" 2>/dev/null)"
 # 19-lag. A completed analysis newer than the file's report means the file
 # object lags: the old report must never be judged as a folded reanalysis.
 scan -- "$CLEAN"
@@ -536,6 +548,36 @@ jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", 
   and .quota_estimate <= 6 and .files[0].source == "reanalysed"' "$REPORT" >/dev/null &&
   ok "refresh classes: five keys, re-upload counted as upload, sum is requests, estimate within budget" ||
   bad "refresh classes: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null)"
+# 19-refresh-quota (#4213, AC 5). The quota gate runs before any lookup, so a
+# stale known file is priced like any file (3 + RECHECK_REQUESTS (7) + the
+# quota read = 11) and 10 left today stops the run before its refresh can be
+# sent. Arm 19-refresh-ml-estimate checks a real refresh against the estimate.
+printf '10\n' >"$STATE/quota-remaining"
+seed_scan "$STALE_AGE" "$ELF"
+rm -f "$STATE/quota-remaining"
+expect "AC 5 quota too small for a refresh -> exit 2" 2 \
+  "daily quota too small: VirusTotal reports 10 requests left today, this scan may need 11"
+[ "$(uploads_of "$ELF_SHA")" = 0 ] && [ ! -s "$STATE/analyses.log" ] &&
+  ! grep -q '^POST' "$STATE/requests.log" && ! grep -q '^GET /api/v3/files/' "$STATE/requests.log" &&
+  ok "AC 5 quota gate before a refresh: only the quota read was sent, no lookup, upload or POST .../analyse" ||
+  bad "refresh quota: requests $(tr '\n' ' ' <"$STATE/requests.log" 2>/dev/null)"
+# 19-refresh-ml-estimate (#4213, AC 5). One scan refreshes a stale known binary
+# and re-checks a first-sight !ml file. It sends three uploads: the binary's
+# refresh, the !ml file's first-sight upload and its re-check. All three are
+# counted as upload, none as reanalysis, the five keys sum to requests, and
+# requests stay within the quota estimate (2 files x 10 + 1 = 21).
+MLFIRST="$(art ml-first.bin 'payload VT-STUB-MS-ML-FIRST')"
+MLFIRST_SHA="$(shasum -a 256 "$MLFIRST" | cut -d' ' -f1)"
+seed_scan "$STALE_AGE" "$ELF" VT_ML_RECHECK_DELAY=1 -- "$MLFIRST"
+expect "AC 5 refresh plus !ml re-check in one scan -> exit 0" 0 "every file clean"
+[ "$(uploads_of "$ELF_SHA")" = 1 ] && [ "$(uploads_of "$MLFIRST_SHA")" = 2 ] && [ ! -s "$STATE/analyses.log" ] &&
+  jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
+    and .requests_by_class.upload == 3 and .requests_by_class.reanalysis == 0
+    and ([.requests_by_class[]] | add) == .requests
+    and .quota_estimate == 21 and .requests <= .quota_estimate
+    and ([.files[].source] | sort) == ["reanalysed", "reanalysed-after-ml"]' "$REPORT" >/dev/null &&
+  ok "AC 5 refresh + re-check: 3 uploads counted as upload, sum is requests, requests <= quota_estimate" ||
+  bad "refresh + re-check: uploads $(cat "$STATE/uploads.log" 2>/dev/null), report $(jq -c '{requests, requests_by_class, quota_estimate, s: [.files[].source]}' "$REPORT" 2>/dev/null)"
 
 # 19-replay. rc.3 (run 43029170580) through the stub (#3202): its 31 files,
 # their kinds, recorded sources, ages and polls. Under yesterday's 24-hour
@@ -694,8 +736,6 @@ expect "analysis 404 and no newer file report -> exit 2 on the timeout" 2 \
 # carries only such findings and predates first_submission_date +
 # VT_ML_RECHECK_DELAY is judged on one re-check, a re-upload (#4213). A delay of 0 puts every
 # report outside that window, so these arms use 1 second.
-MLFIRST="$(art ml-first.bin 'payload VT-STUB-MS-ML-FIRST')"
-MLFIRST_SHA="$(shasum -a 256 "$MLFIRST" | cut -d' ' -f1)"
 scan VT_ML_RECHECK_DELAY=1 -- "$MLFIRST"
 expect "first-sight !ml, clean on reanalysis -> exit 0" 0 "every file clean"
 grep -qF "judged on a reanalysis after a first-sight Microsoft !ml finding: $MLFIRST ($MLFIRST_SHA)" <<<"$OUT" &&
@@ -714,6 +754,17 @@ jq -e '.judged_on_reanalysis[0] as $j
   and .files[0].findings == []' "$REPORT" >/dev/null &&
   ok "first-sight !ml: first_sight keeps the first report's finding and an earlier date" ||
   bad "first-sight !ml first_sight: $(jq -c '{judged_on_reanalysis, f: .files[0].findings}' "$REPORT" 2>/dev/null)"
+# 19-ml-not-newer (#4213, AC 2). The re-check re-upload is folded into the
+# file's existing analysis, so no report is strictly later than the lookup's:
+# the re-check is never judged, and the scan stops (exit 2, re-run).
+touch "$STATE/fold-analyse"
+scan VT_ML_RECHECK_DELAY=1 VT_ANALYSIS_TIMEOUT=30 -- "$MLFIRST"
+rm -f "$STATE/fold-analyse"
+expect "AC 2 !ml re-check with no newer report -> exit 2" 2 "that report is not accepted as a reanalysis"
+[ "$(uploads_of "$MLFIRST_SHA")" = 2 ] && [ ! -s "$STATE/analyses.log" ] &&
+  jq -e '[.files[] | select(.source == "reanalysed-after-ml")] | length == 0' "$REPORT" >/dev/null &&
+  ok "AC 2 !ml re-check not newer: re-uploaded, no POST .../analyse, never judged reanalysed-after-ml" ||
+  bad "!ml re-check not newer: uploads $(cat "$STATE/uploads.log" 2>/dev/null), report $(jq -c '.files' "$REPORT" 2>/dev/null)"
 MLKEEP="$(art ml-keep.bin 'payload VT-STUB-MS-ML')"
 MLKEEP_SHA="$(shasum -a 256 "$MLKEEP" | cut -d' ' -f1)"
 scan VT_ML_RECHECK_DELAY=1 -- "$MLKEEP"
