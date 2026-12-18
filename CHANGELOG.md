@@ -29,9 +29,10 @@ changelog, and the release workflow refuses a tag that does not.
   `!ml` re-check are now uploaded again, as an unknown file is. Judging, sources, exit codes
   and the report schema are unchanged; `requests_by_class.reanalysis` reads 0. Refreshing a
   file over 32 MB costs one more request (`upload_url`), and the quota estimate counts it.
-- **The VirusTotal scan test no longer names an unobserved cause for its rc.3 replay timeout**
-  (#3994). Five loaded runs each of the current tree and the pre-#4067 tree did not reproduce a
-  missed 2-second analysis. The comment now states that result.
+- **The VirusTotal scan test records which rc.3 submission missed 2 seconds under load**
+  (#3994). Three concurrent copies of the as-filed suite at load average 309-382 all failed the
+  rc.3 replay on `format-on-save.sh`, the first replayed file that needs more than one poll. The
+  replay now runs on a 120-second deadline and the comment names that observed file.
 - **Pipeline triage recognises the Claude Code auto-mode permission-check outage.** A run
   stamped `[harness-permission-check-unavailable]` is now classed TRANSIENT with its recovery
   action instead of falling through to `UNKNOWN`.
