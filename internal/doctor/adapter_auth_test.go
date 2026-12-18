@@ -202,3 +202,19 @@ func TestAdapterAuth_NonKeyAdapters(t *testing.T) {
 		t.Fatalf("gemini auth = %+v", h.Auth)
 	}
 }
+
+// #4225: under the default use_for.adapters the claude CLI row does not claim
+// the stored key the gate withholds from it; an opted-in claude does.
+func TestAdapterAuth_ClaudeNotOptedIn(t *testing.T) {
+	p := authProbeFor(t, authCase{key: fakeStoredKey, scope: scope(10, "", ""), now: authNow})
+	h := checkAdapter("claude", p)
+	if h.Auth == nil || h.Auth.Source == AuthSourceStoredKey || h.Auth.Reason != "adapter_not_opted_in" {
+		t.Fatalf("auth = %+v", h.Auth)
+	}
+	opted := scope(10, "", "")
+	opted.UseFor.Adapters = []string{"claude"}
+	p = authProbeFor(t, authCase{key: fakeStoredKey, scope: opted, now: authNow})
+	if h := checkAdapter("claude", p); h.Auth == nil || h.Auth.Source != AuthSourceStoredKey {
+		t.Fatalf("opted-in auth = %+v", h.Auth)
+	}
+}

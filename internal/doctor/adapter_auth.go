@@ -132,6 +132,12 @@ func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapt
 	}
 	if provider, ok := providerkey.ProviderForAdapter(providerKeyAdapterName(canonical)); ok {
 		g, sc := probe.auth.resolve(provider)
+		if g.Granted() && !sc.AllowsAdapter(providerKeyAdapterName(canonical)) {
+			// The gate withholds the key from an adapter outside
+			// use_for.adapters (#4225), so the row must not claim it.
+			g.Auth, g.Env = providerkey.AuthNone, nil
+			g.Decision.Allowed, g.Decision.Reason = false, providerkey.ReasonAdapterNotOptedIn
+		}
 		now := time.Now()
 		if probe.auth.now != nil {
 			now = probe.auth.now()

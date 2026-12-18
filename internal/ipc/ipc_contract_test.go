@@ -243,6 +243,9 @@ var contractTestedMethods = map[string]bool{
 	"agent.executionProfile":   true, // Issue #1567
 	// Workflow
 	"workflow.quotaState": true, // Issue #3909
+	// Provider key grant
+	"providerKey.acquire": true, // Issue #4226
+	"providerKey.settle":  true, // Issue #4226
 }
 
 // assertMethodRegistered fails the test if resp indicates the method was not
@@ -549,6 +552,31 @@ func TestContract_Workflow(t *testing.T) {
 		h.bind(t)
 		id := h.sendRequest("workflow.quotaState", map[string]interface{}{})
 		assertMethodRegistered(t, h.readResponseFor(id, nil), "workflow.quotaState")
+	})
+}
+
+// ─── Provider key grant ────────────────────────────────────────────────────
+
+func TestContract_ProviderKey(t *testing.T) {
+	h := newIpcTestHarness(t)
+	h.awaitReady()
+
+	// #4226 — the grant the extension's headless runs ask for before a stage.
+	t.Run("providerKey.acquire/registered", func(t *testing.T) {
+		h.bind(t)
+		id := h.sendRequest("providerKey.acquire", map[string]interface{}{
+			"runId": "run-contract", "repo": "acme/app", "issueNumber": 1,
+			"stage": "feature-dev", "adapter": "claude-sdk",
+		})
+		assertMethodRegistered(t, h.readResponseFor(id, nil), "providerKey.acquire")
+	})
+
+	t.Run("providerKey.settle/registered", func(t *testing.T) {
+		h.bind(t)
+		id := h.sendRequest("providerKey.settle", map[string]interface{}{
+			"grantId": "unknown-grant", "runId": "run-contract", "applied": false,
+		})
+		assertMethodRegistered(t, h.readResponseFor(id, nil), "providerKey.settle")
 	})
 }
 
