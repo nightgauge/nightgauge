@@ -973,6 +973,41 @@ expect "two known in-window !ml files -> exit 0" 0 "every file clean"
   grep -qF "at $(date -u -r "$LATEST_DUE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$LATEST_DUE" +%Y-%m-%dT%H:%M:%SZ) (the latest first_submission_date + ${ML_DUE_DELAY}s)" <<<"$OUT" &&
   ok "two pending files: one sleep to the latest due time, then one reanalysis each before any poll" ||
   bad "latest due: out $OUT, requests $(tr '\n' ' ' <"$STATE/requests.log")"
+# 19-ml-recheck-pending (#4213, AC 2, AC 5). A known in-window !ml file whose
+# re-check re-upload never completes: the file is not judged, and its
+# ml_recheck_pending record keeps the lookup's dates (first_submission_date and
+# first_sight_at come from the lookup's report, not the re-upload). The one
+# re-upload is counted as upload, and requests stay within the quota estimate.
+# ML_BATCH_ENV paces polls at 1s: the harness default VT_MIN_INTERVAL=0 polls
+# without spacing and could exceed the six polls per re-check the estimate counts.
+seed_reset
+NOW="$(date +%s)"
+MLP_DATE=$((NOW - 1))
+MLP_FIRST=$((NOW - 3))
+echo "$MLKNOWN_SHA $MLP_DATE $MLKNOWN" >"$STATE/seed"
+echo "$MLP_FIRST" >"$STATE/first-$MLKNOWN_SHA"
+touch "$STATE/recheck-never-complete-$MLKNOWN_SHA"
+# Due at MLP_FIRST + 3 = NOW, after the lookup's MLP_DATE: deferred, re-checked.
+KEEP_VT=1 scan "${ML_BATCH_ENV[@]}" VT_ML_RECHECK_DELAY=3 -- "$MLKNOWN"
+rm -f "$STATE/recheck-never-complete-$MLKNOWN_SHA"
+expect "known !ml re-check re-upload that never completes -> exit 2 naming the file" 2 \
+  "HARNESS ERROR: first-sight !ml re-check did not complete within ${ML_BATCH_TIMEOUT}s of the last re-check upload: $MLKNOWN ($MLKNOWN_SHA)"
+[ "$(refreshes "$MLKNOWN_SHA")" = 1 ] && [ "$(report_status)" = "ml-recheck-pending" ] &&
+  jq -e --arg s "$MLKNOWN_SHA" --argjson d "$MLP_DATE" --argjson fs "$MLP_FIRST" '
+    [.files[] | select(.source == "reanalysed-after-ml")] == [] and .judged_on_reanalysis == []
+    and (.ml_recheck_pending | length) == 1
+    and (.ml_recheck_pending[0] | .sha256 == $s
+      and (.first_submission_date | fromdate) == $fs and (.first_sight_at | fromdate) == $d
+      and .first_sight_findings == ["engine Microsoft: malicious Trojan:Script/Wacatac.B!ml"])' \
+    "$REPORT" >/dev/null &&
+  ok "AC 2 pending !ml re-check: not judged, first_submission_date and first_sight_at are the lookup's" ||
+  bad "pending !ml re-check: seeded $MLP_DATE first $MLP_FIRST, requests $(tr '\n' ' ' <"$STATE/requests.log"), report $(jq -c '{status, files, ml_recheck_pending}' "$REPORT" 2>/dev/null)"
+jq -e '(.requests_by_class | keys) == ["lookup", "poll", "quota", "reanalysis", "upload"]
+  and .requests_by_class.upload == 1 and .requests_by_class.reanalysis == 0
+  and ([.requests_by_class[]] | add) == .requests
+  and .requests <= .quota_estimate' "$REPORT" >/dev/null &&
+  ok "AC 5 pending !ml re-check: five keys, re-upload counted as upload, sum is requests, within the estimate" ||
+  bad "AC 5 pending !ml re-check: $(jq -c '{requests, requests_by_class, quota_estimate}' "$REPORT" 2>/dev/null)"
 seed_reset
 
 # 19-rejudge (#3803): a re-check that did not complete leaves the scan at
