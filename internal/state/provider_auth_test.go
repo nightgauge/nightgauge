@@ -8,9 +8,14 @@ import (
 
 func TestRecordProviderAuth(t *testing.T) {
 	rs := &RuntimeState{}
-	rs.RecordProviderAuth(StageFeatureDev, "", "fp", "x", "", nil)
+	rs.RecordProviderAuth(StageFeatureDev, "", "fp", "", "", nil)
 	if rs.StageProviderAuth != nil {
-		t.Fatal("an empty auth was recorded")
+		t.Fatal("an empty auth and reason was recorded")
+	}
+	// A withheld key (#4225) is recorded by its reason alone.
+	rs.RecordProviderAuth(StageFeatureDev, "", "", "adapter_not_opted_in", "anthropic", nil)
+	if got := rs.StageProviderAuth["feature-dev"]; got.Auth != "" || got.Reason != "adapter_not_opted_in" {
+		t.Fatalf("withheld stage record = %+v", got)
 	}
 	rs.RecordProviderAuth(StageFeatureDev, "stored_key", "abc123", "", "", nil)
 	rs.RecordProviderAuth(StageFeatureDev, "fallback_subscription", "abc123", "cap_reached", "", nil)

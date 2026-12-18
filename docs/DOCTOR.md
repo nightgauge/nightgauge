@@ -253,7 +253,8 @@ and a remedy ID; a `confirm` remedy needs `confirm: true`), `doctor.recheck` and
   keychain key, identified by `fingerprint`), `subscription` (the CLI's own
   login) or `none`. `reason` says why a stored key is not used
   (`no_scope`, `out_of_scope`, `no_stored_key`, `expired`, `exhausted`, `cap_reached`,
-  `ledger_unreadable`). When a key is stored for the configured repository,
+  `ledger_unreadable`, `adapter_not_opted_in` when the adapter is outside
+  `use_for.adapters`). When a key is stored for the configured repository,
   `budget` carries `scope_repos`, `spent_usd`, `cap_usd`, `remaining_usd`,
   `expires`, `on_exhausted`, `exhausted` and `expired`. The section reads the
   environment, the keychain and the spend ledger; the key's value is never
@@ -965,14 +966,23 @@ Manual `inspect`: remove the reason the evidence names, then re-run
 
 #### NGD053
 
-**A scoped stored provider key never reached a stage.** `provider_key_delivery` ·
-`warning`.
+**A scoped stored provider key never reached a stage, or a stage is not opted
+in.** `provider_key_delivery` · `warning`.
 
 A machine-tier `provider.<name>.api_key` scope is unexpired, a key is stored,
 and stages ran in its repositories in the last 7 days, yet none recorded
 `provider_auth: stored_key` and the key's spend ledger is empty. Manual `verify`:
 read the auth row of `nightgauge doctor --adapters claude` and update the VS Code
-extension (#4174).
+extension (#4174). When stages resolve to an adapter outside `use_for.adapters`,
+or recorded `provider_key_reason: adapter_not_opted_in`, the message says so.
+
+The same code also reports `provider-key-adapter-not-opted-in` when an in-force
+scope's pipeline stages resolve to an adapter of that provider that is not in
+`provider.<name>.api_key.use_for.adapters` (default `[claude-sdk]`), naming each
+stage, its adapter and that key (#4225). The gate withholds the key from those
+stages. Manual `configure`: add the adapter to `use_for.adapters` only for a key
+with purchased credits (plan-included API credits do not cover Claude Code), or
+set `pipeline.stage_adapters.<stage>: claude-sdk`.
 
 #### NGD024
 
