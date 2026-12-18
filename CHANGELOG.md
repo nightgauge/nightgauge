@@ -16,6 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The daemon can now grant the stored provider key to a stage the extension
+  runs.** Two IPC methods, `providerKey.acquire` and `providerKey.settle`, run
+  the same provider-key gate the scheduler uses: a grant writes the key to a
+  one-shot env file (never into the response or a log), settling books the
+  stage's cost, releases an unused grant, or marks the key exhausted after a
+  billing rejection. The daemon advertises `provider_key_grant`. Anthropic API
+  keys are now recognised as credential-shaped, so a config error never echoes
+  one.
 - **A stored Anthropic key now reaches only `claude-sdk` stages unless you opt the
   CLI adapter in.** Plan-included API credits cover the Agent SDK but not Claude
   Code, so `claude -p` stages handed such a key failed with `Credit balance is too
