@@ -39,7 +39,13 @@ const providerKeyExpiresLayout = "2006-01-02"
 // happens once it is exhausted. A repository tier may not carry it
 // (repoTierProtectedKeys).
 type ProviderAPIKeyScope struct {
-	UseFor ProviderKeyUseFor `yaml:"use_for,omitempty" json:"useFor,omitempty"`
+	// Enabled turns the stored key on for stages (#4232). Default false:
+	// a scope that does not name the toggle grants nothing, whatever the
+	// rest of the block says. `nightgauge auth provider enable|disable
+	// <provider>` flips it in the machine-tier config without touching
+	// the rest of the scope block.
+	Enabled bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	UseFor  ProviderKeyUseFor `yaml:"use_for,omitempty" json:"useFor,omitempty"`
 	// BudgetUSD is the spend cap. Required when UseFor names a repository; 0
 	// means nothing may be spent.
 	BudgetUSD *float64 `yaml:"budget_usd,omitempty" json:"budgetUsd,omitempty"`
@@ -71,11 +77,16 @@ var providerKeyAdapters = map[string]string{
 	"claude-sdk": "anthropic",
 }
 
-// DefaultProviderKeyAdapters is use_for.adapters when unset (#4225). The
-// Claude Code CLI adapter is left out: plan-included API credits cover the
-// Claude API and the Agent SDK but not Claude Code, so a `claude -p` stage
-// handed such a key fails every request with "Credit balance is too low".
-var DefaultProviderKeyAdapters = []string{"claude-sdk"}
+// DefaultProviderKeyAdapters is use_for.adapters when unset (#4225). Both
+// Claude-family adapters are in it (#4232): the narrow default's rationale
+// — plan-included credits cover the Agent SDK but not Claude Code — was
+// disproved by a 2026-12-18 probe (`claude -p` on the included credits
+// succeeded; only `claude --bg` sessions were refused). The
+// `provider.<name>.api_key.enabled` toggle gates every grant whatever this
+// list says, and a scope that names use_for.adapters explicitly keeps its
+// own list: a purchased-console key's narrow default is the one its
+// operator wrote.
+var DefaultProviderKeyAdapters = []string{"claude", "claude-sdk"}
 
 // ProviderKeyAdapterProvider returns the provider whose stored key adapter
 // may be handed, and false for an adapter that is never handed one.
@@ -136,7 +147,7 @@ const providerKeyNotInConfigHint = "A model-provider API key is never read from 
 	"run `nightgauge auth provider set <name>` or set the provider's environment variable"
 
 var errProviderKeyNotMapping = errors.New("provider.*.api_key must be a mapping " +
-	"(use_for, budget_usd, expires, on_exhausted) (value redacted). " + providerKeyNotInConfigHint)
+	"(enabled, use_for, budget_usd, expires, on_exhausted) (value redacted). " + providerKeyNotInConfigHint)
 
 // Validate reports the first problem with the scope. name is the provider,
 // used only in the message.

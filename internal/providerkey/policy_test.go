@@ -38,6 +38,7 @@ var testNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 func scope(cap float64, mode string) *config.ProviderAPIKeyScope {
 	return &config.ProviderAPIKeyScope{
+		Enabled:     true,
 		UseFor:      config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
 		BudgetUSD:   budget(cap),
 		Expires:     "2026-12-15",
@@ -225,7 +226,7 @@ func TestDecideOrderAndGuards(t *testing.T) {
 		{"expired beats exhausted", DecisionInput{Scope: sc, Repo: "acme/app", Now: expired, Exhausted: true}, ReasonExpired},
 		{"exhausted beats cap", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, Exhausted: true, SpentUSD: 50}, ReasonExhausted},
 		{"scope beats expiry", DecisionInput{Scope: sc, Repo: "acme/other", Now: expired}, ReasonOutOfScope},
-		{"no budget refuses", DecisionInput{Scope: &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}}},
+		{"no budget refuses", DecisionInput{Scope: &config.ProviderAPIKeyScope{Enabled: true, UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}}},
 			Repo: "acme/app", Now: testNow}, ReasonCapReached},
 		{"NaN estimate is zero", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 9, EstimateUSD: math.NaN()}, ReasonGranted},
 		{"Inf estimate is zero", DecisionInput{Scope: sc, Repo: "acme/app", Now: testNow, SpentUSD: 10, EstimateUSD: math.Inf(1)}, ReasonCapReached},
@@ -235,6 +236,61 @@ func TestDecideOrderAndGuards(t *testing.T) {
 				t.Fatalf("Decide = %+v, want %s", d, tc.want)
 			}
 		})
+	}
+}
+
+// TestDecideToggleOffRefuses pins #4232's master switch: with `enabled`
+// false no in-scope run is granted the key, whatever the expiry, the
+// exhausted mark or the cap say — and the refusal is not Unusable, so
+// on_exhausted never applies to a key the operator merely turned off.
+func TestDecideToggleOffRefuses(t *testing.T) {
+	off := scope(10, "")
+	off.Enabled = false
+	expired := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		in   DecisionInput
+		want Reason
+	}{
+		{"toggle off refuses an in-scope run", DecisionInput{Scope: off, Repo: "acme/app", Now: testNow}, ReasonDisabled},
+		{"toggle off beats expiry", DecisionInput{Scope: off, Repo: "acme/app", Now: expired}, ReasonDisabled},
+		{"toggle off beats the exhausted mark", DecisionInput{Scope: off, Repo: "acme/app", Now: testNow, Exhausted: true}, ReasonDisabled},
+		{"toggle off beats the cap", DecisionInput{Scope: off, Repo: "acme/app", Now: testNow, SpentUSD: 50}, ReasonDisabled},
+		{"out of scope beats the toggle", DecisionInput{Scope: off, Repo: "acme/other", Now: testNow}, ReasonOutOfScope},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Decide(tc.in)
+			if d.Reason != tc.want || d.Allowed {
+				t.Fatalf("Decide = %+v, want %s", d, tc.want)
+			}
+		})
+	}
+	if ReasonDisabled.Unusable() {
+		t.Error("disabled must not be Unusable: the key is fine, the operator turned it off")
+	}
+}
+
+// TestResolveDisabledNeverReadsTheKeychain pins the other half of the same
+// rule: the toggle refuses the run before the keychain or the ledger is
+// read, and the refusal neither halts nor falls back — the stage simply
+// runs on the adapter's default login.
+func TestResolveDisabledNeverReadsTheKeychain(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, _ := newResolver(t, keys)
+	sc := scope(10, "")
+	sc.Enabled = false
+	g := r.Resolve(sc, "anthropic", "acme/app", 0)
+	if g.Granted() || g.Env != nil || g.Auth != AuthNone || g.Fingerprint != "" {
+		t.Fatalf("disabled scope got %+v", g)
+	}
+	if g.Decision.Reason != ReasonDisabled {
+		t.Fatalf("reason = %q, want disabled", g.Decision.Reason)
+	}
+	if g.Unusable() || g.Halts() {
+		t.Fatal("a disabled key is not unusable and never halts")
+	}
+	if keys.calls != 0 {
+		t.Fatalf("keychain read %d times for a scope the toggle turns off", keys.calls)
 	}
 }
 

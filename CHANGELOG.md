@@ -42,6 +42,11 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
 
 ### Changed
 
+- **The stored provider key's default `use_for.adapters` now include the `claude`
+  CLI adapter** (`[claude, claude-sdk]`), superseding the `[claude-sdk]`-only
+  default the #4225 entry above describes before any release shipped it. The new
+  `enabled` toggle is what keeps a stored key out of runs; a scope that lists
+  adapters explicitly still withholds the key from an adapter left out (#4232).
 - **Fewer git processes per stage and per test fixture.** The post-stage size measurement
   reuses its merge-base while HEAD and the base ref are unchanged, and test fixtures write
   repository config without spawning `git config`. The orchestrator suite starts 20908 git
@@ -192,6 +197,19 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
 
 ### Added
 
+- **The stored Anthropic API key gained an on/off toggle.**
+  `provider.anthropic.api_key.enabled` (default false) gates every stage grant:
+  while it is off no stage gets the stored key whatever the scope says, and
+  `nightgauge doctor` reports the toggle off instead of NGD053.
+  `nightgauge auth provider enable|disable anthropic` flips it in the
+  machine-tier config without touching the rest of the scope block, and
+  `auth provider status` prints it (#4232).
+- **A billing rejection on a stored key under `on_exhausted: fallback` now
+  retries once instead of parking.** The key is marked exhausted at once, the
+  rejected stage re-runs on the adapter's default login — the Go-direct funnel
+  re-dispatches the same stage, autonomous mode re-queues the issue after a
+  two-minute backoff with no operator hold — and later stages skip the key
+  while the mark stands (#4232, #4222).
 - **Scheduler-driven runs now record their pre-flight cost estimate in run
   history** (#4144). The `historical-p75` figure the scheduler dispatched
   against is written as the record's `budget_estimate`, so

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
+	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/providerkey"
@@ -336,6 +337,100 @@ func TestProviderBilling_KeyedRejectionReadsPersistedRun(t *testing.T) {
 	as.drainBackground()
 
 	assertKeyedBillingHalt(t, as, ledger, "fp5678")
+}
+
+// #4232: a billing rejection on a stored key whose scope runs
+// on_exhausted: fallback is recoverable, not an operator park. The key is
+// marked exhausted, the issue earns one retry on the subscription login, and
+// the kind's operator hold is lifted for it. The retry re-runs unkeyed (the
+// re-run records fallback_subscription), so a second rejection on the same
+// issue arrives without the key and parks as before.
+func TestProviderBilling_KeyedRejectionFallsBackOnceThenParks(t *testing.T) {
+	t.Parallel()
+	as, ledger := keyedBillingScheduler(t)
+	budget := 200.0
+	sc := &config.ProviderAPIKeyScope{Enabled: true,
+		UseFor:      config.ProviderKeyUseFor{Repos: []string{"acme/web", "acme/www"}},
+		BudgetUSD:   &budget,
+		Expires:     "2027-01-12",
+		OnExhausted: config.OnExhaustedFallback}
+	as.providerKeyGateOverride.scope = func(string) *config.ProviderAPIKeyScope { return sc }
+	as.persistedProviderKeyOverride = func(repo string, issue int) completionProviderKey {
+		return completionProviderKey{Provider: "anthropic", Fingerprint: "fp1234", Repos: []string{"acme/web", "acme/www"}}
+	}
+
+	as.NotifyComplete("acme/web", 10, false, false, TerminalKindProviderBilling, billingDetail)
+	as.drainBackground()
+
+	// Phase 1 — the recoverable rejection: no pause, no card, no repo halt,
+	// the key exhausted, and one retry scheduled on the subscription login.
+	as.mu.Lock()
+	st := *as.state
+	failed := slices.Clone(as.state.Failed)
+	plan := as.retryBackoff["acme/web#10"]
+	as.mu.Unlock()
+	if st.Status != "running" || st.MachineHalt != nil {
+		t.Fatalf("Status=%q MachineHalt=%+v, want running and nil: a fallback-scope rejection must not pause the fleet", st.Status, st.MachineHalt)
+	}
+	if len(st.PausedRepos) != 0 {
+		t.Fatalf("PausedRepos = %v, want none", st.PausedRepos)
+	}
+	if providerBillingHaltCardOpen(t, as) {
+		t.Fatal("fleet provider-billing card raised for a recoverable rejection")
+	}
+	if got := as.dispatchStopFor(CandidateItem{Repo: "acme/web", Number: 10}, 1); got != dispatchClear {
+		t.Fatalf("dispatchStopFor(acme/web#10) = %v, want dispatchable", got)
+	}
+	if plan.Kind != TerminalKindProviderBilling || plan.Attempts != 1 || !plan.Until.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("retryBackoff = %+v, want one provider_billing retry ~%v out", plan, providerBillingFallbackBackoff)
+	}
+	if len(failed) != 1 || failed[0].Repo != "acme/web" || failed[0].Number != 10 || failed[0].AttemptCount != 1 {
+		t.Fatalf("Failed = %+v, want the one issue's first attempt", failed)
+	}
+	if !failed[0].KeyFallbackRetry {
+		t.Fatal("KeyFallbackRetry = false; want the scheduled fallback flagged")
+	}
+	if got := failed[0].hold(); got != HoldNone {
+		t.Fatalf("hold() = %v, want HoldNone while the retry is scheduled", got)
+	}
+	var pending bool
+	for _, pr := range st.PendingRetries {
+		pending = pending || (pr.Repo == "acme/web" && pr.Number == 10 && pr.Kind == TerminalKindProviderBilling && pr.Attempts == 1)
+	}
+	if !pending {
+		t.Fatalf("PendingRetries = %+v, want acme/web#10 projected", st.PendingRetries)
+	}
+	if ex, err := ledger.IsExhausted("fp1234"); err != nil || !ex {
+		t.Fatalf("ledger IsExhausted(fp1234) = %v, %v; want true", ex, err)
+	}
+	if !strings.Contains(failed[0].Reason, "on_exhausted: fallback") || !strings.Contains(failed[0].Reason, billingDetail) {
+		t.Fatalf("reason %q does not name the fallback and carry the detail", failed[0].Reason)
+	}
+
+	// Phase 2 — the re-run happens on the subscription login; its rejection
+	// arrives unkeyed and parks the fleet as any unkeyed billing rejection.
+	as.persistedProviderKeyOverride = func(repo string, issue int) completionProviderKey {
+		return completionProviderKey{}
+	}
+	as.NotifyComplete("acme/web", 10, false, false, TerminalKindProviderBilling, billingDetail)
+	as.drainBackground()
+
+	as.mu.Lock()
+	st = *as.state
+	failed = slices.Clone(as.state.Failed)
+	as.mu.Unlock()
+	if st.Status != "paused" || st.MachineHalt == nil || st.MachineHalt.Tag != haltTagProviderBilling {
+		t.Fatalf("Status=%q MachineHalt=%+v, want the fleet paused under %q", st.Status, st.MachineHalt, haltTagProviderBilling)
+	}
+	if len(failed) != 1 || failed[0].AttemptCount != 2 || failed[0].KeyFallbackRetry {
+		t.Fatalf("Failed = %+v, want the entry re-armed on attempt 2 without the fallback flag", failed)
+	}
+	if got := failed[0].hold(); got != HoldOperatorResume {
+		t.Fatalf("hold() = %v, want the operator hold once parked", got)
+	}
+	if !providerBillingHaltCardOpen(t, as) {
+		t.Fatal("the parked rejection raised no fleet card")
+	}
 }
 
 func (as *AutonomousScheduler) pausedRepoRecord(repo string) *RepoPauseRecord {

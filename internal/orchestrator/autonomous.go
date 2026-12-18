@@ -286,12 +286,24 @@ type FailedItem struct {
 	// the approved issue parked in In progress or In review, where the
 	// scheduler never dispatches it. See releaseArchitectureHold.
 	ReleasePending bool `json:"releasePending,omitempty"`
+
+	// KeyFallbackRetry marks a provider_billing entry whose stored key is
+	// exhausted and whose scope runs on_exhausted: fallback (#4232): the
+	// pipeline scheduled the retry on the subscription login, and the kind's
+	// operator hold is lifted — re-admission meets the gate, which withholds
+	// the key, instead of the unchanged condition the hold exists to prevent.
+	// recordFailureLocked clears it on the next attempt, like RetryCapped.
+	KeyFallbackRetry bool `json:"keyFallbackRetry,omitempty"`
 }
 
-// hold returns the human act this entry waits for: the hold its Kind names
-// (HoldForTerminalKind), else HoldOperatorResume for an entry recorded at its
-// retry cap, else HoldNone.
+// hold returns the human act this entry waits for: HoldNone for an entry
+// carrying a scheduled subscription-login retry (#4232), else the hold its
+// Kind names (HoldForTerminalKind), else HoldOperatorResume for an entry
+// recorded at its retry cap, else HoldNone.
 func (f FailedItem) hold() string {
+	if f.KeyFallbackRetry {
+		return HoldNone
+	}
 	if h := HoldForTerminalKind(f.Kind); h != HoldNone {
 		return h
 	}
@@ -773,6 +785,12 @@ func (as *AutonomousScheduler) scheduleRetryLocked(key, kind, reason string, unt
 		Attempts: as.retryBackoff[key].Attempts + 1,
 	}
 }
+
+// providerBillingFallbackBackoff is the modest per-issue backoff before a
+// billing-rejected stored key's stage re-runs on the subscription login
+// (#4232). The retry needs no quota window — the key is exhausted and the
+// gate withholds it — so the floor only prevents a hot loop.
+const providerBillingFallbackBackoff = 2 * time.Minute
 
 // blockedDependencyBackoff is the modest per-issue backoff applied when a
 // dispatched issue is deferred because its blockedBy dependencies are still
@@ -3420,6 +3438,27 @@ func (as *AutonomousScheduler) providerKeyGate() *providerKeyGate {
 		return nil
 	}
 	return as.scheduler.providerKeyGateFor()
+}
+
+// providerKeyScopeFallback reports whether provider's machine-tier scope
+// runs on_exhausted: fallback (#4232) — the mode that makes a
+// billing-rejected stored key recoverable (the retry re-runs on the
+// subscription login) instead of an operator park. It reads the scope
+// through the gate, the one source the grants themselves use, so a test's
+// installed gate answers for it too.
+func (as *AutonomousScheduler) providerKeyScopeFallback(provider string) bool {
+	g := as.providerKeyGate()
+	// A gate with no scope reader (a test's ledger-only override, or a
+	// machine tier that declares nothing) cannot confirm the mode, and an
+	// unconfirmed mode is not the recoverable one: park.
+	if g == nil || g.scope == nil {
+		return false
+	}
+	sc := g.scope(provider)
+	if sc == nil {
+		return false
+	}
+	return sc.Mode() == config.OnExhaustedFallback
 }
 
 // PauseRepo halts dispatch for ONE repository (#1148) without touching the
@@ -6966,6 +7005,47 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			return
 		}
 
+		// #4232: a billing rejection on a stored key whose scope runs
+		// on_exhausted: fallback is recoverable, not an operator park. The
+		// mark above exhausted the key, so the retry meets the gate, which
+		// withholds it, and the failed stage re-runs on the subscription
+		// login; later stages skip the key while the mark stands. The retry
+		// is naturally once: the re-run records
+		// fallback_subscription, so a second billing rejection arrives
+		// unkeyed and parks below. halt keeps the parked semantics.
+		if terminalFailureKind == TerminalKindProviderBilling && keyedBilling &&
+			as.providerKeyScopeFallback(c.ProviderKey.Provider) {
+			detail := failureDetail
+			if detail == "" {
+				detail = "no failure text"
+			}
+			reason := fmt.Sprintf("%s (stored key exhausted — recoverable under on_exhausted: fallback) — retrying on the subscription login — %s",
+				terminalFailureKind, detail)
+			as.recordFailureLocked(repo, issue, title, now, reason, terminalFailureKind)
+			as.markKeyFallbackRetryLocked(repo, issue)
+			as.scheduleRetryLocked(key, terminalFailureKind,
+				fmt.Sprintf("stored %s key %s rejected the stage for billing — retrying on the subscription login",
+					c.ProviderKey.Provider, c.ProviderKey.Fingerprint),
+				time.Now().Add(providerBillingFallbackBackoff))
+			log.Printf("autonomous: %s#%d %s — stored %s key %s billing-rejected, on_exhausted: fallback: retry in %v (no lifetime-cap increment, no cascade feed, no pause) — %s",
+				repo, issue, terminalFailureKind, c.ProviderKey.Provider, c.ProviderKey.Fingerprint, providerBillingFallbackBackoff, detail)
+			as.persistStateLocked()
+			as.goTrackedBoardOp(func(genCtx context.Context) {
+				as.revertFailedIssueStatus(genCtx, repo, issue, terminalFailureKind, failureDetail)
+			})
+			select {
+			case as.rescanCh <- struct{}{}:
+			default:
+			}
+			if as.safetyRails != nil {
+				as.safetyRails.RecordNonFaultOutcome(0)
+				safetySnap := as.safetyRails.State()
+				as.state.Safety = &safetySnap
+			}
+			as.persistStateLocked()
+			return
+		}
+
 		// #1631: a context window the prompt outgrew, a permission rule that
 		// rejects a tool the stage is allowed, a binary that cannot serve the
 		// dispatch. The next attempt meets each unchanged, so a retry is the
@@ -9092,6 +9172,10 @@ func (as *AutonomousScheduler) recordFailureLocked(repo string, number int, titl
 			// pending board move (#2717): a fresh architecture halt waits
 			// for a fresh approval.
 			f.ReleasePending = false
+			// A new attempt's outcome supersedes an earlier key-fallback
+			// retry schedule (#4232): only the branch that wrote this
+			// attempt re-arms the flag.
+			f.KeyFallbackRetry = false
 			if f.AttemptCount < 1 {
 				// Legacy entry without count — treat as one prior attempt.
 				f.AttemptCount = 1
@@ -9126,6 +9210,19 @@ func (as *AutonomousScheduler) markRetryCappedLocked(repo string, number int) {
 	for i := range as.state.Failed {
 		if f := &as.state.Failed[i]; f.Repo == repo && f.Number == number {
 			f.RetryCapped = true
+			return
+		}
+	}
+}
+
+// markKeyFallbackRetryLocked flags the issue's Failed entry as carrying a
+// scheduled subscription-login retry (#4232), which lifts the kind's
+// operator hold (FailedItem.hold). Call it right after the
+// recordFailureLocked that wrote the attempt. Caller must hold as.mu.
+func (as *AutonomousScheduler) markKeyFallbackRetryLocked(repo string, number int) {
+	for i := range as.state.Failed {
+		if f := &as.state.Failed[i]; f.Repo == repo && f.Number == number {
+			f.KeyFallbackRetry = true
 			return
 		}
 	}

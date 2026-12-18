@@ -24,6 +24,12 @@ const (
 	ReasonNoScope Reason = "no_scope"
 	// ReasonOutOfScope: the run's repository is not in use_for.repos.
 	ReasonOutOfScope Reason = "out_of_scope"
+	// ReasonDisabled: the machine tier has a scope for the provider, but its
+	// `enabled` toggle is false (#4232) — the operator turned the stored key
+	// off, so no stage gets it whatever the rest of the scope says. Like
+	// ReasonAdapterNotOptedIn it is not Unusable(): the key itself is fine,
+	// so on_exhausted never applies.
+	ReasonDisabled Reason = "disabled"
 	// ReasonNoStoredKey: in scope, but the keychain holds no key.
 	ReasonNoStoredKey Reason = "no_stored_key"
 	// ReasonExpired: past the scope's expires date.
@@ -90,9 +96,10 @@ type Decision struct {
 	CapUSD      float64
 }
 
-// Decide is the pure scope/expiry/cap policy. The order is fixed: scope, then
-// expiry, then the exhausted mark, then the cap. A stage is refused the key
-// when spent + estimate >= budget_usd, so a cap of 0 grants nothing.
+// Decide is the pure scope/toggle/expiry/cap policy. The order is fixed:
+// scope, then the enabled toggle (#4232), then expiry, then the exhausted
+// mark, then the cap. A stage is refused the key when spent + estimate >=
+// budget_usd, so a cap of 0 grants nothing.
 func Decide(in DecisionInput) Decision {
 	d := Decision{OnExhausted: in.Scope.Mode(), SpentUSD: in.SpentUSD, CapUSD: in.Scope.CapUSD()}
 	est := in.EstimateUSD
@@ -104,6 +111,8 @@ func Decide(in DecisionInput) Decision {
 		d.Reason = ReasonNoScope
 	case !in.Scope.InScope(in.Repo):
 		d.Reason = ReasonOutOfScope
+	case !in.Scope.Enabled:
+		d.Reason = ReasonDisabled
 	case in.Scope.Expired(in.Now):
 		d.Reason = ReasonExpired
 	case in.Exhausted:
@@ -231,8 +240,9 @@ func (r *Resolver) ResolveWith(ledger *Ledger, scope *config.ProviderAPIKeyScope
 		now = r.Now
 	}
 	g.Decision = Decide(DecisionInput{Scope: scope, Repo: repo, Now: now()})
-	if g.Decision.Reason == ReasonNoScope || g.Decision.Reason == ReasonOutOfScope {
-		return g // the keychain is never touched for a run the scope does not select
+	if g.Decision.Reason == ReasonNoScope || g.Decision.Reason == ReasonOutOfScope ||
+		g.Decision.Reason == ReasonDisabled {
+		return g // the keychain is never touched for a run the scope does not select or that the toggle turns off (#4232)
 	}
 	refused := func(reason Reason, err error) Grant {
 		g.Decision = Decision{Reason: reason, OnExhausted: scope.Mode(), CapUSD: scope.CapUSD()}

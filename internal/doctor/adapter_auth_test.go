@@ -70,7 +70,7 @@ func authProbeFor(t *testing.T, c authCase) adapterProbe {
 func usd(v float64) *float64 { return &v }
 
 func scope(budget float64, expires, mode string) *config.ProviderAPIKeyScope {
-	return &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{authRepo}},
+	return &config.ProviderAPIKeyScope{Enabled: true, UseFor: config.ProviderKeyUseFor{Repos: []string{authRepo}},
 		BudgetUSD: usd(budget), Expires: expires, OnExhausted: mode}
 }
 
@@ -203,13 +203,19 @@ func TestAdapterAuth_NonKeyAdapters(t *testing.T) {
 	}
 }
 
-// #4225: under the default use_for.adapters the claude CLI row does not claim
-// the stored key the gate withholds from it; an opted-in claude does.
-func TestAdapterAuth_ClaudeNotOptedIn(t *testing.T) {
+// #4232: the default use_for.adapters now include claude, so the claude CLI
+// row claims the stored key by default; an explicit list that leaves claude
+// out is what withholds it again (#4225's withheld path).
+func TestAdapterAuth_ClaudeDefaultOptedIn(t *testing.T) {
 	p := authProbeFor(t, authCase{key: fakeStoredKey, scope: scope(10, "", ""), now: authNow})
-	h := checkAdapter("claude", p)
-	if h.Auth == nil || h.Auth.Source == AuthSourceStoredKey || h.Auth.Reason != "adapter_not_opted_in" {
-		t.Fatalf("auth = %+v", h.Auth)
+	if h := checkAdapter("claude", p); h.Auth == nil || h.Auth.Source != AuthSourceStoredKey {
+		t.Fatalf("claude auth under the default adapters = %+v; want the stored key", h.Auth)
+	}
+	withheld := scope(10, "", "")
+	withheld.UseFor.Adapters = []string{"claude-sdk"}
+	p = authProbeFor(t, authCase{key: fakeStoredKey, scope: withheld, now: authNow})
+	if h := checkAdapter("claude", p); h.Auth == nil || h.Auth.Source == AuthSourceStoredKey || h.Auth.Reason != "adapter_not_opted_in" {
+		t.Fatalf("withheld claude auth = %+v", h.Auth)
 	}
 	opted := scope(10, "", "")
 	opted.UseFor.Adapters = []string{"claude"}

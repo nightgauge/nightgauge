@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -130,14 +132,14 @@ func TestProviderAPIKeyScopeAdapters(t *testing.T) {
 			t.Fatalf("Validate(openai) = %v, want a use_for.adapters error", err)
 		}
 	})
-	t.Run("default is claude-sdk only", func(t *testing.T) {
+	t.Run("default includes both claude adapters", func(t *testing.T) {
 		var nilScope *ProviderAPIKeyScope
 		for _, sc := range []*ProviderAPIKeyScope{nilScope, {}, {UseFor: ProviderKeyUseFor{Adapters: []string{" "}}}} {
-			if got := sc.EffectiveAdapters(); len(got) != 1 || got[0] != "claude-sdk" {
-				t.Fatalf("EffectiveAdapters = %v, want [claude-sdk]", got)
+			if got := sc.EffectiveAdapters(); len(got) != 2 || got[0] != "claude" || got[1] != "claude-sdk" {
+				t.Fatalf("EffectiveAdapters = %v, want [claude claude-sdk]", got)
 			}
-			if sc.AllowsAdapter("claude") || !sc.AllowsAdapter("claude-sdk") {
-				t.Fatal("default list must allow claude-sdk and refuse claude")
+			if !sc.AllowsAdapter("claude") || !sc.AllowsAdapter("claude-sdk") {
+				t.Fatal("default list must allow claude and claude-sdk (#4232)")
 			}
 		}
 	})
@@ -165,4 +167,105 @@ func TestProviderAPIKeyScopeAdapters(t *testing.T) {
 			t.Fatalf("parseYAML = %v; want a use_for.adapters error", err)
 		}
 	})
+}
+
+// TestWriteMachineValueFlipsToggleWithoutClobbering pins the write path
+// behind `nightgauge auth provider enable|disable` (#4232): the yaml.Node
+// round-trip flips only the `enabled` leaf — every other key in the scope
+// block, and the comments the operator wrote on it, survive both flips.
+func TestWriteMachineValueFlipsToggleWithoutClobbering(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	original := "provider:\n  anthropic:\n    api_key:\n" +
+		"      # the operator's own note\n" +
+		"      use_for:\n        repos: [acme/app]\n        adapters: [claude]\n" +
+		"      budget_usd: 200\n      expires: 2027-01-12\n      on_exhausted: fallback\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(swapMachineConfigPath(func() (string, error) { return path, nil }))
+
+	for _, enabled := range []bool{true, false} {
+		gotPath, err := WriteMachineValue("provider.anthropic.api_key.enabled", enabled)
+		if err != nil || gotPath != path {
+			t.Fatalf("WriteMachineValue(%t) = (%q, %v); want (%q, nil)", enabled, gotPath, err, path)
+		}
+		sc, err := MachineProviderKeyScope("anthropic")
+		if err != nil || sc == nil {
+			t.Fatalf("MachineProviderKeyScope = (%+v, %v); want the scope", sc, err)
+		}
+		if sc.Enabled != enabled {
+			t.Fatalf("Enabled = %t; want %t after the flip", sc.Enabled, enabled)
+		}
+		if sc.BudgetUSD == nil || *sc.BudgetUSD != 200 {
+			t.Fatalf("budget_usd changed: %v", sc.BudgetUSD)
+		}
+		if sc.Expires != "2027-01-12" || sc.Mode() != OnExhaustedFallback {
+			t.Fatalf("expires/on_exhausted changed: %q %q", sc.Expires, sc.Mode())
+		}
+		if len(sc.UseFor.Repos) != 1 || sc.UseFor.Repos[0] != "acme/app" ||
+			!sc.AllowsAdapter("claude") || sc.AllowsAdapter("claude-sdk") {
+			t.Fatalf("use_for changed: %+v", sc.UseFor)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"the operator's own note",
+		"repos: [acme/app]",
+		"adapters: [claude]",
+		"budget_usd: 200",
+		"expires: 2027-01-12",
+		"on_exhausted: fallback",
+		"enabled: false",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("the rewritten machine config lost %q:\n%s", want, data)
+		}
+	}
+}
+
+// TestWriteMachineValueCreatesTheScopeWhenAbsent covers `enable` on a
+// machine that has never carried a scope: the nested keys are created
+// around the toggle and the result parses back to the same scope.
+func TestWriteMachineValueCreatesTheScopeWhenAbsent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	t.Cleanup(swapMachineConfigPath(func() (string, error) { return path, nil }))
+
+	if _, err := WriteMachineValue("provider.anthropic.api_key.enabled", true); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := MachineProviderKeyScope("anthropic")
+	if err != nil || sc == nil {
+		t.Fatalf("MachineProviderKeyScope = (%+v, %v); want a scope", sc, err)
+	}
+	if !sc.Enabled {
+		t.Fatal("Enabled = false; want true after creation")
+	}
+	if len(sc.UseFor.Repos) != 0 {
+		t.Fatalf("a created scope must name no repository: %+v", sc.UseFor)
+	}
+}
+
+// TestWriteMachineValueRefusesSymlink keeps the machine file's guard: a
+// machine config that is a symlink is refused, exactly as the other
+// machine-tier writers do (#4232).
+func TestWriteMachineValueRefusesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.yaml")
+	link := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(real, []byte("owner: acme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Cleanup(swapMachineConfigPath(func() (string, error) { return link, nil }))
+
+	if _, err := WriteMachineValue("provider.anthropic.api_key.enabled", true); err == nil {
+		t.Fatal("WriteMachineValue through a symlink = nil error; want refusal")
+	}
 }
