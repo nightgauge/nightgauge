@@ -27,6 +27,18 @@ changelog, and the release workflow refuses a tag that does not.
   stops the stage before the spawn, and an older daemon, an acquire error, or
   no grant leaves the stage running on the adapter's default login exactly as
   before (#4227).
+
+- **The OpenCode installer pin is re-pinned to what `https://opencode.ai/v2/install`
+  serves.** Upstream updated the installer script (its version metadata now
+  reports 2.6.4; CI still installs the manifest's `max_tested`, 2.3.2, with
+  it), so the "OpenCode integration" step inside "Go build & test" failed on
+  every pull request — and the strict required-status-checks policy made that
+  unmergeable workspace-wide. The new pin was reviewed before re-pinning: the
+  script resolves `@opencode/cli` from opencode.ai's version metadata and
+  downloads it from the configured npm registry (default registry.npmjs.org),
+  with no other sources and no eval of remote content. Precedent: #3977
+  (#4236).
+
 - **The daemon can now grant the stored provider key to a stage the extension
   runs.** Two IPC methods, `providerKey.acquire` and `providerKey.settle`, run
   the same provider-key gate the scheduler uses: a grant writes the key to a
