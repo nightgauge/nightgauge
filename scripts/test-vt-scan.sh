@@ -545,12 +545,13 @@ replay() {
   EPOCH=$((EPOCH + 1)); echo "$EPOCH" >"$STATE/epoch"
   # Deadlines count from each submission (#4064), and 31 lookups and
   # submissions outlast the suite's 2s default; the replay counts requests.
-  # #3994: which submission missed 2s under gate load was not reproduced.
-  # 5 runs each of this tree and of the pre-#4067 tree (26343e701^, replay
-  # on the 2s default), beside a `go test -race ./...` loop at load 12-27:
-  # every "within 2s" came from a case that asserts it, and the replay
-  # passed every time (12-22s, each submission inside 2s). 120s keeps the
-  # replay off the wall clock anyway: it
+  # #3994: observed under load on the as-filed tree (2d3aed716, replay on
+  # the 2s default): 3 suite copies at nice 19 beside 120 `yes` hogs, load
+  # 309-382. All 3 failed "rc.3 replay under the 24-hour rule" (exit 2) with
+  # HARNESS ERROR "analysis of .../rc3/format-on-save.sh (6de36f09...) did
+  # not complete within 2s". It is the first replayed file recorded with
+  # more than one poll (5, rc3-files.tsv). 1 run at load 239 passed. 120s
+  # keeps the replay off the wall clock: it
   # asserts request counts, never a deadline. Only cases that assert a
   # deadline ("within 2s", "within 10s") still rely on the short default.
   KEEP_VT=1 scan VT_ANALYSIS_TIMEOUT=120 "$@" -- "${REPLAY_FILES[@]}"
