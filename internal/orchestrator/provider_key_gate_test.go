@@ -33,6 +33,7 @@ var gateTestNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 func gateScope(cap float64, mode string, repos ...string) *config.ProviderAPIKeyScope {
 	return &config.ProviderAPIKeyScope{
+		Enabled:     true,
 		UseFor:      config.ProviderKeyUseFor{Repos: repos},
 		BudgetUSD:   &cap,
 		Expires:     "2026-12-15",
@@ -587,11 +588,11 @@ func TestRunPipeline_IPCStageGetsStoredKey(t *testing.T) {
 	}
 }
 
-// TestRunPipeline_IPCStageDefaultListWithholdsKey: under the default
-// use_for.adapters an IPC stage predicted as claude is dispatched without the
-// key, books nothing and records adapter_not_opted_in (#4225).
+// TestRunPipeline_IPCStageDefaultListGrantsKey: under the default
+// use_for.adapters — which include claude since #4232 — an IPC stage
+// predicted as claude is dispatched with the key and books its spend.
 // Serial: sets the environment.
-func TestRunPipeline_IPCStageDefaultListWithholdsKey(t *testing.T) {
+func TestRunPipeline_IPCStageDefaultListGrantsKey(t *testing.T) {
 	t.Setenv("NIGHTGAUGE_ADAPTER", "")
 	t.Setenv("NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_FEATURE_DEV", "")
 	stubReconcileGh(t, func(context.Context, ...string) ([]byte, error) { return []byte(`{"state":"OPEN"}`), nil })
@@ -600,7 +601,38 @@ func TestRunPipeline_IPCStageDefaultListWithholdsKey(t *testing.T) {
 	runner := &keyedStageRunner{cost: 0.5}
 	s := newRefusalScheduler(root, runner)
 	keys := &gateFakeKeys{}
-	g := newTestGate(t, gateScope(100, config.OnExhaustedHalt, "nightgauge/nightgauge"), t.TempDir(), keys)
+	g := newTestGate(t, gateScope(100, config.OnExhaustedFallback, "nightgauge/nightgauge"), t.TempDir(), keys)
+	s.providerKey = g
+	s.providerKeyOnce.Do(func() {})
+	s.runPipeline(context.Background(), types.BoardItem{Number: 4232, Repo: "nightgauge/nightgauge", ID: "item"})
+	got := runner.dispatched()
+	if len(got) == 0 {
+		t.Fatal("the runner was never dispatched")
+	}
+	if got[0]["ANTHROPIC_API_KEY"] != gateTestKey {
+		t.Fatalf("dispatch 0 did not receive the stored key under the default list: %v", got[0])
+	}
+	snap, _, err := g.ledger.Snapshot(keychain.Fingerprint(gateTestKey))
+	if err != nil || snap.SpentUSD <= 0 {
+		t.Fatalf("spend not booked: %+v %v", snap, err)
+	}
+}
+
+// TestRunPipeline_IPCStageWithheldListDispatchesWithoutKey: a scope whose
+// explicit use_for.adapters leaves claude out dispatches the IPC stage
+// without the key, books nothing and records adapter_not_opted_in (#4225's
+// withheld path survives #4232's new defaults).
+// Serial: sets the environment.
+func TestRunPipeline_IPCStageWithheldListDispatchesWithoutKey(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_ADAPTER", "")
+	t.Setenv("NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_FEATURE_DEV", "")
+	stubReconcileGh(t, func(context.Context, ...string) ([]byte, error) { return []byte(`{"state":"OPEN"}`), nil })
+	root := t.TempDir()
+	seedRefusalRepo(t, root, allRefusalStageSkills)
+	runner := &keyedStageRunner{cost: 0.5}
+	s := newRefusalScheduler(root, runner)
+	keys := &gateFakeKeys{}
+	g := newTestGate(t, optIn(gateScope(100, config.OnExhaustedHalt, "nightgauge/nightgauge"), "claude-sdk"), t.TempDir(), keys)
 	s.providerKey = g
 	s.providerKeyOnce.Do(func() {})
 	s.runPipeline(context.Background(), types.BoardItem{Number: 4225, Repo: "nightgauge/nightgauge", ID: "item"})
@@ -658,6 +690,7 @@ func TestProviderKeyGate_MachineScopeIndependentOfRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	machineYAML := "provider:\n  anthropic:\n    api_key:\n" +
+		"      enabled: true\n" +
 		"      use_for:\n        repos: [nightgauge/nightgauge]\n        adapters: [claude]\n      budget_usd: 180\n" +
 		"      expires: 2099-01-01\n      on_exhausted: fallback\n"
 	if err := os.WriteFile(machine, []byte(machineYAML), 0o600); err != nil {
@@ -717,19 +750,86 @@ func TestProviderKeyGate_MachineScopeIndependentOfRoot(t *testing.T) {
 	}
 }
 
-// #4225: by default only claude-sdk is handed the key; a claude CLI stage is
-// refused before the keychain is read, books nothing and runs on its login.
-func TestProviderKeyGate_DefaultAdaptersGrantOnlyClaudeSDK(t *testing.T) {
+// #4232: by default both claude adapters are handed the key — the toggle is
+// the gate, not the adapter list.
+func TestProviderKeyGate_DefaultAdaptersGrantBoth(t *testing.T) {
 	t.Parallel()
 	keys := &gateFakeKeys{}
 	g := newTestGate(t, gateScope(10, config.OnExhaustedHalt, "acme/app"), t.TempDir(), keys)
+
+	for _, a := range []string{"claude", "claude-sdk"} {
+		grant, repos := g.BeforeStage(a, "acme/app", "feature-dev", zero)
+		if !grant.Granted() || grant.Env["ANTHROPIC_API_KEY"] != gateTestKey {
+			t.Fatalf("%s stage not granted under the default list: %+v", a, grant)
+		}
+		if len(repos) != 1 || repos[0] != "acme/app" {
+			t.Fatalf("scope repos = %v", repos)
+		}
+		g.RecordSpend(grant, "run", "acme/app", "feature-dev", 1)
+	}
+	if got, _ := g.ledger.Spent(keychain.Fingerprint(gateTestKey)); got != 2 {
+		t.Fatalf("ledger spend = %v, want 2", got)
+	}
+}
+
+// #4232: with the toggle off every in-scope stage is refused the key
+// whatever the adapter list says — refused before the keychain or the ledger
+// is read, the reason names the toggle, and on_exhausted never applies.
+func TestProviderKeyGate_DisabledToggleRefusesEveryStage(t *testing.T) {
+	t.Parallel()
+	keys := &gateFakeKeys{}
+	sc := gateScope(10, config.OnExhaustedFallback, "acme/app")
+	sc.Enabled = false
+	g := newTestGate(t, sc, t.TempDir(), keys)
+
+	for _, a := range []string{"claude", "claude-sdk"} {
+		grant, repos := g.BeforeStage(a, "acme/app", "feature-dev", func() float64 {
+			t.Error("estimate computed with the toggle off")
+			return 0
+		})
+		if grant.Granted() || grant.Auth != providerkey.AuthNone || grant.Decision.Reason != providerkey.ReasonDisabled {
+			t.Fatalf("%s stage with the toggle off: %+v", a, grant)
+		}
+		if grant.Unusable() || grant.Halts() {
+			t.Fatalf("disabled must never apply on_exhausted: %+v", grant)
+		}
+		if len(repos) != 1 || repos[0] != "acme/app" {
+			t.Fatalf("scope repos = %v", repos)
+		}
+	}
+	if keys.calls != 0 {
+		t.Fatalf("keychain read %d times with the toggle off", keys.calls)
+	}
+	// The run record carries the refusal reason and no auth.
+	rt := &state.RuntimeState{}
+	grant, repos := g.BeforeStage("claude", "acme/app", "feature-dev", zero)
+	if halt, _ := (&Scheduler{}).applyProviderKeyGrant(grant, repos, types.BoardItem{Number: 1, Repo: "acme/app"}, rt, state.StageFeatureDev); halt {
+		t.Fatal("a disabled toggle halted")
+	}
+	if rec := rt.StageProviderAuth["feature-dev"]; rec.Auth != "" || rec.Reason != string(providerkey.ReasonDisabled) {
+		t.Fatalf("run record = %+v, want reason disabled and no auth", rec)
+	}
+	// A repository outside the scope still refuses as out_of_scope, not
+	// disabled: the toggle only speaks for repositories in scope.
+	if out, _ := g.BeforeStage("claude", "acme/other", "feature-dev", zero); out.Decision.Reason != providerkey.ReasonOutOfScope {
+		t.Fatalf("out-of-scope reason = %q, want out_of_scope", out.Decision.Reason)
+	}
+}
+
+// #4225's withheld path survives #4232: a scope whose explicit
+// use_for.adapters leaves an adapter out refuses it before the keychain is
+// read, books nothing and runs on its login.
+func TestProviderKeyGate_WithheldAdapterRefusedBeforeKeychain(t *testing.T) {
+	t.Parallel()
+	keys := &gateFakeKeys{}
+	g := newTestGate(t, optIn(gateScope(10, config.OnExhaustedHalt, "acme/app"), "claude-sdk"), t.TempDir(), keys)
 
 	cli, repos := g.BeforeStage("claude", "acme/app", "feature-dev", func() float64 {
 		t.Error("estimate computed for a non-opted-in adapter")
 		return 0
 	})
 	if cli.Env != nil || cli.Auth != providerkey.AuthNone || cli.Decision.Reason != providerkey.ReasonAdapterNotOptedIn {
-		t.Fatalf("claude stage under the default list: %+v", cli)
+		t.Fatalf("claude stage under an explicit claude-sdk-only list: %+v", cli)
 	}
 	if cli.Unusable() || cli.Halts() {
 		t.Fatalf("adapter_not_opted_in must never apply on_exhausted: %+v", cli)
@@ -750,7 +850,7 @@ func TestProviderKeyGate_DefaultAdaptersGrantOnlyClaudeSDK(t *testing.T) {
 
 	sdk, _ := g.BeforeStage("claude-sdk", "acme/app", "feature-dev", zero)
 	if !sdk.Granted() || sdk.Env["ANTHROPIC_API_KEY"] != gateTestKey {
-		t.Fatalf("claude-sdk stage not granted under the default list: %+v", sdk)
+		t.Fatalf("claude-sdk stage not granted under the explicit list: %+v", sdk)
 	}
 }
 
@@ -781,7 +881,9 @@ func TestProviderKeyGate_RefusedAdapterLogsWithoutKey(t *testing.T) {
 	prev := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
-	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), &gateFakeKeys{})
+	// #4232: claude is in the default adapters, so the refusal needs a scope
+	// whose explicit list leaves it out.
+	g := newTestGate(t, optIn(gateScope(10, "", "acme/app"), "claude-sdk"), t.TempDir(), &gateFakeKeys{})
 	g.BeforeStage("claude", "acme/app", "feature-dev", zero)
 	out := buf.String()
 	want := `provider key: no stored anthropic key for feature-dev in acme/app: adapter "claude" is not in ` +

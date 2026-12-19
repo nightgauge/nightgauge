@@ -10,6 +10,9 @@ package doctor
 // It also warns when a pipeline stage resolves to an adapter of the scope's
 // provider that is not in use_for.adapters (#4225): the gate withholds the key
 // from that stage, which runs on the adapter's default login.
+//
+// A scope whose `enabled` toggle is false reports the toggle off instead of
+// NGD053 (#4232): no stage reaching the key is the configured behavior.
 
 import (
 	"context"
@@ -79,6 +82,13 @@ func providerKeyDeliveryFindings(in providerKeyDeliveryInput) ([]Finding, string
 		if sc == nil || len(sc.UseFor.Repos) == 0 || sc.Expired(in.now) {
 			continue
 		}
+		if !sc.Enabled {
+			// #4232: the operator turned the stored key off. Report the
+			// toggle instead of NGD053 — no stage reaching the key is the
+			// configured behavior, not a delivery gap.
+			notes = append(notes, p+": API-key toggle off (provider."+p+".api_key.enabled is false)")
+			continue
+		}
 		configKey := "provider." + p + ".api_key.use_for.adapters"
 		var pairs, optOut []string
 		if sc.InScope(in.repo) {
@@ -90,10 +100,9 @@ func providerKeyDeliveryFindings(in providerKeyDeliveryInput) ([]Finding, string
 					len(pairs), strings.Join(optOut, ", "), configKey),
 				fmt.Sprintf("The stored %s key is scoped to %s, but in %s these stages resolve to an adapter "+
 					"outside %s (%s): %s. The gate withholds the key from them and they run on the "+
-					"adapter's default login. The Claude Code CLI adapter is off by default because "+
-					"plan-included API credits cover the Claude API and Agent SDK, not Claude Code. "+
-					"Add claude to %s only for a key with purchased credits, or move the stage to "+
-					"claude-sdk with pipeline.stage_adapters.<stage>.",
+					"adapter's default login. The default adapters now include claude (#4232), so this "+
+					"scope's explicit use_for.adapters list is what withholds it: add claude to %s, or "+
+					"move the stage to claude-sdk with pipeline.stage_adapters.<stage>.",
 					p, strings.Join(sc.UseFor.Repos, ", "), in.repo, configKey, strings.Join(sc.EffectiveAdapters(), ", "),
 					strings.Join(pairs, ", "), configKey),
 				map[string]string{"provider": p, "stages": strings.Join(pairs, ","),
@@ -101,7 +110,7 @@ func providerKeyDeliveryFindings(in providerKeyDeliveryInput) ([]Finding, string
 					"config_key": configKey},
 				[]string{"adapter-not-opted-in", p},
 				manualRemedy("configure", "Opt the adapter in or move the stage", providerKeyDeliveryCheck,
-					"Add the adapter to "+configKey+" in the machine config (only for a key with purchased credits)",
+					"Add the adapter to "+configKey+" in the machine config",
 					"Or set pipeline.stage_adapters.<stage>: claude-sdk")))
 		}
 		fp := in.fingerprint(p)

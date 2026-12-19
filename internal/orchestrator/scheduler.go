@@ -6853,6 +6853,12 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 	// closed cannot re-run a stage forever.
 	blockerRechecked := false
 
+	// One billing-fallback retry per run (#4232): a stored key the provider
+	// rejected for billing is exhausted, and on_exhausted: fallback re-runs
+	// the stage once on the default login. The second rejection — on the
+	// default login, with no key to fall back from — parks like any other.
+	providerBillingRetried := false
+
 	// One extra feature-dev lap per run when a partial re-run's feature-dev
 	// ignores an operator-revised plan (#3163); relapNote restates the rule
 	// in that lap's prompt.
@@ -9509,6 +9515,22 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			}
 			if resolvedFailureKind == TerminalKindProviderBilling {
 				pkGate.MarkBillingRejected(pkGrant, item.Repo, string(stage))
+				// #4232: on_exhausted: fallback retries a billing-rejected
+				// stage once on the default login. The mark above exhausted
+				// the key, so this retry's BeforeStage resolves
+				// AuthFallbackSubscription and the stage re-runs without it;
+				// later stages skip the key the same way while the mark
+				// stands. halt keeps today's semantics — the card,
+				// the park, the halt at the next stage. A rejection that ran
+				// on the default login (no grant) is never retried here:
+				// there is no key to fall back from.
+				if pkGrant.Granted() && pkGrant.Decision.OnExhausted != config.OnExhaustedHalt && !providerBillingRetried {
+					providerBillingRetried = true
+					terminalFailureKind = ""
+					log.Printf("#%d: stage %s — the provider rejected the stored %s key %s for billing; on_exhausted: fallback — retrying once on the adapter's default login",
+						item.Number, stage, pkGrant.Provider, pkGrant.Fingerprint)
+					continue // Retry same stage (stageIdx not incremented)
+				}
 				s.raiseProviderBilling(item.Repo, item.Number, runtime.RunID, string(stage), failText)
 			}
 			// #3684: an oversized plan stopped before feature-dev. Label the

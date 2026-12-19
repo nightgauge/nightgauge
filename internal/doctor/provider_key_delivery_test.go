@@ -13,9 +13,9 @@ func TestProviderKeyDeliveryFindings(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	cap := 50.0
-	scope := &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
+	scope := &config.ProviderAPIKeyScope{Enabled: true, UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
 		BudgetUSD: &cap, Expires: "2026-12-31"}
-	expired := &config.ProviderAPIKeyScope{UseFor: scope.UseFor, BudgetUSD: &cap, Expires: "2026-12-01"}
+	expired := &config.ProviderAPIKeyScope{Enabled: true, UseFor: scope.UseFor, BudgetUSD: &cap, Expires: "2026-12-01"}
 	rec := func(auth string) state.V2RunRecord {
 		return state.V2RunRecord{Repo: "acme/app", StartedAt: now.Add(-time.Hour).Format(time.RFC3339),
 			Stages: map[string]state.V2StageDetail{"feature-dev": {ProviderAuth: auth}}}
@@ -49,6 +49,42 @@ func TestProviderKeyDeliveryFindings(t *testing.T) {
 	}
 }
 
+// #4232 AC 1: with the enabled toggle off the arm reports the toggle instead
+// of NGD053 — no stage reaching the key is the configured behavior, not a
+// delivery gap. The same input with the toggle on must still warn, proving
+// the toggle is what silences it.
+func TestProviderKeyDeliveryFindings_ToggleOffNotes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	cap := 50.0
+	sc := &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
+		BudgetUSD: &cap, Expires: "2026-12-31"} // Enabled left false
+	in := providerKeyDeliveryInput{
+		scope:            func(string) *config.ProviderAPIKeyScope { return sc },
+		fingerprint:      func(string) string { return "fp123" },
+		ledgerHasEntries: func(string) bool { return false },
+		records: []state.V2RunRecord{{Repo: "acme/app", StartedAt: now.Add(-time.Hour).Format(time.RFC3339),
+			Stages: map[string]state.V2StageDetail{"feature-dev": {}}}},
+		now:           now,
+		stageAdapters: func() map[string]string { return map[string]string{"feature-dev": "claude"} },
+		repo:          "acme/app",
+	}
+	f, summary := providerKeyDeliveryFindings(in)
+	if len(f) != 0 {
+		t.Fatalf("toggle-off scope produced findings: %+v", f)
+	}
+	for _, want := range []string{"toggle off", "provider.anthropic.api_key.enabled"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary %q does not mention %q", summary, want)
+		}
+	}
+	sc.Enabled = true
+	f, summary = providerKeyDeliveryFindings(in)
+	if len(f) != 1 || f[0].Code != providerKeyDeliveryCode || strings.Contains(summary, "toggle off") {
+		t.Fatalf("toggle-on scope: findings %+v summary %q", f, summary)
+	}
+}
+
 // #4225 AC 5: a stage resolving to an Anthropic adapter outside
 // use_for.adapters is reported; other providers' adapters are not.
 func TestProviderKeyDeliveryFindings_AdapterNotOptedIn(t *testing.T) {
@@ -56,7 +92,7 @@ func TestProviderKeyDeliveryFindings_AdapterNotOptedIn(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	cap := 50.0
 	scope := func(adapters ...string) *config.ProviderAPIKeyScope {
-		return &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"},
+		return &config.ProviderAPIKeyScope{Enabled: true, UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"},
 			Adapters: adapters}, BudgetUSD: &cap, Expires: "2026-12-31"}
 	}
 	in := func(sc *config.ProviderAPIKeyScope, stages map[string]string, recs ...state.V2RunRecord) providerKeyDeliveryInput {
@@ -71,12 +107,14 @@ func TestProviderKeyDeliveryFindings_AdapterNotOptedIn(t *testing.T) {
 	}
 	mixed := map[string]string{"feature-dev": "claude", "feature-validate": "claude-sdk", "pr-create": "codex"}
 
-	f, _ := providerKeyDeliveryFindings(in(scope(), mixed))
+	// #4232: the default adapters include claude now, so the withholding
+	// case is a scope whose explicit list leaves claude out.
+	f, _ := providerKeyDeliveryFindings(in(scope("claude-sdk"), mixed))
 	if len(f) != 1 || f[0].Code != providerKeyDeliveryCode || f[0].Severity != SeverityWarning {
-		t.Fatalf("default list with a claude stage: %+v", f)
+		t.Fatalf("explicit claude-sdk-only list with a claude stage: %+v", f)
 	}
 	text := f[0].Title + " " + f[0].Cause
-	for _, want := range []string{"feature-dev→claude", "provider.anthropic.api_key.use_for.adapters", "Claude Code", "acme/app"} {
+	for _, want := range []string{"feature-dev→claude", "provider.anthropic.api_key.use_for.adapters", "#4232", "acme/app"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("finding does not name %q: %s", want, text)
 		}
@@ -144,7 +182,7 @@ func TestProviderKeyDeliveryFindings_HintOnlyWhenWithheld(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	cap := 50.0
-	sc := &config.ProviderAPIKeyScope{UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
+	sc := &config.ProviderAPIKeyScope{Enabled: true, UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
 		BudgetUSD: &cap, Expires: "2026-12-31"}
 	in := providerKeyDeliveryInput{
 		scope:            func(string) *config.ProviderAPIKeyScope { return sc },
@@ -160,6 +198,9 @@ func TestProviderKeyDeliveryFindings_HintOnlyWhenWithheld(t *testing.T) {
 	if len(f) != 1 || strings.Contains(f[0].Cause, "use_for.adapters") {
 		t.Fatalf("undelivered finding with no withheld stage: %+v", f)
 	}
+	// #4232: claude is in the default adapters, so the withheld stage comes
+	// from a scope whose explicit list leaves claude out.
+	sc.UseFor.Adapters = []string{"claude-sdk"}
 	in.stageAdapters = func() map[string]string { return map[string]string{"feature-dev": "claude"} }
 	f, summary := providerKeyDeliveryFindings(in)
 	if len(f) != 2 || summary != "2 provider key delivery finding(s)" {

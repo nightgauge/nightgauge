@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/keychain"
 	"github.com/spf13/cobra"
 )
@@ -40,10 +41,16 @@ A provider key resolves in this order:
   2. the OS keychain entry
 
 Supported providers: ` + strings.Join(keychain.SupportedProviders(), ", ") + `.
-The key is never printed. Storing a key does not yet change how runs
-authenticate.`,
+The key is never printed.
+
+A stored key reaches a stage only when the machine-tier scope enables it:
+` + "`nightgauge auth provider enable <provider>`" + ` flips
+` + "`provider.<name>.api_key.enabled`" + ` — the toggle gates every grant and
+is off by default (#4232) — and the scope's use_for block names the runs and
+adapters it serves.`,
 	}
-	cmd.AddCommand(authProviderSetCmd(), authProviderStatusCmd(), authProviderClearCmd())
+	cmd.AddCommand(authProviderSetCmd(), authProviderStatusCmd(), authProviderClearCmd(),
+		authProviderToggleCmd(true), authProviderToggleCmd(false))
 	return cmd
 }
 
@@ -141,6 +148,13 @@ type providerStatus struct {
 	Fingerprint       string          `json:"fingerprint,omitempty"`
 	KeychainAvailable bool            `json:"keychainAvailable"`
 	KeychainError     string          `json:"keychainError,omitempty"`
+	// Enabled is the machine-tier `provider.<name>.api_key.enabled` toggle
+	// (#4232): the stage grants are off until `auth provider enable` flips
+	// it. A scope that names none reports false.
+	Enabled bool `json:"enabled"`
+	// ScopeError is the machine-tier scope read's failure, when one: the
+	// toggle then reports false and the line says why.
+	ScopeError string `json:"scopeError,omitempty"`
 }
 
 func authProviderStatusCmd() *cobra.Command {
@@ -161,6 +175,12 @@ func authProviderStatusCmd() *cobra.Command {
 			if res.KeychainErr != nil {
 				st.KeychainError = res.KeychainErr.Error()
 			}
+			sc, scopeErr := config.MachineProviderKeyScope(p.Name)
+			if scopeErr != nil {
+				st.ScopeError = scopeErr.Error()
+			} else if sc != nil {
+				st.Enabled = sc.Enabled
+			}
 			out := cmd.OutOrStdout()
 			if jsonOutput {
 				return json.NewEncoder(out).Encode(st)
@@ -171,6 +191,15 @@ func authProviderStatusCmd() *cobra.Command {
 			}
 			if st.KeychainError != "" {
 				fmt.Fprintf(out, "keychain: unavailable (%s)\n", st.KeychainError)
+			}
+			switch {
+			case st.ScopeError != "":
+				fmt.Fprintf(out, "api-key toggle: unknown (machine-tier scope unreadable: %s)\n", st.ScopeError)
+			case st.Enabled:
+				fmt.Fprintf(out, "api-key toggle: on (provider.%s.api_key.enabled)\n", p.Name)
+			default:
+				fmt.Fprintf(out, "api-key toggle: off — no stage is granted the stored key; "+
+					"`nightgauge auth provider enable %s` turns it on\n", p.Name)
 			}
 			return nil
 		},
@@ -252,4 +281,59 @@ service at all is not a failure.`,
 // set (non-blank), the same test ResolveProviderKey applies.
 func providerEnvSet(envVar string) bool {
 	return strings.TrimSpace(os.Getenv(envVar)) != ""
+}
+
+// providerToggleResult is the `auth provider enable|disable --json` shape.
+type providerToggleResult struct {
+	Provider string `json:"provider"`
+	Enabled  bool   `json:"enabled"`
+	Path     string `json:"path"`
+}
+
+// authProviderToggleCmd builds the enable or disable command for the
+// machine-tier `provider.<name>.api_key.enabled` toggle (#4232). The write
+// is a yaml.Node round-trip of the one leaf: it flips the toggle without
+// touching the rest of the scope block, and a scope that names none is
+// created around it.
+func authProviderToggleCmd(enabled bool) *cobra.Command {
+	verb := "disable"
+	if enabled {
+		verb = "enable"
+	}
+	var jsonOutput bool
+	cmd := &cobra.Command{
+		Use:   verb + " <provider>",
+		Short: fmt.Sprintf("Turn the stored provider API key's stage toggle %s", verb),
+		Long: fmt.Sprintf(`Flips provider.<name>.api_key.enabled to %t in the machine-tier config
+file. The toggle gates every stage grant (#4232): while it is false, no stage
+gets the stored key whatever the scope says. The write touches only the
+toggle leaf — use_for, budget_usd, expires and on_exhausted keep their
+values.`, enabled),
+		Args:         providerArg,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, _ := keychain.LookupProvider(args[0])
+			dotted := "provider." + p.Name + ".api_key.enabled"
+			path, err := config.WriteMachineValue(dotted, enabled)
+			if err != nil {
+				return fmt.Errorf("flip %s: %w", dotted, err)
+			}
+			out := cmd.OutOrStdout()
+			if jsonOutput {
+				return json.NewEncoder(out).Encode(providerToggleResult{Provider: p.Name, Enabled: enabled, Path: path})
+			}
+			fmt.Fprintf(out, "provider.%s.api_key.enabled = %t (%s)\n", p.Name, enabled, path)
+			// Two notes keep the flip useful: a toggle with no key to gate
+			// gates nothing, and a scope with no repositories selects no run.
+			if res, resErr := newProviderStore().ResolveProviderKey(p); resErr == nil && strings.TrimSpace(res.Value) == "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Note: no stored %s API key yet — `nightgauge auth provider set %s` stores one.\n", p.Name, p.Name)
+			}
+			if sc, scopeErr := config.MachineProviderKeyScope(p.Name); scopeErr == nil && (sc == nil || len(sc.UseFor.Repos) == 0) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Note: provider.%s.api_key.use_for.repos names no repository yet — add the owner/name runs the key may serve.\n", p.Name)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output the flip result as JSON")
+	return cmd
 }
