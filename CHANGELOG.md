@@ -16,6 +16,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The post-merge partial-delivery comment no longer reports a criterion as
+  unmet because of an unchecked copy inside a `<details>` block, such as
+  issue-refine's "Original Issue (before refinement)" archive. Checkboxes in
+  `<details>` are now ignored like numbered and plain items there (#4257).
 - Acceptance-criteria reconciliation no longer counts reference bullets as
   criteria. Inside an Acceptance Criteria section, plain and numbered bullets
   that follow a prose lead-in ending in `:` (such as `Closed file list:`) after
