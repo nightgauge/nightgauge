@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The OpenCode integration gate step no longer runs its catalog probes four at a time on a
+  large host (#4092). The bound now scales with the CPU count (at least 4, at most 16), and
+  each probe's subtest reports its own time instead of its wait in the queue: one probe
+  takes about 1 s, not the ~12 s the old timings suggested. The catalog check fell from 61 s
+  to 27 s on a 30-core host, and every catalog variable is still probed alone.
 - pr-create's criterion checker no longer marks two kinds of negative criterion
   unmet by mistake (#4005). "No `X` ... remains" (also "is left", "are left", "is present")
   is checked against the content of the file it names, or the file named earlier in the

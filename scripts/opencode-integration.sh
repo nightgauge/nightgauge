@@ -58,10 +58,11 @@ case "$got" in
     exit 1
     ;;
 esac
-# 20m: on 2.3.2 the bundled catalog has 327 providers (233 on 2.2.7), and
-# TestOpenCodeCatalogEnvMatchesTheBinary probes each catalog variable alone,
-# four at a time; that one test measured 435s locally (#3608), so 10m no longer
-# covers the suite.
+# 20m: TestOpenCodeCatalogEnvMatchesTheBinary probes each catalog variable
+# alone, about 1s per probe, at the bound openCodeProbeConcurrency sets from the
+# CPU count. It took 27s on a 30-core host (#4092), but CI's 4-vCPU runners keep
+# the old bound of 4, where it measured 435s under load (#3608): the headroom
+# is for them.
 PATH="$bin:$PATH" go test -tags opencode_integration -count=1 -v -timeout 20m \
   -run '^Test(OpenCode(Integration.*|PurePluginLoading|InlineDenyBeatsProjectAllow|ArrayMerge|ProviderBaseURLPrecedence|ConfigDiscoveryAboveWorktree|DisableProjectConfig|MergeHarnessReapsEveryProcess|MergeHarnessReclaimsOrphanedLocks|CatalogEnvMatchesTheBinary|AnthropicModelsMatchTheBinary|BinDirCpDenied(UnderTmpdirTmp)?)|RealOpenCodePinRelaxedUnderCanary|PluginLoadsOnRealOpenCode|ToolExecuteBeforeFiresInSubagentAgainstRealOpenCode|RealPluginDeniesTaskAgainstRealOpenCode|CompactionAutocontinueSuppressionAgainstRealOpenCode|PermissionAskEventAgainstRealOpenCode)$' \
   ./internal/execution/ ./internal/execution/adapters/ ./internal/execution/opencodeplugin/

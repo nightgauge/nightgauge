@@ -11,7 +11,6 @@ package adapters
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -21,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // openCodeCatalogBinary resolves the installed opencode binary. On CI a
@@ -107,7 +107,9 @@ func openCodeModelsFrom(t *testing.T, path string, catalog []byte, content strin
 	cmd.Env = env
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
+	start := time.Now()
 	raw, err := cmd.Output()
+	t.Logf("opencode models: %.2fs", time.Since(start).Seconds())
 	if err != nil {
 		t.Fatalf("opencode models --standalone: %v\n%s", err, stderr.String())
 	}
@@ -121,32 +123,6 @@ func openCodeModelsFrom(t *testing.T, path string, catalog []byte, content strin
 		}
 	}
 	return lines
-}
-
-// openCodeProbeConcurrency bounds how many opencode processes the probes run
-// at once, independent of -parallel and GOMAXPROCS: each listing is ~10 s of
-// wall time under load, so the serial probes cost most of the step's timeout
-// (#3563).
-const openCodeProbeConcurrency = 4
-
-// openCodeProbeEach runs probe once per name, each in its own parallel subtest
-// of a "probes" group, at most openCodeProbeConcurrency at a time. It returns
-// once every probe has finished, so the caller can aggregate their results.
-// Subtests, not goroutines: openCodeModelsFrom calls t.Fatalf and t.TempDir,
-// which belong to the goroutine of their own t.
-func openCodeProbeEach(t *testing.T, names []string, probe func(t *testing.T, name string)) {
-	t.Helper()
-	sem := make(chan struct{}, openCodeProbeConcurrency)
-	t.Run("probes", func(t *testing.T) {
-		for _, name := range names {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				probe(t, name)
-			})
-		}
-	})
 }
 
 // openCodeListedProviders is the set of provider keys a listing names.
@@ -195,12 +171,11 @@ func TestOpenCodeCatalogEnvMatchesTheBinary(t *testing.T) {
 		diff []string
 	)
 	openCodeProbeEach(t, all, func(t *testing.T, v string) {
-		for key := range openCodeListedProviders(openCodeModels(t, path, true, "", v)) {
-			if !baseline[key] && !slices.Contains(openCodeCatalogEnv[key], v) {
-				mu.Lock()
-				diff = append(diff, fmt.Sprintf("%s alone loads %q, and openCodeCatalogEnv[%q] = %q", v, key, key, openCodeCatalogEnv[key]))
-				mu.Unlock()
-			}
+		listed := slices.Collect(maps.Keys(openCodeListedProviders(openCodeModels(t, path, true, "", v))))
+		if unbound := openCodeUnboundLoads(baseline, v, listed, openCodeCatalogEnv); len(unbound) > 0 {
+			mu.Lock()
+			diff = append(diff, unbound...)
+			mu.Unlock()
 		}
 	})
 	if len(diff) > 0 {
