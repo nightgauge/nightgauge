@@ -1,5 +1,5 @@
 .PHONY: generate generate-go generate-ts install-codegen \
-	build-cli test-go test-integration vet lint-go build-all build-release-targets check-release-client-id \
+	build-cli test-go test-integration vet lint-go build-all build-release-targets build-release-linux-amd64 check-release-client-id \
 	darwin-universal darwin-notifier \
 	generate-ipc-client \
 	generate-platform-operations check-platform-operations require-openapi-spec \
@@ -140,9 +140,14 @@ build-all: build-cli build-release-targets
 
 # The three release binaries alone. scripts/release-margin-builds.sh calls this
 # with another VERSION and BIN_DIR, so the margin builds use these exact flags.
-build-release-targets: check-release-client-id
+build-release-targets: check-release-client-id build-release-linux-amd64
 	GOOS=darwin GOARCH=arm64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-darwin-arm64 ./cmd/nightgauge
 	GOOS=darwin GOARCH=amd64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-darwin-amd64 ./cmd/nightgauge
+
+# The Linux amd64 release binary alone. Pull-request CI builds it with this
+# target and runs the 30 MiB stripped-size check on it (#3674), so the PR, the
+# margin builds and the release share one recipe.
+build-release-linux-amd64: check-release-client-id
 	GOOS=linux GOARCH=amd64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-linux-amd64 ./cmd/nightgauge
 
 # A GitHub client ID is Iv1.<hex> or Ov23li<alnum>. Anything else in the

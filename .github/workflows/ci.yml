@@ -184,6 +184,18 @@ jobs:
         id: build
         if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}
         run: go build ./...
+      # Pull-request twin of staging.yml's and release.yml's size gate (#3674).
+      # Without it a PR that grows the CLI past 30 MiB stripped passes every PR
+      # check and turns the release path red after merge (#3671, #4193). Exit 1
+      # (an assertion failed: oversize, or DWARF missing or compressed) and exit 2
+      # (harness error) both fail the job.
+      - name: Linux release CLI stripped-size check (docs/RELEASE_BINARIES.md)
+        if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}
+        run: |
+          set -euo pipefail
+          make build-release-linux-amd64 BIN_DIR="$RUNNER_TEMP/release-size"
+          go build -o "$RUNNER_TEMP/release-dwarf-check" ./cmd/release-dwarf-check
+          "$RUNNER_TEMP/release-dwarf-check" "$RUNNER_TEMP/release-size/nightgauge-linux-amd64"
       - name: Vet
         id: vet
         if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}

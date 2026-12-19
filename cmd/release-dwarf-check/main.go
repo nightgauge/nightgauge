@@ -286,7 +286,7 @@ func checkEntry(label string, r io.Reader, raw bool, stdout, stderr io.Writer) (
 			return true, verdictOversize
 		}
 		if measured {
-			fmt.Fprintf(stdout, "ok   %s (%s stripped)\n", label, mib(size))
+			fmt.Fprintf(stdout, "ok   %s (%s stripped, limit %s)\n", label, mib(size), mib(strippedSizeLimit))
 			return true, verdictOK
 		}
 	}

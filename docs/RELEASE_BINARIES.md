@@ -162,8 +162,11 @@ scan needs no change.
   darwin/arm64 stripped, with compressed DWARF and with uncompressed DWARF, and
   check each raw, in a `.tar.gz` and in a `.vsix`. `scripts/ci-local.sh` runs
   them through `go test ./...`.
-- The checker also fails a Linux amd64 binary over 30 MiB stripped, and a test
-  fails if the release CLI links go-git, `modernc.org/` packages or `go/types`. See
+- The checker also fails a Linux amd64 binary over 30 MiB stripped.
+  Pull-request CI's `go` job builds the release-flagged CLI with
+  `make build-release-linux-amd64` and runs the checker on it (#3674), so an
+  oversize PR fails before merge.
+- A test fails if the release CLI links go-git, `modernc.org/` packages or `go/types`. See
   [Structural fix](#structural-fix-the-release-cli-drops-go-git-and-sqlite).
 - The margin scan and the release gate are described in
   [their own section](#linux-amd64-margin-and-the-margin-scan-3192).
@@ -635,7 +638,8 @@ guards in `cmd/release-dwarf-check` keep the dependencies out:
   `unlinkedPackages` (`go/types`, `log/slog`, `testing/fstest`).
 - The checker itself fails (exit `1`) a Linux amd64 binary whose stripped size —
   file size less its DWARF sections, `.symtab` and `.strtab` — exceeds 30 MiB.
-  `staging.yml` and `release.yml` already run it on every packaged binary.
+  `staging.yml` and `release.yml` run it on every packaged binary, and
+  `ci.yml` runs it on every heavy-path pull request (#3674).
 
 The RC margin scan stays the gate. An RC cut after this change must pass it,
 and the operator scans `main`'s Linux amd64 binary at eight or more version
