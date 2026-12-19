@@ -936,3 +936,20 @@ func TestMarginStamp(t *testing.T) {
 		})
 	}
 }
+
+// TestCacheWarmCompilesReleaseLinuxCLI pins #4249: cache-warm.yml must compile
+// the same Makefile target ci.yml's size check builds, inside its cache-miss
+// step, or that check pays a cold compile on every PR after a key change.
+func TestCacheWarmCompilesReleaseLinuxCLI(t *testing.T) {
+	const name = "Populate the Go module and build cache (build, vet, compile tests, release CLI)"
+	wf := readWorkflow(t, "cache-warm.yml")
+	block, _ := stepBlock(t, wf, name)
+	for _, want := range []string{
+		"if: ${{ steps.setup-go.outputs.cache-hit != 'true' }}",
+		"make build-release-linux-amd64 BIN_DIR=\"$RUNNER_TEMP/release-warm\"",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("cache-warm.yml %q does not contain %q:\n%s", name, want, block)
+		}
+	}
+}
