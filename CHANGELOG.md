@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Pull-request CI now builds the release-flagged Linux amd64 CLI and fails when
+  it exceeds the 30 MiB stripped-size limit, instead of the release path going
+  red after merge (#3674). The checker's pass line prints the limit.
 - The OpenCode integration gate step no longer runs its catalog probes four at a time on a
   large host (#4092). The bound now scales with the CPU count (at least 4, at most 16), and
   each probe's subtest reports its own time instead of its wait in the queue: one probe

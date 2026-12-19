@@ -596,6 +596,65 @@ func jobSpan(t *testing.T, wf, file, name string) (int, int) {
 	return start, end
 }
 
+// --- PR size gate (#3674): pull-request CI builds the release-flagged
+// linux/amd64 CLI and runs the stripped-size check on it. ---
+
+const (
+	ciSizeStepName   = "Linux release CLI stripped-size check (docs/RELEASE_BINARIES.md)"
+	ciHeavyCondition = "if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}"
+)
+
+func TestCIWorkflowChecksReleaseStrippedSize(t *testing.T) {
+	wf := readWorkflow(t, "ci.yml")
+	goStart, goEnd := jobSpan(t, wf, "ci.yml", "go")
+	block, at := stepBlock(t, wf, ciSizeStepName)
+	if at < goStart || at > goEnd {
+		t.Fatalf("ci.yml %q is not in the go job", ciSizeStepName)
+	}
+	assertNoSwallow(t, "ci.yml", ciSizeStepName, block)
+	var ifs []string
+	for _, line := range strings.Split(block, "\n") {
+		if l := strings.TrimSpace(line); strings.HasPrefix(l, "if:") {
+			ifs = append(ifs, l)
+		}
+	}
+	if len(ifs) != 1 || ifs[0] != ciHeavyCondition {
+		t.Errorf("ci.yml %q must run on the heavy path only as %q, got %q", ciSizeStepName, ciHeavyCondition, ifs)
+	}
+	for _, want := range []string{"make build-release-linux-amd64", "./cmd/release-dwarf-check", "nightgauge-linux-amd64"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("ci.yml %q does not contain %q:\n%s", ciSizeStepName, want, block)
+		}
+	}
+
+	b, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("HARNESS ERROR: %v", err)
+	}
+	mk := string(b)
+	start := strings.Index(mk, "\nbuild-release-linux-amd64:")
+	if start < 0 {
+		t.Fatal("Makefile has no build-release-linux-amd64 target")
+	}
+	recipe := mk[start+1:]
+	if end := strings.Index(recipe, "\n\n"); end >= 0 {
+		recipe = recipe[:end]
+	}
+	for _, want := range []string{"GOOS=linux GOARCH=amd64", "$(GOFLAGS_BUILD)", "$(RELEASE_LDFLAGS)", "./cmd/nightgauge"} {
+		if !strings.Contains(recipe, want) {
+			t.Errorf("Makefile build-release-linux-amd64 recipe lacks %q:\n%s", want, recipe)
+		}
+	}
+	at = strings.Index(mk, "\nbuild-release-targets:")
+	if at < 0 {
+		t.Fatal("Makefile has no build-release-targets target")
+	}
+	header, _, _ := strings.Cut(mk[at+1:], "\n")
+	if !strings.Contains(header, "build-release-linux-amd64") {
+		t.Error("Makefile build-release-targets must depend on build-release-linux-amd64, so CI and the release share one recipe")
+	}
+}
+
 func TestStagingWorkflowBuildsMarginBinaries(t *testing.T) {
 	wf := readWorkflow(t, "staging.yml")
 	dryStart, dryEnd := jobSpan(t, wf, "staging.yml", "dry-run")
@@ -781,7 +840,7 @@ func TestStrippedSizeLimitVerdict(t *testing.T) {
 	}
 
 	withStrippedSizeLimit(t, size)
-	if code, out := runCheck(t, bin); code != 0 || !strings.Contains(out, "stripped)") {
+	if code, out := runCheck(t, bin); code != 0 || !strings.Contains(out, "stripped, limit "+mib(size)+")") {
 		t.Fatalf("at the limit: exit %d, want 0; output:\n%s", code, out)
 	}
 
