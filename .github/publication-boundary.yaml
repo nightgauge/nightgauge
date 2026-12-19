@@ -121,9 +121,6 @@ allow:
   - path: ".claude/**"
     class: PUBLIC
     rationale: "Agent rules scoped to this repo. Instructions, not secrets."
-  - path: ".codex/**"
-    class: PUBLIC
-    rationale: "Codex adapter configuration."
 
   # ─── Pipeline working directory ───────────────────────────────────────────
   # .nightgauge/ is mostly generated exhaust. Its own .nightgauge/.gitignore is
