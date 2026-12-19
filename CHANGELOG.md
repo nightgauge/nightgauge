@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Acceptance-criteria reconciliation no longer counts reference bullets as
+  criteria. Inside an Acceptance Criteria section, plain and numbered bullets
+  that follow a prose lead-in ending in `:` (such as `Closed file list:`) after
+  the first criterion are skipped, in both the Go reconciler and the SDK
+  parser. Checkboxes still count, and a heading ends the lead-in (#4256).
 - The remaining bare-origin test fixtures outside `internal/orchestrator/`
   (`cmd/nightgauge`, `internal/git`, `internal/execution`, `internal/hooks`,
   `internal/config`, `internal/contractrollout`) now call
