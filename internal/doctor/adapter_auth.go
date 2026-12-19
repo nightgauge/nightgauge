@@ -107,7 +107,7 @@ func newAuthProbe(cfg *config.Config) *authProbe {
 			if sc.InScope(repo) {
 				l = openLedger()
 			}
-			a := answer{resolver.ResolveWith(l, sc, provider, repo, 0), sc}
+			a := answer{resolver.Describe(l, sc, provider, repo), sc}
 			answers[provider] = a
 			return a.grant, a.scope
 		},
@@ -202,8 +202,8 @@ func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapter
 }
 
 func keyWarnings(g providerkey.Grant, sc *config.ProviderAPIKeyScope, b *AdapterKeyBudget, now time.Time) []string {
-	if g.Fingerprint == "" || sc == nil {
-		return nil
+	if g.Fingerprint == "" || sc == nil || g.Decision.Reason == providerkey.ReasonDisabled {
+		return nil // a key the owner switched off is not a problem to warn about (#4251)
 	}
 	if g.Unusable() {
 		then := "runs fall back to the subscription login"

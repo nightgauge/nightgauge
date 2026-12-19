@@ -60,7 +60,7 @@ func authProbeFor(t *testing.T, c authCase) adapterProbe {
 	p.getenv = getenv
 	p.auth = &authProbe{
 		resolve: func(provider string) (providerkey.Grant, *config.ProviderAPIKeyScope) {
-			return res.ResolveWith(ledger, c.scope, provider, authRepo, 0), c.scope
+			return res.Describe(ledger, c.scope, provider, authRepo), c.scope
 		},
 		now: func() time.Time { return c.now },
 	}
@@ -111,6 +111,29 @@ func TestAdapterAuth_SubscriptionWithoutKey(t *testing.T) {
 	h := checkAdapter("claude", p)
 	if h.Auth == nil || h.Auth.Source != AuthSourceSubscription || h.Auth.Reason != "no_stored_key" {
 		t.Fatalf("auth = %+v", h.Auth)
+	}
+}
+
+func TestAdapterAuth_SwitchedOffKeyStillReportsItsBudget(t *testing.T) {
+	off := scope(10, "2026-12-05", "fallback") // near expiry and past 80%: neither warns while it is off
+	off.Enabled = false
+	p := authProbeFor(t, authCase{key: fakeStoredKey, scope: off, spent: 8.5, now: authNow})
+	h := checkAdapter("claude", p)
+	a := h.Auth
+	if a == nil || a.Source != AuthSourceSubscription || a.Reason != string(providerkey.ReasonDisabled) ||
+		a.Fingerprint != keychain.Fingerprint(fakeStoredKey) {
+		t.Fatalf("auth = %+v", a)
+	}
+	if b := a.Budget; b == nil || b.SpentUSD != 8.5 || b.CapUSD != 10 || b.RemainingUSD != 1.5 || b.Exhausted {
+		t.Fatalf("budget = %+v", b)
+	}
+	if len(h.Warnings) != 0 {
+		t.Fatalf("a switched-off key warned: %v", h.Warnings)
+	}
+
+	p = authProbeFor(t, authCase{scope: off, now: authNow})
+	if a := checkAdapter("claude", p).Auth; a == nil || a.Reason != string(providerkey.ReasonDisabled) || a.Fingerprint != "" || a.Budget != nil {
+		t.Fatalf("no stored key: auth = %+v", a)
 	}
 }
 
