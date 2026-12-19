@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 // liveRunRepo is the topology #541 was reproduced against: a primary checkout,
@@ -61,6 +63,7 @@ func setupLiveRunRepo(t *testing.T) liveRunRepo {
 	// A bare clone is the origin; cloning avoids pushing the default branch,
 	// which the repository's own push guard refuses.
 	gitExecTest(t, root, "clone", "--bare", primary, origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	gitExecTest(t, primary, "remote", "add", "origin", origin)
 	gitExecTest(t, primary, "fetch", "origin")
 

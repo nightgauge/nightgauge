@@ -202,6 +202,7 @@ func TestMainCheckoutRoot_NoWorkTreeIsEmpty(t *testing.T) {
 
 	bare := filepath.Join(base, "origin.git")
 	gittest.Run(t, "", "init", "--bare", "-b", "main", bare)
+	gittest.DisarmReceiveMaintenance(t, bare)
 	plain := filepath.Join(base, "not-a-repo")
 	if err := os.MkdirAll(plain, 0o755); err != nil {
 		t.Fatal(err)

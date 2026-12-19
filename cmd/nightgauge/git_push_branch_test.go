@@ -21,6 +21,7 @@ func pushBranchFixture(t *testing.T, branch string) (root, work, remote string) 
 	root = t.TempDir()
 	origin := filepath.Join(root, "origin.git")
 	gittest.Run(t, root, "init", "--bare", "-b", "main", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	work = filepath.Join(root, "work")
 	gittest.Run(t, root, "clone", origin, work)
 	write := func(dir, name, content, msg string) {

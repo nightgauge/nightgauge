@@ -1280,6 +1280,7 @@ func setupLinkedWorktree(t *testing.T) (mainDir, worktreeDir string) {
 	gitExecTest(t, mainDir, "commit", "-m", "chore: seed")
 
 	gitExecTest(t, root, "clone", "--bare", mainDir, originDir)
+	gittest.DisarmReceiveMaintenance(t, originDir)
 	gitExecTest(t, mainDir, "remote", "add", "origin", originDir)
 	gitExecTest(t, mainDir, "fetch", "origin")
 	// Remote-tracking refs are populated now, so repoint origin at a GitHub URL —

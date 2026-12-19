@@ -50,6 +50,7 @@ func sweepRepo(t *testing.T, issue int) (root, worktree string) {
 	}
 
 	git(base, "init", "--bare", "-b", "main", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	seed := filepath.Join(base, "seed")
 	if err := os.MkdirAll(seed, 0o755); err != nil {
 		t.Fatal(err)

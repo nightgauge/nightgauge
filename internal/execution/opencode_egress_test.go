@@ -95,6 +95,7 @@ func openCodeEgressWorktree(t *testing.T) (workspace, worktree string) {
 
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	gittest.Run(t, seed, "clone", "-q", "--bare", seed, origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 
 	workspace = t.TempDir()
 	parent := filepath.Join(workspace, ".nightgauge", "worktrees")

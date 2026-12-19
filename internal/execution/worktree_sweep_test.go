@@ -31,6 +31,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	clone := filepath.Join(base, "clone")
 
 	run(t, base, "git", "init", "--bare", "-b", "main", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 
 	seed := filepath.Join(base, "seed")
 	mustMkdir(t, seed)
