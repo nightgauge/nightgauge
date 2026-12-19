@@ -57,7 +57,11 @@ jobs:
       # Compile, never run: `-exec true` links every test binary (plain and
       # -race, the two passes ci.yml's `Go build & test` makes) into the build
       # cache and then runs /bin/true instead of the tests.
-      - name: Populate the Go module and build cache (build, vet, compile tests)
+      # `make build-release-linux-amd64` compiles the release-flagged Linux amd64 CLI that ci.yml's
+      # stripped-size check builds (#3674). Its -trimpath and CGO_ENABLED=0
+      # change every package's compile cache key, so the plain builds above do
+      # not cover it. The Makefile target keeps the flags identical to ci.yml's.
+      - name: Populate the Go module and build cache (build, vet, compile tests, release CLI)
         if: ${{ steps.setup-go.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
@@ -65,6 +69,7 @@ jobs:
           go vet ./...
           go test -count=1 -exec true ./... > /dev/null
           go test -race -count=1 -exec true ./... > /dev/null
+          make build-release-linux-amd64 BIN_DIR="$RUNNER_TEMP/release-warm"
 
       # Same key as ci.yml's Node jobs (package-lock.json). setup-node saves
       # ~/.npm in its post step only on a miss, and `npm ci` fills it.
