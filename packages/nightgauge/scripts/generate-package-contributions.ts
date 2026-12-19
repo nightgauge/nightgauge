@@ -8,9 +8,9 @@
  *          Used by CI to detect out-of-sync manifests.
  */
 
-import { readFileSync, writeFileSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, rmSync, realpathSync } from "node:fs";
 import { execSync } from "node:child_process";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MANIFEST_CONTRIBUTES } from "../src/manifest/index.js";
 import type {
@@ -225,7 +225,8 @@ function main(): void {
   }
 
   // 5. Write updated package.json — only when it changed, so a synced tree's
-  // build leaves the tracked file untouched (#3150).
+  // build leaves the tracked file untouched (#3150). The write is atomic
+  // (#3748), so a concurrent reader never sees a truncated file.
   if (!writeIfChanged(PKG_PATH, pkgText, output)) {
     console.log("package.json contributions already in sync; not rewritten.");
     return;
@@ -240,16 +241,45 @@ function main(): void {
   );
 }
 
+/** File operations `writeFileAtomic` uses; injectable for tests. */
+export interface AtomicWriteOps {
+  writeFileSync: (path: string, data: string, encoding: "utf8") => void;
+  renameSync: (from: string, to: string) => void;
+  rmSync: (path: string, opts: { force: boolean }) => void;
+}
+
+/**
+ * Writes `data` to `path` atomically (#3748): the bytes go to a temp file in
+ * the same directory, which is then renamed over `path`. A concurrent reader
+ * (the gate's grouped Prettier step) sees the old file or the new one, never a
+ * truncated one. On any failure the temp file is removed and the error rethrown.
+ */
+export function writeFileAtomic(
+  path: string,
+  data: string,
+  encoding: "utf8" = "utf8",
+  fsOps: AtomicWriteOps = { writeFileSync, renameSync, rmSync }
+): void {
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
+  try {
+    fsOps.writeFileSync(tmp, data, encoding);
+    fsOps.renameSync(tmp, path);
+  } catch (err) {
+    fsOps.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
 /**
  * Writes `output` to `path` only when it differs from `current`, the text the
- * file held when read. Returns whether a write happened. `write` is injectable
- * for tests.
+ * file held when read. Returns whether a write happened. The default writer is
+ * atomic (#3748); `write` is injectable for tests.
  */
 export function writeIfChanged(
   path: string,
   current: string,
   output: string,
-  write: (path: string, data: string, encoding: "utf8") => void = writeFileSync
+  write: (path: string, data: string, encoding: "utf8") => void = writeFileAtomic
 ): boolean {
   if (output === current) return false;
   write(path, output, "utf8");

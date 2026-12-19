@@ -5,12 +5,14 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   detectDuplicateCommandIds,
@@ -21,6 +23,7 @@ import {
   detectOrphanedWhenClauses,
   isDirectInvocation,
   writeIfChanged,
+  writeFileAtomic,
 } from "../../scripts/generate-package-contributions.js";
 import type { ManifestContributes } from "../../src/manifest/types.js";
 
@@ -323,6 +326,67 @@ describe("writeIfChanged — package.json is rewritten only when contributions c
 
       expect(writeIfChanged(file, "{}\n", '{"a":1}\n')).toBe(true);
       expect(snapshot().text).toBe('{"a":1}\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("writeFileAtomic (#3748)", () => {
+  it("writes a same-directory temp file, then renames it over the target", () => {
+    const calls: string[] = [];
+    const ops = {
+      writeFileSync: vi.fn((p: string) => void calls.push(`write:${p}`)),
+      renameSync: vi.fn((a: string, b: string) => void calls.push(`rename:${a}->${b}`)),
+      rmSync: vi.fn(),
+    };
+    const target = "/some/dir/package.json";
+    writeFileAtomic(target, "x", "utf8", ops);
+    const tmp = ops.writeFileSync.mock.calls[0][0];
+    expect(tmp).not.toBe(target);
+    expect(dirname(tmp)).toBe(dirname(target));
+    expect(calls).toEqual([`write:${tmp}`, `rename:${tmp}->${target}`]);
+    expect(ops.rmSync).not.toHaveBeenCalled();
+  });
+
+  it("replaces a real file by rename (new inode) and leaves no temp file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ng-atomic-"));
+    try {
+      const target = join(dir, "package.json");
+      // Take the inode from the descriptor that wrote the file, not from a
+      // path stat, so no path check precedes the write under test.
+      const fd = openSync(target, "w");
+      let before: number;
+      try {
+        writeFileSync(fd, "old");
+        before = fstatSync(fd).ino;
+      } finally {
+        closeSync(fd);
+      }
+      writeFileAtomic(target, "new");
+      expect(readFileSync(target, "utf8")).toBe("new");
+      expect(statSync(target).ino).not.toBe(before);
+      expect(readdirSync(dir)).toEqual(["package.json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes the temp file and rethrows when the rename fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ng-atomic-"));
+    try {
+      const target = join(dir, "package.json");
+      writeFileSync(target, "old");
+      const ops = {
+        writeFileSync,
+        renameSync: () => {
+          throw new Error("rename failed");
+        },
+        rmSync,
+      };
+      expect(() => writeFileAtomic(target, "new", "utf8", ops)).toThrow("rename failed");
+      expect(readFileSync(target, "utf8")).toBe("old");
+      expect(readdirSync(dir)).toEqual(["package.json"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
