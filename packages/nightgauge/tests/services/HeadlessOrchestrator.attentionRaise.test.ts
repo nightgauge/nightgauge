@@ -241,7 +241,7 @@ const { attentionRaise } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/services/IpcClient", () => ({
-  IpcClient: { getInstance: () => ({ attentionRaise }) },
+  IpcClient: { getInstance: () => ({ attentionRaise, supportsFeature: vi.fn(() => false) }) },
 }));
 
 /**
