@@ -155,6 +155,15 @@ function stripDetailsBlocks(lines: string[]): string[] {
 }
 
 /**
+ * Whether a trimmed prose line introduces reference bullets
+ * (`Closed file list:`) rather than criteria (#4256, #3947): it ends in a
+ * colon and is not HTML or a table row. Mirrors Go `isACLeadIn`.
+ */
+function isLeadIn(line: string): boolean {
+  return line.endsWith(":") && !line.startsWith("<") && !line.startsWith("|");
+}
+
+/**
  * Extract acceptance criteria from an issue body.
  *
  * Mirrors the authoritative Go parser (`parseACs` in
@@ -175,6 +184,11 @@ function stripDetailsBlocks(lines: string[]): string[] {
  * non-blank line indented less. A non-blank, non-list line indented past the
  * checkbox line's own indent, directly under it (no blank line), is a wrapped
  * continuation and joins the criterion with one space (#3297).
+ *
+ * A prose line ending in `:` (not HTML or a table row) after the open
+ * section's first criterion is a lead-in (#4256): plain and numbered bullets
+ * after it are reference material, not criteria. Checkboxes still count, and
+ * only a heading ends the lead-in, not a blank line or later prose.
  *
  * State is informational — the reconciler verifies satisfaction against
  * `main`, not the box state. An item without a box is unchecked.
@@ -198,6 +212,11 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
   // that checkbox line's own leading indent; a continuation is deeper.
   let proseIdx = -1;
   let boxIndent = 0;
+  // leadIn is set by a prose lead-in (`Closed file list:`) after the open
+  // section's first criterion; the plain and numbered bullets under it are
+  // reference material, not criteria (#4256). A heading clears both.
+  let leadIn = false;
+  let sawCriterion = false;
   for (const rawLine of stripDetailsBlocks(body.split(/\r?\n/))) {
     if (fence.step(rawLine)) {
       joinIdx = -1;
@@ -218,6 +237,8 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
       joinIdx = -1;
       boxIdx = -1;
       proseIdx = -1;
+      leadIn = false;
+      sawCriterion = false;
       continue;
     }
     const line = rawLine.trim();
@@ -262,6 +283,7 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
         item = BULLET_RE.exec(right);
         if (item && EMPTY_BOX_RE.test(item[2])) item = null;
       }
+      if (leadIn) item = null;
     }
     const indent = rawLine.length - rawLine.replace(/^[ \t]+/, "").length;
     if (item) {
@@ -298,12 +320,16 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
         text = lead[2];
       }
     } else {
+      if (sectionLevel > 0 && !checkbox && sawCriterion && isLeadIn(line)) {
+        leadIn = true;
+      }
       continue;
     }
     joinIdx = -1;
     text = capText(text.trim());
     if (text.length === 0) continue;
     const key = normalize(text);
+    if (sectionLevel > 0) sawCriterion = true;
     if (seen.has(key)) {
       if (checkbox) {
         boxIdx = out.findIndex((c) => normalize(c.text) === key);

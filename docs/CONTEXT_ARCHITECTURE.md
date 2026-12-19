@@ -409,8 +409,9 @@ transitively from there.
 
 Output of the deterministic AC reconciliation pre-flight (Issue #3003). The
 reconciler parses acceptance criteria from the issue body — checkbox bullets
-anywhere, plus numbered items (`1.` / `1)`) inside an "Acceptance Criteria"
-heading section, skipping `<details>` blocks and fenced code — runs the rule library
+anywhere, plus numbered (`1.` / `1)`) and plain bulleted items inside an
+"Acceptance Criteria" heading section, except items after a prose lead-in such
+as `Closed file list:` (#4256), skipping `<details>` blocks and fenced code — runs the rule library
 (`packages/nightgauge-sdk/src/preflight/ac-rules/`) against the working
 tree, and classifies each AC. The aggregate determines whether feature-planning
 short-circuits to `verify-and-close`, narrows scope, or continues normally.
