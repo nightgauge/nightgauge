@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -103,7 +104,10 @@ func opencodeConfigCmd() *cobra.Command {
                   variables and OPENCODE_CONFIG_CONTENT (no credential)
   env_withhold    the inherited variables the spawn must not get: remove every
                   one whose name starts with one of prefixes or is one of
-                  names before adding env, as the Go adapter does
+                  names before adding env, as the Go adapter does. names
+                  includes every credential in this process's environment
+                  the stage credential allowlist withholds; a credential the
+                  config references as {env:NAME} is kept
   plugin_dir      where OpenCode loads the run's plugins from
   run_dir         the run's private root
   binary          the absolute path of the opencode binary the version
@@ -165,6 +169,7 @@ notices go to stderr.`,
 			if err != nil {
 				return err
 			}
+			withStageCredentialWithhold(run, os.Environ(), adapters.StageEnvAllow())
 			enc := json.NewEncoder(cmd.OutOrStdout())
 			enc.SetEscapeHTML(false)
 			enc.SetIndent("", "  ")
@@ -188,6 +193,18 @@ notices go to stderr.`,
 type openCodeConfigFlags struct {
 	stage, worktree, repo, model, runID, skillsRoot string
 	maxTurns, maxTokens                             int
+}
+
+// withStageCredentialWithhold adds to run's env_withhold names every credential
+// in environ the stage credential allowlist withholds from an opencode stage,
+// with the config's {env:NAME} references declared: the same decision the Go
+// manager makes (StageEnvWithhold), for the extension's SDK spawn, which
+// applies env_withhold to the opencode child (#3416).
+func withStageCredentialWithhold(run *adapters.OpenCodeRun, environ, extra []string) {
+	names := slices.Concat(run.EnvWithhold.Names,
+		adapters.OpenCodeStageCredentialWithhold(environ, run.ConfigContent, extra))
+	slices.Sort(names)
+	run.EnvWithhold.Names = slices.Compact(names)
 }
 
 // openCodeConfigForStage resolves the verb's inputs the way the manager

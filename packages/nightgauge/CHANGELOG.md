@@ -11,6 +11,11 @@ and this project adheres to
 
 ### Fixed
 
+- **An OpenCode stage can authenticate with the credentials its config
+  references.** The extension no longer strips them before the run config
+  exists; `nightgauge opencode config` decides which credentials the
+  `opencode` child keeps (#3416).
+
 - **A resumed run no longer stops on work an earlier run left uncommitted.**
   When the branch has no commits of its own, the base refresh stashes the
   overlapping uncommitted work (find it with `git stash list`), logs the stash

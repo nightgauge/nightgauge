@@ -60,7 +60,7 @@ func TestStageWithholdsCredentialEnvPerAdapter(t *testing.T) {
 			t.Parallel()
 			var got []string
 			for k := range parentEnv {
-				if !StageWithholdsCredentialEnv(adapter, k, nil) {
+				if !StageWithholdsCredentialEnv(adapter, k, nil, nil) {
 					got = append(got, k)
 				}
 			}
@@ -79,10 +79,10 @@ func TestStageEnvAllowAddsOperatorNames(t *testing.T) {
 	// The verify-ui flow's test-account password reaches a stage only when
 	// the operator opts in.
 	for _, name := range []string{"NPM_TOKEN", "IB_VERIFY_PASSWORD"} {
-		if !StageWithholdsCredentialEnv("claude", name, nil) {
+		if !StageWithholdsCredentialEnv("claude", name, nil, nil) {
 			t.Fatalf("%s reached a stage the operator did not allow it to", name)
 		}
-		if StageWithholdsCredentialEnv("claude", name, []string{name}) {
+		if StageWithholdsCredentialEnv("claude", name, nil, []string{name}) {
 			t.Fatalf("%s was withheld although the operator allowed it", name)
 		}
 	}
@@ -111,6 +111,53 @@ func TestStageEnvWithholdComposesTheAdapterHook(t *testing.T) {
 		if got := cw(k); got != want {
 			t.Errorf("claude withhold(%s) = %v, want %v", k, got, want)
 		}
+	}
+}
+
+// An OpenCode stage keeps every credential its run config references as
+// {env:NAME} — a declared endpoint's key and an MCP server's token — and the
+// shared rule still withholds the credentials the config does not reference
+// (#3416).
+func TestStageEnvWithholdKeepsOpenCodeConfigRefs(t *testing.T) {
+	t.Setenv(StageEnvAllowVar, "")
+	content := `{"provider":{"lmstudio":{"options":{"apiKey":"{env:NIGHTGAUGE_LM_STUDIO_API_KEY}"}}},` +
+		`"mcp":{"sentry":{"environment":{"SENTRY_AUTH_TOKEN":"{env:SENTRY_AUTH_TOKEN}"}}}}`
+	opts := RunOptions{
+		Model:   "lmstudio/qwen/qwen3.8-27b",
+		RunRoot: &RunRoot{Env: map[string]string{openCodeConfigContentEnvVar: content}},
+	}
+	w := StageEnvWithhold(&OpenCodeAdapter{}, opts)
+	for key, want := range map[string]bool{
+		"NIGHTGAUGE_LM_STUDIO_API_KEY": false, // referenced by the endpoint
+		"SENTRY_AUTH_TOKEN":            false, // referenced by the MCP server
+		"OPENAI_API_KEY":               true,  // another model service's key
+		"NPM_TOKEN":                    true,  // not referenced
+		"NIGHTGAUGE_JIRA_TOKEN":        true,
+	} {
+		if got := w(key); got != want {
+			t.Errorf("withhold(%s) = %v, want %v", key, got, want)
+		}
+	}
+	environ := []string{
+		"PATH=/usr/bin", "SENTRY_AUTH_TOKEN=x", "NIGHTGAUGE_LM_STUDIO_API_KEY=x",
+		"NPM_TOKEN=x", "SLACK_BOT_TOKEN=x", "GH_TOKEN=x",
+	}
+	got := OpenCodeStageCredentialWithhold(environ, content, nil)
+	if want := []string{"NPM_TOKEN", "SLACK_BOT_TOKEN"}; !slices.Equal(got, want) {
+		t.Errorf("OpenCodeStageCredentialWithhold = %v, want %v", got, want)
+	}
+}
+
+func TestOpenCodeConfigEnvRefs(t *testing.T) {
+	got := OpenCodeConfigEnvRefs(`{"a":"{env:B_TOKEN}","b":"{env:A_KEY}","c":"{env:B_TOKEN}",` +
+		`"d":"{env:}","e":"{env:not a name}","f":"{env:1X}"}`)
+	if want := []string{"A_KEY", "B_TOKEN"}; !slices.Equal(got, want) {
+		t.Errorf("OpenCodeConfigEnvRefs = %v, want %v", got, want)
+	}
+	// Without a run root nothing is declared, so the shared rule withholds.
+	w := StageEnvWithhold(&OpenCodeAdapter{}, RunOptions{Model: "lmstudio/qwen/qwen3.8-27b"})
+	if !w("SENTRY_AUTH_TOKEN") {
+		t.Error("SENTRY_AUTH_TOKEN kept without a run config")
 	}
 }
 

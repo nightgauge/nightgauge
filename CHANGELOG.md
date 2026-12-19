@@ -16,6 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- An OpenCode stage keeps the credentials its own run config references as
+  `{env:NAME}`, such as a declared endpoint's `NIGHTGAUGE_LM_STUDIO_API_KEY`
+  or an MCP server's `SENTRY_AUTH_TOKEN`, so it can authenticate. The stage
+  credential allowlist treats those references as the dispatch's declared
+  credentials and still withholds every credential the config does not
+  reference. `nightgauge opencode config` now lists those withheld
+  credentials in `env_withhold.names` (#3416).
+
 - The post-merge partial-delivery comment no longer reports a criterion as
   unmet because of an unchecked copy inside a `<details>` block, such as
   issue-refine's "Original Issue (before refinement)" archive. Checkboxes in

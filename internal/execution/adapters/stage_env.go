@@ -21,7 +21,9 @@ import (
 //     OpenCode adapter keeps for the same reason (openCodePlatformEnvNames,
 //     ADR-022 § 8);
 //   - each adapter declares the names and prefixes its harness authenticates
-//     with (adapterCredentialEnv);
+//     with (adapterCredentialEnv), and may declare more per dispatch through
+//     an optional DeclaredCredentialEnv hook: OpenCode declares every
+//     {env:NAME} its run config references (#3416);
 //   - every model service's key the OpenCode catalog names is withheld from a
 //     harness that does not declare it, whatever its name looks like;
 //   - the operator can pass more names, from the daemon's own environment,
@@ -121,10 +123,13 @@ func credentialEnvName(key string) bool {
 }
 
 // StageWithholdsCredentialEnv reports whether an inherited variable named key
-// must not reach a stage run by the adapter named adapter. extraAllow is the
-// operator's StageEnvAllowVar list.
-func StageWithholdsCredentialEnv(adapter, key string, extraAllow []string) bool {
-	if stageBaseCredentialEnv[key] || openCodePlatformEnvNames[key] || slices.Contains(extraAllow, key) {
+// must not reach a stage run by the adapter named adapter. declared is what the
+// adapter's harness declares for this dispatch (DeclaredCredentialEnv),
+// treated like its static names; extraAllow is the operator's
+// StageEnvAllowVar list.
+func StageWithholdsCredentialEnv(adapter, key string, declared, extraAllow []string) bool {
+	if stageBaseCredentialEnv[key] || openCodePlatformEnvNames[key] ||
+		slices.Contains(declared, key) || slices.Contains(extraAllow, key) {
 		return false
 	}
 	decl := adapterCredentialEnv[adapter]
@@ -158,18 +163,25 @@ func StageEnvAllow() []string {
 
 // StageEnvWithhold is the complete withhold decision for a stage spawned by
 // runner: the adapter's own WithholdsEnv hook (OpenCode's, ADR-022 § 8), then
-// the shared credential allowlist. The manager and every other spawn of an
+// the shared credential allowlist with the names the adapter declares for this
+// dispatch (DeclaredCredentialEnv). The manager and every other spawn of an
 // agent harness compose the child environment through it.
 func StageEnvWithhold(runner SkillRunner, opts RunOptions) func(key string) bool {
 	own, _ := runner.(interface {
 		WithholdsEnv(RunOptions, string) bool
 	})
+	var declared []string
+	if d, ok := runner.(interface {
+		DeclaredCredentialEnv(RunOptions) []string
+	}); ok {
+		declared = d.DeclaredCredentialEnv(opts)
+	}
 	name := runner.Name()
 	extra := StageEnvAllow()
 	return func(key string) bool {
 		if own != nil && own.WithholdsEnv(opts, key) {
 			return true
 		}
-		return StageWithholdsCredentialEnv(name, key, extra)
+		return StageWithholdsCredentialEnv(name, key, declared, extra)
 	}
 }

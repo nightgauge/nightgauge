@@ -604,7 +604,7 @@ withholds every variable whose **name** marks it as a credential (a final
 | `gemini`, `gemini-sdk` | `GEMINI_*`, `GOOGLE_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`                                                                                                      |
 | `copilot`              | `COPILOT_*`                                                                                                                                                       |
 | `grok`                 | `XAI_*`, `GROK_*`                                                                                                                                                 |
-| `opencode`             | its own per-dispatch rule (ADR-022 § 8) decides every model-service key                                                                                           |
+| `opencode`             | its own per-dispatch rule (ADR-022 § 8) decides every model-service key; every name its run config references as `{env:NAME}` (#3416)                             |
 
 Every model service's key in the OpenCode catalog is also withheld from a
 harness that does not declare it, whatever its name looks like. So a Claude
@@ -616,6 +616,12 @@ environment; a repository cannot set it. The extension no longer copies the
 Gemini key from SecretStorage into its own environment: it hands the key to
 the daemon and to a Gemini stage it spawns itself.
 
+An adapter can declare credentials for one dispatch through the optional
+`DeclaredCredentialEnv` hook. OpenCode declares every `{env:NAME}` its run
+config references, such as a declared endpoint's `NIGHTGAUGE_LM_STUDIO_API_KEY`
+or an MCP server's `SENTRY_AUTH_TOKEN`, and the rule keeps them; every
+credential the config does not reference stays withheld.
+
 The extension applies the same rule to the stages it spawns itself (headless,
 resume, interactive, and the Codex terminal), reading
 `NIGHTGAUGE_STAGE_ENV_ALLOW` from the editor's environment. Its data,
@@ -623,7 +629,11 @@ resume, interactive, and the Codex terminal), reading
 from `internal/execution/adapters/stage_env.go`, and
 `internal/execution/adapters/testdata/stage_env_decisions.json` records the Go
 rule's decision for every adapter over a corpus of names, which the extension's
-rule must match. Change the Go rule, then regenerate both with
+rule must match. An `opencode` stage is the exception: the extension spawns
+the SDK stage CLI before the run config exists, so it leaves the credentials
+in place, and `nightgauge opencode config` lists in `env_withhold.names` every
+credential the rule withholds with the config's references declared. The SDK
+removes those from the `opencode` child. Change the Go rule, then regenerate both with
 `NIGHTGAUGE_UPDATE_GOLDEN=1 go test ./internal/execution/adapters/ -run 'TestStageEnv(GeneratedTSCurrent|DecisionsGolden)'`.
 
 Both dispatch paths export the stage's identity on top of that inheritance:

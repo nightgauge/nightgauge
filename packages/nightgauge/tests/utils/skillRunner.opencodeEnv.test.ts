@@ -102,6 +102,7 @@ import { LOCAL_PROVIDER_STALL_FLOOR } from "../../src/utils/resolvers/monitoring
 import { DEFAULT_STALL_THRESHOLDS } from "../../src/utils/resolvers/monitoringResolver";
 import { createMockChildProcess, type MockChildProcess } from "../mocks/child-process";
 import { curateOpenCodeChildEnv } from "@nightgauge/sdk/dist/cli/adapters/childEnv";
+import { openCodeEnvWithholdHas } from "@nightgauge/sdk/dist/cli/adapters/opencodeCatalog";
 import { OutputFormatter } from "@nightgauge/sdk/dist/cli/output";
 
 const MOCK_SKILL_CONTENT = `---
@@ -240,17 +241,28 @@ describe("opencode spawn env (#1657)", () => {
     expect(env.LMSTUDIO_API_KEY).toBe("lm-operator");
   });
 
+  it("leaves the stage CLI a credential the run config may reference (#3416)", () => {
+    // The extension spawns the SDK stage CLI before the run config exists, so
+    // it cannot know which {env:NAME} the config references; stripping here
+    // would lose an MCP server's token for good. `nightgauge opencode config`
+    // decides it and the SDK applies env_withhold to the opencode process.
+    process.env.SENTRY_AUTH_TOKEN = "sentry-operator";
+    dispatch("feature-dev", LOCAL_MODEL);
+    expect(lastSpawnEnv().SENTRY_AUTH_TOKEN).toBe("sentry-operator");
+  });
+
   it("the opencode process the SDK spawns from it gets the Go verb's values and none of the three", async () => {
     dispatch("feature-dev", LOCAL_MODEL);
     const verb = await goldenVerb();
     const child = curateOpenCodeChildEnv(lastSpawnEnv(), LOCAL_MODEL, verb.env);
 
     expect(child).not.toHaveProperty("OPENCODE_PERMISSION");
-    // The SDK stage CLI keeps its NIGHTGAUGE_* configuration, but a
-    // credential in that namespace reaches neither it nor the opencode
-    // process (#3406, ADR-023 Decision 7).
+    // The SDK stage CLI keeps its NIGHTGAUGE_* configuration. An opencode
+    // stage's credentials are decided once the run config exists: the verb's
+    // env_withhold covers a credential the config does not reference, and the
+    // SDK removes it from the opencode process (#3416, ADR-023 Decision 7).
     expect(lastSpawnEnv().NIGHTGAUGE_EXPERIMENTAL_OPENCODE).toBe("1");
-    expect(lastSpawnEnv()).not.toHaveProperty("NIGHTGAUGE_JIRA_TOKEN");
+    expect(openCodeEnvWithholdHas(verb.env_withhold, "NIGHTGAUGE_JIRA_TOKEN")).toBe(true);
     expect(child).not.toHaveProperty("NIGHTGAUGE_JIRA_TOKEN");
     expect(child.NIGHTGAUGE_OPENCODE_PLUGIN_NONCE).toBe(verb.env.NIGHTGAUGE_OPENCODE_PLUGIN_NONCE);
     expect(child).not.toHaveProperty("OPENAI_API_KEY");

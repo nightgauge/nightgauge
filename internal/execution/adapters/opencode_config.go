@@ -1823,6 +1823,41 @@ func (w OpenCodeEnvWithhold) Withholds(name string) bool {
 // openCodeConfigEnvRef matches a {env:NAME} reference in a per-run config.
 var openCodeConfigEnvRef = regexp.MustCompile(`\{env:([^}]*)\}`)
 
+// OpenCodeConfigEnvRefs is every name a per-run config references as
+// {env:NAME} with a valid variable name (openCodeEnvRefRE), sorted and unique:
+// the credentials an OpenCode dispatch declares
+// (DeclaredCredentialEnv, #3416).
+func OpenCodeConfigEnvRefs(configContent string) []string {
+	var refs []string
+	for _, m := range openCodeConfigEnvRef.FindAllStringSubmatch(configContent, -1) {
+		if openCodeEnvRefRE.MatchString(m[0]) {
+			refs = append(refs, m[1])
+		}
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
+}
+
+// OpenCodeStageCredentialWithhold is the shared credential rule's half of an
+// opencode stage's withhold, for a caller that composes the child's
+// environment outside the manager (the opencode config verb, which the SDK
+// applies as env_withhold): the sorted names in environ that the rule withholds
+// from the opencode adapter, with the config's {env:NAME} references declared.
+// extra is the operator's StageEnvAllowVar list.
+func OpenCodeStageCredentialWithhold(environ []string, configContent string, extra []string) []string {
+	declared := OpenCodeConfigEnvRefs(configContent)
+	name := (&OpenCodeAdapter{}).Name()
+	var out []string
+	for _, kv := range environ {
+		key, _, _ := strings.Cut(kv, "=")
+		if key != "" && StageWithholdsCredentialEnv(name, key, declared, extra) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // OpenCodeEnvWithholdFor is the withheld set of a dispatch to model whose
 // per-run config is configContent. It withholds exactly what
 // OpenCodeAdapter.WithholdsEnv does: every OPENCODE_* variable, the provider
@@ -1838,9 +1873,9 @@ func OpenCodeEnvWithholdFor(model, configContent string) OpenCodeEnvWithhold {
 	}
 	slices.Sort(names)
 	keep := slices.Clone(OpenCodeNightgaugeEnvAllow)
-	for _, m := range openCodeConfigEnvRef.FindAllStringSubmatch(configContent, -1) {
-		if strings.HasPrefix(m[1], openCodeNightgaugePrefix) && !OpenCodeWithholdsNightgaugeEnv(m[1], configContent) {
-			keep = append(keep, m[1])
+	for _, ref := range OpenCodeConfigEnvRefs(configContent) {
+		if strings.HasPrefix(ref, openCodeNightgaugePrefix) && !OpenCodeWithholdsNightgaugeEnv(ref, configContent) {
+			keep = append(keep, ref)
 		}
 	}
 	slices.Sort(keep)

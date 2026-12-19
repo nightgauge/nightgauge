@@ -300,7 +300,9 @@ credential in its environment.
 
 An agent stage inherits the host's toolchain, proxy and TLS variables, the
 forge tokens and the cloud platform credentials, and only the provider
-credentials its adapter declares. Any other variable named like a credential
+credentials its adapter declares. An OpenCode stage also keeps every
+credential its run config references as `{env:NAME}` (a declared endpoint's
+key, an MCP server's token), so those need no entry here. Any other variable named like a credential
 (`*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`, a webhook, ...) is withheld; the
 full rule is in
 [PIPELINE_EXECUTION.md § Spawn Environment Inheritance](PIPELINE_EXECUTION.md#spawn-environment-inheritance-issue-91).
