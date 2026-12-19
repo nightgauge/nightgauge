@@ -30,6 +30,7 @@ func openCodeFixtureRepo(t *testing.T, files map[string]string) string {
 	gittest.Run(t, seed, "commit", "-qm", "base")
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	gittest.Run(t, seed, "clone", "-q", "--bare", seed, origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	parent := t.TempDir()
 	gittest.Run(t, parent, "clone", "-q", origin, "wt")
 	return filepath.Join(parent, "wt")

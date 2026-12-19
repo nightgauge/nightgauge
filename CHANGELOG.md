@@ -16,6 +16,24 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The post-merge partial-delivery comment no longer reports a criterion as
+  unmet because of an unchecked copy inside a `<details>` block, such as
+  issue-refine's "Original Issue (before refinement)" archive. Checkboxes in
+  `<details>` are now ignored like numbered and plain items there (#4257).
+- Acceptance-criteria reconciliation no longer counts reference bullets as
+  criteria. Inside an Acceptance Criteria section, plain and numbered bullets
+  that follow a prose lead-in ending in `:` (such as `Closed file list:`) after
+  the first criterion are skipped, in both the Go reconciler and the SDK
+  parser. Checkboxes still count, and a heading ends the lead-in (#4256).
+- The remaining bare-origin test fixtures outside `internal/orchestrator/`
+  (`cmd/nightgauge`, `internal/git`, `internal/execution`, `internal/hooks`,
+  `internal/config`, `internal/contractrollout`) now call
+  `gittest.DisarmReceiveMaintenance` right after `git init --bare` or
+  `git clone --bare`, so a push into them can no longer start `gc --auto` on
+  the receiving side (#3947). The post-merge partial-delivery comment also
+  stops listing the bullets after a prose lead-in such as "Closed file list:"
+  inside an Acceptance criteria section as unmet criteria; checkboxes there
+  still count.
 - `nightgauge doctor --adapters` keeps reporting a stored provider key's
   `fingerprint` and `budget` (spent, cap, remaining) while
   `provider.<name>.api_key.enabled` is off, with `reason: disabled` (#4251).

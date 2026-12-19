@@ -277,6 +277,11 @@ func capACText(s string) string {
 // A non-blank, non-list line indented past the checkbox line's own indent and
 // directly under it (no blank line between) is a wrapped continuation: its
 // text joins the criterion with one space (#3297).
+//
+// A prose line ending in `:` (not HTML or a table row) after the open
+// section's first criterion is a lead-in (#4256): plain and numbered bullets
+// after it are reference material, not criteria. Checkboxes still count, and
+// only a heading ends the lead-in, not a blank line or later prose.
 func parseACs(body string) []acCriterion {
 	var out []acCriterion
 	seen := map[string]bool{}
@@ -290,6 +295,10 @@ func parseACs(body string) []acCriterion {
 	// boxIdx, ended by a blank line, list item, heading or fence. boxIndent is
 	// that checkbox line's own leading indent; a continuation is deeper.
 	proseIdx, boxIndent := -1, 0
+	// leadIn is set by a prose lead-in (`Closed file list:`) after the open
+	// section's first criterion; the plain and numbered bullets under it are
+	// reference material, not criteria (#4256). A heading clears both.
+	leadIn, sawCriterion := false, false
 	for _, line := range stripDetailsBlocks(strings.Split(body, "\n")) {
 		line = strings.TrimRight(line, "\r")
 		if fence.step(line) {
@@ -307,6 +316,7 @@ func parseACs(body string) []acCriterion {
 				sectionLevel = 0
 			}
 			itemCol, joinIdx, boxIdx, proseIdx = 0, -1, -1, -1
+			leadIn, sawCriterion = false, false
 			continue
 		}
 		checkbox := checkboxRE.FindStringSubmatch(line)
@@ -355,6 +365,9 @@ func parseACs(body string) []acCriterion {
 			if item != nil && strings.TrimSpace(item[2]) == "" {
 				item = nil
 			}
+			if leadIn {
+				item = nil
+			}
 		}
 		trimmed := strings.TrimSpace(line)
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
@@ -387,6 +400,9 @@ func parseACs(body string) []acCriterion {
 				box, text = b[1], b[2]
 			}
 		} else {
+			if sectionLevel > 0 && checkbox == nil && sawCriterion && isACLeadIn(trimmed) {
+				leadIn = true
+			}
 			continue
 		}
 		joinIdx = -1
@@ -396,6 +412,9 @@ func parseACs(body string) []acCriterion {
 		}
 		text = capACText(text)
 		key := NormalizeACText(text)
+		if sectionLevel > 0 {
+			sawCriterion = true
+		}
 		if seen[key] {
 			if checkbox != nil {
 				for i := range out {
@@ -421,6 +440,14 @@ func parseACs(body string) []acCriterion {
 		out = append(out, acCriterion{index: len(out), text: text, state: state})
 	}
 	return out
+}
+
+// isACLeadIn reports whether a trimmed prose line introduces reference
+// bullets (`Closed file list:`) rather than criteria (#4256, #3947): it ends
+// in a colon and is not HTML or a table row.
+func isACLeadIn(trimmed string) bool {
+	return strings.HasSuffix(trimmed, ":") &&
+		!strings.HasPrefix(trimmed, "<") && !strings.HasPrefix(trimmed, "|")
 }
 
 // acRule is one entry in the first-match rule library. applies returns
