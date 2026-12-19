@@ -199,6 +199,9 @@ const openCodeProbeMaxOutput = 4 << 20
 // repository.
 const openCodeDisableProjectConfig = "OPENCODE_DISABLE_PROJECT_CONFIG"
 
+// openCodeDisableFileWatcherEnv turns off opencode's file watchers (#4092).
+const openCodeDisableFileWatcherEnv = "OPENCODE_DISABLE_FILEWATCHER"
+
 // openCodeProbePlaceholder is the value a probe gives a provider variable in
 // place of the credential (OpenCodeProviderVars). OpenCode loads a catalog
 // provider when any one of its variables is set, whatever the value, and
