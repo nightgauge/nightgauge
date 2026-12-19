@@ -16,6 +16,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- pr-create's criterion checker no longer marks two kinds of negative criterion
+  unmet by mistake (#4005). "No `X` ... remains" (also "is left", "are left", "is present")
+  is checked against the content of the file it names, or the file named earlier in the
+  same criterion when it says "in that file". It passes when `X` is absent and fails
+  naming the line that still holds it. Unrelated changed lines elsewhere in the diff, such
+  as a changelog line or an allowlist entry, no longer count. "`package-lock.json` resolves
+  no `P` version in the range `R`" is now checked against the versions the lockfile
+  resolves for `P`, instead of searching the diff for the text of `R`.
+
 - The VSCode host smoke tier no longer reads two cases' state before it settles (#3995). The
   demo-mode board-count case waited out "Initializing..." with a loop that stopped early on an
   empty tree and fell through silently after its budget; it now waits for a populated,
