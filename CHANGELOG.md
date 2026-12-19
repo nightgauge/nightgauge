@@ -21,14 +21,11 @@ changelog, and the release workflow refuses a tag that does not.
   each probe's subtest reports its own time instead of its wait in the queue: one probe
   takes about 1 s, not the ~12 s the old timings suggested. The catalog check fell from 61 s
   to 27 s on a 30-core host, and every catalog variable is still probed alone.
-- pr-create's criterion checker no longer marks two kinds of negative criterion
-  unmet by mistake (#4005). "No `X` ... remains" (also "is left", "are left", "is present")
-  is checked against the content of the file it names, or the file named earlier in the
-  same criterion when it says "in that file". It passes when `X` is absent and fails
-  naming the line that still holds it. Unrelated changed lines elsewhere in the diff, such
-  as a changelog line or an allowlist entry, no longer count. "`package-lock.json` resolves
-  no `P` version in the range `R`" is now checked against the versions the lockfile
-  resolves for `P`, instead of searching the diff for the text of `R`.
+- The Linux amd64 release CLI is back under the 30 MiB stripped-size limit, so `main`'s
+  build passes again (#4193). The #4005 change to pr-create's criterion checker (#4242) took
+  the binary to 31,473,957 bytes stripped, over the 31,457,280-byte limit, and is reverted;
+  the build now measures 31,449,385 bytes. #4005 is reopened and lands again once #4193
+  frees room.
 
 - The VSCode host smoke tier no longer reads two cases' state before it settles (#3995). The
   demo-mode board-count case waited out "Initializing..." with a loop that stopped early on an
