@@ -318,12 +318,21 @@ suite("demo mode", () => {
   test("the Repositories tree shows the seeded board counts", async () => {
     const p = provider("nightgauge.repositoriesView");
     // Activation starts WorkspaceManager.initialize() without awaiting it, so
-    // the tree can still answer "Initializing..." here; wait that out.
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const roots = await children(p);
-      if (!roots.length || labelOf(await treeItem(p, roots[0])) !== "Initializing...") break;
-      await delay(100);
-    }
+    // the tree can still answer with no roots or "Initializing..." here. Wait
+    // until it has roots and none of them is the placeholder, and fail loudly
+    // (naming what it showed) rather than reading counts from an unsettled tree.
+    let lastLabels: string[] = [];
+    await waitFor(
+      async () => {
+        const roots = await children(p);
+        lastLabels = [];
+        for (const root of roots) lastLabels.push(labelOf(await treeItem(p, root)));
+        return roots.length > 0 && !lastLabels.includes("Initializing...");
+      },
+      10_000,
+      "the Repositories tree to finish initializing",
+      () => `last top-level labels ${JSON.stringify(lastLabels)}`
+    );
     const seeded = scenarioBoard();
     const shown: Record<string, Record<string, number>> = {};
     const expected: Record<string, Record<string, number>> = {};

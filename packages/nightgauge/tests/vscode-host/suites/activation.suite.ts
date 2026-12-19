@@ -12,8 +12,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { suite, test } from "../harness.js";
-import { outputChannelErrorsSince, processFaults } from "../observe.js";
-import { delay, workspaceRoot } from "../fixture.js";
+import { notificationsSince, outputChannelErrorsSince, processFaults } from "../observe.js";
+import { delay, waitFor, workspaceRoot } from "../fixture.js";
 import { unexpectedFaults } from "../known-issues.js";
 
 export const EXTENSION_ID = "nightgauge.nightgauge";
@@ -78,7 +78,7 @@ suite("activation", () => {
     );
   });
 
-  test("activation's skill re-sync stays off the real agent homes (#2935)", () => {
+  test("activation's skill re-sync stays off the real agent homes (#2935)", async () => {
     // launch.ts seeds the same Nightgauge install twice: under the fake HOME
     // (standing in for the developer's real ~/.codex, ~/.grok, ~/.config and
     // ~/.claude) and under the agent-home overrides. A fresh user-data dir has
@@ -87,6 +87,49 @@ suite("activation", () => {
     const agentHomes = requiredEnv("NIGHTGAUGE_HOST_AGENT_HOMES");
     const sentinel = requiredEnv("NIGHTGAUGE_HOST_AGENT_SENTINEL");
     const skills = ["nightgauge-issue-pickup", "nightgauge-issue-create"];
+    const overrideRoots: Record<string, string> = {
+      Codex: path.join(agentHomes, "codex", "skills"),
+      Grok: path.join(agentHomes, "grok", "skills"),
+      OpenCode: path.join(agentHomes, "config", "opencode", "skills"),
+    };
+    const isResynced = (root: string): boolean =>
+      skills.some((skill) => {
+        const file = path.join(root, skill, "SKILL.md");
+        return fs.existsSync(file) && fs.readFileSync(file, "utf8") !== sentinel;
+      });
+
+    // The re-syncs are async copies of hundreds of files with no relation to
+    // the deferred-startup delay above, so wait for each agent's own
+    // completion notification before reading either side. A failure
+    // notification also settles an agent; the resynced assertion below then
+    // fails with its text.
+    const settled = (agent: string): boolean => {
+      const notes = notificationsSince(activationStartedAt);
+      if (notes.some((n) => new RegExp(`^Failed to \\w+ ${agent} skills`).test(n.message))) {
+        return true;
+      }
+      return (
+        notes.some((n) => n.message.startsWith(`Nightgauge updated its ${agent} skills`)) &&
+        isResynced(overrideRoots[agent])
+      );
+    };
+    await waitFor(
+      () => Object.keys(overrideRoots).every(settled),
+      20_000,
+      "the Codex, Grok and OpenCode skill re-syncs to finish",
+      () =>
+        JSON.stringify(
+          Object.entries(overrideRoots).map(([agent, root]) => {
+            const notes = notificationsSince(activationStartedAt).map((n) => n.message);
+            return {
+              agent,
+              notified: notes.some((m) => m.startsWith(`Nightgauge updated its ${agent} skills`)),
+              failed: notes.filter((m) => new RegExp(`^Failed to \\w+ ${agent} skills`).test(m)),
+              filesResynced: isResynced(root),
+            };
+          })
+        )
+    );
 
     const realRoots = [
       path.join(fakeHome, ".codex", "skills"),
@@ -127,21 +170,17 @@ suite("activation", () => {
 
     // Not vacuous: the re-sync did run, against the overrides. Codex, Grok and
     // OpenCode re-sync without their CLI on PATH.
-    const resynced = [
-      path.join(agentHomes, "codex", "skills"),
-      path.join(agentHomes, "grok", "skills"),
-      path.join(agentHomes, "config", "opencode", "skills"),
-    ].filter((root) =>
-      skills.some((skill) => {
-        const file = path.join(root, skill, "SKILL.md");
-        return fs.existsSync(file) && fs.readFileSync(file, "utf8") !== sentinel;
-      })
-    );
+    const resynced = Object.values(overrideRoots).filter(isResynced);
     assert.equal(
       resynced.length,
       3,
       `Expected activation to re-sync the seeded installs under ${agentHomes}; only ` +
-        `${JSON.stringify(resynced)} were. Without that, the check above proves nothing.`
+        `${JSON.stringify(resynced)} were. Without that, the check above proves nothing.` +
+        ` Failure notifications: ${JSON.stringify(
+          notificationsSince(activationStartedAt)
+            .filter((n) => n.message.startsWith("Failed to "))
+            .map((n) => n.message)
+        )}`
     );
   });
 

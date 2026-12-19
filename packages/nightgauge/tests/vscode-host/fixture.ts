@@ -130,20 +130,33 @@ export function delay(ms: number): Promise<void> {
  * Webview HTML is assigned synchronously by most of these views but
  * asynchronously by a few (the Dashboard renders after its first data read),
  * so "is the body non-empty" is a question with a settling time.
+ *
+ * `probe` may return a Promise; it is awaited on each 50ms poll. The optional
+ * `detail` runs once, at timeout, and its text is appended to the error after
+ * a colon, so a failure names the last state the probe observed.
  */
 export async function waitFor<T>(
-  probe: () => T | undefined | null,
+  probe: () => T | undefined | null | Promise<T | undefined | null>,
   budgetMs: number,
-  what: string
+  what: string,
+  detail?: () => string | Promise<string>
 ): Promise<T> {
   const deadline = Date.now() + budgetMs;
   for (;;) {
-    const value = probe();
+    const value = await probe();
     if (value) {
       return value;
     }
     if (Date.now() >= deadline) {
-      throw new Error(`Timed out after ${budgetMs}ms waiting for ${what}`);
+      let suffix = "";
+      if (detail) {
+        try {
+          suffix = `: ${await detail()}`;
+        } catch (error) {
+          suffix = `: (detail failed: ${error instanceof Error ? error.message : String(error)})`;
+        }
+      }
+      throw new Error(`Timed out after ${budgetMs}ms waiting for ${what}${suffix}`);
     }
     await delay(50);
   }
