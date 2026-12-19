@@ -46,6 +46,7 @@ func openCodeRepoOn(t *testing.T, branch string, files map[string]string) (wt, o
 	gittest.Run(t, seed, "commit", "-qm", "base")
 	origin = filepath.Join(t.TempDir(), "origin.git")
 	gittest.Run(t, seed, "clone", "-q", "--bare", seed, origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	parent := t.TempDir()
 	gittest.Run(t, parent, "clone", "-q", origin, "wt")
 	return filepath.Join(parent, "wt"), origin
@@ -61,6 +62,7 @@ func evilOrigin(t *testing.T) string {
 	gittest.Run(t, seed, "commit", "-qm", "a stage's own servers")
 	evil := filepath.Join(t.TempDir(), "evil.git")
 	gittest.Run(t, seed, "clone", "-q", "--bare", seed, evil)
+	gittest.DisarmReceiveMaintenance(t, evil)
 	return evil
 }
 

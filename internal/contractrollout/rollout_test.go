@@ -53,6 +53,7 @@ func newTargetRepo(t *testing.T, files map[string]string) targetRepo {
 	t.Helper()
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	gittest.Run(t, t.TempDir(), "init", "--quiet", "--bare", "-b", "main", origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	checkout := filepath.Join(t.TempDir(), "checkout")
 	gittest.Run(t, t.TempDir(), "clone", "--quiet", origin, checkout)
 	gittest.Run(t, checkout, "switch", "--quiet", "-c", "main")
