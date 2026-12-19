@@ -16,6 +16,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The VSCode host smoke tier no longer reads two cases' state before it settles (#3995). The
+  demo-mode board-count case waited out "Initializing..." with a loop that stopped early on an
+  empty tree and fell through silently after its budget; it now waits for a populated,
+  initialized Repositories tree and fails naming what it showed. The activation #2935 case
+  relied on an unrelated 6.5s delay for the Codex, Grok and OpenCode skill re-syncs; it now
+  waits for each agent's completion notification and names any root left un-synced.
+
 - **The extension's headless pipeline now runs its stages on the stored
   provider key.** When the daemon advertises `provider_key_grant`, each LLM
   stage asks for a grant before it spawns and is handed a one-shot env file's
