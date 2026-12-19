@@ -29,6 +29,7 @@ var grantTestNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 func grantScope(mode string, budget float64, expires string) *config.ProviderAPIKeyScope {
 	return &config.ProviderAPIKeyScope{
+		Enabled:     true,
 		UseFor:      config.ProviderKeyUseFor{Repos: []string{"acme/app", "acme/lib"}},
 		BudgetUSD:   &budget,
 		Expires:     expires,
@@ -140,8 +141,11 @@ func TestProviderKeyAcquire_GrantWritesOneShotEnvFile(t *testing.T) {
 }
 
 func TestProviderKeyAcquire_OutOfScopeGetsNoFile(t *testing.T) {
-	f := newGrantFixture(t, grantScope(config.OnExhaustedFallback, 50, "2026-12-15"))
-	// claude is not in use_for.adapters (default claude-sdk, #4225).
+	sc := grantScope(config.OnExhaustedFallback, 50, "2026-12-15")
+	// #4232: the default adapters include claude, so the withheld-adapter
+	// refusal (#4225) needs a scope whose explicit list leaves claude out.
+	sc.UseFor.Adapters = []string{"claude-sdk"}
+	f := newGrantFixture(t, sc)
 	res := f.acquire(t, f.runID, "claude")
 	if res.GrantID != "" || res.ProviderEnvFile != "" || res.Halt {
 		t.Fatalf("an adapter not opted in must get no grant: %+v", res)
@@ -157,6 +161,21 @@ func TestProviderKeyAcquire_OutOfScopeGetsNoFile(t *testing.T) {
 	}
 	if r := out.(*ProviderKeyAcquireResult); r.GrantID != "" || r.ProviderEnvFile != "" || r.Halt {
 		t.Fatalf("a repository outside the scope must get no grant: %+v", r)
+	}
+}
+
+// #4232: with the enabled toggle off no stage gets the key whatever the
+// scope says, and the refusal names the toggle.
+func TestProviderKeyAcquire_DisabledToggleGetsNoFile(t *testing.T) {
+	sc := grantScope(config.OnExhaustedFallback, 50, "2026-12-15")
+	sc.Enabled = false
+	f := newGrantFixture(t, sc)
+	res := f.acquire(t, f.runID, "claude-sdk")
+	if res.GrantID != "" || res.ProviderEnvFile != "" || res.Halt {
+		t.Fatalf("a disabled toggle must get no grant: %+v", res)
+	}
+	if res.Reason != string(providerkey.ReasonDisabled) {
+		t.Fatalf("reason = %q, want %q", res.Reason, providerkey.ReasonDisabled)
 	}
 }
 

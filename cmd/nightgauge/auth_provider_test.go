@@ -193,7 +193,7 @@ func TestProviderSetRejectsKeyAsArgument(t *testing.T) {
 
 func TestProviderUnknownExitsTwo(t *testing.T) {
 	providerFixture(t)
-	for _, sub := range []string{"set", "status", "clear"} {
+	for _, sub := range []string{"set", "status", "clear", "enable", "disable"} {
 		t.Run(sub, func(t *testing.T) {
 			cmd := authProviderCmd()
 			var out, errOut bytes.Buffer
@@ -306,6 +306,130 @@ func TestProviderStatusKeychainUnavailable(t *testing.T) {
 	var st providerStatus
 	if err != nil || json.Unmarshal([]byte(out), &st) != nil || st.KeychainAvailable || st.KeychainError == "" {
 		t.Fatalf("status --json = %q, %v", out, err)
+	}
+}
+
+// assertScopeIntact checks the machine-tier scope after a toggle flip: the
+// toggle reads back as `enabled`, and every other key of the block kept its
+// value.
+func assertScopeIntact(t *testing.T, enabled bool) {
+	t.Helper()
+	sc, err := config.MachineProviderKeyScope("anthropic")
+	if err != nil || sc == nil {
+		t.Fatalf("MachineProviderKeyScope = (%+v, %v); want the scope", sc, err)
+	}
+	if sc.Enabled != enabled {
+		t.Fatalf("Enabled = %t, want %t", sc.Enabled, enabled)
+	}
+	if sc.BudgetUSD == nil || *sc.BudgetUSD != 200 || sc.Expires != "2027-01-12" || sc.Mode() != config.OnExhaustedFallback ||
+		len(sc.UseFor.Repos) != 1 || sc.UseFor.Repos[0] != "acme/app" ||
+		!sc.AllowsAdapter("claude") || !sc.AllowsAdapter("claude-sdk") {
+		t.Fatalf("the flip clobbered the scope block: %+v", sc)
+	}
+}
+
+// TestProviderToggleRoundTrip (#4232 AC 2): enable and disable flip
+// provider.<name>.api_key.enabled in the machine tier without touching the
+// rest of the scope block, and status reports the toggle.
+func TestProviderToggleRoundTrip(t *testing.T) {
+	path := providerFixture(t)
+	blocked := "provider:\n  anthropic:\n    api_key:\n" +
+		"      # the operator's own note\n" +
+		"      use_for:\n        repos: [acme/app]\n        adapters: [claude, claude-sdk]\n" +
+		"      budget_usd: 200\n      expires: 2027-01-12\n      on_exhausted: fallback\n"
+	if err := os.WriteFile(path, []byte(blocked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, errOut, err := runProviderCmd(t, "", "enable", "anthropic")
+	if err != nil {
+		t.Fatalf("enable: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(out, "provider.anthropic.api_key.enabled = true") || !strings.Contains(out, path) {
+		t.Errorf("enable output = %q", out)
+	}
+	assertScopeIntact(t, true)
+
+	out, _, err = runProviderCmd(t, "", "status", "anthropic")
+	if err != nil || !strings.Contains(out, "api-key toggle: on (provider.anthropic.api_key.enabled)") {
+		t.Fatalf("status with the toggle on = %q, %v", out, err)
+	}
+
+	out, _, err = runProviderCmd(t, "", "enable", "anthropic", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r providerToggleResult
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.Provider != "anthropic" || !r.Enabled || r.Path != path {
+		t.Fatalf("enable --json = %q, %v", out, err)
+	}
+
+	out, errOut, err = runProviderCmd(t, "", "disable", "anthropic")
+	if err != nil {
+		t.Fatalf("disable: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(out, "provider.anthropic.api_key.enabled = false") {
+		t.Errorf("disable output = %q", out)
+	}
+	assertScopeIntact(t, false)
+
+	out, _, err = runProviderCmd(t, "", "status", "anthropic", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st providerStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil || st.Enabled || st.ScopeError != "" {
+		t.Fatalf("status --json = %+v, %v", st, err)
+	}
+	out, _, err = runProviderCmd(t, "", "status", "anthropic")
+	if err != nil || !strings.Contains(out, "api-key toggle: off") || !strings.Contains(out, "nightgauge auth provider enable anthropic") {
+		t.Fatalf("status with the toggle off = %q, %v", out, err)
+	}
+
+	// The comment and every other key survived both flips.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"the operator's own note", "repos: [acme/app]", "adapters: [claude, claude-sdk]",
+		"budget_usd: 200", "expires: 2027-01-12", "on_exhausted: fallback"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the machine file lost %q:\n%s", want, data)
+		}
+	}
+}
+
+// TestProviderToggleNotes: a flip with no stored key to gate earns the
+// "no stored key" note, and a scope naming no repository earns the repos
+// note; with both in place neither appears.
+func TestProviderToggleNotes(t *testing.T) {
+	path := providerFixture(t)
+
+	_, errOut, err := runProviderCmd(t, "", "enable", "anthropic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut, "no stored anthropic API key yet") || !strings.Contains(errOut, "names no repository yet") {
+		t.Fatalf("enable notes = %q; want both", errOut)
+	}
+
+	if err := keyring.Set(keychain.Service, anthropicAccount, "sk-ant-toggle-notes-0123456789"); err != nil {
+		t.Fatal(err)
+	}
+	scoped := "provider:\n  anthropic:\n    api_key:\n      use_for:\n        repos: [acme/app]\n      budget_usd: 5\n"
+	if err := os.WriteFile(path, []byte(scoped), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, err = runProviderCmd(t, "", "enable", "anthropic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(errOut, "Note:") {
+		t.Fatalf("enable with a key and a scope noted: %q", errOut)
+	}
+	sc, serr := config.MachineProviderKeyScope("anthropic")
+	if serr != nil || sc == nil || !sc.Enabled {
+		t.Fatalf("MachineProviderKeyScope = (%+v, %v); want the enabled scope", sc, serr)
 	}
 }
 

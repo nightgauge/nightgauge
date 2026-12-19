@@ -84,9 +84,11 @@ func (g *providerKeyGate) currentLedger(open bool) *providerkey.Ledger {
 }
 
 // BeforeStage decides one stage and returns the scope's repositories, which a
-// halt pauses. estimate is called only for a run the scope selects. A stage
-// whose adapter is not in the scope's use_for.adapters (default claude-sdk) is
-// refused with adapter_not_opted_in and runs on its default login (#4225). An adapter
+// halt pauses. estimate is called only for a run the scope selects. A stage in
+// a scope whose `enabled` toggle is false is refused with disabled and runs on
+// its default login (#4232). A stage whose adapter is not in the scope's
+// use_for.adapters (default claude, claude-sdk) is refused with
+// adapter_not_opted_in and runs on its default login (#4225). An adapter
 // that maps to no key provider is logged once per stage when any provider
 // scope is configured (#4174), so an unresolved adapter is never silent.
 func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate func() float64) (providerkey.Grant, []string) {
@@ -108,6 +110,17 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 		return providerkey.Grant{}, nil
 	}
 	sc := g.scope(provider)
+	if sc.InScope(repo) && !sc.Enabled && !g.providerEnvSet(provider) {
+		// #4232: the operator turned the stored key off, so no stage in the
+		// scope gets it whatever the adapter list says. The withhold happens
+		// before the keychain or the ledger is read, like adapter_not_opted_in.
+		// The provider's env var, when set, still wins through ResolveWith below.
+		grant := providerkey.Grant{Provider: provider, Decision: providerkey.Decision{
+			Reason: providerkey.ReasonDisabled, OnExhausted: sc.Mode(), CapUSD: sc.CapUSD()}}
+		log.Printf("provider key: no stored %s key for %s in %s: the API-key toggle is off (provider.%s.api_key.enabled is false); it runs on the adapter's default login",
+			provider, stage, repo, provider)
+		return grant, append([]string(nil), sc.UseFor.Repos...)
+	}
 	if sc.InScope(repo) && !sc.AllowsAdapter(adapterName) && !g.providerEnvSet(provider) {
 		// #4225: the stage's adapter is not opted in, so the key is withheld
 		// before the keychain or the ledger is read. The provider's env var,
@@ -345,9 +358,12 @@ const haltTagProviderKey = "providerKeyExhausted"
 // the key's scope and raises the card; the caller books the stage.
 func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []string, item types.BoardItem, runtime *state.RuntimeState, stage state.PipelineStage) (halt bool, reason string) {
 	repos := providerKeyScopeRepos(scope, item.Repo)
-	// A stage withheld the key for its adapter is recorded with its reason
-	// and no auth, so the run record and doctor can name it (#4225).
-	if runtime != nil && (grant.Auth != providerkey.AuthNone || grant.Decision.Reason == providerkey.ReasonAdapterNotOptedIn) {
+	// A stage withheld the key for its adapter (#4225) or because the
+	// operator turned the key off (#4232) is recorded with its reason and no
+	// auth, so the run record and doctor can name it.
+	if runtime != nil && (grant.Auth != providerkey.AuthNone ||
+		grant.Decision.Reason == providerkey.ReasonAdapterNotOptedIn ||
+		grant.Decision.Reason == providerkey.ReasonDisabled) {
 		runtime.RecordProviderAuth(stage, string(grant.Auth), grant.Fingerprint, providerKeyRecordReason(grant), grant.Provider, repos)
 	}
 	if !grant.Unusable() {

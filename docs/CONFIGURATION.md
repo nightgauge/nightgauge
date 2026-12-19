@@ -378,11 +378,12 @@ nightgauge auth provider clear anthropic
 
 Each subcommand takes `--json`, which never carries the key:
 
-| Command  | JSON fields                                                                         |
-| -------- | ----------------------------------------------------------------------------------- |
-| `set`    | `provider`, `source`, `fingerprint`                                                 |
-| `status` | `provider`, `source`, `envVar`, `fingerprint`, `keychainAvailable`, `keychainError` |
-| `clear`  | `provider`, `keychainCleared`, `fileCleared`, `path`, `keychainError`, `noKeychain` |
+| Command              | JSON fields                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `set`                | `provider`, `source`, `fingerprint`                                                                          |
+| `status`             | `provider`, `source`, `envVar`, `fingerprint`, `keychainAvailable`, `keychainError`, `enabled`, `scopeError` |
+| `clear`              | `provider`, `keychainCleared`, `fileCleared`, `path`, `keychainError`, `noKeychain`                          |
+| `enable` / `disable` | `provider`, `enabled`, `path`                                                                                |
 
 - `set` refuses to write on a CI host (`CI=true`) and says to set the variable
   in the job's environment. If `ANTHROPIC_API_KEY` is set, it notes that the
@@ -392,6 +393,12 @@ Each subcommand takes `--json`, which never carries the key:
 - `clear` removes the keychain entry and any stray `provider.<name>.api_key` in
   the machine-tier file. It exits non-zero when the keychain could not be reached; a host with no
   keychain at all is not a failure.
+- `enable` / `disable` flip `provider.<name>.api_key.enabled` in the machine-tier
+  file (#4232). The write touches only that leaf: `use_for`, `budget_usd`,
+  `expires` and `on_exhausted` keep their values, and a machine that never
+  carried the scope gets it created around the toggle. `status` prints the
+  toggle (`api-key toggle: on` or `off`) and reports it as `enabled` in JSON,
+  with `scopeError` when the machine-tier scope cannot be read.
 - An unknown provider name exits 2 and lists the supported providers.
 - A repository tier may not carry `provider.*.api_key` in plaintext, and the
   `provider` block is removed from repository tiers before the merge.
@@ -399,38 +406,44 @@ Each subcommand takes `--json`, which never carries the key:
 #### Scope, spend cap and expiry for a stored provider key
 
 Storing a key changes no run on its own. A run uses the stored key only when the
-machine-tier config scopes it (#3852):
+machine-tier config scopes it (#3852) and the `enabled` toggle is on (#4232):
 
 ```yaml
 # Machine-tier config file only; refused in a repository tier.
 provider:
   anthropic:
     api_key:
+      enabled: false # the stage gate (#4232): no stage gets the key while false
       use_for:
         repos: [owner/name] # empty or absent: no run uses the key
-        adapters: [claude-sdk] # default; add claude only for a key with purchased credits
+        adapters: [claude, claude-sdk] # default: both Claude adapters
       budget_usd: 150 # required with repos; >= 0, 0 lets nothing be spent
       expires: 2026-12-15 # YYYY-MM-DD; unusable from the start of the next day (UTC)
       on_exhausted: fallback # fallback (default) | halt
 ```
 
+`nightgauge auth provider enable anthropic` flips `enabled` on; `disable` turns
+it off again.
+
 - Before each stage, the scheduler passes `ANTHROPIC_API_KEY` from the keychain
-  only when the stage's adapter is in `use_for.adapters` (default
-  `[claude-sdk]`; allowed names `claude` and `claude-sdk`), its
+  only when `enabled` is true, the stage's adapter is in `use_for.adapters`
+  (default `[claude, claude-sdk]`; allowed names `claude` and `claude-sdk`), its
   repository is in `use_for.repos`, the key is unexpired and not marked
   exhausted, and recorded spend plus the stage's routing estimate is under
   `budget_usd`. Every other stage gets no key from the keychain, and the
-  keychain is not read for a run outside the scope.
-- The Claude Code CLI adapter (`claude`) is off by default (#4225). The API
-  credits included with a Claude plan cover the Claude API and the Agent SDK
-  but not Claude Code, so a `claude -p` stage handed such a key fails every
-  request with `Credit balance is too low`. Add `claude` to `use_for.adapters`
-  only for a key with purchased credits. A stage on an adapter outside the list
-  runs on that adapter's default login, the keychain and ledger are not read,
-  the scheduler logs one line naming the adapter (never the key), and the run
-  record's stage detail carries `provider_key_reason: adapter_not_opted_in`.
-  This is not an exhausted key, so `on_exhausted` does not apply. `nightgauge
-doctor` warns (NGD053) when a stage resolves to an adapter outside the list.
+  keychain is not read for a run outside the scope or with the toggle off.
+- The `enabled` toggle is the gate for the stored key (#4232): while it is
+  false, no stage in scope gets the key whatever the adapter list says — the
+  keychain and ledger are not read, and the run record's stage detail carries
+  `provider_key_reason: disabled`. `nightgauge doctor` reports the toggle off
+  instead of NGD053. Both Claude adapters are in the default
+  `use_for.adapters`; a scope that lists adapters explicitly is what withholds
+  the key from an adapter left out (#4225): that stage runs on the adapter's
+  default login, the keychain and ledger are not read, the scheduler logs one
+  line naming the adapter (never the key), and the run record's stage detail
+  carries `provider_key_reason: adapter_not_opted_in`. This is not an exhausted
+  key, so `on_exhausted` does not apply. `nightgauge doctor` warns (NGD053)
+  when a stage resolves to an adapter outside an explicit list.
 - Each stage that used the key records its cost against the key's fingerprint
   in the machine-state ledger `provider-spend/ledger.json`, which survives a
   daemon restart.
@@ -438,9 +451,16 @@ doctor` warns (NGD053) when a stage resolves to an adapter outside the list.
   whatever the ledger says. The mark belongs to the key's fingerprint and stays:
   raising `budget_usd` or `expires` does not clear it. Store the key again, or a
   new one, with `nightgauge auth provider set anthropic` once the account is
-  fixed (a new key has a new fingerprint). Autonomous mode also pauses every
-  repository in the key's `use_for.repos` until each is resumed; the fleet and
-  repositories on the default login or another key keep dispatching (#3925).
+  fixed (a new key has a new fingerprint). Under `on_exhausted: fallback` the
+  rejection is recoverable and retries once (#4232, #4222): the key is now
+  exhausted, so the rejected stage re-runs on the adapter's default login — the
+  Go-direct funnel re-dispatches the same stage, and autonomous mode re-queues
+  the issue after a two-minute backoff with no operator hold — and while the
+  mark stands, later stages skip the key. Under `halt`, and for a rejection that
+  already ran on the default login, the parked semantics stand: autonomous mode
+  pauses every repository in the key's `use_for.repos` until each is resumed;
+  the fleet and repositories on the default login or another key keep
+  dispatching (#3925).
 - When the ledger cannot be read, the key is not used either (reason
   `ledger_unreadable`): spend that cannot be read cannot be capped.
 - When the key is expired, exhausted, capped or its ledger unreadable, `fallback` runs the stage on the
@@ -459,7 +479,8 @@ doctor` warns (NGD053) when a stage resolves to an adapter outside the list.
   spawns `claude` or `claude-sdk`. Go decides first, from `use_for.adapters` and
   the stage's predicted adapter (the dispatch pin, the adapter the extension last
   reported, the config, then `claude`), so an extension stage gets the key by
-  default only when one of those names `claude-sdk`. A stage that did not receive the key (any
+  default — both `claude` and `claude-sdk` are in the default list (#4232) — and
+  only when the `enabled` toggle is on. A stage that did not receive the key (any
   other adapter, or an extension too old to read the file) books no spend to
   it and records `provider_auth: fallback_subscription`.
 - Validation rejects the block in a repository tier, a scalar `api_key`, a

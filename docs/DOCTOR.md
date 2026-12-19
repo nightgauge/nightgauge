@@ -969,20 +969,23 @@ Manual `inspect`: remove the reason the evidence names, then re-run
 **A scoped stored provider key never reached a stage, or a stage is not opted
 in.** `provider_key_delivery` · `warning`.
 
-A machine-tier `provider.<name>.api_key` scope is unexpired, a key is stored,
-and stages ran in its repositories in the last 7 days, yet none recorded
-`provider_auth: stored_key` and the key's spend ledger is empty. Manual `verify`:
-read the auth row of `nightgauge doctor --adapters claude` and update the VS Code
-extension (#4174). When stages resolve to an adapter outside `use_for.adapters`,
-or recorded `provider_key_reason: adapter_not_opted_in`, the message says so.
+A machine-tier `provider.<name>.api_key` scope is unexpired, its `enabled`
+toggle is on, a key is stored, and stages ran in its repositories in the last 7
+days, yet none recorded `provider_auth: stored_key` and the key's spend ledger
+is empty. Manual `verify`: read the auth row of `nightgauge doctor --adapters
+claude` and update the VS Code extension (#4174). When stages resolve to an
+adapter outside an explicit `use_for.adapters`, or recorded
+`provider_key_reason: adapter_not_opted_in`, the message says so. A scope whose
+`enabled` toggle is off reports `API-key toggle off`
+(`provider.<name>.api_key.enabled is false`) instead of this code: no stage
+reaching the key is the configured behavior, not a delivery gap (#4232).
 
 The same code also reports `provider-key-adapter-not-opted-in` when an in-force
 scope's pipeline stages resolve to an adapter of that provider that is not in
-`provider.<name>.api_key.use_for.adapters` (default `[claude-sdk]`), naming each
-stage, its adapter and that key (#4225). The gate withholds the key from those
-stages. Manual `configure`: add the adapter to `use_for.adapters` only for a key
-with purchased credits (plan-included API credits do not cover Claude Code), or
-set `pipeline.stage_adapters.<stage>: claude-sdk`.
+`provider.<name>.api_key.use_for.adapters` (default `[claude, claude-sdk]`,
+#4232), naming each stage, its adapter and that key (#4225). The gate withholds
+the key from those stages. Manual `configure`: add the adapter to
+`use_for.adapters`, or set `pipeline.stage_adapters.<stage>: claude-sdk`.
 
 #### NGD024
 

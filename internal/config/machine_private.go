@@ -85,6 +85,60 @@ func WriteMachinePrivateValue(dottedPath, value string) (string, error) {
 	return path, WritePrivateValue(path, dottedPath, value)
 }
 
+// WriteMachineValue sets dottedPath in the machine-tier file to a typed
+// scalar (bool, string, number), or removes the key when value is nil, and
+// returns the file's path. It is the machine-tier write for a key that
+// belongs there by contract but that MachineTierKeys does not route — the
+// provider block's `enabled` toggle (#4232). The same guards as
+// WriteMachinePrivateValue: a symlinked target is refused, the write is
+// atomic, and the file stays mode 0600. The yaml.Node round-trip keeps
+// every key the write does not touch, and their comments (#4232).
+func WriteMachineValue(dottedPath string, value any) (string, error) {
+	path, err := machineConfigPathFn()
+	if err != nil {
+		return "", fmt.Errorf("resolve machine config path: %w", err)
+	}
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil && info.Mode()&fs.ModeSymlink != 0:
+		return "", fmt.Errorf("refusing to write %s: %s is a symlink", dottedPath, path)
+	case err == nil && !info.Mode().IsRegular():
+		return "", fmt.Errorf("refusing to write %s: %s is not a regular file", dottedPath, path)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("stat %s: %w", path, err)
+	}
+	if errors.Is(err, fs.ErrNotExist) && value == nil {
+		return "", nil // nothing to remove
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("create config dir: %w", err)
+	}
+	root, err := readMappingRoot(path)
+	if err != nil {
+		return "", err
+	}
+	keys := strings.Split(dottedPath, ".")
+	if value == nil {
+		deleteMappingKey(root, keys) // an absent key is the removal no-op
+	} else {
+		node, encErr := encodeValueNode(value)
+		if encErr != nil {
+			return "", encErr
+		}
+		if err := setMappingKey(root, keys, node); err != nil {
+			return "", err
+		}
+	}
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return "", fmt.Errorf("marshal config: %w", err)
+	}
+	if err := atomicfile.Write(path, out, 0o600); err != nil {
+		return "", fmt.Errorf("write %s: %w", path, err)
+	}
+	return path, nil
+}
+
 // WritePrivateValue is WriteMachinePrivateValue for an explicit file.
 func WritePrivateValue(path, dottedPath, value string) error {
 	info, err := os.Lstat(path)
