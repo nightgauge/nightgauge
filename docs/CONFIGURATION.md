@@ -6982,14 +6982,34 @@ A checkout belongs to the workspace of an ancestor manifest that lists it. A
 manifest in a **sibling** directory (`path: ../repo`) claims the checkout only
 when that claim rests on evidence the sibling cannot commit (#3495):
 
-- both checkouts' git `origin` remotes name the same forge host and owner
-  (`https`, `ssh://` and `git@host:` forms match, case-insensitively); or
+- each directory is the top level of its own git repository, and their
+  `origin` remotes name the same forge, host and owner (`https`, `ssh://` and
+  `git@host:` forms match, case-insensitively); or
 - the manifest root is listed in `workspace.trusted_roots` in the machine-tier
   `config.yaml`. The key is read from that file alone and ignored elsewhere.
 
-Otherwise the claim is refused and logged once per process, and the checkout
-is its own workspace (its own Action Center store). A workspace whose members
-have no `origin`, or whose origins differ (a fork), trusts its root explicitly:
+The owner depends on the forge (#3525):
+
+- **Azure DevOps** (`dev.azure.com/<org>/<project>/_git/<repo>`,
+  `ssh.dev.azure.com:v3/<org>/…`, `<org>.visualstudio.com/…/_git/<repo>`):
+  the organisation; every form compares as host `dev.azure.com`.
+- **Bitbucket Server** (`[<context>/]scm/<project>/<repo>`, recognised by
+  path shape on any host): the context path and project key.
+- **Any other host**: the full path before the repository name.
+
+So GitHub and Bitbucket Cloud compare the first path segment, and a GitLab
+subgroup member (`group/sub/repo`) matches only members of the same subgroup.
+The forge kind is part of the comparison. The check fails closed: a remote
+with a `.`, `..` or empty path segment (also percent-encoded), an invalid
+percent escape or an encoded `/`, an Azure DevOps URL of another shape, and a
+directory that is not its own repository's top level (a plain directory inside
+another repository) have no owner. Mixed Bitbucket Server forms (`/scm/P/r` and `:7999/P/r`) do not match.
+
+Otherwise the claim is refused and logged once per process, with the reason
+(for example `sibling: <dir> is not a git repository` or `their git origins
+name different owners (…)`), and the checkout is its own workspace (its own
+Action Center store). A workspace whose members have no `origin`, or whose
+origins differ (a fork), trusts its root explicitly:
 
 ```yaml
 # machine-tier config.yaml

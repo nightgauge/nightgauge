@@ -16,6 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A sibling workspace manifest can no longer claim a checkout through a
+  look-alike owner. The same-owner test rejects `.`, `..` (also
+  percent-encoded) and empty path segments in `origin` URLs, reads an origin
+  only from a directory that is the top level of its own git repository, and
+  parses the owner per forge: the organisation on Azure DevOps, the project
+  key (with its context path) on Bitbucket Server, and the full namespace on
+  other hosts. A refused claim's log line now says why, with any credentials
+  removed from the URL it quotes (#3525).
 - The post-merge partial-delivery comment no longer reports a criterion as
   unmet because of an unchecked copy inside a `<details>` block, such as
   issue-refine's "Original Issue (before refinement)" archive. Checkboxes in
