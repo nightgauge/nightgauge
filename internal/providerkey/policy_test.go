@@ -294,6 +294,47 @@ func TestResolveDisabledNeverReadsTheKeychain(t *testing.T) {
 	}
 }
 
+func TestDescribeReportsASwitchedOffKeyWithoutGrantingIt(t *testing.T) {
+	keys := &fakeKeys{value: testKey}
+	r, l := newResolver(t, keys)
+	fp := keychain.Fingerprint(testKey)
+	if err := l.Record(fp, "run", "acme/app", "dev", 3.25); err != nil {
+		t.Fatal(err)
+	}
+	sc := scope(10, "")
+	sc.Enabled = false
+	g := r.Describe(l, sc, "anthropic", "acme/app")
+	if g.Decision.Reason != ReasonDisabled || g.Granted() || g.Env != nil || g.Auth != AuthNone {
+		t.Fatalf("Describe granted a switched-off key: %+v", g)
+	}
+	if g.Fingerprint != fp || g.Decision.SpentUSD != 3.25 || g.Decision.CapUSD != 10 {
+		t.Fatalf("fingerprint/spend = %q/%v/%v, want %q/3.25/10", g.Fingerprint, g.Decision.SpentUSD, g.Decision.CapUSD, fp)
+	}
+	if keys.calls != 1 {
+		t.Fatalf("keychain read %d times, want 1 (the report's own read)", keys.calls)
+	}
+	if run := r.ResolveWith(l, sc, "anthropic", "acme/app", 0); run.Fingerprint != "" || keys.calls != 1 {
+		t.Fatalf("the run path touched the keychain after Describe: %+v, calls %d", run, keys.calls)
+	}
+
+	none, _ := newResolver(t, &fakeKeys{})
+	if g := none.Describe(l, sc, "anthropic", "acme/app"); g.Fingerprint != "" || g.Decision.SpentUSD != 0 {
+		t.Fatalf("no stored key still reported one: %+v", g)
+	}
+	if g := r.Describe(nil, sc, "anthropic", "acme/app"); g.Fingerprint != "" {
+		t.Fatalf("no ledger still reported a fingerprint: %+v", g)
+	}
+	envKeys := &Resolver{Keys: envSourceKeys{}, Getenv: func(string) string { return "" }, Now: func() time.Time { return testNow }}
+	if g := envKeys.Describe(l, sc, "anthropic", "acme/app"); g.Fingerprint != "" {
+		t.Fatalf("an environment key was described as stored: %+v", g)
+	}
+	on := scope(10, "")
+	if got, want := r.Describe(l, on, "anthropic", "acme/app"), r.ResolveWith(l, on, "anthropic", "acme/app", 0); got.Fingerprint != want.Fingerprint ||
+		got.Decision != want.Decision || got.Auth != want.Auth {
+		t.Fatalf("Describe differs from ResolveWith for an enabled key: %+v vs %+v", got, want)
+	}
+}
+
 func TestLedgerRecordKeepsTotalFinite(t *testing.T) {
 	l, err := Open(t.TempDir())
 	if err != nil {

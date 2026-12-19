@@ -281,3 +281,29 @@ func (r *Resolver) ResolveWith(ledger *Ledger, scope *config.ProviderAPIKeyScope
 	}
 	return g
 }
+
+// Describe is ResolveWith for a status report rather than a run (#4251). For
+// a key the enabled toggle turns off it also reads the stored key's
+// fingerprint and the ledger's spend for it, so a report can show the budget
+// while the key is off. The grant itself is unchanged: still refused, no Auth,
+// no Env. A run's gate calls ResolveWith, which never touches the keychain for
+// a switched-off key (#4232). Without a ledger, a stored key, or with the key
+// coming from the environment, Describe returns what ResolveWith does.
+func (r *Resolver) Describe(ledger *Ledger, scope *config.ProviderAPIKeyScope, providerName, repo string) Grant {
+	g := r.ResolveWith(ledger, scope, providerName, repo, 0)
+	if g.Decision.Reason != ReasonDisabled || ledger == nil || r.Keys == nil {
+		return g
+	}
+	p, _ := keychain.LookupProvider(providerName)
+	res, err := r.Keys.ResolveProviderKey(p)
+	if err != nil || res.Source == keychain.SourceEnv || res.Value == "" {
+		return g
+	}
+	fp := r.fingerprint(res.Value)
+	rec, _, lerr := ledger.Snapshot(fp)
+	if lerr != nil {
+		return g
+	}
+	g.Fingerprint, g.Decision.SpentUSD = fp, rec.SpentUSD
+	return g
+}

@@ -254,14 +254,15 @@ and a remedy ID; a `confirm` remedy needs `confirm: true`), `doctor.recheck` and
   login) or `none`. `reason` says why a stored key is not used
   (`no_scope`, `out_of_scope`, `no_stored_key`, `expired`, `exhausted`, `cap_reached`,
   `ledger_unreadable`, `adapter_not_opted_in` when the adapter is outside
-  `use_for.adapters`). When a key is stored for the configured repository,
-  `budget` carries `scope_repos`, `spent_usd`, `cap_usd`, `remaining_usd`,
+  `use_for.adapters`, `disabled` when `provider.<name>.api_key.enabled` is
+  off). When a key is stored for the configured repository, including while
+  the toggle is off (#4251), `budget` carries `scope_repos`, `spent_usd`, `cap_usd`, `remaining_usd`,
   `expires`, `on_exhausted`, `exhausted` and `expired`. The section reads the
   environment, the keychain and the spend ledger; the key's value is never
   printed or returned, and no model request is sent; plain `doctor` omits it and never reads the keychain.
   A stored key at 80% of `budget_usd`, within three days of `expires`, or
   already unusable adds a warning to the row (`NGD111` severity), naming the
-  `on_exhausted` mode for an unusable key. It never makes the adapter unusable;
+  `on_exhausted` mode for an unusable key; a switched-off key adds none. It never makes the adapter unusable;
   a granted stored key makes `claude-sdk` usable (no `NGD102`) without
   `ANTHROPIC_API_KEY` set, because a run hands the key to the stage.
 
