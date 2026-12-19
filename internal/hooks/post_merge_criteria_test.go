@@ -26,7 +26,7 @@ func TestPRCriteriaVerdicts(t *testing.T) {
 
 func TestIssueCriteria(t *testing.T) {
 	body := "Intro\n\n- plain outside section\n\n## Acceptance Criteria\n\n1. numbered one\n2) numbered two\n- plain\n* star\n- [x] boxed\n" +
-		"```\n1. fenced\n```\n<details>\n1. hidden\n</details>\n  1. nested ignored\n\n" +
+		"```\n1. fenced\n```\n<details>\n1. hidden\n- [ ] hidden box\n</details>\n  1. nested ignored\n\n" +
 		"## Notes\n\n1. not a criterion\n\n### Acceptance criteria (Part B)\n\n+ part b\n"
 	var texts []string
 	for _, c := range issueCriteria(body) {
@@ -35,6 +35,62 @@ func TestIssueCriteria(t *testing.T) {
 	want := []string{"numbered one", "numbered two", "plain", "star", "boxed", "part b"}
 	if !reflect.DeepEqual(texts, want) {
 		t.Errorf("got %q, want %q", texts, want)
+	}
+}
+
+// TestIssueCriteriaIgnoresArchivedCheckbox pins #4257: an unchecked copy of a
+// criterion inside issue-refine's <details> archive is not a live criterion.
+func TestIssueCriteriaIgnoresArchivedCheckbox(t *testing.T) {
+	body := "## Acceptance criteria\n\n- [x] Resolved: part B\n- [ ] still open\n\n" +
+		"<details><summary>Original Issue (before refinement)</summary>\n\n" +
+		"- [ ] Resolved: part B\n\n</details>\n"
+	want := []issueCriterion{
+		{Text: "Resolved: part B", Checked: true, Box: true, Index: 1},
+		{Text: "still open", Checked: false, Box: true, Index: 2},
+	}
+	if got := issueCriteria(body); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestIssueCriteriaInlineDetailsMention pins the #4257 review: a criterion that
+// names `<details>` in inline code is text, not an opening tag.
+func TestIssueCriteriaInlineDetailsMention(t *testing.T) {
+	body := "## Acceptance criteria\n\n- [ ] ignores boxes inside a `<details>` block\n- [ ] second\n" +
+		"Prose naming `<details>` too.\n\n1. numbered after\n"
+	var texts []string
+	for _, c := range issueCriteria(body) {
+		texts = append(texts, c.Text)
+	}
+	want := []string{"ignores boxes inside a `<details>` block", "second", "numbered after"}
+	if !reflect.DeepEqual(texts, want) {
+		t.Errorf("got %q, want %q", texts, want)
+	}
+}
+
+// TestIssueCriteriaDetailsEdges pins the #4257 review: a closing tag that ends
+// a text line still closes the block, and an unclosed block hides nothing.
+func TestIssueCriteriaDetailsEdges(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"inline close": {
+			"<details><summary>x</summary>\n\n- [ ] old\nold text</details>\n\n- [ ] later live box\n",
+			[]string{"later live box"},
+		},
+		"unclosed": {
+			"<details><summary>x</summary>\n\n- [ ] kept box\n",
+			[]string{"kept box"},
+		},
+	} {
+		var texts []string
+		for _, c := range issueCriteria(tc.body) {
+			texts = append(texts, c.Text)
+		}
+		if !reflect.DeepEqual(texts, tc.want) {
+			t.Errorf("%s: got %q, want %q", name, texts, tc.want)
+		}
 	}
 }
 

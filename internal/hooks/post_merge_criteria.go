@@ -101,12 +101,13 @@ var (
 	checkboxHeadRe = regexp.MustCompile(`^[-*+]\s+\[[ xX]\]`)
 )
 
-// issueCriteria returns every checkbox in the issue body plus the numbered and
-// plain list items under an "Acceptance criteria" heading, in document order.
-// Items inside code fences are ignored; numbered and plain items inside
-// <details> blocks are ignored too (checkboxes there still count, as
-// acparse.List counts them). Once the section has produced a criterion, a
-// top-level prose paragraph such as "Closed file list:" introduces a reference
+// issueCriteria returns every checkbox outside <details> in the issue body plus
+// the numbered and plain list items under an "Acceptance criteria" heading, in
+// document order. Items inside code fences are ignored; every item inside a
+// <details> block, checkbox or not, is ignored too: those blocks hold archived
+// copies such as issue-refine's original issue (#4257). Kept boxes keep their
+// acparse.List Index. Once the section has produced a criterion, a top-level
+// prose paragraph such as "Closed file list:" introduces a reference
 // list rather than more criteria, so numbered and plain items after it are
 // ignored until the next heading (#3947). Prose before the first criterion
 // ("The change must:") is an introduction and does not stop collection; a
@@ -120,7 +121,8 @@ func issueCriteria(body string) []issueCriterion {
 	}
 	var out []issueCriterion
 	lines := strings.Split(body, "\n")
-	inFence, details := false, 0
+	inFence := false
+	archived := detailsLines(lines)
 	// acLevel is the heading level of the open Acceptance criteria section; 0 = none.
 	acLevel := 0
 	// sawCriterion: the open section has produced a criterion. leadIn: a prose
@@ -130,13 +132,6 @@ func issueCriteria(body string) []issueCriterion {
 		blank := strings.TrimSpace(raw) == ""
 		paragraphStart := prevBlank
 		prevBlank = blank
-		if b, ok := boxAt[i]; ok {
-			out = append(out, issueCriterion{Text: b.Text, Checked: b.Checked, Box: true, Index: b.Index})
-			if acLevel > 0 {
-				sawCriterion = true
-			}
-			continue
-		}
 		line := strings.TrimRight(raw, "\r")
 		if fenceLineRe.MatchString(line) {
 			inFence = !inFence
@@ -145,10 +140,16 @@ func issueCriteria(body string) []issueCriterion {
 		if inFence {
 			continue
 		}
-		lower := strings.ToLower(line)
-		details += strings.Count(lower, "<details") - strings.Count(lower, "</details>")
-		if details < 0 {
-			details = 0
+		if b, ok := boxAt[i]; ok {
+			// A box inside <details> is an archived copy (issue-refine's
+			// "Original Issue"), not a live criterion (#4257).
+			if !archived[i] {
+				out = append(out, issueCriterion{Text: b.Text, Checked: b.Checked, Box: true, Index: b.Index})
+				if acLevel > 0 {
+					sawCriterion = true
+				}
+			}
+			continue
 		}
 		if m := headingRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 			level := len(m[1])
@@ -160,7 +161,7 @@ func issueCriteria(body string) []issueCriterion {
 			}
 			continue
 		}
-		if acLevel == 0 || details > 0 || line != strings.TrimLeft(line, " \t") {
+		if acLevel == 0 || archived[i] || line != strings.TrimLeft(line, " \t") {
 			continue
 		}
 		t := strings.TrimSpace(line)
@@ -392,4 +393,43 @@ func RecordedCriterionMatches(criterion, recorded string) bool {
 func RemainingCriteria(issueBody, prBody string) (remaining []string, found bool) {
 	plan := computeRemainder(issueBody, prBody, nil)
 	return plan.Remaining, plan.Found
+}
+
+// detailsLines reports, per line, whether it sits inside a closed <details>
+// block outside code fences (#4257). Only a line that starts with the tag opens
+// a block, so a criterion naming `<details>` in inline code opens nothing; a
+// closing tag counts anywhere on its line. A block with no closing tag hides
+// nothing, as preflight.stripDetailsBlocks keeps it whole: hiding a live box risks
+// closing an issue whose criterion is unmet.
+func detailsLines(lines []string) []bool {
+	out := make([]bool, len(lines))
+	inFence, depth, start := false, 0, 0
+	for i, raw := range lines {
+		line := strings.TrimRight(raw, "\r")
+		if fenceLineRe.MatchString(line) {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(lower, "<details") {
+			if depth == 0 {
+				start = i
+			}
+			depth += strings.Count(lower, "<details")
+		}
+		if depth == 0 {
+			continue
+		}
+		depth -= strings.Count(lower, "</details>")
+		if depth <= 0 {
+			depth = 0
+			for j := start; j <= i; j++ {
+				out[j] = true
+			}
+		}
+	}
+	return out
 }
