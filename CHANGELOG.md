@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge doctor --adapters` keeps reporting a stored provider key's
+  `fingerprint` and `budget` (spent, cap, remaining) while
+  `provider.<name>.api_key.enabled` is off, with `reason: disabled` (#4251).
+  Before, switching the key off hid its spend, so a status display could not
+  show what was left. Stages still never read the keychain for a switched-off
+  key, and doctor raises no budget or expiry warning for one.
 - Pull-request CI now builds the release-flagged Linux amd64 CLI and fails when
   it exceeds the 30 MiB stripped-size limit, instead of the release path going
   red after merge (#3674). The checker's pass line prints the limit.
