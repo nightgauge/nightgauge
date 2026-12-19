@@ -47,7 +47,10 @@ changelog, and the release workflow refuses a tag that does not.
   large host (#4092). The bound now scales with the CPU count (at least 4, at most 16), and
   each probe's subtest reports its own time instead of its wait in the queue: one probe
   takes about 1 s, not the ~12 s the old timings suggested. The catalog check fell from 61 s
-  to 27 s on a 30-core host, and every catalog variable is still probed alone.
+  to 27 s on a 30-core host, and every catalog variable is still probed alone. Probes now
+  also set `OPENCODE_DISABLE_FILEWATCHER=1`: a probe lists models and exits, and concurrent
+  probes serialized on the watchers' macOS fs-events subscriptions (15 probes: 31 s with
+  the watcher, 2.1 s without).
 - The Linux amd64 release CLI is back under the 30 MiB stripped-size limit, so `main`'s
   build passes again (#4193). The #4005 change to pr-create's criterion checker (#4242) took
   the binary to 31,473,957 bytes stripped, over the 31,457,280-byte limit, and is reverted;
