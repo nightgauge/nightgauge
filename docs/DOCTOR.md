@@ -255,9 +255,16 @@ and a remedy ID; a `confirm` remedy needs `confirm: true`), `doctor.recheck` and
   (`no_scope`, `out_of_scope`, `no_stored_key`, `expired`, `exhausted`, `cap_reached`,
   `ledger_unreadable`, `adapter_not_opted_in` when the adapter is outside
   `use_for.adapters`, `disabled` when `provider.<name>.api_key.enabled` is
-  off). When a key is stored for the configured repository, including while
+  off, `prefer_subscription` when `prefer: subscription` keeps stages on the
+  subscription). When a key is stored for the configured repository, including while
   the toggle is off (#4251), `budget` carries `scope_repos`, `spent_usd`, `cap_usd`, `remaining_usd`,
-  `expires`, `on_exhausted`, `exhausted` and `expired`. The section reads the
+  `expires`, `on_exhausted`, `exhausted`, `expired`, `prefer` and
+  `on_plan_exhausted` (#4244). While `prefer: subscription` with
+  `on_plan_exhausted: use_key` reaches for the key because a plan bucket is at
+  its limit, `budget.plan_episode` carries `bucket`, `resets_at` (RFC 3339)
+  and `remaining_usd`, and the human output adds a `plan:` line. Under
+  `prefer: subscription` the NGD053 "key never reached a stage" warning is
+  replaced by a note, since the key is used only during a plan episode. The section reads the
   environment, the keychain and the spend ledger; the key's value is never
   printed or returned, and no model request is sent; plain `doctor` omits it and never reads the keychain.
   A stored key at 80% of `budget_usd`, within three days of `expires`, or
@@ -979,7 +986,10 @@ adapter outside an explicit `use_for.adapters`, or recorded
 `provider_key_reason: adapter_not_opted_in`, the message says so. A scope whose
 `enabled` toggle is off reports `API-key toggle off`
 (`provider.<name>.api_key.enabled is false`) instead of this code: no stage
-reaching the key is the configured behavior, not a delivery gap (#4232).
+reaching the key is the configured behavior, not a delivery gap (#4232). A
+scope with `prefer: subscription` reports `prefer: subscription
+(on_plan_exhausted: <mode>)` instead too: its stages run on the subscription by
+design and reach the key only during a plan episode (#4244).
 
 The same code also reports `provider-key-adapter-not-opted-in` when an in-force
 scope's pipeline stages resolve to an adapter of that provider that is not in

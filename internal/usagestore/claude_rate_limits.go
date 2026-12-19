@@ -38,6 +38,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/layout"
@@ -251,6 +252,43 @@ func (s *Store) Readings(now time.Time) []Reading {
 		}
 		out = append(out, reading)
 	}
+	return out
+}
+
+// StatusLimited is the vendor status of a bucket at its limit.
+const StatusLimited = "limited"
+
+// fullUtilizationPct is the utilization at which a bucket is spent.
+const fullUtilizationPct = 100
+
+// AtLimit reports whether r says its bucket is spent at now (#4244): the
+// bucket has a reset time still ahead and the vendor reported it "limited" or
+// at 100% or more. A reading with no reset time, or one whose reset has
+// passed, is never at its limit, so a plan episode ends at the reset with no
+// extra state.
+func AtLimit(r Reading, now time.Time) bool {
+	if r.ResetsAt <= 0 || !time.Unix(r.ResetsAt, 0).After(now) {
+		return false
+	}
+	return r.Status == StatusLimited || r.Utilization >= fullUtilizationPct
+}
+
+// LimitedBuckets returns the readings at their limit at now (AtLimit),
+// soonest reset first, then by bucket name. A missing, unreadable or
+// wrong-version store has none.
+func (s *Store) LimitedBuckets(now time.Time) []Reading {
+	var out []Reading
+	for _, r := range s.load() {
+		if AtLimit(r, now) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ResetsAt != out[j].ResetsAt {
+			return out[i].ResetsAt < out[j].ResetsAt
+		}
+		return out[i].RateLimitType < out[j].RateLimitType
+	})
 	return out
 }
 

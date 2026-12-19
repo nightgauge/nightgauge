@@ -14,6 +14,18 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- A stored provider key can stand in for the subscription instead of replacing
+  it (#4244). With `provider.<name>.api_key.prefer: subscription`, stages run on
+  the adapter's login; with `on_plan_exhausted: use_key` they get the stored
+  key while a subscription plan bucket is at its usage limit, under the key's
+  usual scope, toggle, expiry and budget, and return to the subscription when
+  the bucket resets. The run record says `provider_key_reason: plan_exhausted`
+  for those stages, and `nightgauge doctor --adapters` shows `prefer`,
+  `on_plan_exhausted` and the current plan episode. Both default to today's
+  behaviour (`prefer: key`, `on_plan_exhausted: wait`).
+
 ### Fixed
 
 - `nightgauge doctor --adapters` keeps reporting a stored provider key's

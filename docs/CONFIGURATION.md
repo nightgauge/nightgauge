@@ -420,6 +420,8 @@ provider:
       budget_usd: 150 # required with repos; >= 0, 0 lets nothing be spent
       expires: 2026-12-15 # YYYY-MM-DD; unusable from the start of the next day (UTC)
       on_exhausted: fallback # fallback (default) | halt
+      prefer: key # key (default) | subscription
+      on_plan_exhausted: wait # wait (default) | use_key; read only under prefer: subscription
 ```
 
 `nightgauge auth provider enable anthropic` flips `enabled` on; `disable` turns
@@ -444,6 +446,29 @@ it off again.
   carries `provider_key_reason: adapter_not_opted_in`. This is not an exhausted
   key, so `on_exhausted` does not apply. `nightgauge doctor` warns (NGD053)
   when a stage resolves to an adapter outside an explicit list.
+- `prefer` picks the funding source a stage tries first (#4244). `key`, the
+  default, is everything above: an in-scope, enabled key is handed to every
+  stage. `subscription` runs stages on the adapter's default login, and the
+  keychain is not read for them; the run record's stage detail carries
+  `provider_key_reason: prefer_subscription`. This is not an unusable key, so
+  `on_exhausted` does not apply.
+- `on_plan_exhausted` says what a `prefer: subscription` stage does when the
+  subscription plan is at its usage limit. `wait`, the default, keeps it on the
+  subscription. `use_key` hands it the stored key while a plan bucket is at its
+  limit, under every other condition above (`enabled`, `use_for.repos`,
+  `use_for.adapters`, expiry, the exhausted mark and `budget_usd`); the run
+  record carries `provider_auth: stored_key` with `provider_key_reason:
+plan_exhausted`, and the scheduler logs the bucket and its reset time. A key
+  that is unusable during the episode follows `on_exhausted` as usual. Under
+  `prefer: key` the setting is accepted but inert: the plan is never read.
+- A plan bucket is at its limit when the account's rate-limit store
+  (`usage/claude-rate-limits.json` under the machine-state directory, written
+  by the Claude statusline and the stage stream) has a reading for it whose
+  reset time is still ahead and whose status is `limited` or whose
+  utilization is 100% or more. A missing, unreadable or expired reading means
+  no limit, so the first stage after the reset runs on the subscription again.
+  Only `anthropic` has plan state. Both the scheduler and the stages the VS
+  Code extension runs take the same decision.
 - Each stage that used the key records its cost against the key's fingerprint
   in the machine-state ledger `provider-spend/ledger.json`, which survives a
   daemon restart.
@@ -485,11 +510,14 @@ it off again.
   it and records `provider_auth: fallback_subscription`.
 - Validation rejects the block in a repository tier, a scalar `api_key`, a
   negative `budget_usd`, an `expires` that is not a date, an
-  `on_exhausted` other than `fallback` or `halt`, and a `use_for.adapters`
+  `on_exhausted` other than `fallback` or `halt`, a `prefer` other than `key`
+  or `subscription`, an `on_plan_exhausted` other than `use_key` or `wait`
+  (neither error quotes the value), and a `use_for.adapters`
   entry that is not an adapter using the provider's key. The error never quotes
   an entry that is not an adapter name.
 
-`nightgauge config show` prints the scope with `on_exhausted` defaulted, and
+`nightgauge config show` prints the scope with `on_exhausted`, `prefer` and
+`on_plan_exhausted` defaulted, and
 `config show --key provider.<name>.api_key` returns it; `--tier-audit` classifies
 `provider` as machine-tier. Only the scope fields are shown: a pasted key at that
 path, or any other field under it, stays redacted (#3860).

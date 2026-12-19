@@ -6,12 +6,14 @@ import (
 	"errors"
 	"math"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/keychain"
+	"github.com/nightgauge/nightgauge/internal/usagestore"
 )
 
 // Reason says why a stored key was or was not granted to a stage.
@@ -51,6 +53,16 @@ const (
 	// use_for.adapters (#4225), so it runs on the adapter's default login. It
 	// is not Unusable(): the key is fine, so on_exhausted never applies.
 	ReasonAdapterNotOptedIn Reason = "adapter_not_opted_in"
+	// ReasonPreferSubscription: the scope says prefer: subscription and no
+	// plan bucket calls for the key (#4244), so the stage runs on the
+	// adapter's default login and the keychain is not read. It is not
+	// Unusable(): the key is fine, so on_exhausted never applies.
+	ReasonPreferSubscription Reason = "prefer_subscription"
+	// ReasonPlanExhausted: a grant. The scope says prefer: subscription with
+	// on_plan_exhausted: use_key and a subscription plan bucket is at its
+	// limit (#4244), so the stage receives the stored key under every usual
+	// condition (expiry, exhausted mark, cap).
+	ReasonPlanExhausted Reason = "plan_exhausted"
 )
 
 // Unusable reports whether r is a reason the scope's on_exhausted mode
@@ -94,6 +106,42 @@ type Decision struct {
 	OnExhausted string
 	SpentUSD    float64
 	CapUSD      float64
+	// PlanLimit is the subscription bucket at its limit behind a
+	// plan-driven grant (ReasonPlanExhausted), nil otherwise (#4244).
+	PlanLimit *PlanLimit
+}
+
+// PlanLimit is one subscription plan bucket at its usage limit (#4244).
+type PlanLimit struct {
+	// Bucket is the vendor's bucket name ("five_hour", "seven_day").
+	Bucket string
+	// ResetsAt is when the bucket refills; the plan episode ends then.
+	ResetsAt time.Time
+}
+
+// planBucketRE is the shape of a vendor plan bucket name ("five_hour").
+var planBucketRE = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+// AccountPlanLimits returns provider's subscription plan buckets at their
+// limit at now, read from the account's rate-limit store (#4244). Only the
+// anthropic provider has plan state; any other provider, and a store that is
+// missing or unreadable, has none.
+func AccountPlanLimits(provider string, now time.Time) []PlanLimit {
+	if provider != "anthropic" {
+		return nil
+	}
+	store, err := usagestore.ForAccount()
+	if err != nil {
+		return nil
+	}
+	var out []PlanLimit
+	for _, r := range store.LimitedBuckets(now) {
+		if !planBucketRE.MatchString(r.RateLimitType) {
+			continue // the name reaches logs and doctor output: never an arbitrary string
+		}
+		out = append(out, PlanLimit{Bucket: r.RateLimitType, ResetsAt: time.Unix(r.ResetsAt, 0).UTC()})
+	}
+	return out
 }
 
 // Decide is the pure scope/toggle/expiry/cap policy. The order is fixed:
@@ -182,6 +230,10 @@ type Resolver struct {
 	Ledger *Ledger
 	Getenv func(string) string
 	Now    func() time.Time
+	// PlanLimits reports a provider's subscription plan buckets at their
+	// limit at a time (#4244). It is read only under prefer: subscription
+	// with on_plan_exhausted: use_key. nil means AccountPlanLimits.
+	PlanLimits func(provider string, now time.Time) []PlanLimit
 
 	mu sync.Mutex
 	// fpCache maps a key's SHA-256 to its keychain.Fingerprint, which is a
@@ -244,6 +296,14 @@ func (r *Resolver) ResolveWith(ledger *Ledger, scope *config.ProviderAPIKeyScope
 		g.Decision.Reason == ReasonDisabled {
 		return g // the keychain is never touched for a run the scope does not select or that the toggle turns off (#4232)
 	}
+	var planLimit *PlanLimit
+	if scope.PreferMode() == config.PreferSubscription {
+		if planLimit = r.PlanLimitFor(scope, p.Name, now()); planLimit == nil {
+			// The stage runs on the subscription; the keychain is not read (#4244).
+			g.Decision = Decision{Reason: ReasonPreferSubscription, OnExhausted: scope.Mode(), CapUSD: scope.CapUSD()}
+			return g
+		}
+	}
 	refused := func(reason Reason, err error) Grant {
 		g.Decision = Decision{Reason: reason, OnExhausted: scope.Mode(), CapUSD: scope.CapUSD()}
 		g.Err = err
@@ -276,14 +336,37 @@ func (r *Resolver) ResolveWith(ledger *Ledger, scope *config.ProviderAPIKeyScope
 	case g.Decision.Allowed:
 		g.Auth = AuthStoredKey
 		g.Env = map[string]string{p.EnvVar: res.Value}
+		if planLimit != nil {
+			g.Decision.Reason, g.Decision.PlanLimit = ReasonPlanExhausted, planLimit
+		}
 	case g.Decision.Reason.Unusable():
 		g.Auth = AuthFallbackSubscription
 	}
 	return g
 }
 
+// PlanLimitFor is the subscription plan bucket at its limit that scope's
+// prefer: subscription with on_plan_exhausted: use_key reacts to at now, or
+// nil (#4244): nil for any other mode, and when no bucket is at its limit.
+// The bucket that resets first is returned.
+func (r *Resolver) PlanLimitFor(scope *config.ProviderAPIKeyScope, provider string, now time.Time) *PlanLimit {
+	if scope.PreferMode() != config.PreferSubscription || scope.PlanExhaustedMode() != config.OnPlanExhaustedUseKey {
+		return nil
+	}
+	limits := r.PlanLimits
+	if limits == nil {
+		limits = AccountPlanLimits
+	}
+	if got := limits(provider, now); len(got) > 0 {
+		l := got[0]
+		return &l
+	}
+	return nil
+}
+
 // Describe is ResolveWith for a status report rather than a run (#4251). For
-// a key the enabled toggle turns off it also reads the stored key's
+// a key the enabled toggle turns off, or one prefer: subscription leaves on the
+// shelf (#4244), it also reads the stored key's
 // fingerprint and the ledger's spend for it, so a report can show the budget
 // while the key is off. The grant itself is unchanged: still refused, no Auth,
 // no Env. A run's gate calls ResolveWith, which never touches the keychain for
@@ -291,7 +374,8 @@ func (r *Resolver) ResolveWith(ledger *Ledger, scope *config.ProviderAPIKeyScope
 // coming from the environment, Describe returns what ResolveWith does.
 func (r *Resolver) Describe(ledger *Ledger, scope *config.ProviderAPIKeyScope, providerName, repo string) Grant {
 	g := r.ResolveWith(ledger, scope, providerName, repo, 0)
-	if g.Decision.Reason != ReasonDisabled || ledger == nil || r.Keys == nil {
+	if (g.Decision.Reason != ReasonDisabled && g.Decision.Reason != ReasonPreferSubscription) ||
+		ledger == nil || r.Keys == nil {
 		return g
 	}
 	p, _ := keychain.LookupProvider(providerName)
@@ -305,5 +389,20 @@ func (r *Resolver) Describe(ledger *Ledger, scope *config.ProviderAPIKeyScope, p
 		return g
 	}
 	g.Fingerprint, g.Decision.SpentUSD = fp, rec.SpentUSD
+	if g.Decision.Reason == ReasonPreferSubscription && scope.PlanExhaustedMode() == config.OnPlanExhaustedUseKey {
+		// #4244: the key is the stand-in for the next plan episode, so report
+		// whether it could stand in: an exhausted, capped or expired key
+		// carries that reason, and the report warns before the episode.
+		now := time.Now
+		if r.Now != nil {
+			now = r.Now
+		}
+		d := Decide(DecisionInput{Scope: scope, Repo: repo, Now: now(),
+			SpentUSD: rec.SpentUSD, Exhausted: rec.Exhausted})
+		if d.Reason.Unusable() {
+			d.Allowed = false
+			g.Decision = d
+		}
+	}
 	return g
 }

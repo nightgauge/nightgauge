@@ -320,3 +320,66 @@ func TestRateLimitsRefusesASymlinkedUsageDir(t *testing.T) {
 		t.Errorf("Readings followed a symlinked store file: %+v", got)
 	}
 }
+
+func TestAtLimit(t *testing.T) {
+	at := now()
+	future, past := at.Add(time.Hour).Unix(), at.Add(-time.Hour).Unix()
+	for _, tc := range []struct {
+		name string
+		r    Reading
+		want bool
+	}{
+		{"limited status", Reading{Status: "limited", Utilization: 40, ResetsAt: future}, true},
+		{"utilization at 100", Reading{Status: "unknown", Utilization: 100, ResetsAt: future}, true},
+		{"utilization above 100", Reading{Status: "allowed", Utilization: 104, ResetsAt: future}, true},
+		{"below the limit", Reading{Status: "allowed_warning", Utilization: 99.9, ResetsAt: future}, false},
+		{"reset passed", Reading{Status: "limited", Utilization: 100, ResetsAt: past}, false},
+		{"reset now", Reading{Status: "limited", Utilization: 100, ResetsAt: at.Unix()}, false},
+		{"no reset time", Reading{Status: "limited", Utilization: 100, ResetsAt: 0}, false},
+	} {
+		if got := AtLimit(tc.r, at); got != tc.want {
+			t.Errorf("%s: AtLimit = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLimitedBuckets(t *testing.T) {
+	at := now()
+	store := New(t.TempDir())
+	if got := store.LimitedBuckets(at); len(got) != 0 {
+		t.Fatalf("missing store: LimitedBuckets = %+v, want none", got)
+	}
+	five := reading("five_hour", 100, at.Add(2*time.Hour).Unix(), at)
+	seven := reading("seven_day", 30, at.Add(time.Hour).Unix(), at)
+	seven.Status = "limited"
+	daily := reading("daily", 50, at.Add(time.Hour).Unix(), at)
+	if err := store.Record([]Reading{five, seven, daily}, at); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	got := store.LimitedBuckets(at)
+	if len(got) != 2 || got[0].RateLimitType != "seven_day" || got[1].RateLimitType != "five_hour" {
+		t.Fatalf("LimitedBuckets = %+v, want seven_day then five_hour", got)
+	}
+	tie := reading("aaa_bucket", 100, at.Add(time.Hour).Unix(), at)
+	if err := store.Record([]Reading{tie}, at); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	got = store.LimitedBuckets(at)
+	if len(got) != 3 || got[0].RateLimitType != "aaa_bucket" || got[1].RateLimitType != "seven_day" {
+		t.Fatalf("LimitedBuckets = %+v, want a same-reset tie broken by name", got)
+	}
+	if got := store.LimitedBuckets(at.Add(3 * time.Hour)); len(got) != 0 {
+		t.Fatalf("after every reset: LimitedBuckets = %+v, want none", got)
+	}
+	for name, body := range map[string]string{
+		"garbage":       "{ not json",
+		"wrong version": `{"version":2,"buckets":{"five_hour":{"rateLimitType":"five_hour","utilization":100,"resetsAt":9999999999,"status":"limited","observedAt":"2026-08-19T15:00:00Z"}}}`,
+	} {
+		if err := os.WriteFile(store.Path(), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.LimitedBuckets(at); len(got) != 0 {
+			t.Errorf("%s: LimitedBuckets = %+v, want none", name, got)
+		}
+	}
+}

@@ -298,8 +298,9 @@ func normalizeForJSON(in any) any {
 	}
 }
 
-// renderProviders copies the provider: block with on_exhausted defaulted, so
-// `config show` states the effective mode. cfg is never mutated (#3860).
+// renderProviders copies the provider: block with on_exhausted, prefer and
+// on_plan_exhausted defaulted, so `config show` states the effective
+// modes. cfg is never mutated (#3860).
 func renderProviders(in map[string]*ProviderConfig) map[string]*ProviderConfig {
 	if len(in) == 0 {
 		return nil
@@ -313,6 +314,8 @@ func renderProviders(in map[string]*ProviderConfig) map[string]*ProviderConfig {
 		if pc.APIKey != nil {
 			scope := *pc.APIKey
 			scope.OnExhausted = pc.APIKey.Mode()
+			scope.Prefer = pc.APIKey.PreferMode()
+			scope.OnPlanExhausted = pc.APIKey.PlanExhaustedMode()
 			cp.APIKey = &scope
 		}
 		out[name] = &cp

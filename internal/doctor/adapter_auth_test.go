@@ -29,6 +29,9 @@ type authCase struct {
 	spent     float64
 	exhausted bool
 	now       time.Time
+	// planLimits, when set, is the resolver's PlanLimits and the probe's
+	// plan source, as newAuthProbe wires one resolver for both (#4244).
+	planLimits func(string, time.Time) []providerkey.PlanLimit
 }
 
 const authRepo = "acme/widgets"
@@ -42,7 +45,8 @@ func authProbeFor(t *testing.T, c authCase) adapterProbe {
 		t.Fatal(err)
 	}
 	getenv := func(k string) string { return c.env[k] }
-	res := &providerkey.Resolver{Keys: fakeKeys{c.key}, Getenv: getenv, Now: func() time.Time { return c.now }}
+	res := &providerkey.Resolver{Keys: fakeKeys{c.key}, Getenv: getenv, Now: func() time.Time { return c.now },
+		PlanLimits: c.planLimits}
 	if c.key != "" {
 		fp := keychain.Fingerprint(c.key)
 		if c.spent > 0 {
@@ -63,6 +67,9 @@ func authProbeFor(t *testing.T, c authCase) adapterProbe {
 			return res.Describe(ledger, c.scope, provider, authRepo), c.scope
 		},
 		now: func() time.Time { return c.now },
+	}
+	if c.planLimits != nil {
+		p.auth.plan = res.PlanLimitFor
 	}
 	return p
 }

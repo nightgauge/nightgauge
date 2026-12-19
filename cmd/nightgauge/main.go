@@ -15383,7 +15383,12 @@ func writeAdapterAuth(w io.Writer, a *doctor.AdapterAuth) {
 		if scope == "" {
 			scope = "none"
 		}
-		fmt.Fprintf(w, "        budget: $%.2f of $%.2f spent, $%.2f left · expires %s · scope %s · on_exhausted %s\n",
-			b.SpentUSD, b.CapUSD, b.RemainingUSD, expires, scope, b.OnExhausted)
+		fmt.Fprintf(w, "        budget: $%.2f of $%.2f spent, $%.2f left · expires %s · scope %s · on_exhausted %s"+
+			" · prefer %s · on_plan_exhausted %s\n",
+			b.SpentUSD, b.CapUSD, b.RemainingUSD, expires, scope, b.OnExhausted, b.Prefer, b.OnPlanExhausted)
+		if e := b.PlanEpisode; e != nil {
+			fmt.Fprintf(w, "        plan: bucket %s at its limit until %s; the key has $%.2f of $%.2f left\n",
+				e.Bucket, e.ResetsAt, e.RemainingUSD, b.CapUSD)
+		}
 	}
 }
