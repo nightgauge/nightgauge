@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -651,6 +652,9 @@ type acClause struct {
 	// Joined reports that another clause of the criterion is more than a
 	// command's result, so what this one keeps may continue there (#3501).
 	Joined bool
+	// Earlier are the paths the criterion's preceding clauses name, so a
+	// clause that says "in that file" can be bound to them (#4005).
+	Earlier []string
 }
 
 // acBound is one "<op> value" comparison a criterion states.
@@ -855,10 +859,13 @@ func splitACClauses(text string) []string {
 // than a command's result.
 func parseACClauses(text string) []acClause {
 	var out []acClause
+	var earlier []string
 	pos, afterAnd := 0, false
 	for _, raw := range splitACClauses(text) {
 		c := parseACClause(raw)
 		c.AfterAnd = afterAnd
+		c.Earlier = append([]string(nil), earlier...)
+		earlier = append(earlier, c.Paths...)
 		out = append(out, c)
 		pos += len(raw)
 		sep := acClauseSplitRE.FindString(text[pos:])
@@ -1079,6 +1086,16 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 		// The PR's own description, body or title is not in the diff, so the
 		// diff can neither meet nor contradict it (#3529).
 		return acResult{}
+	}
+	if acLockRangeRE.MatchString(c.Raw) {
+		// The range span is a comparison over resolved versions, never text
+		// to find in the diff (#4005).
+		return acLockfileRange(c, d)
+	}
+	if spans, ok := acNegatedRemovalSpans(c); ok {
+		// "no `X` ... remains in that file" asks for absence from one file,
+		// so no whole-diff reading may answer it (#4005).
+		return acNegatedRemoval(c, spans, d)
 	}
 	switch {
 	case acScopeRE.MatchString(c.Prose) && len(c.Paths) > 0:
@@ -3868,6 +3885,12 @@ func acJudgeOnMerge(c acClause, d *ACDiff) (bool, string) {
 	if preflight.ACAsksAddition(c.Raw) {
 		return false, "undecidable: asks for an addition, which only a new change can deliver"
 	}
+	if acLockRangeRE.MatchString(c.Raw) {
+		return acOnMerge(acLockfileRange(c, d), d)
+	}
+	if spans, ok := acNegatedRemovalSpans(c); ok {
+		return acOnMerge(acNegatedRemoval(c, spans, d), d)
+	}
 	switch {
 	case acIsPreservation(c):
 		// No test state on a merged diff: the judge stays strict (#4219).
@@ -3937,4 +3960,368 @@ func ShortRev(rev string) string {
 		return rev[:12]
 	}
 	return rev
+}
+
+// ---------------------------------------------------------------------------
+// Negative content: negated removals and lockfile ranges (#4005)
+// ---------------------------------------------------------------------------
+
+// acOnMerge converts a branch-rule result to the merged-diff judge's answer:
+// a rule that cannot decide is undecidable, so unmet.
+func acOnMerge(r acResult, d *ACDiff) (bool, string) {
+	switch {
+	case !r.ok:
+		return false, "undecidable: the negative-content clause could not be decided at " + ShortRev(d.ToRev)
+	case r.status == ACUnmet:
+		return false, r.evidence
+	}
+	return true, r.evidence
+}
+
+// acNegatedRemovalSpans returns the spans a negated-removal clause ("no `X`
+// call remains in that file") asks to be gone. ok=false when the clause is
+// not one, or when another reading owns it: a clause that also keeps a span
+// ("`A` remains untouched and no `B` remains") stays with the preservation
+// rule, and one that also asks for an addition is half-answered by absence.
+func acNegatedRemovalSpans(c acClause) ([]string, bool) {
+	spans := preflight.ACNegatedRemovalSpans(c.Raw)
+	if len(spans) == 0 || acIsPreservation(c) || preflight.ACAsksAddition(c.Raw) {
+		return nil, false
+	}
+	return spans, true
+}
+
+// acNegScope resolves the files a negated-removal clause is about: the paths
+// it names, else those the criterion's earlier clauses name ("`F.ts` runs
+// ...; no `X` remains in that file"). A bare file name resolves to the one
+// diffed file with that base name, else to the file at the repository root.
+// ok=false when no file is named or a bare name is ambiguous.
+func acNegScope(c acClause, d *ACDiff) ([]string, bool) {
+	named := c.Paths
+	if len(named) == 0 {
+		named = c.Earlier
+	}
+	if len(named) == 0 {
+		return nil, false
+	}
+	var out []string
+	for _, p := range named {
+		if _, ok := d.Files[p]; ok || strings.Contains(p, "/") {
+			out = append(out, p)
+			continue
+		}
+		switch hits := acBareMatches(p, d); len(hits) {
+		case 0:
+			out = append(out, p)
+		case 1:
+			out = append(out, hits[0])
+		default:
+			return nil, false
+		}
+	}
+	return acUniq(out), true
+}
+
+// acNegSpanMatcher matches a negated-removal span on a line. An identifier
+// span matches as a whole word, so `exec` is not found in `execFileSync(`;
+// any other span matches as acSpanMatcher does.
+func acNegSpanMatcher(tok string) func(string) bool {
+	if acNameSpanRE.MatchString(tok) && !strings.ContainsAny(tok, ".-") {
+		return regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(tok) + `(?:[^A-Za-z0-9_$]|$)`).MatchString
+	}
+	return acSpanMatcher(tok)
+}
+
+// acNegatedRemoval answers "no `X` ... remains" (#4005): met when every span
+// is absent from every scoped file's content on the branch (at ToRev on a
+// merged diff), unmet naming the first line that still holds one. A deleted
+// file holds nothing; a comment line is not code. No resolvable or readable
+// file leaves the clause to the judge. It never reads diff lines, so a
+// changed line elsewhere cannot decide it.
+func acNegatedRemoval(c acClause, spans []string, d *ACDiff) acResult {
+	scope, ok := acNegScope(c, d)
+	if !ok {
+		return acResult{}
+	}
+	matchers := make([]func(string) bool, len(spans))
+	for i, tok := range spans {
+		matchers[i] = acNegSpanMatcher(tok)
+	}
+	var diffed []string
+	for _, p := range scope {
+		f := d.Files[p]
+		if f != nil {
+			diffed = append(diffed, p)
+			if f.Status == "deleted" {
+				continue
+			}
+		}
+		lines, ok := d.lines(p)
+		if !ok {
+			return acResult{}
+		}
+		for i, l := range lines {
+			if acCommentLine(p, l) {
+				continue
+			}
+			for si, match := range matchers {
+				if match(l) {
+					return acAnswer(ACUnmet, fmt.Sprintf("`%s` still present at `%s:%d`", spans[si], p, i+1), diffed...)
+				}
+			}
+		}
+	}
+	where := "on the branch"
+	if d.ToRev != "" {
+		where = "at " + ShortRev(d.ToRev)
+	}
+	return acAnswer(ACMet, fmt.Sprintf("no %s in `%s` %s", acList(spans, 3), strings.Join(scope, "`, `"), where), diffed...)
+}
+
+// acLockRangeRE matches "`F` resolves no `P` version in the range `R`"
+// (#4005): F is a lockfile, P a package, R a comparator set.
+var acLockRangeRE = regexp.MustCompile("(?i)`([^`]+)`\\s+resolves\\s+no\\s+`([^`]+)`\\s+versions?\\s+(?:in|within)\\s+(?:the\\s+range\\s+)?`([^`]+)`")
+
+// acLockFloorRE matches a trailing "every ... entry is V or later" floor.
+var acLockFloorRE = regexp.MustCompile(`(?i)\bevery\b[^;]*?\bentr(?:y|ies)\b[^;]*?\b(?:is|are)\s+v?(\d+\.\d+\.\d+)\s+or\s+(?:later|newer|higher|above)\b`)
+
+var (
+	acSemverRE     = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$`)
+	acComparatorRE = regexp.MustCompile(`^(>=|<=|>|<|=)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$`)
+)
+
+// acComparator is one "<op> version" term of a range.
+type acComparator struct {
+	op, version string
+}
+
+// acParseRange parses a comparator set ("`>= 7.4.0, <= 11.0.7`"): terms
+// separated by commas or spaces, each an optional >=, <=, >, < or = and a
+// MAJOR.MINOR.PATCH[-pre] version. Anything else (`^`, `~`, `||`, x-ranges)
+// is unparsable, so the judge decides rather than a guess.
+func acParseRange(r string) ([]acComparator, bool) {
+	var out []acComparator
+	op := ""
+	for _, f := range strings.Fields(strings.ReplaceAll(r, ",", " ")) {
+		switch f {
+		case ">=", "<=", ">", "<", "=":
+			if op != "" {
+				return nil, false
+			}
+			op = f
+			continue
+		}
+		m := acComparatorRE.FindStringSubmatch(op + f)
+		if m == nil {
+			return nil, false
+		}
+		out = append(out, acComparator{op: m[1], version: m[2]})
+		op = ""
+	}
+	return out, op == "" && len(out) > 0
+}
+
+// acSemverCmp compares two semantic versions; a prerelease sorts below its
+// release. ok=false when either does not parse.
+func acSemverCmp(a, b string) (int, bool) {
+	ma, mb := acSemverRE.FindStringSubmatch(a), acSemverRE.FindStringSubmatch(b)
+	if ma == nil || mb == nil {
+		return 0, false
+	}
+	if c := acCompareValues(ma[1], mb[1]); c != 0 {
+		return c, true
+	}
+	switch {
+	case ma[2] == mb[2]:
+		return 0, true
+	case ma[2] == "":
+		return 1, true
+	case mb[2] == "":
+		return -1, true
+	}
+	pa, pb := strings.Split(ma[2], "."), strings.Split(mb[2], ".")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		x, ex := strconv.Atoi(pa[i])
+		y, ey := strconv.Atoi(pb[i])
+		switch {
+		case ex == nil && ey == nil && x != y:
+			if x < y {
+				return -1, true
+			}
+			return 1, true
+		case ex == nil && ey != nil:
+			return -1, true
+		case ex != nil && ey == nil:
+			return 1, true
+		case pa[i] != pb[i]:
+			if pa[i] < pb[i] {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	switch {
+	case len(pa) < len(pb):
+		return -1, true
+	case len(pa) > len(pb):
+		return 1, true
+	}
+	return 0, true
+}
+
+// acInRange reports whether v satisfies every comparator. ok=false when v or a
+// comparator's version does not parse, so the caller leaves the clause to the
+// judge.
+func acInRange(v string, set []acComparator) (in, ok bool) {
+	for _, cmp := range set {
+		c, ok := acSemverCmp(v, cmp.version)
+		if !ok {
+			return false, false
+		}
+		var holds bool
+		switch cmp.op {
+		case ">=":
+			holds = c >= 0
+		case "<=":
+			holds = c <= 0
+		case ">":
+			holds = c > 0
+		case "<":
+			holds = c < 0
+		default:
+			holds = c == 0
+		}
+		if !holds {
+			return false, true
+		}
+	}
+	return true, true
+}
+
+// acNpmLockfiles are the lockfiles acLockfileRange reads.
+var acNpmLockfiles = map[string]bool{"package-lock.json": true, "npm-shrinkwrap.json": true}
+
+// acNodeModules prefixes every installed package's lockfile key.
+const acNodeModules = "node_modules/"
+
+// acLockEntry is one resolved install of a package in a lockfile.
+type acLockEntry struct {
+	key, version string
+}
+
+// acLockDep is a lockfile v1 `dependencies` entry.
+type acLockDep struct {
+	Version      string               `json:"version"`
+	Dependencies map[string]acLockDep `json:"dependencies"`
+}
+
+// acLockEntries returns every resolved install of pkg in an npm lockfile: each
+// `packages` key (v2/v3) equal to `node_modules/pkg` or ending in
+// `/node_modules/pkg`, else each nested v1 `dependencies` entry. Entries are
+// sorted by key; one without a version (a link) is skipped.
+func acLockEntries(data []byte, pkg string) ([]acLockEntry, bool) {
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+		Dependencies map[string]acLockDep `json:"dependencies"`
+	}
+	if err := json.Unmarshal(data, &lock); err != nil {
+		return nil, false
+	}
+	var out []acLockEntry
+	if len(lock.Packages) > 0 {
+		for k, v := range lock.Packages {
+			if (k == acNodeModules+pkg || strings.HasSuffix(k, "/"+acNodeModules+pkg)) && v.Version != "" {
+				out = append(out, acLockEntry{k, v.Version})
+			}
+		}
+	} else {
+		var walk func(prefix string, deps map[string]acLockDep)
+		walk = func(prefix string, deps map[string]acLockDep) {
+			for name, dep := range deps {
+				key := prefix + acNodeModules + name
+				if name == pkg && dep.Version != "" {
+					out = append(out, acLockEntry{key, dep.Version})
+				}
+				walk(key+"/", dep.Dependencies)
+			}
+		}
+		walk("", lock.Dependencies)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
+	return out, true
+}
+
+// acLockfileRange answers "`F` resolves no `P` version in the range `R`"
+// (#4005) from the versions F resolves for P on the branch: met when none
+// falls in R, unmet naming the entry and version that does. A trailing "every
+// ... entry is V or later" also holds every entry to V. Only npm lockfiles
+// are read; any other file, a missing or unparsable one, an unparsable range
+// or version, or no entry for P leaves the clause to the judge.
+func acLockfileRange(c acClause, d *ACDiff) acResult {
+	loc := acLockRangeRE.FindStringSubmatchIndex(c.Raw)
+	if loc == nil {
+		return acResult{}
+	}
+	file, pkg, rng := c.Raw[loc[2]:loc[3]], c.Raw[loc[4]:loc[5]], c.Raw[loc[6]:loc[7]]
+	// The criterion is untrusted text: a path outside the repository
+	// (`../x/package-lock.json`) is never read.
+	if !acIsPath(file) || filepath.IsAbs(file) || !acNpmLockfiles[filepath.Base(file)] {
+		return acResult{}
+	}
+	set, ok := acParseRange(rng)
+	if !ok {
+		return acResult{}
+	}
+	floor := ""
+	if m := acLockFloorRE.FindStringSubmatch(c.Raw[loc[1]:]); m != nil {
+		floor = m[1]
+	}
+	path := file
+	if _, diffed := d.Files[file]; !diffed && !strings.Contains(file, "/") {
+		if hits := acBareMatches(file, d); len(hits) == 1 {
+			path = hits[0]
+		} else if len(hits) > 1 {
+			return acResult{}
+		}
+	}
+	if f := d.Files[path]; f != nil && f.Status == "deleted" {
+		return acResult{}
+	}
+	lines, ok := d.lines(path)
+	if !ok {
+		return acResult{}
+	}
+	entries, ok := acLockEntries([]byte(strings.Join(lines, "\n")), pkg)
+	if !ok || len(entries) == 0 {
+		return acResult{}
+	}
+	var paths []string
+	if _, diffed := d.Files[path]; diffed {
+		paths = []string{path}
+	}
+	var seen []string
+	for _, e := range entries {
+		in, ok := acInRange(e.version, set)
+		if !ok {
+			return acResult{}
+		}
+		if in {
+			return acAnswer(ACUnmet, fmt.Sprintf("`%s` resolves `%s` %s, inside `%s`", path, e.key, e.version, rng), paths...)
+		}
+		if floor != "" {
+			if below, ok := acSemverCmp(e.version, floor); !ok {
+				return acResult{}
+			} else if below < 0 {
+				return acAnswer(ACUnmet, fmt.Sprintf("`%s` resolves `%s` %s, below %s", path, e.key, e.version, floor), paths...)
+			}
+		}
+		seen = append(seen, e.key+"@"+e.version)
+	}
+	ev := fmt.Sprintf("`%s` resolves `%s` as %s, none in `%s`", path, pkg, acList(seen, 3), rng)
+	if floor != "" {
+		ev += ", all " + floor + " or later"
+	}
+	return acAnswer(ACMet, ev, paths...)
 }

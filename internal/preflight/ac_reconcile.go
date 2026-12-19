@@ -801,12 +801,13 @@ var acAbsenceRE = regexp.MustCompile(`(?i)\bno longer\b|\babsent\b|\bnot present
 // acNegatedRemovalRE matches a clause asking that no instance of a named span
 // remain (#4004): "no `execSync` remains", "No `execSync` or `exec` call
 // remains in `a.ts`", "no `execSync` call with an interpolated `gh` string
-// remains". The gap is words and code spans only, so a comma, colon or dash
-// ends the clause ("No change to `Y`: `X` remains" stays a preservation).
+// remains", "no `X` is left", "no `X` calls are present" (#4005). The gap is
+// words and code spans only, so a comma, colon or dash ends the clause ("No
+// change to `Y`: `X` remains" stays a preservation).
 // An imperative ("Ensure no", "Verify that no") or "so that" may lead it.
 // Group 1 is the gap, which acNegatedRemovals rejects when it starts a new
 // clause ("no flag is added and `X` stays").
-var acNegatedRemovalRE = regexp.MustCompile("(?i)(?:(?:^|[.;:,]\\s*)(?:" + acImperativeVerbs + "\\s+(?:that\\s+)?)?|\\b(?:and|but|so)\\s+(?:that\\s+)?)(?:no|nothing|none of)\\s+(?:\\w[\\w-]*\\s+){0,3}?`[^`]+`((?:\\s*(?:,|\\bor\\b|\\band\\b)\\s*`[^`]+`)*(?:\\s+(?:\\w[\\w-]*|`[^`]+`)){0,10}?)\\s+(?:remains?|stays?)\\b")
+var acNegatedRemovalRE = regexp.MustCompile("(?i)(?:(?:^|[.;:,]\\s*)(?:" + acImperativeVerbs + "\\s+(?:that\\s+)?)?|\\b(?:and|but|so)\\s+(?:that\\s+)?)(?:no|nothing|none of)\\s+(?:\\w[\\w-]*\\s+){0,3}?`[^`]+`((?:\\s*(?:,|\\bor\\b|\\band\\b)\\s*`[^`]+`)*(?:\\s+(?:\\w[\\w-]*|`[^`]+`)){0,10}?)\\s+(?:remains?|stays?|(?:is|are)\\s+(?:left|present))\\b")
 
 // acGapClauseRE finds what starts a new clause in a negated removal's gap:
 // a clause conjunction, or a finite verb ("no flag is added and `X` stays").
@@ -820,8 +821,49 @@ var acGapNounConjRE = regexp.MustCompile(`(?i)\b(?:and|or)\b`)
 var acGapLeadRE = regexp.MustCompile("^(?:\\s*(?:,|\\bor\\b|\\band\\b)\\s*`[^`]+`)*")
 
 // acNegatedRemovals returns the [start, end) offsets of each negated-removal
-// clause in text; end is the end of its "remains"/"stays" verb.
+// clause in text; end is the end of its verb ("remains", "stays", "is left",
+// "are present").
 func acNegatedRemovals(text string) [][]int {
+	var out [][]int
+	for _, m := range acNegatedRemovalMatches(text) {
+		out = append(out, m[:2])
+	}
+	return out
+}
+
+// ACNegatedRemovalSpans returns the code spans each negated-removal clause in
+// text asks to be gone (#4005): the subject span and any spans joined to it by
+// "or", "and" or a comma. A qualifier span later in the subject is not a
+// target: "no `execSync` call with an interpolated `gh` string remains" names
+// `execSync` only. A clause a test covers ("`TestX` verifies no `Y`
+// remains") names none, as ACAsksRemoval does.
+func ACNegatedRemovalSpans(text string) []string {
+	if acCoverVetoes(text) {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(span string) {
+		span = strings.TrimSpace(strings.Trim(span, "`"))
+		if span != "" && !seen[span] {
+			seen[span] = true
+			out = append(out, span)
+		}
+	}
+	for _, m := range acNegatedRemovalMatches(text) {
+		if spans := acCodeSpanRE.FindAllString(text[m[0]:m[2]], -1); len(spans) > 0 {
+			add(spans[len(spans)-1])
+		}
+		for _, span := range acCodeSpanRE.FindAllString(acGapLeadRE.FindString(text[m[2]:m[3]]), -1) {
+			add(span)
+		}
+	}
+	return out
+}
+
+// acNegatedRemovalMatches returns the submatch offsets of each accepted
+// negated-removal clause in text: its gap holds no new clause.
+func acNegatedRemovalMatches(text string) [][]int {
 	var out [][]int
 	for _, m := range acNegatedRemovalRE.FindAllStringSubmatchIndex(text, -1) {
 		gap := text[m[2]:m[3]]
@@ -835,7 +877,7 @@ func acNegatedRemovals(text string) [][]int {
 		if c := acGapNounConjRE.FindStringIndex(rest); c != nil && strings.Contains(raw[c[1]:], "`") {
 			continue
 		}
-		out = append(out, m[:2])
+		out = append(out, m)
 	}
 	return out
 }
