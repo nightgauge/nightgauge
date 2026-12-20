@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // BinDirWriteVerbs are the commands that write, replace or remove a file named
@@ -1970,8 +1973,16 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 			continue
 		}
 		letters := a.val[1:]
-		i := strings.IndexAny(letters, "eEMI")
-		if i < 0 || letters[i] == 'M' || letters[i] == 'I' {
+		i := strings.IndexAny(letters, "eEMIm")
+		if i < 0 {
+			continue
+		}
+		if c := letters[i]; c == 'M' || c == 'I' || c == 'm' {
+			// A cluster-final -I/-M/-m takes the next argument as its value,
+			// as perlOpts reads it, so a later -e is still seen (#4161).
+			if i+1 == len(letters) && j+1 < len(args) {
+				j++
+			}
 			continue
 		}
 		hasProg = true
@@ -2027,7 +2038,14 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 	if e.interpreter("perl", args) {
 		return true
 	}
-	op, ok := firstOperand(perlSkipOptValues(args))
+	// The script operand comes from perlOpts' walk, as the loop inputs do, so
+	// a clustered option's separate value (-wI dir, -wM strict) is never read
+	// as the script (#4161).
+	_, _, opInputs, _ := perlOpts(args)
+	op, ok := shVal{}, len(opInputs) > 0
+	if ok {
+		op = opInputs[0]
+	}
 	if !ok || op.ok && stdinScriptPaths[op.val] {
 		if e.mentions || e.namesBin {
 			return e.deny(perlVerb, stdinProgramReason)
@@ -2051,7 +2069,7 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 		e.arch.progs = append(e.arch.progs, "perl "+op.val)
 	}
 	e.scriptWritten(perlVerb, op)
-	b, read, deny := e.perlScript(op)
+	b, stripped, read, deny := e.perlScript(op)
 	if deny {
 		return true
 	}
@@ -2059,13 +2077,19 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 	// script once per record, as it runs -e text (#4160). An unread script
 	// may run its input, as an unresolved -e program may.
 	loop, seps, inputs := perlLoopOpts(args)
-	if sl, nul := perlShebangLoop(b, perlSkipsText(args)); sl {
-		loop = true
-		if nul {
-			seps = perlRecordSepsNUL
+	// The #! scan sees the decoded text and its NUL-stripped copy: perl's -x
+	// skips a `#!/bin/pe\0rl` decoy line, which stripping alone would make
+	// the first #!…perl line (#4161).
+	skip := perlSkipsText(args)
+	for _, t := range [][]byte{b, stripped} {
+		if sl, nul := perlShebangLoop(t, skip); sl {
+			loop = true
+			if nul {
+				seps = perlRecordSepsNUL
+			}
 		}
 	}
-	if !loop || read && !perlRunsInputRE.Match(b) {
+	if !loop || read && !perlRunsInputRE.Match(b) && !perlRunsInputRE.Match(stripped) {
 		return false
 	}
 	// inputs[0] is the script; the loop reads perl's @ARGV after it.
@@ -2078,7 +2102,8 @@ func (e *binDirEval) perlProgram(args []shVal) bool {
 // perlShebangLoop reports whether a script's #! line, whose interpreter word
 // names perl, carries switches that set a -n/-p loop (perl honours them), and
 // whether they hold any -0 (NUL separators, fail-closed, as perlRecordSepsNUL).
-// perl skips a leading UTF-8 BOM; under -x (skip) it uses the first #! line
+// b is decoded text (perlDecodeScript); a UTF-8 BOM left on it is skipped, as
+// perl skips one. Under -x (skip) it uses the first #! line
 // naming perl, wherever it is (#4160).
 func perlShebangLoop(b []byte, skip bool) (loop, nul bool) {
 	b = bytes.TrimPrefix(b, []byte("\xEF\xBB\xBF"))
@@ -2124,18 +2149,12 @@ func perlShebangOpts(line string) (loop, nul bool) {
 }
 
 // perlSkipsText reports whether perl's options hold -x, which skips the
-// script's leading text to its first #!…perl line. Any x letter in an option
-// cluster counts (fail-closed).
+// script's leading text to its first #!…perl line. It uses perlOpts' walk,
+// so a separate option value (`-I dir -x`) neither ends the scan nor hides a
+// later -x (#4161), and a -C flag or -i suffix never consumes the next one.
 func perlSkipsText(args []shVal) bool {
-	for _, a := range args {
-		if !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" || a.val == "--" {
-			return false
-		}
-		if !strings.HasPrefix(a.val, "--") && strings.ContainsRune(a.val[1:], 'x') {
-			return true
-		}
-	}
-	return false
+	_, _, _, skip := perlOpts(args)
+	return skip
 }
 
 // perlRunsInputRE matches perl program text that can run the text it reads
@@ -2172,6 +2191,13 @@ const (
 // (fail-closed). inputs are the operands after the options: the loop's input
 // when a -e program is given, or the script and then its input when not (#4160).
 func perlLoopOpts(args []shVal) (loop bool, seps string, inputs []shVal) {
+	loop, seps, inputs, _ = perlOpts(args)
+	return loop, seps, inputs
+}
+
+// perlOpts is perlLoopOpts' walk; skip also reports -x (perlSkipsText). Any
+// x letter in an option cluster counts, wherever it sits (fail-closed).
+func perlOpts(args []shVal) (loop bool, seps string, inputs []shVal, skip bool) {
 	seps = perlRecordSeps
 	span := func(s, set string) int {
 		n := 0
@@ -2183,15 +2209,16 @@ func perlLoopOpts(args []shVal) (loop bool, seps string, inputs []shVal) {
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		if !a.ok || !strings.HasPrefix(a.val, "-") || a.val == "-" {
-			return loop, seps, args[j:]
+			return loop, seps, args[j:], skip
 		}
 		if a.val == "--" {
-			return loop, seps, args[j+1:]
+			return loop, seps, args[j+1:], skip
 		}
 		if strings.HasPrefix(a.val, "--") {
 			continue
 		}
 		letters := a.val[1:]
+		skip = skip || strings.IndexByte(letters, 'x') >= 0
 	cluster:
 		for i := 0; i < len(letters); i++ {
 			switch c := letters[i]; {
@@ -2223,16 +2250,17 @@ func perlLoopOpts(args []shVal) (loop bool, seps string, inputs []shVal) {
 			}
 		}
 	}
-	return loop, seps, nil
+	return loop, seps, nil, skip
 }
 
 // perlLoopInput judges the input of a -n/-p loop whose program can run it, or
 // is unresolved (#4019), on the rule sed's executing script follows (#4021): a
 // command naming binDir or NIGHTGAUGE_BIN is denied, wherever its input comes
 // from, so `printf 'cp x DIR/gh' | perl -ne system` is. stdin redirected from
-// a file is denied, as that file is never seen. A pipe is allowed: its writer
-// is a command of the same script, which the guard evaluates. Input-file
-// operands are read by execInputs, as sed's are.
+// a file is denied, as that file is never seen. A piped stdin is tracked in
+// arch.progs, as sed's is: the pipe makes a compound command, which is denied
+// as TOCTOU, since its writer may read a file another command changes (#4161).
+// Input-file operands are read by execInputs, as sed's are.
 func (e *binDirEval) perlLoopInput(verb string, inputs []shVal, seps string) bool {
 	if e.mentions || e.namesBin {
 		return e.deny(verb, "a -n/-p program running its input in a command naming binDir or "+binDirEnvVar)
@@ -2243,8 +2271,11 @@ func (e *binDirEval) perlLoopInput(verb string, inputs []shVal, seps string) boo
 			stdin = true
 		}
 	}
-	if stdin && e.inRedirect {
-		return e.deny(verb, inputRedirectReason)
+	if stdin {
+		if e.inRedirect {
+			return e.deny(verb, inputRedirectReason)
+		}
+		e.arch.progs = append(e.arch.progs, verb+" -")
 	}
 	return e.execInputs(verb, perlVerb, inputs, seps, nil)
 }
@@ -2268,20 +2299,69 @@ const scriptFileMax = 1 << 20
 // perlScript reads a perl script operand (never runs it) and denies one that
 // names binDir or NIGHTGAUGE_BIN. It returns the script text and whether it
 // was read, for the -n/-p loop rule (#4160).
-func (e *binDirEval) perlScript(op shVal) (b []byte, read, deny bool) {
-	b, read, deny = e.readScriptFile(perlVerb, op)
+func (e *binDirEval) perlScript(op shVal) (b, stripped []byte, read, deny bool) {
+	raw, read, deny := e.readScriptFile(perlVerb, op)
 	if deny || !read {
-		return b, read, deny
+		return raw, raw, read, deny
 	}
-	if bytes.Contains(b, []byte(binDirEnvVar)) {
-		return b, read, e.deny(perlVerb, "a script "+e.archivePath(op)+" naming "+binDirEnvVar)
+	// perl decodes a UTF-16 script, with a BOM or without one. The name and
+	// loop checks see the decoded text with NULs dropped, so BOM-less UTF-16
+	// (and UTF-32) ASCII text reads as ASCII (fail-closed, #4161).
+	b = perlDecodeScript(raw)
+	stripped = b
+	if bytes.IndexByte(b, 0) >= 0 {
+		stripped = bytes.ReplaceAll(b, []byte{0}, nil)
+	}
+	has := func(s string) bool { return bytes.Contains(stripped, []byte(s)) }
+	if has(binDirEnvVar) {
+		return b, stripped, read, e.deny(perlVerb, "a script "+e.archivePath(op)+" naming "+binDirEnvVar)
 	}
 	for _, f := range e.forms {
-		if bytes.Contains(b, []byte(f)) {
-			return b, read, e.deny(perlVerb, "a script "+e.archivePath(op)+" naming "+f)
+		if has(f) {
+			return b, stripped, read, e.deny(perlVerb, "a script "+e.archivePath(op)+" naming "+f)
 		}
 	}
-	return b, read, false
+	return b, stripped, read, false
+}
+
+// perlDecodeScript returns a script's text as UTF-8 (#4161): a UTF-8 BOM is
+// dropped, and a UTF-32 (checked first) or UTF-16 BOM, big- or little-endian,
+// decodes the rest. A truncated trailing unit is dropped and an invalid code
+// point becomes U+FFFD. Text with no BOM is returned as it is. perl refuses
+// UTF-32; it is decoded only so the guard fails closed on its text.
+func perlDecodeScript(b []byte) []byte {
+	var width int
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(b, []byte("\xEF\xBB\xBF")):
+		return b[3:]
+	case bytes.HasPrefix(b, []byte{0, 0, 0xFE, 0xFF}):
+		width, order = 4, binary.BigEndian
+	case bytes.HasPrefix(b, []byte{0xFF, 0xFE, 0, 0}):
+		width, order = 4, binary.LittleEndian
+	case bytes.HasPrefix(b, []byte{0xFE, 0xFF}):
+		width, order = 2, binary.BigEndian
+	case bytes.HasPrefix(b, []byte{0xFF, 0xFE}):
+		width, order = 2, binary.LittleEndian
+	default:
+		return b
+	}
+	b = b[width:]
+	out := make([]byte, 0, len(b))
+	if width == 4 {
+		for ; len(b) >= 4; b = b[4:] {
+			out = utf8.AppendRune(out, rune(order.Uint32(b)))
+		}
+		return out
+	}
+	units := make([]uint16, 0, len(b)/2)
+	for ; len(b) >= 2; b = b[2:] {
+		units = append(units, order.Uint16(b))
+	}
+	for _, r := range utf16.Decode(units) {
+		out = utf8.AppendRune(out, r)
+	}
+	return out
 }
 
 // readScriptFile reads a perl or sed script file operand, never running it,
@@ -2315,19 +2395,6 @@ func (e *binDirEval) readScriptFile(verb string, op shVal) (b []byte, read, deny
 		return nil, false, e.deny(verb, "a script "+p+" that cannot be inspected (unreadable or over 1 MiB)")
 	}
 	return b, true, false
-}
-
-// perlSkipOptValues drops the separate value of perl's -I and -M options, so
-// `perl -I lib x.pl` reads x.pl, not lib.
-func perlSkipOptValues(args []shVal) []shVal {
-	out := make([]shVal, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		out = append(out, args[i])
-		if a := args[i]; a.ok && (a.val == "-I" || a.val == "-M" || a.val == "-m") {
-			i++
-		}
-	}
-	return out
 }
 
 // firstOperand is the first argument that is not an option: an interpreter's
