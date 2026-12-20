@@ -18,6 +18,7 @@ import {
 } from "./utils/cloneLayout";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as fs from "node:fs";
 import * as vscode from "vscode";
 import type { PipelineStage } from "@nightgauge/sdk";
 import { getStageLabel, killAllActiveProcesses, setExtensionIsPackaged } from "./utils/skillRunner";
@@ -31,6 +32,11 @@ import { IpcClient } from "./services/IpcClient";
 import { agentCapabilities, resolveExecutionProfile } from "./services/executionProfile";
 import { DemoModeController } from "./services/DemoModeController";
 import { ProjectEventSubscriber } from "./services/ProjectEventSubscriber";
+import {
+  LabelFieldResyncer,
+  defaultLabelFieldResyncDeps,
+  configFolders,
+} from "./utils/labelFieldResync";
 import { setProjectEventSubscriber } from "./commands/autonomousCommands";
 import { EventStreamService } from "./services/EventStreamService";
 import { runMaxConcurrentMigration } from "./utils/maxConcurrentMigration";
@@ -51,6 +57,8 @@ import { beginAgentInstance } from "./services/agentInstance";
  * Extension services — initialized in activate(), used in deactivate().
  */
 let services: ExtensionServices | null = null;
+/** Re-syncs custom fields on label events while the event stream runs (#4091). */
+let labelFieldResyncer: LabelFieldResyncer | null = null;
 
 /**
  * Extension context — promoted to module scope so deactivate() can read globalState.
@@ -437,9 +445,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
           const platformBaseUrl = cfg?.platform?.api_url ?? "https://api.nightgauge.dev";
 
+          // One resyncer per subscriber: getInstance() keeps the first options, so
+          // the callback reads the module variable rather than capturing an instance.
+          labelFieldResyncer ??= new LabelFieldResyncer(
+            logger,
+            defaultLabelFieldResyncDeps(() =>
+              configFolders(
+                (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+                fs.existsSync
+              )
+            )
+          );
           const subscriber = ProjectEventSubscriber.getInstance({
             context,
             logger,
+            // Label change → re-sync project.custom_fields (#4091)
+            onIssueLabelsChanged: (repo, issueNumber) =>
+              labelFieldResyncer?.schedule(repo, issueNumber),
             enabledRepos: [],
             // Wire token refresh so SSE 401s trigger an immediate re-auth (#3711)
             onAuthRequired: () =>
@@ -457,6 +479,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           subscriber.connect(platformBaseUrl, accessToken);
           logger.info("ProjectEventSubscriber started", { platformBaseUrl });
         } else if (event.current === "unauthenticated" || event.current === "error") {
+          labelFieldResyncer?.dispose();
+          labelFieldResyncer = null;
           ProjectEventSubscriber.resetInstance();
           setProjectEventSubscriber(null);
         }
@@ -1011,6 +1035,8 @@ export function deactivate(): void {
   }
 
   // Disconnect project event SSE subscriber (Issue #3025)
+  labelFieldResyncer?.dispose();
+  labelFieldResyncer = null;
   ProjectEventSubscriber.resetInstance();
   setProjectEventSubscriber(null);
 

@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Board custom fields re-sync when labels change.** With the event stream on, adding or
+  removing a label re-syncs the issue's mapped `project.custom_fields` a few seconds later;
+  issues not on the board are ignored and failures are logged with the issue and field
+  (#4091).
+
 ### Fixed
 
 - **A superseded platform health check no longer holds its IPC request open

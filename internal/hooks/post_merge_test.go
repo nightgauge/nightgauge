@@ -99,7 +99,7 @@ func (m *mockBoardSyncer) SyncStatus(_ context.Context, _, _ string, issueNumber
 		return m.err
 	}
 	if !m.onBoard(issueNumber) {
-		// Wrapped the same way ProjectService.findItemID wraps it, so a test
+		// Wrapped the same way ProjectService.FindItemID wraps it, so a test
 		// that stopped matching the real error would fail here too.
 		return fmt.Errorf("%w: issue #%d", gh.ErrIssueNotOnBoard, issueNumber)
 	}
@@ -1209,7 +1209,7 @@ func TestPostMergeRepairMatchesTheRealSentinel(t *testing.T) {
 	fetcher := &mockFetcher{issues: map[string]*types.Issue{
 		"nightgauge/nightgauge#902": {NodeID: "I_node902", Number: 902},
 	}}
-	// Verbatim shape of what findItemID returns, sentinel and all.
+	// Verbatim shape of what FindItemID returns, sentinel and all.
 	board := &mockBoardSyncer{err: fmt.Errorf("%w: issue #%d (%s/%s) on project board %s/%d",
 		gh.ErrIssueNotOnBoard, 902, "nightgauge", "nightgauge", "nightgauge", 3)}
 

@@ -1351,6 +1351,9 @@ nightgauge setup scaffold-tooling --workdir . --select tsconfig,vitest --json
 # Add issue to project board (sets Priority, Size from labels)
 nightgauge project add <issue-number> [--owner ORG] [--project N]
 
+# Re-sync project.custom_fields from current labels; never adds the issue
+nightgauge project sync-fields <issue-number> [--repo owner/name] [--json]
+
 # Add issue and atomically set Status in a single deterministic call
 nightgauge project add <issue-number> --status Ready
 
@@ -1408,6 +1411,17 @@ unknown values fail fast with no side effects. Atomic: a non-zero exit
 indicates either the add or the status assignment failed; the operation is
 idempotent on retry. JSON output (`--json`) includes `"status": "<resolved
 canonical>"` (empty string when the flag is omitted).
+
+**`project sync-fields <N> [--owner ORG] [--repo owner/name] [--project N] [--json]`**:
+re-syncs an issue's `project.custom_fields` from its current labels through the
+same path as `project add`, without adding it. Result `synced`, `not-on-board`
+(nothing written, exit 0), `no-fields` (nothing configured, no network call), or `other-board` (the
+`--repo` board is not the config's own board, whose field IDs `custom_fields` names;
+nothing written).
+A failed write exits non-zero naming the field and issue. `--json` prints
+`issueNumber`, `repo`, `projectNumber`, `result` and `customFields`. The
+extension runs it on `labeled`/`unlabeled` events; see
+[CUSTOM_FIELDS.md](CUSTOM_FIELDS.md).
 
 **`project add --bulk` notes**: When `--bulk` is set, a positional issue number is
 forbidden (mutually exclusive). Issues are added sequentially (deterministic, rate-limit safe).

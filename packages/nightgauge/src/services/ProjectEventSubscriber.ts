@@ -38,6 +38,9 @@ interface ProjectEventPayload {
   pull_request?: { number?: number; html_url?: string };
 }
 
+/** owner/name, validated before an event's repo reaches a subprocess argv (#4091). */
+const REPO_SLUG = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._][A-Za-z0-9._-]*$/;
+
 export interface GitHubUserEvent {
   type: "issue.assigned" | "pull_request.review_requested";
   issueNumber: number;
@@ -58,6 +61,8 @@ export interface ProjectEventSubscriberOptions {
   onSignInRequired?: () => void;
   /** Called when a GitHub event targets the authenticated user (issue.assigned, pr.review_requested). */
   onUserEvent?: (event: GitHubUserEvent) => void;
+  /** Called when an issue's labels change, to re-sync its mapped custom fields (#4091). */
+  onIssueLabelsChanged?: (repo: string, issueNumber: number) => void;
 }
 
 export class ProjectEventSubscriber {
@@ -67,6 +72,8 @@ export class ProjectEventSubscriber {
   private readonly enabledRepos: string[];
   private readonly _onStatusChangedCb: ((repoSlug: string, statuses: string[]) => void) | undefined;
   private readonly _onUserEventCb: ((event: GitHubUserEvent) => void) | undefined;
+  private readonly _onIssueLabelsChangedCb:
+    ((repo: string, issueNumber: number) => void) | undefined;
 
   private readonly _onSseStatusChanged = new vscode.EventEmitter<{
     status: SseStreamStatus;
@@ -88,6 +95,7 @@ export class ProjectEventSubscriber {
     this.enabledRepos = opts.enabledRepos ?? [];
     this._onStatusChangedCb = opts.onStatusChanged;
     this._onUserEventCb = opts.onUserEvent;
+    this._onIssueLabelsChangedCb = opts.onIssueLabelsChanged;
 
     this._sseClient = new PlatformSseClient({
       context: opts.context,
@@ -186,6 +194,20 @@ export class ProjectEventSubscriber {
       }
     }
 
+    // Label change → custom-field re-sync (#4091). The ready invalidation below still runs.
+    if (this._onIssueLabelsChangedCb && payload.repo && payload.type) {
+      const issueNumber = payload.issueNumber ?? payload.issue?.number;
+      if (
+        typeof issueNumber === "number" &&
+        Number.isSafeInteger(issueNumber) &&
+        issueNumber > 0 &&
+        REPO_SLUG.test(payload.repo) &&
+        ProjectEventSubscriber._isLabelEvent(payload.type, payload.action)
+      ) {
+        this._onIssueLabelsChangedCb(payload.repo, issueNumber);
+      }
+    }
+
     const isStatusChange =
       payload.type === "project.statusChanged" ||
       (payload.type === "projects_v2_item.edited" && payload.toStatus != null);
@@ -215,6 +237,16 @@ export class ProjectEventSubscriber {
     this._scheduleAutonomousRescan(payload);
   }
 
+  private static _isLabelEvent(type: string, action: string | undefined): boolean {
+    const t = type.toLowerCase();
+    const a = (action ?? "").toLowerCase();
+    return (
+      t === "issues.labeled" ||
+      t === "issues.unlabeled" ||
+      (t === "issues" && (a === "labeled" || a === "unlabeled"))
+    );
+  }
+
   private static _issueEventToStatuses(
     type: string,
     action: string | undefined,
@@ -229,11 +261,7 @@ export class ProjectEventSubscriber {
     if (t === "issues.reopened" || (t === "issues" && a === "reopened")) {
       return ["done", "ready"];
     }
-    if (
-      t === "issues.labeled" ||
-      t === "issues.unlabeled" ||
-      (t === "issues" && (a === "labeled" || a === "unlabeled"))
-    ) {
+    if (ProjectEventSubscriber._isLabelEvent(type, action)) {
       return ["ready"];
     }
     if (t === "pull_request.closed" || (t === "pull_request" && a === "closed")) {

@@ -242,11 +242,20 @@ write. A manual board edit to a mapped field is overwritten on the next
 `project add`, and each unlabeled mapped field costs one clear mutation per
 issue, including on a first add.
 
-Label changes made after an issue is on the board are not applied
-automatically. To re-sync, re-run `nightgauge project add <N>` (or
-`project add --bulk` with the same filters). Adding an issue that is already on
-the board is a no-op, so the re-run only re-reads the issue's current labels,
-writes the mapped fields again and clears those whose label was removed.
+Label changes made after an issue is on the board are re-synced
+automatically when the VS Code extension's event stream is on
+(`autonomous.event_stream_enabled` and a platform sign-in). Each `labeled` or
+`unlabeled` event runs `nightgauge project sync-fields <N> --repo <owner/name>`
+a few seconds after the last label edit on that issue, so a burst of edits
+makes one sync. The verb writes exactly what `project add` would, including
+clearing a field whose label was removed, and never adds an issue: an issue
+not on the board is ignored. A failed write is logged with the issue number and
+the field name, and does not affect other issues.
+
+Without the event stream, re-sync by hand with
+`nightgauge project sync-fields <N>` or by re-running `nightgauge project add
+<N>` (or `project add --bulk` with the same filters); adding an issue already
+on the board only re-reads its labels and re-writes its mapped fields.
 
 ## Discovery and Setup
 

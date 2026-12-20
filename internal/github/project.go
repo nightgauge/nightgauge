@@ -432,7 +432,7 @@ func (p *ProjectService) SetIterationField(ctx context.Context, itemID, fieldNam
 
 // SyncStatus updates the Status field for an issue identified by number.
 func (p *ProjectService) SyncStatus(ctx context.Context, owner, repo string, issueNumber int, status string) error {
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
+	itemID, err := p.FindItemID(ctx, owner, repo, issueNumber)
 	if err != nil {
 		return err
 	}
@@ -443,7 +443,7 @@ func (p *ProjectService) SyncStatus(ctx context.Context, owner, repo string, iss
 
 // SyncIteration updates the Iteration field for an issue identified by number.
 func (p *ProjectService) SyncIteration(ctx context.Context, owner, repo string, issueNumber int, iteration string) error {
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
+	itemID, err := p.FindItemID(ctx, owner, repo, issueNumber)
 	if err != nil {
 		return err
 	}
@@ -460,7 +460,7 @@ func (p *ProjectService) SyncIteration(ctx context.Context, owner, repo string, 
 
 // SetHours sets the hours estimate field for an issue on the project board.
 func (p *ProjectService) SetHours(ctx context.Context, owner, repo string, issueNumber int, hours float64) error {
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
+	itemID, err := p.FindItemID(ctx, owner, repo, issueNumber)
 	if err != nil {
 		return err
 	}
@@ -478,7 +478,7 @@ func (p *ProjectService) SetHours(ctx context.Context, owner, repo string, issue
 // SetDateFieldByNumber sets a date field on the project item for the given issue number.
 // It resolves the item ID internally — use this from the CLI where only the issue number is known.
 func (p *ProjectService) SetDateFieldByNumber(ctx context.Context, owner, repo string, issueNumber int, fieldName, dateValue string) error {
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
+	itemID, err := p.FindItemID(ctx, owner, repo, issueNumber)
 	if err != nil {
 		return err
 	}
@@ -533,7 +533,7 @@ func (p *ProjectService) UpdateEpicEstimates(ctx context.Context, owner, repo st
 // SetFields sets one or more single-select fields on a project item identified by issue number.
 // fields is a map of field name → option name (e.g. {"Priority": "P0", "Size": "M", "Status": "Ready"}).
 func (p *ProjectService) SetFields(ctx context.Context, owner, repo string, issueNumber int, fields map[string]string) error {
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
+	itemID, err := p.FindItemID(ctx, owner, repo, issueNumber)
 	if err != nil {
 		return err
 	}
@@ -686,7 +686,7 @@ func (p *ProjectService) DriftFix(ctx context.Context) ([]FieldDrift, error) {
 	var fixed []FieldDrift
 	for _, drift := range drifts {
 		owner, repo := splitOwnerRepo(drift.Repo)
-		itemID, findErr := p.findItemID(ctx, owner, repo, drift.IssueNumber)
+		itemID, findErr := p.FindItemID(ctx, owner, repo, drift.IssueNumber)
 		if findErr != nil {
 			continue
 		}
@@ -744,10 +744,10 @@ func (p *ProjectService) SnapshotFields(ctx context.Context) (*FieldsSnapshot, e
 	return snap, nil
 }
 
-// findItemID finds the project item ID for a given issue number.
+// FindItemID finds the project item ID for a given issue number.
 // Uses the issue's projectItems connection for O(1) lookup instead of
 // paginating through all project items.
-func (p *ProjectService) findItemID(ctx context.Context, owner, repo string, issueNumber int) (string, error) {
+func (p *ProjectService) FindItemID(ctx context.Context, owner, repo string, issueNumber int) (string, error) {
 	if err := p.ensureFields(ctx); err != nil {
 		return "", err
 	}
@@ -1247,7 +1247,7 @@ func (p *ProjectService) SetEstimateFromLabels(ctx context.Context, owner, repo 
 		return nil // Already set — do not overwrite
 	}
 
-	itemID, err := p.findItemID(ctx, owner, repo, issueNumber)
+	itemID, err := p.FindItemID(ctx, owner, repo, issueNumber)
 	if err != nil {
 		return err
 	}

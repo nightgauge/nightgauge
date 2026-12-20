@@ -531,6 +531,58 @@ describe("ProjectEventSubscriber", () => {
       }
     });
 
+    // #4091: label events also trigger a custom-field re-sync for the issue.
+    it.each([
+      [{ type: "issues.labeled", repo: "org/repo", issueNumber: 42 }],
+      [{ type: "issues", action: "unlabeled", repo: "org/repo", issue: { number: 42 } }],
+    ])("label event %j calls onIssueLabelsChanged and keeps the ready invalidation", async (ev) => {
+      vi.useFakeTimers();
+      try {
+        mockFetch.mockResolvedValueOnce(makeOkResponse(makeSSEStream([sseChunk("e1", ev)])));
+        const onStatusChanged = vi.fn();
+        const onIssueLabelsChanged = vi.fn();
+        const sub = ProjectEventSubscriber.getInstance({
+          context: makeContext(),
+          logger: makeLogger(),
+          onStatusChanged,
+          onIssueLabelsChanged,
+        });
+        sub.connect("https://api.example.com", "tok");
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(onIssueLabelsChanged).toHaveBeenCalledExactlyOnceWith("org/repo", 42);
+        expect(onStatusChanged).toHaveBeenCalledWith("repo", ["ready"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      [{ type: "issues.closed", repo: "org/repo", issueNumber: 42 }],
+      [{ type: "issues.labeled", repo: "org/repo" }],
+      [{ type: "issues.labeled", issueNumber: 42 }],
+      [{ type: "issues.labeled", repo: "--repo=x/y", issueNumber: 42 }],
+      [{ type: "issues.labeled", repo: "org/repo", issueNumber: -1 }],
+    ])("event %j does not call onIssueLabelsChanged", async (ev) => {
+      vi.useFakeTimers();
+      try {
+        mockFetch.mockResolvedValueOnce(makeOkResponse(makeSSEStream([sseChunk("e1", ev)])));
+        const onIssueLabelsChanged = vi.fn();
+        const sub = ProjectEventSubscriber.getInstance({
+          context: makeContext(),
+          logger: makeLogger(),
+          onStatusChanged: vi.fn(),
+          onIssueLabelsChanged,
+        });
+        sub.connect("https://api.example.com", "tok");
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(onIssueLabelsChanged).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("pull_request.closed merged=true routes to fast path with ['in-review', 'done']", async () => {
       vi.useFakeTimers();
       try {

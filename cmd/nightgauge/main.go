@@ -3805,6 +3805,7 @@ func projectCmd() *cobra.Command {
 	}
 	cmd.AddCommand(
 		projectAddCmd(),
+		projectSyncFieldsCmd(),
 		projectSyncStatusCmd(),
 		projectSyncIterationCmd(),
 		projectSetHoursCmd(),

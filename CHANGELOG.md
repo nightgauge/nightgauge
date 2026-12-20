@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **Board custom fields follow label changes.** New `nightgauge project sync-fields <N>`
+  re-syncs `project.custom_fields` from an issue's current labels without adding it to the
+  board, and the VS Code extension runs it on every `labeled`/`unlabeled` event from the
+  platform event stream (#4091).
+
 ### Changed
 
 - **A #1608 commit-contract halt now has its own terminal kind.** When feature-validate

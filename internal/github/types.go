@@ -860,7 +860,7 @@ type AddProjectV2ItemByIdInput struct {
 	ContentID graphql.ID `json:"contentId"`
 }
 
-// --- Project Item Lookup (for findItemID) ---
+// --- Project Item Lookup (for FindItemID) ---
 
 // issueProjectItemsQuery looks up an issue's project board item ID directly
 // via the issue's projectItems connection. This is O(1) vs the old approach
