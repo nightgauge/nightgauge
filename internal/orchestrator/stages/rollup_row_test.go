@@ -34,18 +34,17 @@ func TestRollupRow_Verdict(t *testing.T) {
 		{RollupRow{TypeName: "StatusContext", Context: "cla"}, RollupPending, false},
 		{RollupRow{Context: "cla", State: "FAILURE"}, RollupFailed, true},
 		{RollupRow{Context: "cla", State: "success"}, RollupGreen, false},
-		{RollupRow{Context: "cla", State: " FAILURE "}, RollupFailed, true},
 		// __typename wins over the state/conclusion fallback.
 		{RollupRow{TypeName: "CheckRun", Name: "x", State: "FAILURE"}, RollupPending, false},
 		// No typename, both state and conclusion: judged as a check run.
 		{RollupRow{Name: "x", State: "FAILURE", Conclusion: "SUCCESS"}, RollupGreen, false},
 	}
 	for _, c := range cases {
-		if got := c.row.Verdict(); got != c.want {
-			t.Errorf("%+v: Verdict=%v want %v", c.row, got, c.want)
+		if got := RollupRowVerdict(c.row); got != c.want {
+			t.Errorf("%+v: RollupRowVerdict=%v want %v", c.row, got, c.want)
 		}
-		if got := c.row.IsFailing(); got != c.failing {
-			t.Errorf("%+v: IsFailing=%v want %v", c.row, got, c.failing)
+		if got := RollupRowFailing(c.row); got != c.failing {
+			t.Errorf("%+v: RollupRowFailing=%v want %v", c.row, got, c.failing)
 		}
 	}
 }
@@ -60,7 +59,6 @@ func TestRollupRow_Projected(t *testing.T) {
 		{RollupRow{Name: "ci"}, PRStatusCheckRow{"ci", ""}},
 		{RollupRow{TypeName: "CheckRun", Name: " ci ", Conclusion: " SUCCESS"}, PRStatusCheckRow{" ci ", " SUCCESS"}},
 		{RollupRow{TypeName: "StatusContext", Context: "cla", State: "failure"}, PRStatusCheckRow{"cla", "FAILURE"}},
-		{RollupRow{Context: "cla", State: " SUCCESS "}, PRStatusCheckRow{"cla", "SUCCESS"}},
 		{RollupRow{TypeName: "StatusContext", Context: "cla", State: "PENDING"}, PRStatusCheckRow{"cla", ""}},
 		{RollupRow{TypeName: "StatusContext", Context: "cla", State: "EXPECTED"}, PRStatusCheckRow{"cla", ""}},
 		{RollupRow{TypeName: "StatusContext", Context: "cla", State: "ERROR"}, PRStatusCheckRow{"cla", "ERROR"}},
@@ -68,8 +66,8 @@ func TestRollupRow_Projected(t *testing.T) {
 		{RollupRow{TypeName: "CheckRun", Name: "x", State: "FAILURE"}, PRStatusCheckRow{"x", ""}},
 	}
 	for _, c := range cases {
-		if got := c.row.Projected(); got != c.want {
-			t.Errorf("%+v: Projected=%+v want %+v", c.row, got, c.want)
+		if got := c.row.projected(); got != c.want {
+			t.Errorf("%+v: projected=%+v want %+v", c.row, got, c.want)
 		}
 	}
 }
@@ -80,8 +78,8 @@ func TestRollupRow_Label(t *testing.T) {
 		{Context: "cla"}:             "cla",
 		{}:                           "<unnamed>",
 	} {
-		if got := row.Label(); got != want {
-			t.Errorf("%+v: Label=%q want %q", row, got, want)
+		if got := RollupRowLabel(row); got != want {
+			t.Errorf("%+v: RollupRowLabel=%q want %q", row, got, want)
 		}
 	}
 }

@@ -483,7 +483,7 @@ func formatPending(names []string) string {
 // summarizeChecks reduces the rollup to a single state: any failed row is
 // terminal-failed; any in-flight row keeps the wait pending, and its label is
 // returned; otherwise all checks are complete-and-green. Each row is judged by
-// the shared stages.RollupRow.Verdict(), so a commit status is read by its state (#3026).
+// the shared stages.RollupRowVerdict, so a commit status is read by its state (#3026).
 func summarizeChecks(rows []statusCheckRollupEntry) (checksState, []string) {
 	// An empty rollup right after a push means the new head's runs have not
 	// registered yet — treat it as PENDING (not
@@ -496,11 +496,11 @@ func summarizeChecks(rows []statusCheckRollupEntry) (checksState, []string) {
 	}
 	var pending []string
 	for _, c := range rows {
-		switch c.Verdict() {
+		switch pmstages.RollupRowVerdict(c.RollupRow) {
 		case checksFailed:
 			return checksFailed, nil
 		case checksPending:
-			pending = append(pending, c.Label())
+			pending = append(pending, pmstages.RollupRowLabel(c.RollupRow))
 		}
 	}
 	if len(pending) > 0 {

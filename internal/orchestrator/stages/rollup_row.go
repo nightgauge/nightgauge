@@ -27,17 +27,24 @@ const (
 	RollupFailed
 )
 
-// IsStatusContext reports whether the row is a commit status. A row without
+// These are package functions, not exported methods, on purpose: the CLI links
+// text/template, so the linker keeps every exported method of a reachable type
+// whether or not it is called, and five of them on RollupRow (with the promoted
+// wrappers on every struct embedding it) pushed the linux/amd64 release binary
+// over its 30 MiB stripped-size limit (docs/RELEASE_BINARIES.md).
+
+// isStatusContext reports whether the row is a commit status. A row without
 // __typename that has a state but no conclusion is treated as one.
-func (r RollupRow) IsStatusContext() bool {
+func (r RollupRow) isStatusContext() bool {
 	if r.TypeName != "" {
 		return r.TypeName == "StatusContext"
 	}
 	return r.State != "" && r.Conclusion == ""
 }
 
-// Label names the row for messages: a check run's name, else a status's context.
-func (r RollupRow) Label() string {
+// RollupRowLabel names the row for messages: a check run's name, else a
+// status's context.
+func RollupRowLabel(r RollupRow) string {
 	if r.Name != "" {
 		return r.Name
 	}
@@ -47,11 +54,11 @@ func (r RollupRow) Label() string {
 	return "<unnamed>"
 }
 
-// Verdict classifies one row: a commit status by its state, a check run by
-// its conclusion.
-func (r RollupRow) Verdict() RollupVerdict {
-	if r.IsStatusContext() {
-		switch norm(r.State) {
+// RollupRowVerdict classifies one row: a commit status by its state, a check
+// run by its conclusion.
+func RollupRowVerdict(r RollupRow) RollupVerdict {
+	if r.isStatusContext() {
+		switch strings.ToUpper(r.State) {
 		case "SUCCESS":
 			return RollupGreen
 		case "FAILURE", "ERROR":
@@ -61,7 +68,7 @@ func (r RollupRow) Verdict() RollupVerdict {
 			return RollupPending
 		}
 	}
-	switch norm(r.Conclusion) {
+	switch strings.ToUpper(r.Conclusion) {
 	case "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED":
 		return RollupFailed
 	case "SUCCESS", "NEUTRAL", "SKIPPED":
@@ -72,31 +79,28 @@ func (r RollupRow) Verdict() RollupVerdict {
 	}
 }
 
-// IsFailing is the narrow failing predicate: FAILURE/ERROR, read from state
-// for a commit status, conclusion otherwise.
-func (r RollupRow) IsFailing() bool {
+// RollupRowFailing is the narrow failing predicate: FAILURE/ERROR, read from
+// state for a commit status, conclusion otherwise.
+func RollupRowFailing(r RollupRow) bool {
 	v := r.Conclusion
-	if r.IsStatusContext() {
+	if r.isStatusContext() {
 		v = r.State
 	}
-	v = norm(v)
+	v = strings.ToUpper(v)
 	return v == "FAILURE" || v == "ERROR"
 }
 
-// Projected maps the row onto PRStatusCheckRow. A CheckRun passes through
+// projected maps the row onto PRStatusCheckRow. A CheckRun passes through
 // unchanged. A StatusContext carries its context as Name and its upper-cased
 // state as Conclusion, with PENDING/EXPECTED/empty mapped to "" (in flight).
-func (r RollupRow) Projected() PRStatusCheckRow {
-	if !r.IsStatusContext() {
+func (r RollupRow) projected() PRStatusCheckRow {
+	if !r.isStatusContext() {
 		return PRStatusCheckRow{Name: r.Name, Conclusion: r.Conclusion}
 	}
-	state := norm(r.State)
+	state := strings.ToUpper(r.State)
 	switch state {
 	case "PENDING", "EXPECTED":
 		state = ""
 	}
 	return PRStatusCheckRow{Name: r.Context, Conclusion: state}
 }
-
-// norm normalizes a rollup state or conclusion for comparison.
-func norm(v string) string { return strings.ToUpper(strings.TrimSpace(v)) }

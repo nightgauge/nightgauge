@@ -120,7 +120,7 @@ func (a *CICheckTransientlyFailed) Execute(ctx context.Context, failure StageFai
 	// 2. Require exactly one FAILURE/ERROR check.
 	var failed []statusCheckRollupEntry
 	for _, e := range snap.StatusCheckRollup {
-		if e.IsFailing() {
+		if pmstages.RollupRowFailing(e.RollupRow) {
 			failed = append(failed, e)
 		}
 	}

@@ -308,7 +308,7 @@ func withRequiredCheckEvidence(reason string, snap PRViewSnapshot) string {
 }
 
 // PRStatusCheckRow is the projection of one GitHub statusCheckRollup entry.
-// Both union members project into it (RollupRow.Projected): a CheckRun keeps
+// Both union members project into it (RollupRow.projected): a CheckRun keeps
 // its name and conclusion; a StatusContext carries its context as Name and its
 // state as Conclusion, with PENDING/EXPECTED read as in flight (#4272).
 type PRStatusCheckRow struct {
@@ -1994,7 +1994,7 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		HeadRefName:      raw.HeadRefName,
 	}
 	for _, row := range raw.StatusCheckRollup {
-		snap.StatusCheckRollup = append(snap.StatusCheckRollup, row.Projected())
+		snap.StatusCheckRollup = append(snap.StatusCheckRollup, row.projected())
 	}
 	// The required set is read only when it can change the verdict: an OPEN
 	// PR that GitHub still holds BLOCKED/UNSTABLE (#1891). A read failure

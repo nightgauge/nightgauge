@@ -160,7 +160,7 @@ punts `ci-wait-timeout` (#3063).
 
 The rollup holds check runs and commit statuses (such as `cla`). The runner
 reads a commit status by its context and state, and treats `PENDING`/`EXPECTED`
-as still running (`RollupRow.Projected` in
+as still running (`RollupRow.projected` in
 `internal/orchestrator/stages/rollup_row.go`, #4272). So a failing status ends
 the wait and punts, and a required status counts as present.
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
+	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
 
@@ -161,8 +162,8 @@ func TestStatusCheckRollupEntry_DecodesEmbeddedRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := snap.StatusCheckRollup
-	if len(rows) != 2 || rows[0].Label() != "cla" || !rows[0].IsFailing() ||
-		rows[1].Label() != "ci" || rows[1].Verdict() != checksGreen || rows[1].DetailsURL != "u" {
+	if len(rows) != 2 || pmstages.RollupRowLabel(rows[0].RollupRow) != "cla" || !pmstages.RollupRowFailing(rows[0].RollupRow) ||
+		pmstages.RollupRowLabel(rows[1].RollupRow) != "ci" || pmstages.RollupRowVerdict(rows[1].RollupRow) != checksGreen || rows[1].DetailsURL != "u" {
 		t.Fatalf("decoded %+v", rows)
 	}
 }
