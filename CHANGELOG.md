@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- pr-merge now reads commit statuses (`StatusContext` rows) in a PR's
+  `statusCheckRollup` by their context and state. A required status context
+  was reported absent and its state ignored, so a failing status was waited
+  on as pending; it now counts as failing, and a pending one as in flight
+  (#4262).
 - The post-merge partial-delivery comment no longer reports a criterion as
   unmet because of an unchecked copy inside a `<details>` block, such as
   issue-refine's "Original Issue (before refinement)" archive. Checkboxes in

@@ -308,9 +308,29 @@ func withRequiredCheckEvidence(reason string, snap PRViewSnapshot) string {
 }
 
 // PRStatusCheckRow is the projection of one GitHub statusCheckRollup entry.
+// Both union members project into it: a CheckRun's name/conclusion, and a
+// commit status's (StatusContext) context/state (#4262).
 type PRStatusCheckRow struct {
 	Name       string
 	Conclusion string // SUCCESS | FAILURE | ERROR | NEUTRAL | SKIPPED | "" (in-flight)
+}
+
+// statusCheckRowOf projects one decoded statusCheckRollup row. A StatusContext
+// (by __typename, or, without one, a set state and an empty conclusion — the
+// rule recovery.statusCheckRollupEntry uses, #3026) is named by its context and
+// concluded by its upper-cased state, with PENDING/EXPECTED read as in flight.
+// A CheckRun passes through unchanged (#4262).
+func statusCheckRowOf(typename, name, conclusion, context, state string) PRStatusCheckRow {
+	isStatus := typename == "StatusContext" ||
+		(typename == "" && state != "" && conclusion == "")
+	if !isStatus {
+		return PRStatusCheckRow{Name: name, Conclusion: conclusion}
+	}
+	st := strings.ToUpper(strings.TrimSpace(state))
+	if st == "PENDING" || st == "EXPECTED" {
+		st = ""
+	}
+	return PRStatusCheckRow{Name: context, Conclusion: st}
 }
 
 // ghClient abstracts the `gh` shell-out so tests can inject deterministic
@@ -1979,8 +1999,11 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		HeadRefName       string `json:"headRefName"`
 		BaseRefName       string `json:"baseRefName"`
 		StatusCheckRollup []struct {
+			Typename   string `json:"__typename"`
 			Name       string `json:"name"`
 			Conclusion string `json:"conclusion"`
+			Context    string `json:"context"`
+			State      string `json:"state"`
 		} `json:"statusCheckRollup"`
 	}
 	if err := json.Unmarshal(stdout, &raw); err != nil {
@@ -1994,10 +2017,8 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		HeadRefName:      raw.HeadRefName,
 	}
 	for _, row := range raw.StatusCheckRollup {
-		snap.StatusCheckRollup = append(snap.StatusCheckRollup, PRStatusCheckRow{
-			Name:       row.Name,
-			Conclusion: row.Conclusion,
-		})
+		snap.StatusCheckRollup = append(snap.StatusCheckRollup,
+			statusCheckRowOf(row.Typename, row.Name, row.Conclusion, row.Context, row.State))
 	}
 	// The required set is read only when it can change the verdict: an OPEN
 	// PR that GitHub still holds BLOCKED/UNSTABLE (#1891). A read failure
