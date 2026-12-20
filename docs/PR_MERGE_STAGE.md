@@ -158,6 +158,12 @@ punts `ci-wait-timeout` (#3063).
 
 ### Bounded CI wait (Issue #297)
 
+The rollup holds check runs and commit statuses (such as `cla`). The runner
+reads a commit status by its context and state, and treats `PENDING`/`EXPECTED`
+as still running (`RollupRow.Projected` in
+`internal/orchestrator/stages/rollup_row.go`, #4272). So a failing status ends
+the wait and punts, and a required status counts as present.
+
 pr-merge starts **immediately** after pr-create, so on repos whose CI takes
 minutes (the dogfood workspace ~10 min) the PR's first snapshot is `BLOCKED`/`UNSTABLE` with
 still-running checks. Pre-#297 the runner punted `dirty-merge-state: BLOCKED` on

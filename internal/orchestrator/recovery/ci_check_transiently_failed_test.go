@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -148,5 +149,20 @@ func TestAction_CICheckTransientlyFailed_CommitStatusFailureCounts(t *testing.T)
 				t.Errorf("Reason = %q, want it to contain %q", res.Reason, c.wantReason)
 			}
 		})
+	}
+}
+
+// The embedded shared RollupRow must still decode from gh JSON (#4272).
+func TestStatusCheckRollupEntry_DecodesEmbeddedRow(t *testing.T) {
+	var snap prChecksSnapshot
+	raw := `{"statusCheckRollup":[{"context":"cla","state":"FAILURE"},` +
+		`{"__typename":"CheckRun","name":"ci","conclusion":"SUCCESS","detailsUrl":"u"}]}`
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatal(err)
+	}
+	rows := snap.StatusCheckRollup
+	if len(rows) != 2 || rows[0].Label() != "cla" || !rows[0].IsFailing() ||
+		rows[1].Label() != "ci" || rows[1].Verdict() != checksGreen || rows[1].DetailsURL != "u" {
+		t.Fatalf("decoded %+v", rows)
 	}
 }

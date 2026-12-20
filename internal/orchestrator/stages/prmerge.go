@@ -308,6 +308,9 @@ func withRequiredCheckEvidence(reason string, snap PRViewSnapshot) string {
 }
 
 // PRStatusCheckRow is the projection of one GitHub statusCheckRollup entry.
+// Both union members project into it (RollupRow.Projected): a CheckRun keeps
+// its name and conclusion; a StatusContext carries its context as Name and its
+// state as Conclusion, with PENDING/EXPECTED read as in flight (#4272).
 type PRStatusCheckRow struct {
 	Name       string
 	Conclusion string // SUCCESS | FAILURE | ERROR | NEUTRAL | SKIPPED | "" (in-flight)
@@ -1972,16 +1975,13 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		return PRViewSnapshot{}, normalizeGhError(err)
 	}
 	var raw struct {
-		State             string `json:"state"`
-		Mergeable         string `json:"mergeable"`
-		MergeStateStatus  string `json:"mergeStateStatus"`
-		ReviewDecision    string `json:"reviewDecision"`
-		HeadRefName       string `json:"headRefName"`
-		BaseRefName       string `json:"baseRefName"`
-		StatusCheckRollup []struct {
-			Name       string `json:"name"`
-			Conclusion string `json:"conclusion"`
-		} `json:"statusCheckRollup"`
+		State             string      `json:"state"`
+		Mergeable         string      `json:"mergeable"`
+		MergeStateStatus  string      `json:"mergeStateStatus"`
+		ReviewDecision    string      `json:"reviewDecision"`
+		HeadRefName       string      `json:"headRefName"`
+		BaseRefName       string      `json:"baseRefName"`
+		StatusCheckRollup []RollupRow `json:"statusCheckRollup"`
 	}
 	if err := json.Unmarshal(stdout, &raw); err != nil {
 		return PRViewSnapshot{}, fmt.Errorf("parse gh pr view JSON: %w", err)
@@ -1994,10 +1994,7 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		HeadRefName:      raw.HeadRefName,
 	}
 	for _, row := range raw.StatusCheckRollup {
-		snap.StatusCheckRollup = append(snap.StatusCheckRollup, PRStatusCheckRow{
-			Name:       row.Name,
-			Conclusion: row.Conclusion,
-		})
+		snap.StatusCheckRollup = append(snap.StatusCheckRollup, row.Projected())
 	}
 	// The required set is read only when it can change the verdict: an OPEN
 	// PR that GitHub still holds BLOCKED/UNSTABLE (#1891). A read failure
