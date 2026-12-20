@@ -14,6 +14,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- Resolving a workspace root no longer runs `git config` again for a directory
+  it has already checked: each directory's origin owner is looked up once per
+  process, so repeated workspace-store lookups under a sibling manifest spawn
+  no git.
+
 ### Fixed
 
 - The post-merge partial-delivery comment no longer reports a criterion as
