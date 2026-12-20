@@ -16,6 +16,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
+  the version-downgrade gate parses versions with a package-local parser
+  fuzz-tested against the library, cutting 40,964 stripped bytes (#4278).
 - pr-merge in this repository now waits up to 30 minutes for CI instead of
   10, so a slow but passing `Go build & test` job no longer parks the pull
   request In review with `ci-wait-timeout` (#4275).
