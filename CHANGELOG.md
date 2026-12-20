@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- pr-merge in this repository now waits up to 30 minutes for CI instead of
+  10, so a slow but passing `Go build & test` job no longer parks the pull
+  request In review with `ci-wait-timeout` (#4275).
+
 ### Fixed
 
 - pr-merge now reads commit statuses (such as `cla`) by their context and
