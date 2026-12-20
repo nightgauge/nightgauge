@@ -238,3 +238,26 @@ func TestMergePRWithStrategyPinsNothing(t *testing.T) {
 		t.Errorf("expectedHeadOid = %v, want none", f.expected)
 	}
 }
+
+// BEHAVIOURAL RED-PROOF: never take the lock and parallel direct merges race;
+// take it before the queue branch and enqueues wait for each other.
+func TestDirectMergeLockIsTakenOnlyWithoutAQueue(t *testing.T) {
+	for _, queue := range []bool{false, true} {
+		f := newPinFake(t, queue)
+		if queue {
+			f.after["enqueue"] = func(f *pinFake) { f.state = "MERGED" }
+		}
+		s := f.service()
+		var locked, unlocked []string
+		s.DirectMergeLock = func(base string) func() {
+			locked = append(locked, base)
+			return func() { unlocked = append(unlocked, base) }
+		}
+		if _, err := s.MergePRAtHead(context.Background(), "PR_7", "SQUASH", pinnedHead); err != nil {
+			t.Fatalf("queue=%v: %v", queue, err)
+		}
+		if want := map[bool]int{false: 1, true: 0}[queue]; len(locked) != want || len(unlocked) != want {
+			t.Errorf("queue=%v: locked %v unlocked %v", queue, locked, unlocked)
+		}
+	}
+}

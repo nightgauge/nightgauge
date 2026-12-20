@@ -22,18 +22,27 @@ func (p *stubProvider) Decide(_ context.Context, _ string, bounded string) ([]by
 }
 
 type recordedActions struct {
-	calls []string
-	err   error
+	// noIssue makes FileDefect return no issue number.
+	noIssue bool
+	calls   []string
+	err     error
 }
 
 func (a *recordedActions) ReleaseWithSteer(_ context.Context, e Event, steer string) error {
 	a.calls = append(a.calls, "release:"+steer)
 	return a.err
 }
-func (a *recordedActions) FileDefect(_ context.Context, e Event, d Defect, _ string) error {
+func (a *recordedActions) FileDefect(_ context.Context, e Event, d Defect, _ string) (int, error) {
 	a.calls = append(a.calls, "file:"+d.Title)
-	return a.err
+	return a.filed(), a.err
 }
+func (a *recordedActions) filed() int {
+	if a.noIssue {
+		return 0
+	}
+	return 42
+}
+
 func (a *recordedActions) FoldDefect(_ context.Context, e Event, target int, note string) error {
 	a.calls = append(a.calls, "fold:"+note)
 	return a.err
@@ -181,3 +190,58 @@ func TestAFailedModelCallIsNotADecision(t *testing.T) {
 		t.Fatalf("retry after a failed call: %v", err)
 	}
 }
+
+// A seeded credential reaches neither the prompt, the record nor a card.
+//
+// BEHAVIOURAL RED-PROOF: drop the redaction on either side and it appears.
+func TestACredentialCrossesNeitherSideOfTheModel(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("Z9y8", 9)
+	e := Event{Kind: EventReviewCap, Repo: "octocat/acme", Issue: 7, Detail: "push failed with " + secret}
+	prompt := BuildContext(e, []Record{{Name: "tail " + secret, Text: "token=" + secret}}, Issue{Title: secret, Body: secret})
+	if strings.Contains(prompt, secret) {
+		t.Fatal("the credential reached the prompt")
+	}
+
+	ans, err := json.Marshal(Answer{Decision: DecisionFileDefect, Rationale: "saw " + secret,
+		Defect: &Defect{Title: "leak " + secret, Body: "it was " + secret, Type: "bug", Priority: "high", Size: "S"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := &leakActions{}
+	store := &leakStore{}
+	s := &Stage{Provider: leakProvider(ans), Actions: actions, Store: store}
+	rec, err := s.Handle(context.Background(), e, nil, Issue{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Outcome != OutcomeFailed {
+		t.Fatalf("outcome = %s: a defect with no issue is not acted", rec.Outcome)
+	}
+	for name, text := range map[string]string{"record": store.written, "action": actions.seen, "card": actions.card} {
+		if text == "" || strings.Contains(text, secret) {
+			t.Errorf("%s = %q: want it written and free of the credential", name, text)
+		}
+	}
+}
+
+type leakProvider []byte
+
+func (p leakProvider) Decide(context.Context, string, string) ([]byte, error) { return p, nil }
+
+type leakStore struct{ written string }
+
+func (s *leakStore) Exists(Event) (bool, error) { return false, nil }
+func (s *leakStore) Write(_ Event, data []byte) error {
+	s.written = string(data)
+	return nil
+}
+
+type leakActions struct{ seen, card string }
+
+func (a *leakActions) ReleaseWithSteer(context.Context, Event, string) error { return nil }
+func (a *leakActions) FoldDefect(context.Context, Event, int, string) error  { return nil }
+func (a *leakActions) FileDefect(_ context.Context, e Event, d Defect, why string) (int, error) {
+	a.seen = e.Detail + d.Title + d.Body + why
+	return 0, nil
+}
+func (a *leakActions) RaiseOwnerCard(_ Event, title, body string) { a.card = title + body }

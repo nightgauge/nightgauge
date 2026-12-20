@@ -777,27 +777,33 @@ loop reached, so its observed set is complete.
   the trip instant, so a card a human resolved never suppresses the next trip's.
   `autoResolveFleetCards` runs at the top of each scheduler cycle. It retracts
   the card only when one read shows the fleet `running`, no machine halt
-  latched, and the breaker not tripped. The breaker is still cleared only by
+  latched, and the breaker not tripped, and the store confirms inside its
+  critical section (`AutoResolveKeyIf`) that the breaker has not tripped again
+  since that read. The breaker is still cleared only by
   the operator's Resume; this notices that Resume happened. Quota cooldowns
   raise no card: they clear themselves at the bucket's reset.
 - **`dependabot-red`** (`dependabot-red:<owner/repo>#<N>`) is standing, with
-  the failing check names, or the foreign commit, as its fingerprint. The
-  Dependabot supervisor raises it for a PR whose failures are not all green on
-  its base, and for one with a commit that is not Dependabot's. A remembered
-  red verdict counts as observed. It is retracted
-  with `AutoResolveUnobserved` only after a pass that read every repository and
-  every Dependabot PR without an error.
+  the failing check names, the foreign commit or the failed merge as its
+  fingerprint. The Dependabot supervisor raises it for a PR with a failure
+  main was not seen fixing since the cut, one with a commit that is not
+  Dependabot's, and one whose merge failed. A remembered verdict counts as
+  observed. It is retracted with `AutoResolveUnobserved`; a repository or PR
+  that could not be read protects that repository's cards and no others.
 - **`self-update-mismatch`** (`self-update-mismatch:fleet`) is a standing
-  `blocking_fleet` card: an installed build did not verify after the restart
-  (the CLI, the extension's bundled binary or the skills; no `code` on `PATH`
-  counts), or the daemon could not restart into it. The card owns the standing
-  admission hold, so a later build's failed install lifts neither. Its Resume
-  option binds `autonomous.resume`, which lifts that hold and never a drain. A
-  restart into a build that verifies retracts it.
+  `blocking_fleet` card, fingerprinted by build and attempt: an installed build
+  did not verify (the CLI and the files shipped beside it, the extension's
+  bundled binary or the skills; no `code` on `PATH` counts), half installed, or
+  could not be restarted into. The card owns the standing admission hold, so a
+  later build's failed install lifts neither. Its only option binds
+  `selfUpdate.verifyInstalled`: daemon-only, no arguments, accepted only from
+  this card. A failure leaves the card open and admission held. A build other
+  than the running one is restarted into, and verifying there retracts the
+  card. No resume lifts the hold.
 - **`self-update-install-failed`** (`self-update-install-failed:fleet`) is a
   standing `fyi` card, fingerprinted by the tag: a published build this machine
-  could not install. It places no hold and lifts only its own check's drain.
-  An install that succeeds retracts it.
+  could not install or download, or a channel GitHub refused to show. It
+  places no hold and lifts only its own check's drain. Any successful install
+  or verification retracts it, as does reading a refused channel again.
 - **`judgment-owner`** (`judgment-owner:<event key>`) is event-shaped. The
   judgment stage raises it for a `leave_for_owner` decision, an answer that
-  did not validate, or an action that failed.
+  did not validate, or an action that failed. It expires after 14 days.

@@ -40,6 +40,10 @@ const PENDING_STAGES = {
 let registeredHandler: (() => Promise<void>) | null = null;
 let quickPickImpl: ((items: unknown[]) => unknown) | null = null;
 
+// The admission gate has its own test (utils/admissionGate.test.ts, #3477).
+const admitRunStart = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/utils/admissionGate", () => ({ admitRunStart }));
+
 vi.mock("vscode", () => ({
   commands: {
     registerCommand: vi.fn((_id: string, handler: () => Promise<void>) => {
@@ -198,6 +202,43 @@ describe("resumePipeline run selector", () => {
 
     expect((slotService as unknown as MockRunService).resumePipeline).toHaveBeenCalledTimes(1);
     expect((idleSingleton as unknown as MockRunService).resumePipeline).not.toHaveBeenCalled();
+  });
+
+  it("leaves the pause when a resume that starts a run is refused (#3477)", async () => {
+    admitRunStart.mockResolvedValueOnce(false);
+    const singleton = createMockService({
+      runId: "01911f6e-0000-7000-8000-000000000009",
+      issueNumber: 509,
+      paused: true,
+    });
+
+    const handler = registerAndGetHandler(singleton, createMockConcurrentPipelineManager([], 0));
+    await handler();
+
+    expect(admitRunStart).toHaveBeenCalledWith(509);
+    expect((singleton as unknown as MockRunService).resumePipeline).not.toHaveBeenCalled();
+    expect(mockOrchestrator.runPipeline).not.toHaveBeenCalled();
+  });
+
+  it("never asks to resume a run a live slot holds (#3477)", async () => {
+    const slot = createMockService({
+      runId: "01911f6e-0000-7000-8000-000000000010",
+      issueNumber: 510,
+      paused: true,
+    });
+    const cpm = createMockConcurrentPipelineManager(
+      [{ slotIndex: 0, issueNumber: 510, service: slot }],
+      1
+    );
+
+    const handler = registerAndGetHandler(
+      createMockService({ runId: null, issueNumber: null }),
+      cpm
+    );
+    await handler();
+
+    expect(admitRunStart).not.toHaveBeenCalled();
+    expect((slot as unknown as MockRunService).resumePipeline).toHaveBeenCalledTimes(1);
   });
 
   it("(b) prompts with QuickPick when two runs are live, and resumes the chosen one", async () => {

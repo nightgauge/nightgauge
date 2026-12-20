@@ -36,6 +36,10 @@ const mocks = vi.hoisted(() => ({
   getStageLabel: vi.fn(),
 }));
 
+// The admission gate has its own test (utils/admissionGate.test.ts, #3477).
+const admitRunStart = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/utils/admissionGate", () => ({ admitRunStart }));
+
 vi.mock("vscode", () => ({
   window: {
     showErrorMessage: mocks.showErrorMessage,
@@ -233,6 +237,14 @@ describe("registerRetryFromPhaseCommand", () => {
     );
     expect(statusBar.showRunning).toHaveBeenCalledWith("feature-dev");
     expect(statusBar.showComplete).toHaveBeenCalledWith("feature-dev");
+  });
+
+  it("starts nothing when the daemon refuses admission (#3477)", async () => {
+    admitRunStart.mockResolvedValueOnce(false);
+    await handler(phaseItem());
+
+    expect(orchestrator.runStage).not.toHaveBeenCalled();
+    expect(statusBar.showRunning).not.toHaveBeenCalled();
   });
 
   it("uses the clicked item's stage when phase names repeat", async () => {

@@ -35,6 +35,10 @@ const {
   mockRunStageSkillHeadless: vi.fn(),
 }));
 
+// The admission gate has its own test (utils/admissionGate.test.ts, #3477).
+const admitRunStart = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/utils/admissionGate", () => ({ admitRunStart }));
+
 vi.mock("vscode", () => ({
   window: {
     showErrorMessage: mockShowErrorMessage,
@@ -179,6 +183,18 @@ describe("nightgauge.runStage — receives or mints, and books ONE running trans
     await complete({ success: true });
     expect(svc.endRun).toHaveBeenCalledTimes(1);
     expect(svc._installed()).toBeNull();
+  });
+
+  // #3477: the gate answers before an identity is minted or a child spawned.
+  it("starts nothing when the daemon refuses admission", async () => {
+    admitRunStart.mockResolvedValueOnce(false);
+    const svc = makeStateService();
+
+    const { handler } = register(svc);
+    await handler("feature-dev" as PipelineStage);
+
+    expect(svc.beginRun).not.toHaveBeenCalled();
+    expect(mockRunStageSkillHeadless).not.toHaveBeenCalled();
   });
 
   it("RECEIVES an already-installed identity and never releases it", async () => {

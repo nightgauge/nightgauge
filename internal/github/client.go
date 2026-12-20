@@ -119,6 +119,10 @@ type Client struct {
 	cond     *ConditionalStore
 	identity string
 
+	// src is the credential the transport authenticates with; BearerToken
+	// reads it.
+	src oauth2.TokenSource
+
 	// app is the GitHub App this client authenticates as, nil for a user
 	// token (#1955). An installation has no GET /user; getCurrentUserLogin
 	// answers from it instead.
@@ -634,6 +638,7 @@ func newClientWithSource(src oauth2.TokenSource, identity string) *Client {
 		limiter:    rate.NewLimiter(rate.Every(time.Second), 5), // 5 req/s
 		graphqlURL: "https://api.github.com/graphql",
 		identity:   identity,
+		src:        src,
 	}
 	c.adoptProcessConditionalStore()
 	c.installHeaderInterceptor()
@@ -725,6 +730,20 @@ func (c *Client) App() *AppCredentials {
 	return c.app
 }
 
+// BearerToken returns the credential this client authenticates with, for the
+// one kind of request its transport cannot make: a download whose redirect
+// must not carry it (the Actions artifact zip, #3477). Callers never log it.
+func (c *Client) BearerToken() (string, error) {
+	if c == nil || c.src == nil {
+		return "", errors.New("the GitHub client holds no credential")
+	}
+	tok, err := c.src.Token()
+	if err != nil {
+		return "", fmt.Errorf("read the client's credential: %w", err)
+	}
+	return tok.AccessToken, nil
+}
+
 // ResetAppToken drops the installation token this client holds in memory, so
 // its next request re-mints (or re-reads the cache). A no-op for a user token.
 // Callers pair it with SyncAppTokenPermissions after the installation's
@@ -746,6 +765,7 @@ func NewClientWithURL(token, graphqlURL string) *Client {
 		limiter:    rate.NewLimiter(rate.Every(time.Second), 5),
 		graphqlURL: graphqlURL,
 		identity:   tokenIdentity(token),
+		src:        src,
 		cond:       NewConditionalStore(""),
 	}
 	c.installHeaderInterceptor()

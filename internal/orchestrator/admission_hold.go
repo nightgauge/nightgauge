@@ -2,61 +2,65 @@ package orchestrator
 
 // Admission holds (#3477 Part A): the self-update's two.
 //
-// A hold stops new pipeline and refinement dispatches and nothing else. Runs
-// already in flight finish; the fleet's Status, its backoffs, the breaker and
-// every operator hold are untouched — which is why the drain does not reuse
-// Pause, whose Resume resets all of them.
+// A hold stops new runs on every route the daemon serves (admission_gate.go)
+// and nothing else. Runs already admitted finish; the fleet's Status, its
+// backoffs, the breaker and every operator hold are untouched, which is why
+// the drain does not reuse Pause, whose Resume resets all of them.
 //
 // There are two holds, each with one owner and its own release, and admission
 // is stopped while either is set:
 //
 //   - the standing hold (HoldAdmission): a build that did not verify, could
 //     not be restarted into or half installed. It belongs to the
-//     self-update-mismatch card: a verified build (ReleaseHold) or the card's
-//     Resume lifts it.
+//     self-update-mismatch card and only verification lifts it: at start, or
+//     through that card's verify option.
 //   - the drain (DrainAdmission): one self-update check waiting to install.
-//     It ends with that check (ReleaseDrain) or with the restart. Resume does
-//     not lift it.
+//     It ends with that check (ReleaseDrain) or with the restart.
 //
-// Both live in memory only: the process that set one either restarts (and the
-// new process decides afresh from the pending-verify marker) or releases it.
+// Resume touches neither: autonomous.start calls it too, and starting the loop
+// says nothing about the build that is installed.
+//
+// The standing hold survives a restart through the pending-verify marker,
+// which the starting process verifies before it admits anything.
 
 import (
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 )
 
-// HoldAdmission places the standing hold: no new dispatches until ReleaseHold
-// or Resume. A drain in progress is untouched.
+// HoldAdmission places the standing hold: no new runs until ReleaseHold. A
+// drain in progress is untouched.
 func (as *AutonomousScheduler) HoldAdmission(reason string) {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	as.admissionHold = reason
+	as.admission.mu.Lock()
+	as.admission.standing = reason
+	as.admission.mu.Unlock()
 	log.Printf("autonomous: admission held — %s", reason)
 }
 
 // ReleaseHold lifts the standing hold. A drain in progress keeps admission
 // stopped.
 func (as *AutonomousScheduler) ReleaseHold() {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	if as.admissionHold == "" {
+	as.admission.mu.Lock()
+	was := as.admission.standing
+	as.admission.standing = ""
+	as.admission.mu.Unlock()
+	if was == "" {
 		return
 	}
-	as.admissionHold = ""
 	log.Printf("autonomous: admission hold released")
-	as.rescanIfAdmittingLocked()
+	as.admissionChanged()
 }
 
-// DrainAdmission places a self-update drain's hold. Resume does not lift it,
-// so nothing is admitted between the drain ending and the restart.
+// DrainAdmission places a self-update drain's hold, so nothing new is admitted
+// between the drain ending and the restart.
 func (as *AutonomousScheduler) DrainAdmission(reason string) {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	as.admissionDrain = reason
+	as.admission.mu.Lock()
+	as.admission.drain = reason
+	as.admission.mu.Unlock()
 	log.Printf("autonomous: admission held for a drain — %s", reason)
 }
 
@@ -64,75 +68,51 @@ func (as *AutonomousScheduler) DrainAdmission(reason string) {
 // stopped: a failed install of a later build says nothing about the build
 // whose mismatch card is open.
 func (as *AutonomousScheduler) ReleaseDrain() {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	if as.admissionDrain == "" {
+	as.admission.mu.Lock()
+	was := as.admission.drain
+	as.admission.drain = ""
+	as.admission.mu.Unlock()
+	if was == "" {
 		return
 	}
-	as.admissionDrain = ""
 	log.Printf("autonomous: drain hold released")
-	as.rescanIfAdmittingLocked()
+	as.admissionChanged()
 }
 
-// rescanIfAdmittingLocked rescans once no hold is left. Caller holds mu.
-func (as *AutonomousScheduler) rescanIfAdmittingLocked() {
-	if as.admissionHoldReasonLocked() != "" {
+// admissionChanged wakes what waits on the gate once no hold is left: the
+// autonomous scan and, through queue.changed, the extension's queue.
+func (as *AutonomousScheduler) admissionChanged() {
+	if as.admissionHoldReason() != "" {
 		return
 	}
 	select {
 	case as.rescanCh <- struct{}{}:
 	default:
 	}
+	if as.scheduler != nil {
+		as.scheduler.announceAdmission()
+	}
 }
 
-// admissionHoldReasonLocked returns why admission is stopped, "" when it is
-// not. Caller holds mu.
-func (as *AutonomousScheduler) admissionHoldReasonLocked() string {
-	if as.admissionHold != "" {
-		return as.admissionHold
-	}
-	return as.admissionDrain
-}
-
-// InFlight counts what a restart would cut off: pipeline and refinement runs
-// that have not finished, and tracked background work (board writes, a
-// Dependabot merge, a judgment call). The scheduler-lifetime refinement loop
-// is not counted: it never ends on its own.
-func (as *AutonomousScheduler) InFlight() int {
-	bg := int(as.bgInFlight.Load() - as.bgResident.Load())
-	if bg < 0 {
-		bg = 0
-	}
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	if as.state == nil {
-		return bg
-	}
-	return len(as.state.Running) + len(as.state.RefinementRunning) + bg
-}
-
-// ResumeAfterRestart reports whether the fleet is dispatching: the loop is up
-// and its Status is "running" with no machine halt. A paused, halted or
-// stopped fleet is not restarted into "running" by a self-update.
-func (as *AutonomousScheduler) ResumeAfterRestart() bool {
-	if !as.IsRunning() {
-		return false
-	}
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	return as.state != nil && as.state.Status == "running" && !machineHalted(as.state)
+// admissionHoldReason returns why admission is stopped, "" when it is not.
+// The gate's lock is a leaf, so as.mu may be held.
+func (as *AutonomousScheduler) admissionHoldReason() string {
+	return as.admission.reason()
 }
 
 // producerSelfUpdateMismatch names the card for a self-update that did not
 // verify or could not restart. Fleet-scoped: there is one daemon binary.
 const (
-	producerSelfUpdateMismatch = "self-update-mismatch"
+	producerSelfUpdateMismatch = attention.ProducerSelfUpdateMismatch
 	keySelfUpdateMismatch      = producerSelfUpdateMismatch + ":fleet"
 )
 
 // RaiseSelfUpdateMismatch surfaces a build that was installed but does not
-// verify, or that the daemon could not restart into. Admission stays held:
-// the card's Resume is the operator's decision to run on what is installed.
+// verify, or that the daemon could not restart into. Admission stays held
+// until a build verifies: the card's one option verifies what is installed.
+//
+// The fingerprint carries the attempt. A resolution of an earlier attempt must
+// not suppress this one's card: the hold would then have no card (#3081).
 func (as *AutonomousScheduler) RaiseSelfUpdateMismatch(want, detail string) {
 	if as == nil {
 		return
@@ -142,15 +122,20 @@ func (as *AutonomousScheduler) RaiseSelfUpdateMismatch(want, detail string) {
 		Kind:           attention.KindResume,
 		Severity:       attention.SeverityBlockingFleet,
 		Title:          fmt.Sprintf("Self-update to %s did not verify — admission held", want),
-		Body: detail + "\n\nNo new work is admitted. Install the CLI and the editor extension of that build " +
-			"(or roll back), then restart the daemon: a build that verifies resumes on its own. " +
-			"Resume admits work on whatever is installed now.",
-		Producer:      producerSelfUpdateMismatch,
-		Standing:      true,
-		Fingerprint:   "want:" + want,
-		Context:       attention.Context{Blocker: detail},
-		Options:       []attention.Option{{ID: "resume", Label: "Resume on the installed build", Verb: attention.VerbAutonomousResume, Style: attention.StyleDefault}, noopOption("keep-held", "Keep held")},
-		DefaultAction: "keep-held",
+		Body: detail + "\n\nNo new work is admitted until a build verifies; resuming or starting autonomous mode does not lift this hold. " +
+			"Install the CLI and the editor extension of one version (this build, an earlier one to roll back, or a later one), " +
+			"then choose Verify and use the installed build: the daemon restarts into it if it is not the running one. " +
+			"A verified build admits work again, and the fleet resumes if it was running and has not been paused or stopped since. " +
+			"While self_update.channel is set, a rollback is updated again at the next newer build the channel offers.",
+		Producer:    producerSelfUpdateMismatch,
+		Standing:    true,
+		Fingerprint: fmt.Sprintf("want:%s;attempt:%d", want, time.Now().UnixNano()),
+		Context:     attention.Context{Blocker: detail},
+		Options: []attention.Option{{
+			ID: "verify-installed", Label: "Verify and use the installed build",
+			Verb: attention.VerbSelfUpdateVerifyInstalled, Style: attention.StyleDefault,
+		}},
+		DefaultAction: attention.ExpireNoop,
 		ExpiresAt:     standingExpiry(),
 	})
 }
@@ -189,7 +174,7 @@ func (as *AutonomousScheduler) RaiseSelfUpdateInstallFailed(tag, detail string) 
 		Title:          fmt.Sprintf("Self-update to %s could not be installed", tag),
 		Body: detail + "\n\nNothing changed: the daemon keeps running the installed build, and a self-update-mismatch " +
 			"hold, if one is open, still stands. " +
-			"It retries this build later and any newer build at once; the card clears when an install succeeds.",
+			"It retries this build later and any newer build at once; the card clears when an install succeeds or a build verifies.",
 		Producer:      producerSelfUpdateInstallFailed,
 		Standing:      true,
 		Fingerprint:   "tag:" + tag,

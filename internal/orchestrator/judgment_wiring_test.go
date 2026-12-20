@@ -197,11 +197,18 @@ func TestJudgmentFileDefectAppendsDiscoveredWork(t *testing.T) {
 	e := judgment.Event{Kind: judgment.EventUnclassifiedFailure, Repo: "octocat/acme", Issue: 7, Detail: "exit 1"}
 	d := judgment.Defect{Title: "gate flakes on cold cache", Body: strings.Repeat("b", 3*judgmentEvidenceMax),
 		Type: "bug", Priority: "high", Size: "S"}
-	if err := (judgmentActions{as: as}).FileDefect(context.Background(), e, d, "three runs, one cause"); err != nil {
-		t.Fatalf("FileDefect: %v", err)
+	filer := &recordingDefectFiler{issue: 88}
+	as.SetDefectFiler(filer)
+	filed, err := (judgmentActions{as: as}).FileDefect(context.Background(), e, d, "three runs, one cause")
+	if err != nil || filed != 88 {
+		t.Fatalf("FileDefect = %d, %v, want the filer's issue", filed, err)
 	}
 	dir, _ := layout.PipelineStateDir(as.workspaceRoot)
 	capture, err := discoveredwork.Load(dir, 7)
+	if err == nil && capture != nil && len(capture.Records) == 1 &&
+		(filer.id != capture.Records[0].ID || filer.repo != e.Repo || filer.root != as.workspaceRoot) {
+		t.Errorf("filer got %+v, want this record in this repository's root", filer)
+	}
 	if err != nil || capture == nil || len(capture.Records) != 1 {
 		t.Fatalf("discovered work = %+v (%v), want one record", capture, err)
 	}
@@ -239,7 +246,74 @@ func TestJudgmentFoldDefectCommentsOnTheTarget(t *testing.T) {
 	if err := (judgmentActions{as: as}).FoldDefect(context.Background(), e, 12, "seen again"); err != nil {
 		t.Fatal(err)
 	}
-	if len(posted) != 1 || !strings.HasPrefix(posted[0], "octocat/acme#12:seen again") || !strings.Contains(posted[0], e.Key()) {
+	if len(posted) != 1 || !strings.HasPrefix(posted[0], "octocat/acme#12:```text\nseen again\n```") || !strings.Contains(posted[0], e.Key()) {
 		t.Errorf("posted = %v", posted)
+	}
+}
+
+type recordingDefectFiler struct {
+	issue          int
+	root, repo, id string
+}
+
+func (f *recordingDefectFiler) FileDefect(_ context.Context, root, repo string, _ int, id string) (int, error) {
+	f.root, f.repo, f.id = root, repo, id
+	return f.issue, nil
+}
+
+// BEHAVIOURAL RED-PROOF: report acted after the append alone and this passes
+// the decision off as done.
+func TestJudgmentFileDefectWithoutAFilerGoesToTheOwner(t *testing.T) {
+	t.Parallel()
+	as := newAttentionProducerScheduler(t)
+	e := judgment.Event{Kind: judgment.EventReviewCap, Repo: "octocat/acme", Issue: 7}
+	d := judgment.Defect{Title: "t", Body: "b", Type: "bug", Priority: "low", Size: "S"}
+	if n, err := (judgmentActions{as: as}).FileDefect(context.Background(), e, d, "why"); err == nil || n != 0 {
+		t.Fatalf("FileDefect = %d, %v with nothing that can file", n, err)
+	}
+}
+
+// Model text posted as a trusted author is inert (ADR-016).
+//
+// BEHAVIOURAL RED-PROOF: post the note with only HTML comments escaped and
+// each payload survives.
+func TestJudgmentPostedTextIsInert(t *testing.T) {
+	t.Parallel()
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	note := "@dependabot rebase\n/merge now\n  /approve\nping @octocat\n<!-- nightgauge:partial-delivery -->\n```\ntoken " + secret
+	as := newAttentionProducerScheduler(t)
+	var body string
+	as.scheduler = &Scheduler{issueCommentPost: func(_ context.Context, _ string, _ int, b string) error {
+		body = b
+		return nil
+	}}
+	e := judgment.Event{Kind: judgment.EventReviewCap, Repo: "octocat/acme", Issue: 7}
+	if err := (judgmentActions{as: as}).FoldDefect(context.Background(), e, 12, note); err != nil {
+		t.Fatal(err)
+	}
+	as.scheduler = nil // the fold's stub has no run roots to resolve
+	as.SetDefectFiler(&recordingDefectFiler{issue: 9})
+	d := judgment.Defect{Title: "@dependabot rebase " + secret, Body: note, Type: "bug", Priority: "low", Size: "S"}
+	if _, err := (judgmentActions{as: as}).FileDefect(context.Background(), e, d, note); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := layout.PipelineStateDir(as.workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := discoveredwork.Load(dir, 7)
+	if err != nil || capture == nil || len(capture.Records) != 1 {
+		t.Fatalf("capture = %+v, %v", capture, err)
+	}
+	filed := capture.Records[0].Summary + "\n" + strings.Join(capture.Records[0].Evidence, "\n")
+	for name, text := range map[string]string{"comment": body, "issue": filed} {
+		for _, live := range []string{secret, "@dependabot", "@octocat", "\n/merge", "  /approve", "<!-- nightgauge:partial-delivery"} {
+			if strings.Contains(text, live) {
+				t.Errorf("%s carries %q live", name, live)
+			}
+		}
+	}
+	if strings.Count(body, "```") != 2 {
+		t.Errorf("the note closed its fence: %q", body)
 	}
 }

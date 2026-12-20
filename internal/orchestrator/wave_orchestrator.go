@@ -117,6 +117,11 @@ type WaveOrchestrator struct {
 	// where one number names a different issue in each (#2377).
 	agentResults map[string]*AgentResult
 	strategy     batch.Strategy
+
+	// queueFacts and held serve a wave the admission gate stops (#3477); both
+	// are guarded by mu.
+	queueFacts map[string]waveQueueFacts
+	held       []waveHeld
 }
 
 // AgentResult tracks the outcome of a single subagent pipeline execution.
@@ -421,6 +426,7 @@ func (wo *WaveOrchestrator) fetchSubIssueDetails(ctx context.Context, owner, rep
 			Complexity: complexity,
 		}
 		subIssues = append(subIssues, sub)
+		wo.rememberQueueFacts(sub, issue.Labels, issue.BlockedBy)
 
 		// A blocker that records no repository is in the sub-issue's own.
 		blockedBy := make([]int, 0, len(issue.BlockedBy))
@@ -624,6 +630,28 @@ func (wo *WaveOrchestrator) runSubagent(ctx context.Context, si teams.SubIssue, 
 		result.Duration = time.Since(start)
 		return result
 	}
+
+	// A sub-issue is a run of its own, so it asks the admission gate (#3477).
+	// Held, it waits in the queue instead of being lost with the wave.
+	earlier := wo.heldBefore(waveIdx)
+	var release func()
+	var err error
+	if len(earlier) > 0 {
+		// Its predecessors wait in the queue, so it waits behind them, even if
+		// the hold has lifted since.
+		err = fmt.Errorf("an earlier wave waits in the queue")
+	} else {
+		release, err = wo.scheduler.admit(subItem.Repo, si.Number)
+	}
+	if err != nil {
+		log.Printf("epic #%d: wave %d — queueing %s#%d to wait: %v", wo.epicNumber, waveIdx, subItem.Repo, si.Number, err)
+		wo.scheduler.QueueAddItem(wo.heldQueueItem(si, epicItem, earlier))
+		wo.noteHeld(waveIdx, si, subItem.Repo)
+		result.Error = err.Error()
+		result.Duration = time.Since(start)
+		return result
+	}
+	defer release()
 
 	log.Printf("epic #%d: wave %d — starting subagent for %s#%d %q",
 		wo.epicNumber, waveIdx, subItem.Repo, si.Number, si.Title)
@@ -1093,4 +1121,65 @@ func (wo *WaveOrchestrator) appendSubIssueToEpicContext(si teams.SubIssue) {
 		log.Printf("epic #%d: appended sub-issue #%d findings to epic context",
 			wo.epicNumber, si.Number)
 	}
+}
+
+// waveQueueFacts is what a queued sub-issue needs that teams.SubIssue lacks.
+type waveQueueFacts struct {
+	labels   []string
+	blockers []types.BlockingRef
+}
+
+// waveHeld is a sub-issue this run left waiting in the queue.
+type waveHeld struct {
+	wave int
+	ref  QueueBlockingRef
+}
+
+func (wo *WaveOrchestrator) rememberQueueFacts(si teams.SubIssue, labels []string, blockers []types.BlockingRef) {
+	wo.mu.Lock()
+	defer wo.mu.Unlock()
+	if wo.queueFacts == nil {
+		wo.queueFacts = map[string]waveQueueFacts{}
+	}
+	wo.queueFacts[wo.subIssueKey(si)] = waveQueueFacts{labels: labels, blockers: blockers}
+}
+
+func (wo *WaveOrchestrator) noteHeld(wave int, si teams.SubIssue, repo string) {
+	wo.mu.Lock()
+	defer wo.mu.Unlock()
+	wo.held = append(wo.held, waveHeld{wave: wave, ref: QueueBlockingRef{
+		Number: si.Number, Title: si.Title, State: "OPEN", Repo: repo,
+	}})
+}
+
+// heldBefore returns what waves before wave left waiting in the queue.
+func (wo *WaveOrchestrator) heldBefore(wave int) []QueueBlockingRef {
+	wo.mu.Lock()
+	defer wo.mu.Unlock()
+	var refs []QueueBlockingRef
+	for _, h := range wo.held {
+		if h.wave < wave {
+			refs = append(refs, h.ref)
+		}
+	}
+	return refs
+}
+
+// heldQueueItem is a held sub-issue as EnqueueEpic would queue it, so it still
+// runs from the epic branch, under its own labels and in the wave order.
+func (wo *WaveOrchestrator) heldQueueItem(si teams.SubIssue, epicItem types.BoardItem, earlier []QueueBlockingRef) QueueItem {
+	sub, epic := wo.subIssueItem(si, epicItem), wo.epicNumber
+	wo.mu.Lock()
+	facts := wo.queueFacts[repoIssueKey(sub.Repo, si.Number)]
+	wo.mu.Unlock()
+	item := QueueItem{
+		Repo: sub.Repo, IssueNumber: si.Number, Title: si.Title,
+		Labels:     facts.labels,
+		EpicNumber: &epic, EpicRepo: epicItem.Repo, IsBatch: true,
+		BlockedBy: earlier,
+	}
+	for _, b := range facts.blockers {
+		item.BlockedBy = append(item.BlockedBy, queueBlockingRef(b, sub.Repo))
+	}
+	return item
 }

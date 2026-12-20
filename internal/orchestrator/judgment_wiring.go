@@ -13,11 +13,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/cmd/discoveredwork"
+	"github.com/nightgauge/nightgauge/internal/credshape"
+	"github.com/nightgauge/nightgauge/internal/filing"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/judgment"
 	"github.com/nightgauge/nightgauge/internal/layout"
@@ -34,6 +37,8 @@ const JudgmentRecordDir = "judgment"
 
 // Judgment action bounds.
 const (
+	// judgmentSummaryMax is discovered-work's summary limit.
+	judgmentSummaryMax = 200
 	// judgmentEvidenceMax is discovered-work's per-line evidence limit.
 	judgmentEvidenceMax = 2000
 	// judgmentOwnerCardTTL is how long an owner card stays before it expires.
@@ -50,6 +55,22 @@ type PartialStreak struct {
 	// LastPR is the partial PR last counted, so one delivery counts once.
 	LastPR int `json:"lastPr"`
 	Count  int `json:"count"`
+}
+
+// DefectFiler turns one discovered-work record into an issue through the
+// follow-up materializer. The binary injects it.
+type DefectFiler interface {
+	// FileDefect returns the issue the record became: created, folded into or
+	// already open. Any other outcome is an error.
+	FileDefect(ctx context.Context, root, repo string, issue int, recordID string) (filed int, err error)
+}
+
+// SetDefectFiler installs the file_defect action's filer. Without one a
+// file_defect goes to the owner.
+func (as *AutonomousScheduler) SetDefectFiler(f DefectFiler) {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	as.defectFiler = f
 }
 
 // SetJudgment installs the judgment provider. nil disables judgment: the
@@ -211,22 +232,34 @@ func (a judgmentActions) ReleaseWithSteer(_ context.Context, e judgment.Event, s
 	return nil
 }
 
-// FileDefect records the defect as discovered work, which the follow-up
-// materializer files as an issue (the `discovered-work record` path).
-func (a judgmentActions) FileDefect(_ context.Context, e judgment.Event, d judgment.Defect, rationale string) error {
-	dir, err := layout.PipelineStateDir(a.as.steerRootFor(e.Repo))
+// FileDefect records the defect as discovered work and runs the follow-up
+// materializer for that one record now: the capture's own materialization
+// runs only after a later successful merge of the issue, which a parked or
+// never-retried failure does not get. It returns the issue the defect became.
+func (a judgmentActions) FileDefect(ctx context.Context, e judgment.Event, d judgment.Defect, rationale string) (int, error) {
+	a.as.mu.Lock()
+	filer := a.as.defectFiler
+	a.as.mu.Unlock()
+	if filer == nil {
+		return 0, errors.New("this daemon has no defect filer")
+	}
+	root := a.as.steerRootFor(e.Repo)
+	dir, err := layout.PipelineStateDir(root)
 	if err == nil {
 		err = os.MkdirAll(dir, 0o700)
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
-	evidence := []string{clipOrNone(rationale, judgmentEvidenceMax), clipOrNone(d.Body, judgmentEvidenceMax)}
+	evidence := []string{
+		clipOrNone(publishable(rationale), judgmentEvidenceMax),
+		clipOrNone(publishable(d.Body), judgmentEvidenceMax),
+	}
 	if e.Detail != "" {
-		evidence = append(evidence, clipOrNone("event: "+e.Detail, judgmentEvidenceMax))
+		evidence = append(evidence, clipOrNone(publishable("event: "+e.Detail), judgmentEvidenceMax))
 	}
-	_, _, err = discoveredwork.Append(dir, discoveredwork.Record{
-		Summary:              d.Title,
+	rec, _, err := discoveredwork.Append(dir, discoveredwork.Record{
+		Summary:              strings.TrimSpace(clipOrNone(publishable(d.Title), judgmentSummaryMax)),
 		Evidence:             evidence,
 		SourceStage:          judgmentSourceStage,
 		IssueNumber:          e.Issue,
@@ -235,7 +268,10 @@ func (a judgmentActions) FileDefect(_ context.Context, e judgment.Event, d judgm
 		SuggestedSize:        d.Size,
 		CandidateTargetFiles: []string{},
 	}, time.Now())
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return filer.FileDefect(ctx, root, e.Repo, e.Issue, rec.ID)
 }
 
 // FoldDefect adds the note to the existing issue that covers the defect. The
@@ -260,12 +296,26 @@ func (a judgmentActions) FoldDefect(ctx context.Context, e judgment.Event, targe
 			return fmt.Errorf("fold target %s#%d is not an open issue", e.Repo, target)
 		}
 	}
-	// The note is model text posted as a trusted author. The records it read
-	// carry machine markers (nightgauge:partial-delivery), so it may not open
-	// an HTML comment: a copied marker would read as the real record.
-	note = strings.ReplaceAll(note, "<!--", "&lt;!--")
-	body := fmt.Sprintf("%s\n\n<!-- nightgauge:judgment event=%s -->", note, e.Key())
+	// The note is model text posted as a trusted author, so it is inert: no
+	// credential, mention, command or machine marker, inside a code fence.
+	body := fmt.Sprintf("%s\n\n<!-- nightgauge:judgment event=%s -->", filing.RenderUntrusted(publishable(note), 0), e.Key())
 	return s.postIssueComment(ctx, e.Repo, target, body)
+}
+
+// leadingCommand matches the slash a bot reads as a command at a line's start.
+var leadingCommand = regexp.MustCompile(`(?m)^([ \t>*-]*)/`)
+
+// inertText makes a mention, a command and an HTML comment ordinary text.
+// Bots match on a comment's raw text, so a code fence alone stops none of
+// them, and the records the model read carry machine markers
+// (nightgauge:partial-delivery) a copy would forge.
+var inertText = strings.NewReplacer("@", "\uff20", "<!--", "&lt;!--", "-->", "--&gt;")
+
+// publishable prepares model text, or text derived from a raw tail, to be
+// posted as a trusted author (ADR-016).
+func publishable(text string) string {
+	text = inertText.Replace(credshape.RedactEgress(text))
+	return leadingCommand.ReplaceAllString(text, "${1}\u2215")
 }
 
 // RaiseOwnerCard surfaces a decision for the owner.

@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
+	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/selfupdate"
 	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 )
@@ -20,13 +22,25 @@ import (
 type fakeSelfUpdateScheduler struct {
 	held, drained, released, started int
 	raised, resolved, details, notes []string
+	updater                          orchestrator.SelfUpdater
+	scope                            []string
+}
+
+func (f *fakeSelfUpdateScheduler) RepoScope() []string { return f.scope }
+func (f *fakeSelfUpdateScheduler) RestoreRepoScope(saved []string) error {
+	if f.started == 0 {
+		f.scope = saved
+	}
+	return nil
 }
 
 func (f *fakeSelfUpdateScheduler) HoldAdmission(string)                        { f.held++ }
 func (f *fakeSelfUpdateScheduler) DrainAdmission(string)                       { f.drained++ }
 func (f *fakeSelfUpdateScheduler) ReleaseHold()                                { f.released++ }
 func (f *fakeSelfUpdateScheduler) ReleaseDrain()                               {}
-func (f *fakeSelfUpdateScheduler) InFlight() int                               { return 0 }
+func (f *fakeSelfUpdateScheduler) InFlight() []string                          { return nil }
+func (f *fakeSelfUpdateScheduler) Quiesce(context.Context) (func(), error)     { return func() {}, nil }
+func (f *fakeSelfUpdateScheduler) SetSelfUpdate(u orchestrator.SelfUpdater)    { f.updater = u }
 func (f *fakeSelfUpdateScheduler) ResumeAfterRestart() bool                    { return true }
 func (f *fakeSelfUpdateScheduler) RaiseSelfUpdateInstallFailed(string, string) {}
 func (f *fakeSelfUpdateScheduler) ResolveSelfUpdateInstallFailed(string)       {}
@@ -51,6 +65,8 @@ func selfUpdateTestDeps(version string) selfUpdateDeps {
 		Installer: selfupdate.ReleaseInstaller{CLIPath: "/opt/nightgauge"},
 		Bundle:    func() (string, error) { return "", errors.New("no bundle") },
 		Getenv:    func(string) string { return "" },
+
+		ShippedFiles: func() error { return nil },
 	}
 }
 
@@ -59,6 +75,10 @@ func selfUpdateTestDeps(version string) selfUpdateDeps {
 type verified struct{}
 
 func (verified) Verify(context.Context, selfupdate.Pending) error { return nil }
+
+func (verified) Installed(context.Context) (string, string, error) {
+	return "0.8.8", "/opt/nightgauge", nil
+}
 
 func writeMarker(t *testing.T, root string, p selfupdate.Pending) {
 	t.Helper()
@@ -72,15 +92,59 @@ func writeMarker(t *testing.T, root string, p selfupdate.Pending) {
 }
 
 func TestSelfUpdateOffWithoutAChannel(t *testing.T) {
-	c, _, err := newSelfUpdateController(&config.Config{}, layouttest.Repo(t), &fakeSelfUpdateScheduler{}, selfUpdateTestDeps("0.8.7"))
-	if err != nil || c != nil {
-		t.Fatalf("controller = %v err = %v, want none without a channel", c, err)
+	sched := &fakeSelfUpdateScheduler{}
+	c, _, err := newSelfUpdateController(&config.Config{}, layouttest.Repo(t), sched, selfUpdateTestDeps("0.8.7"))
+	if err != nil || c == nil {
+		t.Fatalf("controller = %v err = %v, want one that only verifies", c, err)
+	}
+	if got, err := c.Check(context.Background()); got != selfupdate.OutcomeOff || err != nil || sched.drained != 0 {
+		t.Fatalf("Check = %s, %v (drained %d): a machine on no channel never polls", got, err, sched.drained)
+	}
+}
+
+// A marker left from when the machine followed a channel is verified with the
+// channel off too: only polling is opt-in (#3477).
+//
+// BEHAVIOURAL RED-PROOF: return no controller without a channel and nothing
+// is held.
+func TestSelfUpdateVerifiesAMarkerWithTheChannelOff(t *testing.T) {
+	root := layouttest.Repo(t)
+	writeMarker(t, root, selfupdate.Pending{Tag: "v0.8.8", Version: "0.8.8"})
+	sched := &fakeSelfUpdateScheduler{}
+	c, err := verifySelfUpdate(context.Background(), &config.Config{}, root, sched, selfUpdateTestDeps("0.8.7"))
+	if err != nil || c == nil {
+		t.Fatalf("verifySelfUpdate = %v, %v", c, err)
+	}
+	if sched.held != 1 || sched.released != 0 || len(sched.raised) != 1 || sched.updater == nil {
+		t.Errorf("scheduler = %+v, want held with a card whose verb reaches the controller", sched)
+	}
+}
+
+func TestSelfUpdateTokenPrefersTheRepositorysClient(t *testing.T) {
+	deps := selfUpdateTestDeps("0.8.7")
+	deps.Getenv = func(k string) string {
+		if k == "GH_TOKEN" {
+			return "from-env"
+		}
+		return ""
+	}
+	var asked string
+	deps.Client = func(_ context.Context, owner, repo string) (*gh.Client, error) {
+		asked = owner + "/" + repo
+		return gh.NewClientWithURL("from-repo", "https://example.invalid/graphql"), nil
+	}
+	if got := selfUpdateToken(deps, "octocat/acme")(context.Background()); got != "from-repo" || asked != "octocat/acme" {
+		t.Errorf("token = %q for %q, want the repository's own credential", got, asked)
+	}
+	deps.Client = func(context.Context, string, string) (*gh.Client, error) { return nil, errors.New("no identity") }
+	if got := selfUpdateToken(deps, "octocat/acme")(context.Background()); got != "from-env" {
+		t.Errorf("token = %q, want GH_TOKEN when no repository credential resolves", got)
 	}
 }
 
 func TestSelfUpdateRestartVerifiesAndRestartsTheAutonomousLoop(t *testing.T) {
 	root := layouttest.Repo(t)
-	writeMarker(t, root, selfupdate.Pending{Tag: "v0.8.8", Version: "0.8.8", ResumeAutonomous: true})
+	writeMarker(t, root, selfupdate.Pending{Tag: "v0.8.8", Version: "0.8.8", ResumeAutonomous: true, Repos: []string{"octocat/acme"}})
 	sched := &fakeSelfUpdateScheduler{}
 	cfg := &config.Config{SelfUpdate: &config.SelfUpdateConfig{Channel: "stable"}}
 	c, _, err := newSelfUpdateController(cfg, root, sched, selfUpdateTestDeps("0.8.8"))
@@ -93,6 +157,9 @@ func TestSelfUpdateRestartVerifiesAndRestartsTheAutonomousLoop(t *testing.T) {
 	}
 	if sched.started != 1 || sched.held != 0 || sched.released != 1 || len(sched.resolved) != 1 {
 		t.Errorf("scheduler = %+v, want started once (never Resume: it resets the breaker and failure counters), never held, card resolved", sched)
+	}
+	if !slices.Equal(sched.scope, []string{"octocat/acme"}) {
+		t.Errorf("scope = %v, want the saved allowlist applied before the start", sched.scope)
 	}
 	if !slices.Equal(sched.notes, []string{"update: restarted into v0.8.8 and verified"}) {
 		t.Errorf("notes = %v, want the verification in the supervisor log", sched.notes)

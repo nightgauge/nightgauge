@@ -163,3 +163,11 @@ func TestJudgmentIsDisabledWithoutANoToolTurn(t *testing.T) {
 		t.Errorf("provider = %v err = %v, want judgment refused, never an agentic fallback", p, err)
 	}
 }
+
+func TestBoundedOutputDiscardsPastItsCap(t *testing.T) {
+	b := &boundedOutput{max: 4}
+	n, err := b.ReadFrom(strings.NewReader("abcdefgh"))
+	if err != nil || n != 8 || b.String() != "abcd" || !b.cut {
+		t.Fatalf("read %d (%v), kept %q cut=%v", n, err, b.String(), b.cut)
+	}
+}

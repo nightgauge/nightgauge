@@ -34,7 +34,10 @@ type IpcStageRunner struct {
 	// pendingResults holds channels waiting for stage results.
 	// Keyed by "issueNumber#stage".
 	pendingResults map[string]chan StageResultParams
-	mu             sync.Mutex
+	// pendingRefs names each pending stage's run. By channel, because two
+	// repositories can share an issue number and so a pendingResults key.
+	pendingRefs map[chan StageResultParams]orchestrator.RunRef
+	mu          sync.Mutex
 }
 
 // NewIpcStageRunner creates an IPC-backed stage runner.
@@ -44,7 +47,19 @@ func NewIpcStageRunner(srv *Server, engine *orchestrator.RetryEngine) *IpcStageR
 		server:         srv,
 		retryEngine:    engine,
 		pendingResults: make(map[string]chan StageResultParams),
+		pendingRefs:    make(map[chan StageResultParams]orchestrator.RunRef),
 	}
+}
+
+// pendingRuns lists the stages waiting on the bridge (#3477).
+func (r *IpcStageRunner) pendingRuns() []orchestrator.RunRef {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]orchestrator.RunRef, 0, len(r.pendingRefs))
+	for _, ref := range r.pendingRefs {
+		out = append(out, ref)
+	}
+	return out
 }
 
 // RunStage implements orchestrator.StageRunner by sending the stage to TypeScript
@@ -82,11 +97,16 @@ func (r *IpcStageRunner) RunStage(ctx context.Context, params orchestrator.Stage
 	ch := make(chan StageResultParams, 1)
 	r.mu.Lock()
 	r.pendingResults[key] = ch
+	if r.pendingRefs == nil {
+		r.pendingRefs = make(map[chan StageResultParams]orchestrator.RunRef)
+	}
+	r.pendingRefs[ch] = orchestrator.RunRef{Repo: params.Repo, Issue: params.IssueNumber}
 	r.mu.Unlock()
 
 	defer func() {
 		r.mu.Lock()
 		delete(r.pendingResults, key)
+		delete(r.pendingRefs, ch)
 		r.mu.Unlock()
 	}()
 

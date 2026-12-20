@@ -20,16 +20,22 @@ func (as *AutonomousScheduler) Start(ctx context.Context) error {
 		as.mu.Unlock()
 		return err
 	}
+	as.spawnLoopLocked(ctx, false)
+	as.mu.Unlock()
+	return nil
+}
+
+// spawnLoopLocked runs the claimed loop on its own goroutine, joined through
+// loopDone. Caller holds as.mu and has claimed the loop.
+func (as *AutonomousScheduler) spawnLoopLocked(ctx context.Context, relaunched bool) {
 	done := make(chan struct{})
 	as.loopDone = done
-	as.mu.Unlock()
 	go func() {
 		defer close(done)
-		if err := as.runLoop(ctx); err != nil {
+		if err := as.runLoop(ctx, relaunched); err != nil {
 			log.Printf("autonomous scheduler exited: %v", err)
 		}
 	}()
-	return nil
 }
 
 // WaitStopped waits for the loop goroutine the last Start spawned to return,

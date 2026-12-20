@@ -148,6 +148,7 @@ import { createRemotePauseUi } from "../utils/pauseUi";
 import { AgentRegistrationService } from "../services/AgentRegistrationService";
 import { IpcClient } from "../services/IpcClient";
 import { IpcClientBase } from "../services/IpcClientBase";
+import { admitRunStart } from "../utils/admissionGate";
 import { setStageBudgetResolver } from "../utils/stageBudget";
 import { SecretStorageService, SECRET_KEYS } from "../services/SecretStorageService";
 import {
@@ -1421,6 +1422,7 @@ export async function initializeServices(
               "Resume",
               "Cancel"
             ),
+          admit: (issueNumber) => admitRunStart(issueNumber),
           resume: async (issueNumber, repo, visibility) => {
             if (repo) {
               // A run of another repository of the window: the single-run

@@ -220,6 +220,8 @@ export function describeAttentionOption(
         ? `Retries with the model escalated to ${tier}, and resumes the halted fleet.`
         : `Retries with the model escalated to ${tier}.`;
     }
+    case "selfUpdate.verifyInstalled":
+      return "Verifies the installed CLI, extension and skills as one build, and restarts into it if needed. Admission stays held unless it verifies.";
     case "issue.close":
       return "Closes the issue.";
     case "project.syncStatus": {

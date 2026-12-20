@@ -1,11 +1,15 @@
 package orchestrator
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
+	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 )
 
 // cascadeCard returns the cascade card's current record, or nil.
@@ -154,5 +158,65 @@ func TestCascadeHaltClearedNeedsEveryCondition(t *testing.T) {
 		if ok, _ := cascadeHaltCleared(obs); ok {
 			t.Errorf("%s: reported cleared", name)
 		}
+	}
+}
+
+// A trip between the observation and the resolve keeps its card, unsettled
+// (criterion 8).
+//
+// BEHAVIOURAL RED-PROOF: retract without the generation check and the new
+// trip's card is resolved on the stale evidence.
+func TestCascadeTripBetweenObserveAndResolveKeepsItsCard(t *testing.T) {
+	t.Parallel()
+	as := newAttentionProducerScheduler(t)
+	as.mu.Lock()
+	as.state.Status = "running"
+	as.mu.Unlock()
+	generation, settled := as.cascadeTrips.Load(), as.cascadeSettled.Load()
+	cleared, evidence := cascadeHaltCleared(as.observeCascadeHalt(time.Now()))
+	if !cleared {
+		t.Fatal("setup: not cleared")
+	}
+
+	id := raiseTrippedCascade(t, as, "2026-01-02T00:00:00Z") // the trip lands here
+	as.retractCascadeCard(generation, settled, evidence)
+
+	if got := cascadeCard(t, as, id); got.Lifecycle.State.IsTerminal() {
+		t.Fatalf("card state = %q: retracted on evidence older than its trip", got.Lifecycle.State)
+	}
+	if as.cascadeSettled.Load() == as.cascadeTrips.Load()+1 {
+		t.Fatal("stale evidence settled the new trip")
+	}
+}
+
+func TestClearedCascadeCardWritesOneSupervisorLine(t *testing.T) {
+	t.Parallel()
+	as := newAttentionProducerScheduler(t)
+	home := t.TempDir()
+	as.SetSupervisorLog(supervisorlog.New(home))
+	id := raiseTrippedCascade(t, as, "2026-01-03T00:00:00Z")
+	as.Resume()
+	as.waitBackground()
+	as.autoResolveFleetCards()
+	as.autoResolveFleetCards()
+
+	got := cascadeCard(t, as, id)
+	if got.Lifecycle.State != attention.StateAutoResolved || got.Lifecycle.AutoResolved.Evidence == "" {
+		t.Fatalf("card = %q, want auto-resolved with its evidence", got.Lifecycle.State)
+	}
+	var lines int
+	err := filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		lines += strings.Count(string(data), producerCascadeBreaker+" auto-resolved")
+		return nil
+	})
+	if err != nil || lines != 1 {
+		t.Fatalf("supervisor lines = %d (%v), want one", lines, err)
 	}
 }

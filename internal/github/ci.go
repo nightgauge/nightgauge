@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -637,4 +638,194 @@ func (s *CIService) fetchLogContent(ctx context.Context, logsURL string) (string
 	}
 
 	return string(data), nil
+}
+
+// Reducer tags of the conditional check reads (condGet): bump one when its
+// reduced shape changes.
+const (
+	checkRunsSchema      = "supervisor-check-runs/v1"
+	commitStatusesSchema = "supervisor-commit-statuses/v1"
+)
+
+// RevalidateCommitChecks is GetCommitChecks over ETag-conditional requests: a
+// 304 reuses the stored reading and costs no rate limit (#3477). It is for a
+// reading that is polled, where a check can change without the commit
+// changing.
+func (s *CIService) RevalidateCommitChecks(ctx context.Context, owner, repo, ref string) ([]CheckDetail, error) {
+	commit := fmt.Sprintf("/repos/%s/%s/commits/%s", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
+	out := []CheckDetail{}
+	for _, read := range []struct {
+		path, schema string
+		reduce       func([]byte) (any, error)
+	}{
+		{commit + "/check-runs?per_page=100", checkRunsSchema, reduceCheckRuns},
+		{commit + "/status?per_page=100", commitStatusesSchema, reduceCommitStatuses},
+	} {
+		pages, _, err := s.client.condGetAll(ctx, read.path, read.schema, read.reduce)
+		if err != nil {
+			return nil, fmt.Errorf("revalidate checks of %s: %w", shortRef(ref), err)
+		}
+		for _, page := range pages {
+			var checks []CheckDetail
+			if err := json.Unmarshal(page, &checks); err != nil {
+				return nil, fmt.Errorf("decode stored checks of %s: %w", shortRef(ref), err)
+			}
+			out = append(out, checks...)
+		}
+	}
+	return out, nil
+}
+
+func reduceCheckRuns(body []byte) (any, error) {
+	var page struct {
+		CheckRuns []struct {
+			ID          int64  `json:"id"`
+			Name        string `json:"name"`
+			Status      string `json:"status"`
+			Conclusion  string `json:"conclusion"`
+			StartedAt   string `json:"started_at"`
+			CompletedAt string `json:"completed_at"`
+			HeadSHA     string `json:"head_sha"`
+			App         struct {
+				Slug string `json:"slug"`
+			} `json:"app"`
+		} `json:"check_runs"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	out := make([]CheckDetail, 0, len(page.CheckRuns))
+	for _, r := range page.CheckRuns {
+		out = append(out, CheckDetail{
+			Name:        r.Name,
+			Status:      strings.ToUpper(r.Status),
+			Conclusion:  strings.ToUpper(r.Conclusion),
+			StartedAt:   r.StartedAt,
+			CompletedAt: r.CompletedAt,
+			HeadSHA:     r.HeadSHA,
+			App:         r.App.Slug,
+			ID:          r.ID,
+		})
+	}
+	return out, nil
+}
+
+func reduceCommitStatuses(body []byte) (any, error) {
+	var page struct {
+		SHA      string `json:"sha"`
+		Statuses []struct {
+			Context   string `json:"context"`
+			State     string `json:"state"`
+			UpdatedAt string `json:"updated_at"`
+		} `json:"statuses"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	out := make([]CheckDetail, 0, len(page.Statuses))
+	for _, st := range page.Statuses {
+		c := CheckDetail{
+			Name:        st.Context,
+			Status:      "COMPLETED",
+			Conclusion:  strings.ToUpper(strings.TrimSpace(st.State)),
+			CompletedAt: st.UpdatedAt,
+			HeadSHA:     page.SHA,
+		}
+		if c.Conclusion == "PENDING" {
+			c.Status, c.Conclusion, c.CompletedAt = "IN_PROGRESS", "", ""
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// CommitComparison is what a head lacks of a tip.
+type CommitComparison struct {
+	// MergeBase is the newest commit the two share. It is the tip itself when
+	// the head contains the tip.
+	MergeBase string
+	// Commits are the newest commits the tip has and the head does not,
+	// oldest first. At most the last two API pages are read.
+	Commits []ComparedCommit
+}
+
+// ComparedCommit is one commit of a comparison.
+type ComparedCommit struct {
+	SHA string
+	// FirstParent is the commit before it on its branch, so a caller can walk
+	// a branch without the commits merges brought in.
+	FirstParent string
+}
+
+// comparePageSize is the compare API's commits page.
+const comparePageSize = 100
+
+// CompareToTip reads merge_base_commit and the newest commits of tip that
+// head does not have.
+func (s *CIService) CompareToTip(ctx context.Context, owner, repo, head, tip string) (CommitComparison, error) {
+	type comparePage struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+		Total   int `json:"total_commits"`
+		Commits []struct {
+			SHA     string `json:"sha"`
+			Parents []struct {
+				SHA string `json:"sha"`
+			} `json:"parents"`
+		} `json:"commits"`
+	}
+	read := func(page int) (comparePage, error) {
+		var out comparePage
+		path := fmt.Sprintf("/repos/%s/%s/compare/%s...%s?per_page=%d&page=%d",
+			url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(head), url.PathEscape(tip), comparePageSize, page)
+		// restDoURL, not restGet, keeps the HTTP status typed for the caller.
+		body, status, _, err := s.client.restDoURL(ctx, http.MethodGet, s.client.restBaseURL()+path, path, nil, nil)
+		if err != nil {
+			return out, err
+		}
+		if status != http.StatusOK {
+			return out, restStatusErr(status, body)
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			return out, fmt.Errorf("decode compare: %w", err)
+		}
+		return out, nil
+	}
+	fail := func(err error) (CommitComparison, error) {
+		return CommitComparison{}, fmt.Errorf("compare %s...%s: %w", shortRef(head), shortRef(tip), err)
+	}
+
+	first, err := read(1)
+	if err != nil {
+		return fail(err)
+	}
+	if first.MergeBase.SHA == "" {
+		return fail(fmt.Errorf("no merge base"))
+	}
+	pages := []comparePage{first}
+	if last := (first.Total + comparePageSize - 1) / comparePageSize; last > 1 {
+		// The commits are oldest first, so the newest are on the last pages.
+		pages = pages[:0]
+		for n := max(last-1, 1); n <= last; n++ {
+			page := first
+			if n > 1 {
+				if page, err = read(n); err != nil {
+					return fail(err)
+				}
+			}
+			pages = append(pages, page)
+		}
+	}
+	out := CommitComparison{MergeBase: first.MergeBase.SHA}
+	for _, page := range pages {
+		for _, c := range page.Commits {
+			cc := ComparedCommit{SHA: c.SHA}
+			if len(c.Parents) > 0 {
+				cc.FirstParent = c.Parents[0].SHA
+			}
+			out.Commits = append(out.Commits, cc)
+		}
+	}
+	return out, nil
 }

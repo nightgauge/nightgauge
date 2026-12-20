@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/credshape"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/judgment"
@@ -148,6 +149,8 @@ func withOutputTail(result, tail string) []judgment.Record {
 	if tail == "" {
 		return append(out, judgment.Record{Name: recordOutputTail, Text: "not read: none was recorded"})
 	}
+	// Redacted before the cut: half a credential no longer has its shape.
+	tail = credshape.RedactEgress(tail)
 	if r := []rune(tail); len(r) > judgmentTailMax {
 		tail = string(r[len(r)-judgmentTailMax:])
 	}

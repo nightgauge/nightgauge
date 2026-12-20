@@ -40,6 +40,7 @@ import { WorkspaceSyncStatusItem } from "./views/WorkspaceSyncStatusItem";
 import { EventStreamStatusBarItem } from "./views/EventStreamStatusBarItem";
 import { PlatformEnvironmentStatusBarItem } from "./platform/PlatformEnvironmentStatusBarItem";
 import { refusedWorkspaceWritesSummary } from "./platform/refusedWorkspaceWrites";
+import { admitRunStart } from "./utils/admissionGate";
 import {
   shouldPersistWorkspaceSyncState,
   shouldRestoreWorkspaceSyncState,
@@ -295,6 +296,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             logger.info("Pipeline started while resume prompt was showing, skipping");
             return;
           }
+          // The admission gate (#3477), before prepareForResume changes state.
+          if (!(await admitRunStart(interruptedInfo.issueNumber))) return;
 
           const resumeStage = await resumeStateService.prepareForResume();
           logger.info("Pipeline prepared for resume", {

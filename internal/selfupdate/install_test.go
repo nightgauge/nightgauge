@@ -41,6 +41,9 @@ func tarGz(t *testing.T, name, body string) []byte {
 	return buf.Bytes()
 }
 
+// testHost allows the fixture's loopback server in place of GitHub's hosts.
+func testHost(host string) bool { return host == "127.0.0.1" }
+
 type installFixture struct {
 	installer ReleaseInstaller
 	build     Build
@@ -118,7 +121,7 @@ func newInstallFixture(t *testing.T, stagedVersion string, corruptSum bool, tamp
 		assets = append(assets, Asset{Name: strings.TrimPrefix(path, "/"), URL: srv.URL + path})
 	}
 	return installFixture{
-		installer: ReleaseInstaller{CLIPath: cli, EditorCLI: "code", GOOS: "darwin", GOARCH: "arm64", HTTP: srv.Client(), Run: run},
+		installer: ReleaseInstaller{CLIPath: cli, EditorCLI: "code", GOOS: "darwin", GOARCH: "arm64", HTTP: srv.Client(), Run: run, allowHost: testHost},
 		build:     Build{Tag: "v" + version, Version: mustVersion(t, version), Assets: assets},
 		cliPath:   cli,
 		calls:     &calls,
@@ -144,7 +147,7 @@ func TestReleaseInstallerSwapsTheCLIThenInstallsTheExtension(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(f.cliPath), ".nightgauge-update-*")); len(left) != 0 {
 		t.Errorf("staged files left behind: %v", left)
 	}
-	if left, _ := filepath.Glob(f.cliPath + ".nightgauge-previous"); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(f.cliPath), ".*.previous")); len(left) != 0 {
 		t.Errorf("staged files left behind: %v", left)
 	}
 }
@@ -186,7 +189,7 @@ func TestReleaseInstallerRestoresTheOldCLIWhenTheExtensionFails(t *testing.T) {
 	if got, _ := os.ReadFile(f.cliPath); string(got) != "#!old-binary" {
 		t.Errorf("CLI content = %q, want the old binary restored", got)
 	}
-	if _, serr := os.Stat(f.cliPath + ".nightgauge-previous"); !os.IsNotExist(serr) {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(f.cliPath), ".*.previous")); len(left) != 0 {
 		t.Error("the backup must be moved back, not left beside the CLI")
 	}
 }
@@ -206,7 +209,7 @@ func TestReleaseInstallerRefusesAPackageManagedCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := ReleaseInstaller{CLIPath: link}
-	if err := in.Preflight(Build{Tag: "v1.0.0"}); err == nil || !strings.Contains(err.Error(), "package manager") {
+	if err := in.Preflight(context.Background(), Build{Tag: "v1.0.0"}); err == nil || !strings.Contains(err.Error(), "package manager") {
 		t.Errorf("Preflight err = %v, want a package-manager refusal", err)
 	}
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -217,11 +220,11 @@ func TestReleaseInstallerRefusesAPackageManagedCLI(t *testing.T) {
 func TestReleaseInstallerPreflightNamesAMissingPlatformAsset(t *testing.T) {
 	f := newInstallFixture(t, "0.8.7-rc.21", false)
 	f.installer.GOARCH = "riscv64"
-	if err := f.installer.Preflight(f.build); err == nil || !strings.Contains(err.Error(), "riscv64") {
+	if err := f.installer.Preflight(context.Background(), f.build); err == nil || !strings.Contains(err.Error(), "riscv64") {
 		t.Errorf("Preflight err = %v, want the missing riscv64 asset named", err)
 	}
 	f.installer.GOARCH = "arm64"
-	if err := f.installer.Preflight(f.build); err != nil {
+	if err := f.installer.Preflight(context.Background(), f.build); err != nil {
 		t.Errorf("Preflight = %v for a complete release", err)
 	}
 }

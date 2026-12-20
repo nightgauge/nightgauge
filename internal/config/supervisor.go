@@ -31,7 +31,8 @@ var selfUpdateSourceRe = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 const (
 	// SelfUpdateChannelStable follows the newest non-prerelease build.
 	SelfUpdateChannelStable = "stable"
-	// SelfUpdateChannelRC follows the newest build including -rc.N prereleases.
+	// SelfUpdateChannelRC follows the newer of the newest stable Release and
+	// the newest staging build of an -rc.N tag.
 	SelfUpdateChannelRC = "rc"
 )
 
@@ -43,7 +44,8 @@ const DefaultSelfUpdatePollInterval = 15 * time.Minute
 // unauthenticated GitHub quota in a loop.
 const minSelfUpdatePollInterval = time.Minute
 
-// DefaultSelfUpdateSource is the repository whose releases a channel follows.
+// DefaultSelfUpdateSource is the repository whose Releases and staging runs
+// a channel follows.
 const DefaultSelfUpdateSource = "nightgauge/nightgauge"
 
 // SelfUpdateConfig is the self_update: section.

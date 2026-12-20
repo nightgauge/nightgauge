@@ -1194,6 +1194,9 @@ func WithSuppressGHWarning(suppress bool) ServerOption {
 func WithAutonomousScheduler(as *orchestrator.AutonomousScheduler) ServerOption {
 	return func(s *Server) {
 		s.autonomousScheduler = as
+		if as != nil {
+			as.SetLiveRuns(s.liveRuns)
+		}
 	}
 }
 
@@ -1202,6 +1205,8 @@ func WithAutonomousScheduler(as *orchestrator.AutonomousScheduler) ServerOption 
 // must be created after the IPC server (to share the underlying Scheduler).
 func (s *Server) SetAutonomousScheduler(as *orchestrator.AutonomousScheduler) {
 	s.autonomousScheduler = as
+	// What a self-update drain waits for beyond the scheduler's own (#3477).
+	as.SetLiveRuns(s.liveRuns)
 
 	// Wire dispatch callback: when the autonomous scheduler wants to run an
 	// issue, emit an IPC event so the TypeScript extension can route it through
@@ -3261,6 +3266,12 @@ func (s *Server) registerMethods() {
 			}
 		}
 
+		// The admission gate (#3477), before anything is queued. The
+		// reservation lasts as long as the pass it starts.
+		release, err := s.admitRun(repo, p.IssueNumber)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline.run: %w", err)
+		}
 		s.scheduler.QueueAdd(orchestrator.QueueEntry{
 			Repo:        repo,
 			IssueNumber: p.IssueNumber,
@@ -3268,6 +3279,7 @@ func (s *Server) registerMethods() {
 			Visibility:  visibility,
 		})
 		go func() {
+			defer release()
 			if _, err := s.scheduler.RunQueue(ctx); err != nil {
 				// The repository names the issue with its number (#2412).
 				s.Emit("pipeline.error", map[string]interface{}{
@@ -3334,13 +3346,25 @@ func (s *Server) registerMethods() {
 			}
 		}
 
-		go s.scheduler.RunPipelineForItem(ctx, item)
+		release, err := s.admitRun(item.Repo, item.Number)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline.runItem: %w", err)
+		}
+		go func() {
+			defer release()
+			s.scheduler.RunPipelineForItem(ctx, item)
+		}()
 		return map[string]interface{}{
 			"executionId": fmt.Sprintf("%s#%d", item.Repo, item.Number),
 			"issueNumber": p.IssueNumber,
 			"status":      "queued",
 		}, nil
 	}
+
+	// pipeline.admit — the admission gate for a start the extension performs
+	// itself (#3477): run, resume, retry and run-stage.
+	//ipc:method pipelineAdmit params:PipelineAdmitParams result:PipelineAdmitResult
+	s.methods["pipeline.admit"] = s.handlePipelineAdmit
 
 	//ipc:method pipelineStop params:PipelineStopParams result:void
 	s.methods["pipeline.stop"] = func(_ context.Context, params json.RawMessage) (interface{}, error) {

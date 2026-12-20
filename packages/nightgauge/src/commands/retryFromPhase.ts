@@ -6,6 +6,7 @@
  */
 
 import * as vscode from "vscode";
+import { admitRunStart } from "../utils/admissionGate";
 import type { PipelineStage } from "@nightgauge/sdk";
 import type { Logger } from "../utils/logger";
 import type { StatusBarManager } from "../utils/statusBar";
@@ -124,6 +125,8 @@ export function registerRetryFromPhaseCommand(
         vscode.window.showErrorMessage("No issue number found in pipeline state.");
         return;
       }
+
+      if (!(await admitRunStart(issueNumber))) return;
 
       logger.info("Retrying stage from phase", {
         stage: targetStage,

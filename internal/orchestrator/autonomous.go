@@ -14,6 +14,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 	"github.com/nightgauge/nightgauge/internal/trust"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -519,6 +520,14 @@ type AutonomousState struct {
 	// Dependabot supervisor last asked to rebase (#3477). Persisted so a
 	// restart never posts a second `@dependabot rebase` on the same head.
 	DependabotRebaseHeads map[string]string `json:"dependabotRebaseHeads,omitempty"`
+	// DependabotRebaseUnconfirmed maps "owner/repo#N" to when a rebase comment
+	// whose response was lost was sent: the PR's comments are read before
+	// another is posted (#3477).
+	DependabotRebaseUnconfirmed map[string]string `json:"dependabotRebaseUnconfirmed,omitempty"`
+	// DependabotMergeFailures maps "owner/repo#N" to its last deterministic
+	// merge failure, which is not retried until the head or base tip changes
+	// (#3477).
+	DependabotMergeFailures map[string]DependabotMergeFailure `json:"dependabotMergeFailures,omitempty"`
 
 	// PartialDeliveryStreaks counts each issue's consecutive partial
 	// deliveries, keyed "owner/repo#N" (#3477 Part D). The judgment stage is
@@ -1004,14 +1013,19 @@ type AutonomousScheduler struct {
 	dependabotForge   DependabotForge
 	dependabotMerging map[string]bool
 	// dependabotReadings and dependabotVetted are the supervisor's in-memory
-	// sweep memos, keyed "owner/repo#N": the last settled red verdict and the
-	// last commit-author check. Under mu.
+	// sweep memos, keyed "owner/repo#N": the last settled verdict and the
+	// last commit-author check. dependabotMainReds keeps, by "owner/repo@sha",
+	// the checks that failed on a finished main commit. Under mu.
 	dependabotReadings map[string]dependabotReading
 	dependabotVetted   map[string]dependabotVetting
+	dependabotMainReds map[string]map[string]bool
 
 	// judgment is the bounded judgment stage (#3477 Part D); nil disables it.
 	// Under mu.
 	judgment *judgment.Stage
+	// defectFiler files a judgment's file_defect; nil sends it to the owner.
+	// Under mu.
+	defectFiler DefectFiler
 	// completingRuns holds, keyed "owner/repo#N", the runtime of a run whose
 	// completion hook is executing in this process (#3477): that run's history
 	// record is not written until the hook returns. Under mu.
@@ -1024,17 +1038,29 @@ type AutonomousScheduler struct {
 	// supervisorLog is the machine's supervisor log (#3477); nil drops lines.
 	supervisorLog atomic.Pointer[supervisorlog.Log]
 
-	// admissionHold and admissionDrain are the self-update's two holds
-	// (#3477); either, when non-empty, stops new dispatches. admissionHold is
-	// the mismatch card's and Resume lifts it; admissionDrain is the drain's
-	// and Resume does not. In memory only; see admission_hold.go. Under mu.
-	admissionHold  string
-	admissionDrain string
+	// admission is the one gate every run start asks (#3477): the
+	// self-update's two holds, the restart's seal and the start reservations.
+	// Its lock is a leaf; see admission_gate.go.
+	admission admissionGate
+	// liveRuns reads the runs the IPC server serves (SetLiveRuns).
+	liveRuns atomic.Pointer[func() []RunRef]
+	// selfUpdate is the self-update controller (SetSelfUpdate).
+	selfUpdate atomic.Pointer[SelfUpdater]
+	// The loop's restart handles, all under mu: quiesceCh ends the loop for a
+	// self-update restart, loopExit closes once it and its deferred calls have
+	// returned, loopCtx is the context it ran under. quiescing is true from a
+	// Quiesce to its restore; quiescedLoop that a loop was up then.
+	quiesceCh    chan struct{}
+	loopExit     chan struct{}
+	loopCtx      context.Context
+	quiescing    bool
+	quiescedLoop bool
 
-	// cascadeCardSettled is true once a cycle has confirmed no cascade card
-	// is open (#3477), so autoResolveFleetCards stops scanning the store
-	// until the next trip. Zero value: unknown, look once.
-	cascadeCardSettled atomic.Bool
+	// cascadeTrips is the cascade breaker's trip generation and
+	// cascadeSettled one more than the generation last seen with no open card
+	// (#3477); see fleet_card_autoresolve.go. Zero settled: unknown, look once.
+	cascadeTrips   atomic.Uint64
+	cascadeSettled atomic.Uint64
 
 	workspaceRoot string
 
@@ -1689,6 +1715,10 @@ func NewAutonomousScheduler(
 		scheduler.SetAttention(as.attention)
 	}
 
+	if scheduler != nil {
+		scheduler.admitter.Store(as)
+	}
+
 	// Load any persisted state from a previous run.
 	as.loadState()
 
@@ -1711,7 +1741,7 @@ func (as *AutonomousScheduler) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return as.runLoop(ctx)
+	return as.runLoop(ctx, false)
 }
 
 // claimRunLocked marks the loop running and resets the start-of-run state.
@@ -1720,6 +1750,10 @@ func (as *AutonomousScheduler) claimRunLocked() error {
 	if as.running {
 		return ErrAlreadyRunning
 	}
+	if as.quiescing {
+		return ErrRestarting
+	}
+	as.quiesceCh, as.loopExit = make(chan struct{}), make(chan struct{})
 	as.setRunningLocked(true)
 	as.stopRequested = false
 	// #405 — starting the loop is not triage. A latched machine halt stays in
@@ -1755,8 +1789,18 @@ func (as *AutonomousScheduler) claimRunLocked() error {
 	return nil
 }
 
-// runLoop is the body of Run after the claim.
-func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
+// runLoop is the body of Run after the claim. relaunched is set when it
+// restores a loop a Quiesce stopped: the completion callback is already wired.
+func (as *AutonomousScheduler) runLoop(ctx context.Context, relaunched bool) error {
+	as.mu.Lock()
+	quiesce, exited := as.quiesceCh, as.loopExit
+	as.loopCtx = ctx
+	as.mu.Unlock()
+	// Registered first, so it closes after every other deferred call: the
+	// sleep assertion is released by the time a Quiesce sees the loop gone.
+	if exited != nil {
+		defer close(exited)
+	}
 	// Catch panics so an unexpected crash is logged to autonomous-exits.jsonl
 	// rather than silently killing the goroutine and leaving the UI stuck in
 	// RUNNING state forever.
@@ -1808,7 +1852,7 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 
 	// Wire up the pipeline-complete callback so we can cascade unblocks.
 	prevCallback := as.scheduler.onPipelineComplete
-	as.scheduler.OnPipelineComplete(func(repo string, issue int, runtime *state.RuntimeState, success bool) {
+	onComplete := func(repo string, issue int, runtime *state.RuntimeState, success bool) {
 		// CLI mode (non-IPC) has no conflict-restart signal — pass false.
 		// Derive the terminal failure kind from the failed stage's error
 		// text so as.onPipelineComplete can route specific environmental
@@ -1833,7 +1877,10 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 		if prevCallback != nil {
 			prevCallback(repo, issue, runtime, success)
 		}
-	})
+	}
+	if !relaunched {
+		as.scheduler.OnPipelineComplete(onComplete)
+	}
 
 	// #3023 phase 1: adaptive cadence. We use a *Timer* (single-shot,
 	// resettable) instead of a Ticker so we can vary the interval between
@@ -1873,6 +1920,8 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 					return
 				case <-as.stopRefinementCh:
 					return
+				case <-quiesce:
+					return
 				case <-refinementTicker.C:
 					as.runRefinementCycle(ctx)
 				}
@@ -1910,6 +1959,9 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 			return ctx.Err()
 		case <-as.stopCh:
 			as.complete("stopped")
+			return nil
+		case <-quiesce:
+			as.exitQuiesced()
 			return nil
 		case <-as.rescanCh:
 			// Immediate re-scan triggered by pipeline completion or by an
@@ -2314,7 +2366,9 @@ func (as *AutonomousScheduler) FilterRepos(workspaceRepos []string) {
 	// Issue #3640.
 	cp := make([]string, len(workspaceRepos))
 	copy(cp, workspaceRepos)
+	as.mu.Lock()
 	as.enabledRepos = cp
+	as.mu.Unlock()
 
 	allowed := make(map[string]bool, len(workspaceRepos))
 	for _, r := range workspaceRepos {
@@ -2340,7 +2394,9 @@ func (as *AutonomousScheduler) FilterRepos(workspaceRepos []string) {
 		return
 	}
 	log.Printf("autonomous: filtered repos to %d of %d (allowlist applied)", len(filtered), len(source))
+	as.mu.Lock()
 	as.repos = filtered
+	as.mu.Unlock()
 
 	// Prune persisted state and in-memory maps so entries from repos outside
 	// the allowlist don't appear in the UI or affect backoff/circuit-breaker.
@@ -2988,9 +3044,16 @@ func (as *AutonomousScheduler) Shutdown(grace time.Duration) {
 //
 // Stop signals and returns; WaitStopped is the join for a loop Start spawned.
 func (as *AutonomousScheduler) Stop() {
+	// A Stop revokes a self-update's resume intent even when no loop is up: a
+	// build that did not verify leaves it stopped and still means to resume
+	// (#3477). Deferred first, so it runs with as.mu released.
+	defer as.revokeResume()
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	if !as.running {
+		if as.quiescing {
+			as.stopRequested = true
+		}
 		return
 	}
 	as.stopRequested = true
@@ -3108,6 +3171,12 @@ func (as *AutonomousScheduler) fireStatusChangeLocked() {
 // next runCycle tick re-dispatches automatically after the cooldown lapses.
 // Real failures (no cooldown set) still pause as expected.
 func (as *AutonomousScheduler) Pause(reason, triggeredBy string) {
+	revoke := true
+	defer func() { // runs with as.mu released
+		if revoke {
+			as.revokeResume()
+		}
+	}()
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	if as.state.Status == "running" {
@@ -3118,6 +3187,7 @@ func (as *AutonomousScheduler) Pause(reason, triggeredBy string) {
 			if until, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil && time.Now().UTC().Before(until) {
 				log.Printf("autonomous: declining haltQueueOnSlotFailure pause — quota cooldown active until %s (%s)",
 					as.state.QuotaCooldownUntil, reason)
+				revoke = false
 				return
 			}
 		}
@@ -3334,13 +3404,10 @@ func anyRepoHaltedOnSlotFailure(st *AutonomousState) bool {
 func (as *AutonomousScheduler) Resume() {
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	// The operator's "go again" also lifts the standing self-update hold
-	// (#3477): it is the option the self-update-mismatch card binds. A drain
-	// in progress is not lifted: the drain is about to restart the process,
-	// and a run admitted now would be cut off by that restart.
-	as.admissionHold = ""
-	if as.admissionDrain != "" {
-		log.Printf("autonomous: resume leaves the self-update drain hold in place — %s", as.admissionDrain)
+	// Resume lifts neither self-update hold (#3477): autonomous.start reaches
+	// it too, and starting the loop does not verify the installed build.
+	if hold := as.admissionHoldReason(); hold != "" {
+		log.Printf("autonomous: resume leaves the self-update hold in place — %s", hold)
 	}
 	// A repo-scoped halt (#1148) leaves Status "running", so a status-keyed
 	// guard would make the fleet-wide Resume a silent no-op over it — the
@@ -3827,6 +3894,11 @@ func (as *AutonomousScheduler) Status() AutonomousState {
 	copy(snapshot.RefinementCompleted, as.state.RefinementCompleted)
 	snapshot.RefinementFailed = make([]RefinementItem, len(as.state.RefinementFailed))
 	copy(snapshot.RefinementFailed, as.state.RefinementFailed)
+	// The supervisor's memos (#3477) are written while a status is marshalled.
+	snapshot.DependabotRebaseHeads = maps.Clone(as.state.DependabotRebaseHeads)
+	snapshot.DependabotRebaseUnconfirmed = maps.Clone(as.state.DependabotRebaseUnconfirmed)
+	snapshot.DependabotMergeFailures = maps.Clone(as.state.DependabotMergeFailures)
+	snapshot.PartialDeliveryStreaks = maps.Clone(as.state.PartialDeliveryStreaks)
 	// #1148: deep-copy the repo halts. A shallow struct copy aliases the map,
 	// so a caller holding a "snapshot" would see later PauseRepo/ResumeRepo
 	// writes — and race with them.
@@ -3957,7 +4029,7 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 		return // paused or terminal state
 	}
 	// #3477: a self-update drain admits nothing; runs in flight finish.
-	if hold := as.admissionHoldReasonLocked(); hold != "" {
+	if hold := as.admissionHoldReason(); hold != "" {
 		as.mu.Unlock()
 		log.Printf("autonomous: skipping dispatch — %s", hold)
 		return
@@ -5666,7 +5738,7 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 	// running set, not only at the top of runCycle: a cycle already past that
 	// gate when a self-update drain began must not start a run the restart
 	// would then cut off.
-	if hold := as.admissionHoldReasonLocked(); hold != "" {
+	if hold := as.admissionHoldReason(); hold != "" {
 		as.mu.Unlock()
 		log.Printf("autonomous: not dispatching %s#%d — %s", item.Repo, item.Number, hold)
 		return
@@ -6950,6 +7022,9 @@ func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, succes
 			cascadeTripped, cascadeTripReason = as.cascadeTracker.RecordFailure(
 				repo, issue, cascadeReason, time.Now())
 			if cascadeTripped {
+				// Now, not when the dispatched raise runs: evidence read before
+				// this trip is stale from here (#3477).
+				as.cascadeTrips.Add(1)
 				// #1487 — a cascade whose failures all carry ONE terminal kind is
 				// the pipeline failing, not N issues failing. The issues are not
 				// charged for it: this failure skips the lifetime increment below,
@@ -9057,7 +9132,7 @@ func (as *AutonomousScheduler) runRefinementCycle(ctx context.Context) {
 	// after an approval must void it.
 	as.eligibility().resetTrustCycle()
 	as.mu.Lock()
-	if as.state.Status != "running" || as.admissionHoldReasonLocked() != "" {
+	if as.state.Status != "running" || as.admissionHoldReason() != "" {
 		as.mu.Unlock()
 		return
 	}
@@ -9584,7 +9659,7 @@ func (as *AutonomousScheduler) refineIssue(ctx context.Context, owner, repo stri
 	as.mu.Lock()
 	// #3477: the admission hold is authoritative where a refinement joins the
 	// running set (see enqueueItem).
-	if hold := as.admissionHoldReasonLocked(); hold != "" {
+	if hold := as.admissionHoldReason(); hold != "" {
 		as.mu.Unlock()
 		log.Printf("autonomous: not refining %s — %s", key, hold)
 		return

@@ -8,6 +8,7 @@
  */
 
 import * as vscode from "vscode";
+import { admitRunStart } from "../utils/admissionGate";
 import { chooseRunVisibility, confirmAndReportPrivateRun } from "../services/RunVisibility";
 import * as fs from "node:fs/promises";
 import * as path from "path";
@@ -161,6 +162,7 @@ export function registerRetryFailedIssueCommand(
         // Dismissing the choice cancels the retry.
         const visibility = await chooseRunVisibility();
         if (!visibility) return;
+        if (!(await admitRunStart(issueNumber))) return;
         const mintedId = stateService ? uuidV7() : null;
         try {
           if (stateService && mintedId) {

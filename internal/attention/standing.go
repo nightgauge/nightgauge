@@ -315,28 +315,42 @@ func (s *Store) AutoResolveUnobserved(producer string, observed []string, eviden
 // A caller that cannot say what it saw has not established that the
 // condition cleared, so an empty evidence string is refused.
 func (s *Store) AutoResolveKey(producer, idempotencyKey, evidence string) (bool, error) {
+	resolved, _, err := s.AutoResolveKeyIf(producer, idempotencyKey, evidence, func() bool { return true })
+	return resolved, err
+}
+
+// AutoResolveKeyIf is AutoResolveKey for evidence read before the store's
+// section: still is asked inside it, and the card is retracted only if the
+// evidence still holds then (#3477). A raise that lands after the evidence was
+// read either fails still or waits for the section and reopens the condition,
+// so it is never retracted on the older evidence. still must not block or take
+// the caller's locks. current reports still's answer.
+func (s *Store) AutoResolveKeyIf(producer, idempotencyKey, evidence string, still func() bool) (resolved, current bool, err error) {
 	if s.err != nil {
-		return false, s.err
+		return false, false, s.err
 	}
 	if strings.TrimSpace(producer) == "" {
-		return false, fmt.Errorf("attention: auto-resolve requires a producer")
+		return false, false, fmt.Errorf("attention: auto-resolve requires a producer")
 	}
 	if strings.TrimSpace(idempotencyKey) == "" {
-		return false, fmt.Errorf("attention: auto-resolve requires an idempotency_key")
+		return false, false, fmt.Errorf("attention: auto-resolve requires an idempotency_key")
 	}
 	if strings.TrimSpace(evidence) == "" {
-		return false, fmt.Errorf("attention: auto-resolve requires evidence")
+		return false, false, fmt.Errorf("attention: auto-resolve requires evidence")
 	}
 
 	release, err := s.acquireSection()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer release()
+	if !still() {
+		return false, false, nil
+	}
 
 	stored, err := s.scanLocked()
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
 	for _, rec := range stored {
 		req := rec.req
@@ -346,9 +360,12 @@ func (s *Store) AutoResolveKey(producer, idempotencyKey, evidence string) (bool,
 		if req.Producer != producer || req.IdempotencyKey != idempotencyKey {
 			continue
 		}
-		return s.autoResolveLocked(rec, evidence), nil
+		if !s.autoResolveLocked(rec, evidence) {
+			return false, true, fmt.Errorf("attention: auto-resolve %s was not persisted", idempotencyKey)
+		}
+		return true, true, nil
 	}
-	return false, nil
+	return false, true, nil
 }
 
 // autoResolveLocked retracts one open standing request because its condition

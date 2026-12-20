@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/depgraph"
@@ -37,6 +38,49 @@ type fakeDependabotForge struct {
 	commitsErr error
 	tips       map[string]string
 	tipErr     error
+	// compares is "head...tip" → comparison; absent means the tip is one
+	// commit past the merge base mainMergeBase.
+	compares   map[string]gh.CommitComparison
+	compareErr error
+	// mergeErr fails Merge. posted and postedErr answer Commented.
+	mergeErr  error
+	posted    bool
+	postedErr error
+}
+
+// mainMergeBase is the fake's merge base: a check red there and green on the
+// tip has gone green on main since the PR was cut.
+const mainMergeBase = "mergebase"
+
+func (f *fakeDependabotForge) ChecksNow(_ context.Context, _, _, ref string) ([]gh.CheckDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "fresh:"+ref)
+	if err := f.checkErr[ref]; err != nil {
+		return nil, err
+	}
+	return f.checks[ref], nil
+}
+
+func (f *fakeDependabotForge) Compare(_ context.Context, _, _, head, tip string) (gh.CommitComparison, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "compare:"+head)
+	if f.compareErr != nil {
+		return gh.CommitComparison{}, f.compareErr
+	}
+	if c, ok := f.compares[head+"..."+tip]; ok {
+		return c, nil
+	}
+	return gh.CommitComparison{MergeBase: mainMergeBase,
+		Commits: []gh.ComparedCommit{{SHA: tip, FirstParent: mainMergeBase}}}, nil
+}
+
+func (f *fakeDependabotForge) Commented(context.Context, string, string, int, string, time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "commented")
+	return f.posted, f.postedErr
 }
 
 func depCommit(sha string) gh.PRCommit {
@@ -98,11 +142,14 @@ func (f *fakeDependabotForge) Merge(_ context.Context, _, _ string, pr gh.OpenPR
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "merge")
+	if f.mergeErr != nil {
+		return f.mergeErr
+	}
 	f.merged = append(f.merged, pr.Number)
 	return nil
 }
 
-func (f *fakeDependabotForge) Comment(_ context.Context, pr gh.OpenPRDetail, body string) error {
+func (f *fakeDependabotForge) Comment(_ context.Context, _, _ string, pr gh.OpenPRDetail, body string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "comment")
@@ -139,7 +186,8 @@ func newDependabotScheduler(t *testing.T, f *fakeDependabotForge) *AutonomousSch
 
 func depTick(as *AutonomousScheduler) {
 	as.superviseDependabot(context.Background())
-	as.drainBackground()
+	// Join, never cancel: a merge cut short by a cancel is not a merge failure.
+	as.waitBackground()
 }
 
 // checkReads returns the check reads made since the last call.
@@ -197,7 +245,7 @@ func TestDependabotGreenPRMergesThroughTheMergePathWithNoOtherCall(t *testing.T)
 	if len(f.merged) != 1 || f.merged[0] != 1 {
 		t.Fatalf("merged = %v, want [1]: a labelled human PR, a fork's branch and a draft are not the supervisor's", f.merged)
 	}
-	if want := "list checks:s1 commits:1 checks:s1 merge"; strings.Join(f.calls, " ") != want {
+	if want := "list tip:main checks:s1 commits:1 fresh:s1 merge"; strings.Join(f.calls, " ") != want {
 		t.Errorf("forge calls = %q, want %q: a green PR needs only its checks, its commits' authors and a merge", strings.Join(f.calls, " "), want)
 	}
 	if len(dependabotCards(t, as)) != 0 || len(f.comments) != 0 {
@@ -227,8 +275,9 @@ func TestDependabotRedOnlyOnSinceGreenChecksGetsOneRebasePerHead(t *testing.T) {
 	f := &fakeDependabotForge{
 		prs: []gh.OpenPRDetail{depPR(1, "s1")},
 		checks: map[string][]gh.CheckDetail{
-			"s1":   {depOK("lint"), depRed("test")},
-			"main": {depOK("lint"), depRed("test"), depOK("test")}, // test re-ran green on main
+			"s1":          {depOK("lint"), depRed("test")},
+			"main":        {depOK("lint"), depRed("test"), depOK("test")}, // test re-ran green on main
+			mainMergeBase: {depOK("lint"), depRed("test")},
 		},
 	}
 	// LatestCheckRuns keeps the latest run of a name by ID.
@@ -379,7 +428,7 @@ func TestDependabotRebaseMemoIsPersistedBeforeTheComment(t *testing.T) {
 	t.Parallel()
 	f := &fakeDependabotForge{
 		prs:    []gh.OpenPRDetail{depPR(1, "s1")},
-		checks: map[string][]gh.CheckDetail{"s1": {depRed("test")}, "main": {depOK("test")}},
+		checks: map[string][]gh.CheckDetail{"s1": {depRed("test")}, "main": {depOK("test")}, mainMergeBase: {depRed("test")}},
 	}
 	as := newDependabotScheduler(t, f)
 	memo := func() string {
@@ -439,7 +488,7 @@ func TestDependabotForeignCommitIsNeverMergedOrRebased(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeDependabotForge{
 				prs:     []gh.OpenPRDetail{depPR(1, "s1")},
-				checks:  map[string][]gh.CheckDetail{"s1": {depOK("test")}, "main": {depOK("test")}},
+				checks:  map[string][]gh.CheckDetail{"s1": {depOK("test")}, "main": {depOK("test")}, mainMergeBase: {depRed("test")}},
 				commits: map[int][]gh.PRCommit{1: c.commits},
 			}
 			if c.red {
@@ -549,7 +598,8 @@ func TestDependabotPendingIsReadAgainAndThenMerges(t *testing.T) {
 func TestDependabotCardOnAnUnsettledBaseIsReadAgain(t *testing.T) {
 	t.Parallel()
 	f := &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(1, "s1")},
-		checks: map[string][]gh.CheckDetail{"s1": {depRed("e2e")}, "main": {{Name: "lint", Status: "IN_PROGRESS"}}}}
+		checks: map[string][]gh.CheckDetail{"s1": {depRed("e2e")}, mainMergeBase: {depRed("e2e")},
+			"main": {{Name: "lint", Status: "IN_PROGRESS"}}}}
 	as := newDependabotScheduler(t, f)
 	depTick(as)
 	f.checks["main"] = []gh.CheckDetail{depOK("lint"), depOK("e2e")}
@@ -571,6 +621,10 @@ func (g *greenThenRed) Checks(context.Context, string, string, string) ([]gh.Che
 		return []gh.CheckDetail{depOK("test")}, nil
 	}
 	return []gh.CheckDetail{depRed("test")}, nil
+}
+
+func (g *greenThenRed) ChecksNow(ctx context.Context, owner, repo, ref string) ([]gh.CheckDetail, error) {
+	return g.Checks(ctx, owner, repo, ref)
 }
 
 func TestDependabotGreenIsReadAgainBeforeTheMerge(t *testing.T) {
@@ -626,7 +680,9 @@ func TestDependabotMergeIsPinnedToTheHeadWhoseChecksWereRead(t *testing.T) {
 			f := &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(1, "s1")},
 				checks: map[string][]gh.CheckDetail{"s1": {depOK("test")}}}
 			as := newDependabotScheduler(t, f)
-			forge := &pushThenMerge{fakeDependabotForge: f, real: GitHubDependabotForge{Client: client}}
+			forge := &pushThenMerge{fakeDependabotForge: f, real: GitHubDependabotForge{
+				Resolve: func(context.Context, string, string) (*gh.Client, error) { return client, nil },
+			}}
 			as.SetDependabotForge(forge)
 			as.superviseDependabot(context.Background())
 			as.waitBackground()
@@ -634,5 +690,327 @@ func TestDependabotMergeIsPinnedToTheHeadWhoseChecksWereRead(t *testing.T) {
 				t.Fatalf("merge errors = %v, writes = %d: the pushed head must be refused unwritten", forge.errs, writes)
 			}
 		})
+	}
+}
+
+func depRedPR(checks map[string][]gh.CheckDetail) *fakeDependabotForge {
+	all := map[string][]gh.CheckDetail{"s1": {depRed("test")}, "main": {depOK("test")}}
+	for k, v := range checks {
+		all[k] = v
+	}
+	return &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(1, "s1")}, checks: all}
+}
+
+// "Since gone green on main" needs evidence (ADR-015): green on the tip alone
+// looks the same for a bump that breaks the check itself.
+//
+// BEHAVIOURAL RED-PROOF: return the candidate from read without
+// confirmFixedSince and every card case is asked to rebase instead.
+func TestDependabotRebaseNeedsEvidenceThatMainWasFixed(t *testing.T) {
+	t.Parallel()
+	cancelled := gh.CheckDetail{Name: "test", Status: "COMPLETED", Conclusion: "CANCELLED"}
+	commit := func(sha, parent string) gh.ComparedCommit { return gh.ComparedCommit{SHA: sha, FirstParent: parent} }
+	var long []gh.ComparedCommit
+	parent := mainMergeBase
+	for i := range 30 {
+		sha := fmt.Sprintf("m%d", i)
+		long = append(long, commit(sha, parent))
+		parent = sha
+	}
+	long = append(long, commit("main", parent))
+
+	for _, c := range []struct {
+		name   string
+		checks map[string][]gh.CheckDetail
+		cmp    *gh.CommitComparison
+		rebase bool
+	}{
+		{"always green on main, so the bump breaks it",
+			map[string][]gh.CheckDetail{mainMergeBase: {depOK("test")}}, nil, false},
+		{"rebased onto the tip and still red",
+			map[string][]gh.CheckDetail{mainMergeBase: {depRed("test")}}, &gh.CommitComparison{MergeBase: "main"}, false},
+		{"cancelled on main is not evidence",
+			map[string][]gh.CheckDetail{mainMergeBase: {cancelled}}, nil, false},
+		{"absent on main is not evidence",
+			map[string][]gh.CheckDetail{mainMergeBase: {depOK("lint")}}, nil, false},
+		{"another check's failure is not evidence",
+			map[string][]gh.CheckDetail{mainMergeBase: {depRed("lint"), depOK("test")}}, nil, false},
+		{"red at the merge base, fixed since",
+			map[string][]gh.CheckDetail{mainMergeBase: {depRed("test")}}, nil, true},
+		{"red between the merge base and the tip",
+			map[string][]gh.CheckDetail{"m1": {depRed("test")}, mainMergeBase: {depOK("test")}},
+			&gh.CommitComparison{MergeBase: mainMergeBase,
+				Commits: []gh.ComparedCommit{commit("m1", mainMergeBase), commit("main", "m1")}}, true},
+		{"red only on a merged branch's commit",
+			map[string][]gh.CheckDetail{"side": {depRed("test")}, mainMergeBase: {depOK("test")}},
+			&gh.CommitComparison{MergeBase: mainMergeBase,
+				Commits: []gh.ComparedCommit{commit("side", mainMergeBase), commit("main", mainMergeBase)}}, false},
+		{"red further back than is read",
+			map[string][]gh.CheckDetail{"m2": {depRed("test")}, mainMergeBase: {depOK("test")}},
+			&gh.CommitComparison{MergeBase: mainMergeBase, Commits: long}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := depRedPR(c.checks)
+			if c.cmp != nil {
+				f.compares = map[string]gh.CommitComparison{"s1...main": *c.cmp}
+			}
+			as := newDependabotScheduler(t, f)
+			depTick(as)
+			depTick(as)
+			cards := dependabotCards(t, as)
+			if c.rebase {
+				if len(f.comments) != 1 || len(cards) != 0 {
+					t.Fatalf("comments %v cards %d, want one rebase", f.comments, len(cards))
+				}
+				return
+			}
+			if len(f.comments) != 0 || len(cards) != 1 || !strings.Contains(cards[0].Title, "test") {
+				t.Fatalf("comments %v cards %+v, want a card naming the check", f.comments, cards)
+			}
+		})
+	}
+}
+
+func TestDependabotUnreadableComparisonDoesNothing(t *testing.T) {
+	t.Parallel()
+	f := depRedPR(nil)
+	f.compareErr = errors.New("HTTP 502")
+	as := newDependabotScheduler(t, f)
+	depTick(as)
+	if len(f.comments)+len(dependabotCards(t, as)) != 0 {
+		t.Fatal("acted on a comparison that was not read")
+	}
+}
+
+// A settled verdict, green or red, costs no check request (criterion 16).
+//
+// BEHAVIOURAL RED-PROOF: remember only red verdicts and the green PR is read
+// on every sweep.
+func TestDependabotUnchangedGreenMakesNoCheckRequest(t *testing.T) {
+	t.Parallel()
+	f := &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(1, "s1")},
+		checks:   map[string][]gh.CheckDetail{"s1": {depOK("test")}},
+		mergeErr: errors.New("merge PR (SQUASH): Pull Request is not mergeable")}
+	as := newDependabotScheduler(t, f)
+	depTick(as)
+	checkReads(f)
+	depTick(as)
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "checks:") || strings.HasPrefix(call, "fresh:") {
+			t.Fatalf("second sweep made %v for an unchanged green PR", f.calls)
+		}
+	}
+}
+
+// BEHAVIOURAL RED-PROOF: only log a merge failure and it is enqueued again
+// every pass, with no card.
+func TestDependabotFailedMergeIsNotRetriedAndHasACard(t *testing.T) {
+	t.Parallel()
+	f := &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(503, "s1")},
+		tips:   map[string]string{"main": "tip1"},
+		checks: map[string][]gh.CheckDetail{"s1": {depOK("test")}, "s2": {depOK("test")}},
+		mergeErr: fmt.Errorf("merge PR #503 via merge queue: %w",
+			&gh.MergeQueueError{PRNumber: 503, Kind: gh.MergeQueueDequeued, FailedChecks: []string{"integration"}})}
+	as := newDependabotScheduler(t, f)
+	attempts := func() (n int) {
+		for _, c := range f.calls {
+			if c == "merge" {
+				n++
+			}
+		}
+		return n
+	}
+	depTick(as)
+	depTick(as)
+	depTick(as)
+	cards := dependabotCards(t, as)
+	if attempts() != 1 || len(cards) != 1 || !strings.Contains(cards[0].Title, "integration") {
+		t.Fatalf("attempts = %d cards = %+v, want one attempt and a card naming the failed check", attempts(), cards)
+	}
+
+	for _, tip := range []string{"tip2", "tip3", "tip4"} {
+		f.tips["main"] = tip
+		depTick(as)
+		depTick(as)
+	}
+	if attempts() != maxDependabotMergeAttempts {
+		t.Fatalf("attempts = %d, want %d per head", attempts(), maxDependabotMergeAttempts)
+	}
+	if len(dependabotCards(t, as)) != 1 {
+		t.Fatal("the exhausted head lost its card")
+	}
+
+	f.prs = []gh.OpenPRDetail{depPR(503, "s2")}
+	f.mergeErr = nil
+	depTick(as)
+	depTick(as)
+	if len(f.merged) == 0 || len(dependabotCards(t, as)) != 0 {
+		t.Fatalf("merged %v cards %d on a new head", f.merged, len(dependabotCards(t, as)))
+	}
+}
+
+func TestDependabotTransientMergeFailureRetriesWithoutCounting(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{
+		errors.New("non-200 OK status code: 502 Bad Gateway"),
+		errors.New("API rate limit exceeded"),
+		errors.New("merge PR (SQUASH): Base branch was modified. Review and try the merge again."),
+		io.ErrUnexpectedEOF,
+	} {
+		f := &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(1, "s1")},
+			checks: map[string][]gh.CheckDetail{"s1": {depOK("test")}}, mergeErr: err}
+		as := newDependabotScheduler(t, f)
+		for range maxDependabotMergeAttempts + 1 {
+			depTick(as)
+		}
+		f.mergeErr = nil
+		depTick(as)
+		if len(f.merged) != 1 || len(dependabotCards(t, as)) != 0 {
+			t.Errorf("%v: merged %v cards %d", err, f.merged, len(dependabotCards(t, as)))
+		}
+	}
+}
+
+// BEHAVIOURAL RED-PROOF: clear the memo on every comment error and a post
+// that landed behind a timeout is posted twice.
+func TestDependabotTimeoutAfterAcceptPostsOnce(t *testing.T) {
+	t.Parallel()
+	for name, readFails := range map[string]bool{"read back at once": false, "read back on a later pass": true} {
+		t.Run(name, func(t *testing.T) {
+			f := depRedPR(map[string][]gh.CheckDetail{mainMergeBase: {depRed("test")}})
+			f.commentErr = context.DeadlineExceeded
+			f.posted = true
+			if readFails {
+				f.postedErr = errors.New("HTTP 502")
+			}
+			as := newDependabotScheduler(t, f)
+			depTick(as)
+			f.commentErr, f.postedErr = nil, nil
+			depTick(as)
+			depTick(as)
+			var posts int
+			for _, c := range f.calls {
+				if c == "comment" {
+					posts++
+				}
+			}
+			if posts != 1 {
+				t.Fatalf("posted %d times: %v", posts, f.calls)
+			}
+		})
+	}
+}
+
+// perRepoList fails one repository's list.
+type perRepoList struct {
+	*fakeDependabotForge
+	down   string
+	byRepo map[string][]gh.OpenPRDetail
+}
+
+func (p *perRepoList) ListOpenPRs(_ context.Context, owner, repo string) ([]gh.OpenPRDetail, error) {
+	if repo == p.down {
+		return nil, errors.New("HTTP 502")
+	}
+	return p.byRepo[repo], nil
+}
+
+// BEHAVIOURAL RED-PROOF: skip all retraction on any read error and acme's
+// card stays.
+func TestDependabotAnUnreadRepositoryProtectsOnlyItsOwnCards(t *testing.T) {
+	t.Parallel()
+	a, b := depPR(1, "a1"), depPR(2, "b2")
+	b.HeadRepo = "octocat/web"
+	f := &fakeDependabotForge{checks: map[string][]gh.CheckDetail{"a1": {depRed("test")}, "b2": {depRed("test")}}}
+	as := newDependabotScheduler(t, f)
+	as.repos = append(as.repos, depgraph.RepoConfig{Owner: "octocat", Name: "web"})
+	forge := &perRepoList{fakeDependabotForge: f, byRepo: map[string][]gh.OpenPRDetail{"acme": {a}, "web": {b}}}
+	as.SetDependabotForge(forge)
+	depTick(as)
+	if n := len(dependabotCards(t, as)); n != 2 {
+		t.Fatalf("setup: %d cards", n)
+	}
+	forge.byRepo["acme"], forge.down = nil, "web"
+	depTick(as)
+	cards := dependabotCards(t, as)
+	if len(cards) != 1 || cards[0].Context.Repo != "octocat/web" {
+		t.Fatalf("cards = %+v, want only the unread repository's", cards)
+	}
+}
+
+// BEHAVIOURAL RED-PROOF: treat every repository outside this pass as read and
+// a narrowed allowlist retracts a true card and forgets its rebase.
+func TestDependabotARepositoryNoLongerServedKeepsItsCardsAndMemos(t *testing.T) {
+	t.Parallel()
+	f := &fakeDependabotForge{prs: []gh.OpenPRDetail{depPR(1, "a1")},
+		checks: map[string][]gh.CheckDetail{"a1": {depRed("test")}}}
+	as := newDependabotScheduler(t, f)
+	depTick(as)
+	as.setDependabotRebaseHead("octocat/acme#1", "a1")
+	for _, repos := range [][]depgraph.RepoConfig{{{Owner: "octocat", Name: "web"}}, nil} {
+		as.repos = repos
+		f.prs = nil
+		depTick(as)
+		if n := len(dependabotCards(t, as)); n != 1 || as.state.DependabotRebaseHeads["octocat/acme#1"] != "a1" {
+			t.Fatalf("serving %v: cards %d memos %v", repos, n, as.state.DependabotRebaseHeads)
+		}
+	}
+}
+
+func TestLockDirectMergeSerializesOneBaseOnly(t *testing.T) {
+	t.Parallel()
+	unlock := lockDirectMerge("octocat/serial@main")
+	lockDirectMerge("octocat/serial@next")() // another base does not wait
+	got := make(chan struct{})
+	go func() {
+		defer close(got)
+		lockDirectMerge("octocat/serial@main")()
+	}()
+	select {
+	case <-got:
+		t.Fatal("two merges into one base ran at once")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	<-got
+}
+
+// Two repositories are read as two identities.
+//
+// BEHAVIOURAL RED-PROOF: build the forge over one client and both requests
+// carry the same credential.
+func TestGitHubDependabotForgeUsesEachRepositorysClient(t *testing.T) {
+	t.Parallel()
+	used := map[string]string{}
+	client := func(identity string) *gh.Client {
+		return gh.NewClientWithHTTPClient(&http.Client{Transport: roundTripFunc3477(func(r *http.Request) (*http.Response, error) {
+			used[r.URL.Path] = identity
+			return &http.Response{StatusCode: 200, Request: r,
+				Header: http.Header{"Content-Type": []string{"application/json"}},
+				Body:   io.NopCloser(strings.NewReader(`[]`))}, nil
+		})})
+	}
+	clients := map[string]*gh.Client{"octocat/acme": client("acme-bot"), "example/web": client("web-bot")}
+	forge := GitHubDependabotForge{Resolve: func(_ context.Context, owner, repo string) (*gh.Client, error) {
+		return clients[owner+"/"+repo], nil
+	}}
+	for _, r := range [][2]string{{"octocat", "acme"}, {"example", "web"}} {
+		if _, err := forge.ListOpenPRs(context.Background(), r[0], r[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if used["/repos/octocat/acme/pulls"] != "acme-bot" || used["/repos/example/web/pulls"] != "web-bot" {
+		t.Fatalf("identities used = %v", used)
+	}
+}
+
+func TestDependabotMemosAreSafeToReadInAStatus(t *testing.T) {
+	t.Parallel()
+	as := newDependabotScheduler(t, &fakeDependabotForge{})
+	as.setDependabotMergeFailure("octocat/acme#1", &DependabotMergeFailure{Head: "s1"})
+	snap := as.Status()
+	as.setDependabotMergeFailure("octocat/acme#1", nil)
+	if snap.DependabotMergeFailures["octocat/acme#1"].Head != "s1" {
+		t.Fatal("Status shares the live memo")
 	}
 }

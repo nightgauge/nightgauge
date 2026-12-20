@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/credshape"
 	"github.com/nightgauge/nightgauge/internal/execution/adapters"
 	"github.com/nightgauge/nightgauge/internal/judgment"
 	"github.com/nightgauge/nightgauge/internal/layout"
@@ -37,6 +38,8 @@ const (
 	judgmentExitGrace = 5 * time.Second
 	// judgmentStreamLineMax bounds one line of the reply stream.
 	judgmentStreamLineMax = 4 << 20
+	// judgmentOutputMax bounds each captured stream of one run.
+	judgmentOutputMax = 16 << 20
 	// The log holds the run's records, so it is the daemon user's alone.
 	judgmentLogDirPerm  = 0o700
 	judgmentLogFilePerm = 0o600
@@ -139,24 +142,60 @@ func (p spawnJudgmentProvider) environ(base []string, extra map[string]string, d
 	return env
 }
 
-// runJudgmentCall runs the call with os/exec, copying both streams to its log.
+// runJudgmentCall runs the call with os/exec and writes both streams to its
+// log with credential shapes redacted: the reply is stored there before any
+// field of it is validated (ADR-016).
 func runJudgmentCall(ctx context.Context, call judgmentCall) ([]byte, error) {
 	logFile, err := os.OpenFile(call.logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, judgmentLogFilePerm)
 	if err != nil {
 		return nil, err
 	}
 	defer logFile.Close()
-	var out bytes.Buffer
+	out, stderr := &boundedOutput{max: judgmentOutputMax}, &boundedOutput{max: judgmentOutputMax}
 	cmd := exec.CommandContext(ctx, call.name, call.args...)
 	cmd.Dir, cmd.Env = call.dir, call.env
 	cmd.Stdin = strings.NewReader(call.stdin)
-	cmd.Stdout = io.MultiWriter(logFile, &out)
-	cmd.Stderr = logFile
+	cmd.Stdout = out
+	cmd.Stderr = stderr
 	cmd.WaitDelay = judgmentExitGrace
-	if err := cmd.Run(); err != nil {
-		return nil, err
+	runErr := cmd.Run()
+	// Whole, not chunk by chunk: a credential split across two writes would
+	// keep both halves.
+	if _, err := io.WriteString(logFile, credshape.RedactEgress(out.String())+credshape.RedactEgress(stderr.String())); err != nil {
+		return nil, fmt.Errorf("write the judgment log: %w", err)
+	}
+	if runErr != nil {
+		return nil, runErr
+	}
+	if out.cut {
+		// A reply that was cut is no answer.
+		return nil, fmt.Errorf("the run wrote more than %d bytes", judgmentOutputMax)
 	}
 	return out.Bytes(), nil
+}
+
+// boundedOutput keeps the first max bytes written to it and discards the
+// rest, so a run that streams without end cannot grow the daemon with it.
+type boundedOutput struct {
+	bytes.Buffer
+	max int
+	cut bool
+}
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	if room := b.max - b.Len(); len(p) > room {
+		b.cut = true
+		if room > 0 {
+			b.Buffer.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.Buffer.Write(p)
+}
+
+// ReadFrom keeps io.Copy from reaching the embedded buffer's unbounded one.
+func (b *boundedOutput) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{b}, r)
 }
 
 // judgmentReply is the final result of a Claude stream-json reply. A stream

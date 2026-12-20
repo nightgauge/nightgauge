@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -27,17 +28,44 @@ const (
 	checksumsAsset = "checksums.txt"
 	// binaryName is the CLI's file name inside the release archive.
 	binaryName = "nightgauge"
-	// downloadTimeout bounds one asset download.
-	downloadTimeout = 5 * time.Minute
+	// downloadTimeout bounds one download: a staging zip holds every platform.
+	downloadTimeout = 15 * time.Minute
 )
 
 // CommandRunner runs a program and returns its combined output. Tests inject
 // one; production uses ExecRunner.
 type CommandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
-// ExecRunner runs name with os/exec.
+// Every subprocess has a deadline: verification runs before IPC is up, and an
+// install runs under the drain, so a hung editor CLI must not block either.
+const (
+	queryTimeout     = 30 * time.Second
+	extensionTimeout = 5 * time.Minute
+	// commandWaitDelay bounds the wait for pipes a killed command's children
+	// still hold open.
+	commandWaitDelay = 5 * time.Second
+)
+
+// ExecRunner runs name with os/exec, for a bounded time.
 func ExecRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	limit := queryTimeout
+	if len(args) > 0 && args[0] == "--install-extension" {
+		limit = extensionTimeout
+	}
+	return runBounded(ctx, limit, name, args...)
+}
+
+func runBounded(ctx context.Context, limit time.Duration, name string, args ...string) ([]byte, error) {
+	bounded, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cmd := exec.CommandContext(bounded, name, args...)
+	cmd.WaitDelay = commandWaitDelay
+	out, err := cmd.CombinedOutput()
+	if err != nil && bounded.Err() != nil {
+		// The kill's own error ("signal: killed") does not say why.
+		err = fmt.Errorf("%s did not finish (limit %s): %w", filepath.Base(name), limit, bounded.Err())
+	}
+	return out, err
 }
 
 // ArchiveName is the GoReleaser archive for a version and platform:
@@ -62,23 +90,33 @@ func VSIXName(version, goos, goarch string) string {
 // ExtensionID is the Marketplace id `code --list-extensions` prints.
 const ExtensionID = "nightgauge.nightgauge"
 
-// ReleaseInstaller installs a release's CLI and editor extension.
+// ReleaseInstaller installs a build's CLI, the files shipped beside it and
+// the editor extension, from a Release or a staging artifact.
 //
 // Nothing on disk changes until every part is staged and checked: the archive
-// is verified against checksums.txt, the extracted binary must report the
-// target version, and the extension is installed before the CLI is moved into
-// place with one rename. A failure at any step leaves the running build as the
-// installed one.
+// and the VSIX are verified against checksums.txt and the extracted binary
+// must report the target version. The extension is installed last, after the
+// shipped files and the CLI were swapped, so a failure at any step can put
+// the previous build back.
 type ReleaseInstaller struct {
 	// CLIPath is the CLI binary to replace.
 	CLIPath string
 	// EditorCLI is the editor's command (`code`). Empty installs the CLI only;
 	// RunningVerifier then fails, so the update ends in the mismatch card.
 	EditorCLI string
-	GOOS      string
-	GOARCH    string
-	HTTP      *http.Client
-	Run       CommandRunner
+	// Running is this process's version: an installed CLI that differs from
+	// it is a machine that already changed.
+	Running string
+	// Payloads are the running build's pins of the files shipped beside it.
+	Payloads []PayloadPin
+	// Token returns the credential for a staging artifact's download.
+	Token  func(ctx context.Context) string
+	GOOS   string
+	GOARCH string
+	HTTP   *http.Client
+	Run    CommandRunner
+	// allowHost replaces the download allowlist in tests.
+	allowHost func(host string) bool
 }
 
 func (in ReleaseInstaller) platform() (string, string) {
@@ -126,7 +164,7 @@ func (in ReleaseInstaller) target() (string, error) {
 
 // Preflight implements Preflighter: the CLI can be replaced here and the
 // release carries every asset this platform needs. Nothing is downloaded.
-func (in ReleaseInstaller) Preflight(b Build) error {
+func (in ReleaseInstaller) Preflight(ctx context.Context, b Build) error {
 	target, err := in.target()
 	if err != nil {
 		return err
@@ -137,6 +175,9 @@ func (in ReleaseInstaller) Preflight(b Build) error {
 	}
 	probe.Close()
 	os.Remove(probe.Name())
+	if b.Artifact != nil {
+		return in.preflightArtifact(ctx, *b.Artifact)
+	}
 	version := b.VersionString()
 	goos, goarch := in.platform()
 	need := []string{checksumsAsset, ArchiveName(version, goos, goarch)}
@@ -151,92 +192,144 @@ func (in ReleaseInstaller) Preflight(b Build) error {
 	return nil
 }
 
-// Install implements Installer. The CLI is swapped first, with the old binary
-// kept beside it, so the extension install is the step that can still be
-// undone: when it fails the old CLI is put back. A swap that cannot be undone
-// returns ErrPartialInstall.
+// Install implements Installer. A failure puts the previous build back; a
+// change that cannot be undone, or a CLI that already differs from the
+// running build, returns ErrPartialInstall.
 func (in ReleaseInstaller) Install(ctx context.Context, b Build) (string, error) {
 	target, err := in.target()
 	if err != nil {
 		return "", err
 	}
 	version := b.VersionString()
-	goos, goarch := in.platform()
-	sums, err := in.checksums(ctx, b)
+
+	// Every workspace's daemon installs to the same files.
+	unlock, err := lockInstall(ctx, target)
 	if err != nil {
 		return "", err
 	}
+	defer unlock()
 
-	// Already installed (another daemon on this machine got there first):
-	// nothing to download for the CLI.
-	if got, err := binaryVersion(ctx, in.runner(), target); err == nil && got == version {
-		return target, in.installExtension(ctx, b, sums, goos, goarch)
-	}
-
-	archive := ArchiveName(version, goos, goarch)
-	data, err := in.verifiedAsset(ctx, b, sums, archive)
-	if err != nil {
-		return "", err
-	}
-	bin, err := extractBinary(data, binaryName)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", archive, err)
-	}
-
-	staged, err := stage(target, bin)
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(staged) // a no-op once renamed into place
-	got, err := binaryVersion(ctx, in.runner(), staged)
-	if err != nil {
-		return "", fmt.Errorf("run the staged binary: %w", err)
-	}
-	if got != version {
-		return "", fmt.Errorf("the staged binary reports %s, want %s", got, version)
-	}
-
-	backup := target + ".nightgauge-previous"
-	if err := os.Rename(target, backup); err != nil {
-		return "", fmt.Errorf("set the old CLI aside: %w", err)
-	}
-	restore := func(cause error) error {
-		if rerr := os.Rename(backup, target); rerr != nil {
-			return fmt.Errorf("%w: %v, and the old CLI could not be restored from %s: %v", ErrPartialInstall, cause, backup, rerr)
+	// Read under the lock. Already installed (another daemon on this machine got there first): the
+	// binary stays, but its shipped files and the extension are still owed.
+	installed, verr := binaryVersion(ctx, in.runner(), target)
+	already := verr == nil && installed == version
+	if verr == nil && !already {
+		if on, err := ParseVersion(installed); err == nil && on.Compare(b.Version) > 0 {
+			return "", fmt.Errorf("%w: the installed CLI is already %s, newer than %s", ErrPartialInstall, installed, version)
 		}
-		return cause
 	}
-	if err := os.Rename(staged, target); err != nil {
-		return "", restore(fmt.Errorf("move the new CLI into place: %w", err))
+	fail := func(err error) (string, error) {
+		// The CLI on disk is then already not the running build, so "nothing
+		// changed" would be false.
+		if already && !errors.Is(err, ErrPartialInstall) && strings.TrimPrefix(in.Running, "v") != installed {
+			err = fmt.Errorf("%w: the installed CLI is already %s while %s runs: %w", ErrPartialInstall, installed, in.Running, err)
+		}
+		return "", err
 	}
-	if err := in.installExtension(ctx, b, sums, goos, goarch); err != nil {
-		return "", restore(err)
+
+	goos, goarch := in.platform()
+	src, err := in.openAssets(ctx, b)
+	if err != nil {
+		return fail(err)
+	}
+	defer src.close()
+	sums, err := src.read(ctx, checksumsAsset)
+	if err != nil {
+		return fail(err)
+	}
+	archiveName := ArchiveName(version, goos, goarch)
+	data, err := verifiedAsset(ctx, src, sums, archiveName)
+	if err != nil {
+		return fail(err)
+	}
+	bin, files, err := extractRelease(data)
+	if err != nil {
+		return fail(fmt.Errorf("%s: %w", archiveName, err))
+	}
+
+	var staged string
+	if !already {
+		if staged, err = stage(target, bin); err != nil {
+			return fail(err)
+		}
+		defer os.Remove(staged) // a no-op once renamed into place
+		got, err := binaryVersion(ctx, in.runner(), staged)
+		if err != nil {
+			return fail(fmt.Errorf("run the staged binary: %w", err))
+		}
+		if got != version {
+			return fail(fmt.Errorf("the staged binary reports %s, want %s", got, version))
+		}
+	}
+	var vsix []byte
+	vsixName := VSIXName(version, goos, goarch)
+	if in.EditorCLI != "" {
+		if vsix, err = verifiedAsset(ctx, src, sums, vsixName); err != nil {
+			return fail(err)
+		}
+	}
+	payloads, err := stagePayloads(filepath.Dir(target), files, in.Payloads)
+	if err != nil {
+		return fail(err)
+	}
+
+	// Everything is checked; from here each change has its undo.
+	// staged's name is unique, so the backup's is too.
+	backup, swapped := staged+".previous", false
+	undo := func(cause error) (string, error) {
+		var errs []error
+		if swapped {
+			if err := os.Rename(backup, target); err != nil {
+				errs = append(errs, fmt.Errorf("the old CLI could not be restored from %s: %w", backup, err))
+			}
+		}
+		if err := payloads.rollback(); err != nil {
+			errs = append(errs, err)
+		}
+		if len(errs) > 0 {
+			return "", fmt.Errorf("%w: %v, and %w", ErrPartialInstall, cause, errors.Join(errs...))
+		}
+		return fail(cause)
+	}
+	if err := payloads.apply(); err != nil {
+		return undo(err)
+	}
+	if !already {
+		if err := os.Rename(target, backup); err != nil {
+			return undo(fmt.Errorf("set the old CLI aside: %w", err))
+		}
+		swapped = true
+		if err := os.Rename(staged, target); err != nil {
+			return undo(fmt.Errorf("move the new CLI into place: %w", err))
+		}
+	}
+	if err := in.installExtension(ctx, vsixName, vsix); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Killed, the editor may have installed it or not: after the undo
+			// "nothing changed" cannot be claimed.
+			_, uerr := undo(err)
+			if errors.Is(uerr, ErrPartialInstall) {
+				return "", uerr
+			}
+			return "", fmt.Errorf("%w: the extension may have been installed: %w", ErrPartialInstall, uerr)
+		}
+		return undo(err)
 	}
 	// The new build is in place; a leftover backup is clutter, not a fault.
-	_ = os.Remove(backup)
+	payloads.commit()
+	if swapped {
+		_ = os.Remove(backup)
+	}
 	return target, nil
 }
 
-// checksums downloads the release's checksums.txt.
-func (in ReleaseInstaller) checksums(ctx context.Context, b Build) ([]byte, error) {
-	u, ok := assetURL(b, checksumsAsset)
-	if !ok {
-		return nil, fmt.Errorf("%s has no %s asset", b.Tag, checksumsAsset)
-	}
-	return in.download(ctx, u)
-}
-
-// verifiedAsset downloads name and checks it against sums.
-func (in ReleaseInstaller) verifiedAsset(ctx context.Context, b Build, sums []byte, name string) ([]byte, error) {
-	u, ok := assetURL(b, name)
-	if !ok {
-		return nil, fmt.Errorf("%s has no %s asset", b.Tag, name)
-	}
+// verifiedAsset reads name and checks it against sums.
+func verifiedAsset(ctx context.Context, src assetSource, sums []byte, name string) ([]byte, error) {
 	want, err := checksumFor(sums, name)
 	if err != nil {
 		return nil, err
 	}
-	data, err := in.download(ctx, u)
+	data, err := src.read(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -247,14 +340,9 @@ func (in ReleaseInstaller) verifiedAsset(ctx context.Context, b Build, sums []by
 	return data, nil
 }
 
-func (in ReleaseInstaller) installExtension(ctx context.Context, b Build, sums []byte, goos, goarch string) error {
+func (in ReleaseInstaller) installExtension(ctx context.Context, name string, data []byte) error {
 	if in.EditorCLI == "" {
 		return nil
-	}
-	name := VSIXName(b.VersionString(), goos, goarch)
-	data, err := in.verifiedAsset(ctx, b, sums, name)
-	if err != nil {
-		return err
 	}
 	dir, err := os.MkdirTemp("", "nightgauge-self-update-")
 	if err != nil {
@@ -269,36 +357,6 @@ func (in ReleaseInstaller) installExtension(ctx context.Context, b Build, sums [
 		return fmt.Errorf("install %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func (in ReleaseInstaller) download(ctx context.Context, u string) ([]byte, error) {
-	if !strings.HasPrefix(u, "https://") {
-		return nil, fmt.Errorf("refusing a non-https asset URL %q", u)
-	}
-	client := in.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: downloadTimeout}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("download %s: %w", u, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: HTTP %d", u, resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAssetBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("download %s: %w", u, err)
-	}
-	if len(data) > maxAssetBytes {
-		return nil, fmt.Errorf("download %s: larger than %d bytes", u, maxAssetBytes)
-	}
-	return data, nil
 }
 
 func assetURL(b Build, name string) (string, bool) {
@@ -321,33 +379,69 @@ func checksumFor(sums []byte, name string) (string, error) {
 	return "", fmt.Errorf("checksums.txt has no entry for %s", name)
 }
 
-// extractBinary returns the regular file named name at the archive's top level.
-func extractBinary(archive []byte, name string) ([]byte, error) {
+// extractRelease returns the archive's binary and the files shipped beside
+// it. An unsafe path, a link or a special file refuses the whole archive.
+func extractRelease(archive []byte) ([]byte, []payloadFile, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
-	for {
+	var bin []byte
+	var files []payloadFile
+	seen := map[string]bool{}
+	var total int
+	for n := 0; ; n++ {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("no %s in the archive", name)
+			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if h.Typeflag != tar.TypeReg || filepath.Base(h.Name) != name || strings.Contains(h.Name, "..") {
+		if n >= maxArchiveEntries {
+			return nil, nil, fmt.Errorf("more than %d entries in the archive", maxArchiveEntries)
+		}
+		if !safeEntryName(h.Name) {
+			return nil, nil, fmt.Errorf("unsafe path %q in the archive", h.Name)
+		}
+		switch h.Typeflag {
+		case tar.TypeDir, tar.TypeXGlobalHeader:
+			continue
+		case tar.TypeReg:
+		default:
+			return nil, nil, fmt.Errorf("%q in the archive is a link or a special file", h.Name)
+		}
+		name := path.Clean(h.Name)
+		if name != binaryName && !isPayload(name) {
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(tr, maxAssetBytes+1))
+		if seen[name] {
+			return nil, nil, fmt.Errorf("the archive has more than one %s", name)
+		}
+		seen[name] = true
+		data, err := io.ReadAll(io.LimitReader(tr, int64(maxAssetBytes-total)+1))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if len(data) > maxAssetBytes {
-			return nil, fmt.Errorf("%s is larger than %d bytes", name, maxAssetBytes)
+		if total += len(data); total > maxAssetBytes {
+			return nil, nil, fmt.Errorf("the archive's files are larger than %d bytes", maxAssetBytes)
 		}
-		return data, nil
+		if name == binaryName {
+			bin = data
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if h.Mode&0o111 != 0 {
+			mode = 0o755
+		}
+		files = append(files, payloadFile{path: name, data: data, mode: mode})
 	}
+	if !seen[binaryName] {
+		return nil, nil, fmt.Errorf("no %s in the archive", binaryName)
+	}
+	return bin, files, nil
 }
 
 // stage writes bin beside target so the final rename is atomic.

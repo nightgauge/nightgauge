@@ -73,8 +73,12 @@ func TestVetPartialReadmit_AllMetHoldsAndRaisesACard(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	as.state.PartialDeliveryStreaks = map[string]PartialStreak{"acme/app#3160": {Count: 2, LastPR: 3000}}
 	g := readmitGraph()
 	as.vetPartialReadmits(context.Background(), as.reconcileStateAgainstGraph(g))
+	if st, ok := as.state.PartialDeliveryStreaks["acme/app#3160"]; ok {
+		t.Errorf("streak = %+v: a met remainder ends it, or judgment would lift the hold", st)
+	}
 
 	if isCandidate(as.prioritize(context.Background(), g), "acme/app", 3160) {
 		t.Fatal("acme/app#3160 is a dispatch candidate although its remainder verifies on main")

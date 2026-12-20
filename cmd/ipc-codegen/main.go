@@ -357,7 +357,8 @@ func collectImportTypes(methods []MethodDef) []string {
 		"PipelineStatus": true, "ExecutionInfo": true, "ComplexityResult": true,
 		"RunningPipelinesResult": true,                                // #1511 — reload-safety summary
 		"RecoveryClaimResult":    true, "RecoveryExecuteResult": true, // #794 — recovery transactions
-		"ModelRouteResult": true, "FailureClassification": true, "CostEstimate": true,
+		"PipelineAdmitResult": true, // #3477 — the admission gate
+		"ModelRouteResult":    true, "FailureClassification": true, "CostEstimate": true,
 		"BatchAssessment": true, "PlatformStatus": true, "LicenseInfo": true,
 		"TrialResult":     true,                                      // Issue #1138 — Start Free Trial
 		"DeviceKeyResult": true, "PlatformReloadLicenseResult": true, // #1883 — device key after sign-in

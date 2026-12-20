@@ -160,6 +160,13 @@ export interface PausedRunRestoreDeps {
   /** Ask whether to resume the issue's paused run; "Resume" resumes it. */
   ask(issueNumber: number): PromiseLike<string | undefined>;
   /**
+   * Whether the daemon admits the run a Resume asks for in the primary
+   * repository (#3477). Asked before the paused snapshot is given up, so a
+   * refused Resume can be offered again. A linked repository's run is queued,
+   * and the queue asks when it dequeues it.
+   */
+  admit(issueNumber: number): Promise<boolean>;
+  /**
    * Start the new run a Resume asks for: in the primary repository when
    * `repo` is undefined, else in that repository.
    */
@@ -239,6 +246,7 @@ async function offer(
     return;
   }
   if ((await deps.ask(snapshot.issueNumber)) !== "Resume") return;
+  if (!snapshot.repo && !(await deps.admit(snapshot.issueNumber))) return;
   // The new run does not serve the platform run (#2339). The hold is given
   // up first, so no platform cancel consumes the snapshot after this point;
   // one that came earlier did, and the consumption below finds it gone.

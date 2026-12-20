@@ -21,6 +21,9 @@ type PRService struct {
 	// QueueWait bounds the merge-queue wait of MergePRWithStrategy on a base
 	// branch that requires a merge queue (#2214). Zero fields take defaults.
 	QueueWait MergeQueueWaitOptions
+	// DirectMergeLock, when set, is held around a merge into a base that has
+	// no merge queue. An enqueue never takes it.
+	DirectMergeLock func(base string) (unlock func())
 }
 
 // NewPRService creates a PR service.
@@ -439,6 +442,9 @@ func (s *PRService) mergePR(ctx context.Context, prID, strategy, expectedHead st
 			return "", fmt.Errorf("merge PR #%d via merge queue: %w", st.Number, err)
 		}
 		return final.MergeCommitOID, nil
+	}
+	if s.DirectMergeLock != nil && statusErr == nil {
+		defer s.DirectMergeLock(st.BaseRef)()
 	}
 
 	in := MergePullRequestInput{

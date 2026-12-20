@@ -40,6 +40,10 @@ const {
   mockShowInputBox: vi.fn(),
 }));
 
+// The admission gate has its own test (utils/admissionGate.test.ts, #3477).
+const admitRunStart = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/utils/admissionGate", () => ({ admitRunStart }));
+
 vi.mock("vscode", () => ({
   window: {
     showErrorMessage: mockShowErrorMessage,
@@ -164,6 +168,18 @@ describe("nightgauge.runInteractiveStage — the running transition carries the 
     // arm at all past the liveness window.
     expect(svc.startStage.mock.calls[0][1]).toMatchObject({ stagePid: CHILD_PID });
     expect(svc.setStageExecutionMode).toHaveBeenCalledWith("feature-dev", "interactive");
+  });
+
+  it("starts nothing when the daemon refuses admission (#3477)", async () => {
+    admitRunStart.mockResolvedValueOnce(false);
+    const svc = makeStateService();
+
+    const { handler } = register(svc);
+    await handler("feature-dev" as PipelineStage);
+    await flush();
+
+    expect(mockRunStageSkillInteractive).not.toHaveBeenCalled();
+    expect(svc.startStage).not.toHaveBeenCalled();
   });
 
   it("sends the transition after the spawn, not before it", async () => {

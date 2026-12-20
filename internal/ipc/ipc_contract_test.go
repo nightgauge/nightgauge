@@ -109,6 +109,7 @@ var contractTestedMethods = map[string]bool{
 	"pipeline.cancelActiveForNetworkOutage": true,
 	"pipeline.cancelForOperatorStop":        true,
 	"pipeline.getState":                     true,
+	"pipeline.admit":                        true, // Issue #3477
 	"pipeline.recoveryClaim":                true,
 	"pipeline.recoveryExecute":              true,
 	"pipeline.recoveryRelease":              true,
@@ -788,6 +789,12 @@ func TestContract_Pipeline(t *testing.T) {
 		h.bind(t)
 		id := h.sendRequest("pipeline.cancelForOperatorStop", map[string]interface{}{"repo": "o/r", "issueNumber": 1})
 		assertMethodRegistered(t, h.readResponseFor(id, nil), "pipeline.cancelForOperatorStop")
+	})
+
+	t.Run("pipeline.admit/registered", func(t *testing.T) {
+		h.bind(t)
+		id := h.sendRequest("pipeline.admit", nil)
+		assertMethodRegistered(t, h.readResponseFor(id, nil), "pipeline.admit")
 	})
 
 	t.Run("pipeline.recoveryClaim/registered", func(t *testing.T) {

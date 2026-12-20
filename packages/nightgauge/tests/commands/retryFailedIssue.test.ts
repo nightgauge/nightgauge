@@ -35,6 +35,10 @@ const {
   mockAddFailed: vi.fn(),
 }));
 
+// The admission gate has its own test (utils/admissionGate.test.ts, #3477).
+const admitRunStart = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/utils/admissionGate", () => ({ admitRunStart }));
+
 vi.mock("vscode", () => ({
   window: {
     showErrorMessage: mockShowErrorMessage,
@@ -238,6 +242,16 @@ describe("retryFailedIssue command", () => {
   });
 
   describe("Same-issue retry-in-place", () => {
+    it("starts nothing when the daemon refuses admission (#3477)", async () => {
+      admitRunStart.mockResolvedValueOnce(false);
+      mockStateService.getState.mockResolvedValue(null);
+
+      await commandHandler(50);
+
+      expect(mockStateService.initializePipeline).not.toHaveBeenCalled();
+      expect(mockOrchestrator.runStage).not.toHaveBeenCalled();
+    });
+
     it("should proceed normally when same issue (retry-in-place)", async () => {
       const existingState: MockPipelineState = {
         issue_number: 50,

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -1031,4 +1034,53 @@ func (q *MergeQueue) EnqueueAndWait(ctx context.Context, status MergeQueueStatus
 		}
 	}
 	return q.Wait(ctx, status.PRID, status, opts)
+}
+
+// serverErrorStatus matches an HTTP 5xx as the clients in this package render
+// one. A bare number is never enough: "PR #503" is not a 503.
+var serverErrorStatus = regexp.MustCompile(`(?i)(status code:?|status|returned|http|rest) 5[0-9][0-9]\b`)
+
+// IsBaseMovedError reports GitHub's refusal of a merge whose base branch moved
+// underneath it. It says nothing about the pull request: retry it.
+func IsBaseMovedError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "base branch was modified")
+}
+
+// IsTransientError reports whether a write failed on the transport, on the
+// forge's side (5xx) or on a rate limit, and so says nothing about the write
+// itself (#3477). It is stricter than the enqueue retry's isTransientForgeErr,
+// which may match a number inside a message.
+func IsTransientError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var mqe *MergeQueueError
+	if errors.As(err, &mqe) {
+		// A classified queue outcome is the answer, whatever caused it. Only a
+		// wait this process itself cut short is not one.
+		return errors.Is(err, context.Canceled)
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, ErrEnqueueRetriesExhausted) || errors.Is(err, ErrRateLimitGated) || isRateLimited(err) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	if serverErrorStatus.MatchString(msg) {
+		return true
+	}
+	for _, phrase := range []string{
+		"bad gateway", "service unavailable", "gateway timeout", "connection reset", "connection refused",
+		"unexpected eof", "i/o timeout", "handshake timeout", "client.timeout exceeded",
+		"something went wrong while executing your query",
+	} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
 }

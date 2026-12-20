@@ -5150,9 +5150,9 @@ supervisor:
 
 | Key                              | Default                 | Meaning                                                                                                                                 |
 | -------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `self_update.channel`            | `""`                    | `stable` follows the newest release. `rc` also follows `-rc.N` prereleases. Any other value fails config load.                          |
+| `self_update.channel`            | `""`                    | `stable` follows the newest stable Release. `rc` also follows staging builds of `-rc.N` tags. Any other value fails config load.        |
 | `self_update.poll_interval`      | `15m`                   | How often the channel is checked (at least `1m`).                                                                                       |
-| `self_update.source`             | `nightgauge/nightgauge` | The repository whose releases are read. A value that is not `owner/repo` fails config load.                                             |
+| `self_update.source`             | `nightgauge/nightgauge` | The repository whose Releases and staging runs are read. A value that is not `owner/repo` fails config load.                            |
 | `supervisor.dependabot.enabled`  | `false`                 | Merge green Dependabot PRs and ask for rebases (see [AUTONOMOUS_ORCHESTRATOR.md](AUTONOMOUS_ORCHESTRATOR.md#dogfood-supervisor--3477)). |
 | `supervisor.dependabot.interval` | `10m`                   | How often open Dependabot PRs are evaluated.                                                                                            |
 | `supervisor.judgment.enabled`    | `false`                 | One bounded, no-tool model call per judgment event. Runs only on `claude-headless`; see below.                                          |
@@ -5161,10 +5161,25 @@ A build without a release version (a local `dev` build) never self-updates.
 The self-update installs to the `nightgauge` on `PATH`, else the running
 executable. It installs the editor extension with `code --install-extension`,
 so `code` must be on `PATH`: without it an update does not verify, raises
-`self-update-mismatch` and holds admission.
+`self-update-mismatch` and holds admission. A CLI a package manager owns
+(Homebrew, Linuxbrew, Nix or Snap) is refused with a
+`self-update-install-failed` card: update it there.
 
-Releases are read with the daemon's `GH_TOKEN` when it has one, else
-anonymously. Windows cannot restart in place: an update there ends in the
+`rc` installs the `rc-artifacts-<tag>` artifact of a successful `staging.yml`
+tag-push run. **An rc machine runs builds that have not had the VirusTotal
+scan**: they passed ClamAV and the integrity checks, and the scan follows the
+soak ([RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)). `stable` never installs
+one. Artifacts expire after 14 days; with none left there is no update.
+
+The channel is read with the GitHub credential configured for
+`self_update.source`, else the daemon's `GH_TOKEN`, else anonymously.
+Downloading an artifact needs a token with Actions read even on a public
+repository: without one the update raises `self-update-install-failed`, naming
+the token, and does not drain.
+
+Turning the channel off stops only the polling. An update that was still
+pending is verified at the next start, and holds admission until it verifies.
+Windows cannot restart in place: an update there ends in the
 `self-update-mismatch` card and a manual restart of the daemon.
 
 Judgment resolves its adapter from `pipeline.stage_adapters.judgment`, else the

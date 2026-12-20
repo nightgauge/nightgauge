@@ -28,6 +28,7 @@ import { parsePositiveIssueNumber, validatePositiveIssueNumber } from "../utils/
 import { getRetryStatusMessage, isRecoveryShapedError } from "./retry-error-presentation";
 import type { RecoveryPresenter } from "../orchestrator/recovery/RecoveryCoordinator";
 import { completeSuccessfulRetry } from "./retry-success";
+import { admitRunStart } from "../utils/admissionGate";
 
 /**
  * Register the Retry Stage command
@@ -154,6 +155,8 @@ export function registerRetryStageCommand(
       }
       issueNumber = parsedIssueNumber;
     }
+
+    if (!(await admitRunStart(issueNumber))) return;
 
     // Clear stage error before retry (if item was provided)
     if (item && "clearError" in item) {

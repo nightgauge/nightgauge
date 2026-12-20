@@ -227,4 +227,32 @@ describe("IpcClient — protocol version hard-fail (ADR-017 Migration)", () => {
     await expect(p).resolves.toEqual([]);
     expect(capturedStdinWrites.length).toBe(1);
   });
+
+  // BEHAVIOURAL RED-PROOF: read the second ipc.ready as any other event and
+  // the request hangs, the workspace root is lost and no reconnect is seen.
+  it("treats a second ipc.ready on a live connection as a restarted daemon (#3477)", async () => {
+    const client = await startClient();
+    emitReady(IPC_PROTOCOL_VERSION);
+    void client.workspaceSetRoot("/repo").catch(() => undefined);
+    await flushPromises();
+    const asked = client.boardList("acme", 1);
+    void asked.catch(() => undefined);
+    await flushPromises();
+    // The vscode mock's emitter delivers nothing, so read what was fired.
+    const fired = vi.spyOn((client as any)._onDidChangeStatus, "fire");
+    fired.mockClear();
+    capturedStdinWrites.length = 0;
+
+    emitReady(IPC_PROTOCOL_VERSION);
+
+    await expect(asked).rejects.toThrow("restarted into an update");
+    await flushPromises();
+    const sent = capturedStdinWrites.map((w) => JSON.parse(w));
+    expect(sent).toContainEqual(
+      expect.objectContaining({ method: "workspace.setRoot", params: { root: "/repo" } })
+    );
+    expect(sent.map((r) => r.method)).toContain("platform.setTelemetryConsent");
+    // Connected again, never disconnected: the pipe did not drop.
+    expect(fired.mock.calls).toEqual([[true]]);
+  });
 });

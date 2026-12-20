@@ -9,6 +9,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- While the daemon drains for a channel self-update, or holds admission on an
+  update that did not verify, starting, resuming or retrying a run or a stage
+  is refused with the reason, and queued issues wait until the hold lifts. A
+  run already started continues through all its stages (#3477).
+- The self-update mismatch card in the Action Center offers **Verify and use
+  the installed build** (#3477).
+- The extension notices a daemon that restarted into an update: it fails the
+  requests that were in flight at once and restores the daemon's executor,
+  workspace, sign-in and telemetry consent (#3477).
+
 ## [0.8.7] - 2026-11-22
 
 ### Added

@@ -695,6 +695,19 @@ type QueueRunningRef struct {
 	Number int    `json:"number"`
 }
 
+// PipelineAdmitParams names a top-level start the extension asks to make
+// (#3477). Repo is owner/name, or empty when the caller could not resolve it.
+type PipelineAdmitParams struct {
+	IssueNumber int    `json:"issueNumber"`
+	Repo        string `json:"repo,omitempty"`
+}
+
+// PipelineAdmitResult answers pipeline.admit.
+type PipelineAdmitResult struct {
+	Admitted bool   `json:"admitted"`
+	Reason   string `json:"reason,omitempty"`
+}
+
 // QueueDequeueIndependentParams are parameters for queue.dequeueIndependent.
 type QueueDequeueIndependentParams struct {
 	MaxSlots int `json:"maxSlots"`

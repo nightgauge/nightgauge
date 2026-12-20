@@ -485,6 +485,15 @@ func (s *Server) ExecuteVerb(ctx context.Context, req *attention.DecisionRequest
 	case attention.VerbDoctorRecheck:
 		return attention.ExecuteDoctorRecheck(ctx, sweep.DoctorRemedies{WorkspaceRoot: s.workspaceRootPath()}, req, opt)
 
+	case attention.VerbSelfUpdateVerifyInstalled:
+		// Runs under the store lock: the controller takes as.mu (store → as.mu)
+		// and leaves every card write to after it.
+		var v attention.InstalledBuildVerifier
+		if s.autonomousScheduler != nil {
+			v = s.autonomousScheduler
+		}
+		return attention.ExecuteVerifyInstalled(ctx, v, req, opt)
+
 	case attention.VerbProjectSyncStatus:
 		// Not producer-emitted in E1; the extension surface (#325) supplies full
 		// project config for this path. Kept registry-gated for future use.
@@ -960,6 +969,11 @@ const postMergeRerunLabel = "post-merge re-run"
 // condition, leaving a dependency held with no card if the re-run then failed.
 // One re-run per repo#issue runs at a time; a second click joins the first.
 func (s *Server) acceptQueuedVerb(ctx context.Context, err error, id, optionID, actor string) bool {
+	var accepted *attention.VerbAcceptedError
+	if errors.As(err, &accepted) {
+		log.Printf("attention: %s accepted on card %s: %s", optionID, id, accepted.Detail)
+		return true
+	}
 	var queued *attention.VerbQueuedError
 	if !errors.As(err, &queued) {
 		return false

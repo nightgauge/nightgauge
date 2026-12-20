@@ -6009,7 +6009,7 @@ func serveCmd() *cobra.Command {
 						server.SetAutonomousScheduler(autoSched)
 						autoSched.SetDispatchThrottle(dispatchThrottle)
 						// Dogfood supervisor (#3477): machine-tier opt-ins.
-						configureSupervisor(autoSched, cfg, client, workspaceRoot)
+						configureSupervisor(autoSched, cfg, server.ResolveGitHubClient, workspaceRoot)
 						fmt.Fprintf(os.Stderr, "[nightgauge] autonomous scheduler ready (%d repos)\n", len(repoConfigs))
 					}
 				}
@@ -6078,7 +6078,7 @@ func serveCmd() *cobra.Command {
 					go autoSched.RunDependabotSupervisor(ctx, cfg.Supervisor.DependabotInterval())
 				}
 				if cfgErr == nil {
-					startSelfUpdate(ctx, cfg, workspaceRoot, autoSched)
+					startSelfUpdate(ctx, cfg, workspaceRoot, autoSched, server.ResolveGitHubClient)
 				}
 				// Hot-reload watcher: re-apply autonomous.enabled_repos when
 				// ~/.nightgauge/config.yaml changes. Without this, direct

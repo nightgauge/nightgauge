@@ -11,32 +11,46 @@ package orchestrator
 //   - every check on the PR's head is green (required or not) and none is
 //     pending → merge through the existing merge path, the one
 //     `nightgauge pr merge` uses (it enqueues on a merge-queue branch and
-//     waits), pinned to that head with PRService.MergePRAtHead;
-//   - every failing check is green on the latest commit of the PR's base →
-//     the base has been fixed since the PR was cut, so post one
-//     `@dependabot rebase`, at most once per head SHA. The memo is persisted
-//     in the scheduler state, so a restart does not post a second one;
-//   - any other failure → one standing `dependabot-red` card per PR naming
-//     the failing checks. It is retracted once a sweep that read every
-//     repository no longer sees the PR red (green, pending, merged, closed).
+//     waits), pinned to that head with PRService.MergePRAtHead. A merge that
+//     fails for a reason of its own gets the PR's card and is not retried
+//     until its head or base tip changes, at most maxDependabotMergeAttempts
+//     times per head; a transport, 5xx or rate-limit failure is retried
+//     without counting;
+//   - every failing check went green on main since the PR was cut → post one
+//     `@dependabot rebase`, at most once per head SHA. "Since" takes evidence
+//     (ADR-015): the head does not contain the base tip, the check passed on
+//     the tip, and it was really failing (failure, error, timed out, startup
+//     failure; never cancelled or absent) on a main commit from the merge
+//     base up to the tip. The memo is persisted in the scheduler state, so a
+//     restart does not post a second one;
+//   - any other failure, including one with no such evidence → one standing
+//     `dependabot-red` card per PR naming the failing checks. It is retracted
+//     once a sweep that read the PR's repository no longer sees the PR red
+//     (green, pending, merged, closed).
 //
 // Before either a merge or a rebase comment, every commit of the PR must be
 // Dependabot's (foreignCommit): the opener does not say what is being merged.
 //
 // A check still running means wait. A read that fails means "I could not
-// look": nothing is merged, commented or retracted on its strength.
+// look": nothing is merged, commented or retracted on its strength, and it
+// protects only the cards and memos of the repository it was about.
 //
-// A settled red verdict is reused, with no check read, while the PR's head and
-// its base branch's tip are unchanged, for at most dependabotVerdictTTL: a
-// manual re-run changes checks without moving a SHA, and expiry is how its
-// card clears. Pending, absent and green checks are never reused.
+// A settled verdict, green or red, is reused with no check request while the
+// PR's head and its base branch's tip are unchanged. What can change without
+// a SHA moving (pending checks, and a verdict older than dependabotVerdictTTL,
+// which a manual re-run may have changed) is read with conditional requests,
+// whose 304 reuses the stored reading. The one fresh read is the last, right
+// before a merge.
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
@@ -58,8 +72,24 @@ const dependabotAuthor = "dependabot[bot]"
 // signs a commit on an app's behalf.
 const webFlowCommitter = "web-flow"
 
-// dependabotVerdictTTL is how long a settled red verdict is reused.
+// dependabotVerdictTTL is how long a settled verdict is reused with no check
+// request. After it the checks are revalidated.
 const dependabotVerdictTTL = time.Hour
+
+const (
+	// maxMainEvidenceCommits bounds the main commits searched, newest first,
+	// for a failure that was since fixed. The merge base is read as well.
+	maxMainEvidenceCommits = 20
+	// maxDependabotMergeAttempts bounds failed merges of one head.
+	maxDependabotMergeAttempts = 3
+	// maxMergeFailureText bounds a failure's text on a card and in the state.
+	maxMergeFailureText = 600
+	// maxMainRedMemo bounds the per-commit memo of main's failures.
+	maxMainRedMemo = 2000
+	// commentClockSkew is allowed between this clock and GitHub's when a lost
+	// comment is looked for.
+	commentClockSkew = time.Minute
+)
 
 // keyDependabotRed is the per-PR sticky identity of a red Dependabot PR.
 func keyDependabotRed(repo string, pr int) string {
@@ -70,55 +100,152 @@ func keyDependabotRed(repo string, pr int) string {
 // production implementation is GitHubDependabotForge; tests use a fake.
 type DependabotForge interface {
 	ListOpenPRs(ctx context.Context, owner, repo string) ([]gh.OpenPRDetail, error)
-	// Checks returns every check run and commit status on ref.
+	// Checks returns every check run and commit status on ref, revalidated
+	// with conditional requests: an unchanged reading is reused.
 	Checks(ctx context.Context, owner, repo, ref string) ([]gh.CheckDetail, error)
+	// ChecksNow reads them fresh. It is only the read before a merge.
+	ChecksNow(ctx context.Context, owner, repo, ref string) ([]gh.CheckDetail, error)
 	// Commits returns every listed commit of a PR, oldest first.
 	Commits(ctx context.Context, owner, repo string, number int) ([]gh.PRCommit, error)
 	// BranchTip returns the commit branch points at now.
 	BranchTip(ctx context.Context, owner, repo, branch string) (string, error)
+	// Compare returns the merge base of head and tip and the commits tip has
+	// that head does not.
+	Compare(ctx context.Context, owner, repo, head, tip string) (gh.CommitComparison, error)
 	// Merge merges pr through the existing merge path, at pr.HeadSHA and no
 	// other commit.
 	Merge(ctx context.Context, owner, repo string, pr gh.OpenPRDetail) error
 	// Comment posts body on pr.
-	Comment(ctx context.Context, pr gh.OpenPRDetail, body string) error
+	Comment(ctx context.Context, owner, repo string, pr gh.OpenPRDetail, body string) error
+	// Commented reports whether body is already a comment on the PR, posted
+	// at or after since.
+	Commented(ctx context.Context, owner, repo string, number int, body string, since time.Time) (bool, error)
 }
 
-// GitHubDependabotForge is DependabotForge over the GitHub client.
+// GitHubDependabotForge is DependabotForge over the per-repository client
+// resolver: each repository is read and written as its configured identity.
 type GitHubDependabotForge struct {
-	Client *gh.Client
+	Resolve func(ctx context.Context, owner, repo string) (*gh.Client, error)
+}
+
+func (f GitHubDependabotForge) client(ctx context.Context, owner, repo string) (*gh.Client, error) {
+	if f.Resolve == nil {
+		return nil, errors.New("no GitHub client resolver")
+	}
+	c, err := f.Resolve(ctx, owner, repo)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the client for %s/%s: %w", owner, repo, err)
+	}
+	if c == nil {
+		return nil, fmt.Errorf("no client for %s/%s", owner, repo)
+	}
+	return c, nil
 }
 
 // ListOpenPRs implements DependabotForge.
 func (f GitHubDependabotForge) ListOpenPRs(ctx context.Context, owner, repo string) ([]gh.OpenPRDetail, error) {
-	return gh.NewPRService(f.Client).ListOpenPRDetails(ctx, owner, repo)
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	return gh.NewPRService(c).ListOpenPRDetails(ctx, owner, repo)
 }
 
 // Checks implements DependabotForge.
 func (f GitHubDependabotForge) Checks(ctx context.Context, owner, repo, ref string) ([]gh.CheckDetail, error) {
-	return gh.NewCIService(f.Client).GetCommitChecks(ctx, owner, repo, ref)
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	return gh.NewCIService(c).RevalidateCommitChecks(ctx, owner, repo, ref)
+}
+
+// ChecksNow implements DependabotForge.
+func (f GitHubDependabotForge) ChecksNow(ctx context.Context, owner, repo, ref string) ([]gh.CheckDetail, error) {
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	return gh.NewCIService(c).GetCommitChecks(ctx, owner, repo, ref)
 }
 
 // Commits implements DependabotForge.
 func (f GitHubDependabotForge) Commits(ctx context.Context, owner, repo string, number int) ([]gh.PRCommit, error) {
-	return gh.NewPRService(f.Client).ListPRCommits(ctx, owner, repo, number)
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	return gh.NewPRService(c).ListPRCommits(ctx, owner, repo, number)
 }
 
 // BranchTip implements DependabotForge.
 func (f GitHubDependabotForge) BranchTip(ctx context.Context, owner, repo, branch string) (string, error) {
-	return gh.NewPRService(f.Client).BranchTip(ctx, owner, repo, branch)
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return "", err
+	}
+	return gh.NewPRService(c).BranchTip(ctx, owner, repo, branch)
+}
+
+// Compare implements DependabotForge.
+func (f GitHubDependabotForge) Compare(ctx context.Context, owner, repo, head, tip string) (gh.CommitComparison, error) {
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return gh.CommitComparison{}, err
+	}
+	return gh.NewCIService(c).CompareToTip(ctx, owner, repo, head, tip)
 }
 
 // Merge implements DependabotForge with the `nightgauge pr merge` path,
 // pinned to the head whose checks were read.
-func (f GitHubDependabotForge) Merge(ctx context.Context, _, _ string, pr gh.OpenPRDetail) error {
-	_, err := gh.NewPRService(f.Client).MergePRAtHead(ctx, pr.NodeID, "SQUASH", pr.HeadSHA)
+func (f GitHubDependabotForge) Merge(ctx context.Context, owner, repo string, pr gh.OpenPRDetail) error {
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return unresolvedClientError{err}
+	}
+	svc := gh.NewPRService(c)
+	svc.DirectMergeLock = func(base string) func() {
+		return lockDirectMerge(strings.ToLower(owner+"/"+repo) + "@" + base)
+	}
+	_, err = svc.MergePRAtHead(ctx, pr.NodeID, "SQUASH", pr.HeadSHA)
 	return err
 }
 
-// Comment implements DependabotForge.
-func (f GitHubDependabotForge) Comment(ctx context.Context, pr gh.OpenPRDetail, body string) error {
-	return gh.NewIssueService(f.Client).AddComment(ctx, pr.NodeID, body)
+// directMerges holds one lock per repository and base branch.
+var directMerges sync.Map
+
+// lockDirectMerge serializes merges into one base that has no merge queue:
+// made together, all but one lose to "Base branch was modified".
+func lockDirectMerge(key string) (unlock func()) {
+	v, _ := directMerges.LoadOrStore(key, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
+
+// Comment implements DependabotForge.
+func (f GitHubDependabotForge) Comment(ctx context.Context, owner, repo string, pr gh.OpenPRDetail, body string) error {
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return unresolvedClientError{err}
+	}
+	return gh.NewIssueService(c).AddComment(ctx, pr.NodeID, body)
+}
+
+// Commented implements DependabotForge.
+func (f GitHubDependabotForge) Commented(ctx context.Context, owner, repo string, number int, body string, since time.Time) (bool, error) {
+	c, err := f.client(ctx, owner, repo)
+	if err != nil {
+		return false, err
+	}
+	return gh.NewIssueService(c).HasCommentSince(ctx, owner, repo, number, body, since)
+}
+
+// unresolvedClientError marks a write that was never sent.
+type unresolvedClientError struct{ err error }
+
+func (e unresolvedClientError) Error() string { return e.err.Error() }
+func (e unresolvedClientError) Unwrap() error { return e.err }
 
 // isDependabotPR reports whether repo's pr was opened by the Dependabot app
 // from a branch of repo itself. Labels are never enough: anyone who can label
@@ -177,12 +304,15 @@ type dependabotVerdict struct {
 	// BaseRed names the failing checks that are NOT green on the base: the
 	// ones a rebase cannot fix. Empty unless Action is dependabotCard.
 	BaseRed []string
-	// Settled is true for a red verdict that only a new head or base tip, or
-	// a manual re-run, can change: nothing on either commit is still running.
+	// NoFix says why failures that are green on the base still get a card:
+	// there is no evidence that main was fixed since the PR was cut.
+	NoFix string
+	// Settled is true for a verdict that only a new head or base tip, or a
+	// manual re-run, can change: nothing it was read from is still running.
 	Settled bool
 }
 
-// dependabotReading is a settled red verdict and what it was read from.
+// dependabotReading is a settled verdict and what it was read from.
 type dependabotReading struct {
 	head    string
 	baseRef string
@@ -205,6 +335,16 @@ func checkPassed(c gh.CheckDetail) bool {
 	return false
 }
 
+// checkReallyFailed is the evidence that a check was broken: a cancelled,
+// absent, stale or action-required check proves nothing about the code.
+func checkReallyFailed(c gh.CheckDetail) bool {
+	switch strings.ToUpper(c.Conclusion) {
+	case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE":
+		return true
+	}
+	return false
+}
+
 func checkPending(c gh.CheckDetail) bool {
 	return !strings.EqualFold(c.Status, "COMPLETED") || c.Conclusion == ""
 }
@@ -212,7 +352,8 @@ func checkPending(c gh.CheckDetail) bool {
 // classifyDependabotChecks decides a PR's verdict from its head's checks. base
 // is the base branch's latest-commit checks; it is consulted only when the PR
 // is red, and nil means it has not been read yet (the caller reads it and asks
-// again).
+// again). A rebase here is only a candidate: green on the tip does not show
+// that main was fixed since (confirmFixedSince).
 func classifyDependabotChecks(head, base []gh.CheckDetail) dependabotVerdict {
 	head = gh.LatestCheckRuns(head)
 	if len(head) == 0 {
@@ -229,7 +370,7 @@ func classifyDependabotChecks(head, base []gh.CheckDetail) dependabotVerdict {
 		}
 	}
 	if len(failing) == 0 {
-		return dependabotVerdict{Action: dependabotMerge}
+		return dependabotVerdict{Action: dependabotMerge, Settled: true}
 	}
 	sort.Strings(failing)
 	v := dependabotVerdict{Action: dependabotCard, Failing: failing}
@@ -298,9 +439,7 @@ func (as *AutonomousScheduler) RunDependabotSupervisor(ctx context.Context, inte
 // pass that starts during a drain could merge or comment and then be cut off
 // by the restart.
 func (as *AutonomousScheduler) dependabotPass(ctx context.Context) {
-	as.mu.Lock()
-	hold := as.admissionHoldReasonLocked()
-	as.mu.Unlock()
+	hold := as.admissionHoldReason()
 	if hold != "" {
 		log.Printf("dependabot: pass skipped — %s", hold)
 		return
@@ -333,46 +472,76 @@ func (as *AutonomousScheduler) superviseDependabot(ctx context.Context) {
 	if forge == nil {
 		return
 	}
-	complete := true
 	var red []string
-	open := map[string]bool{}
-	for _, repo := range as.dependabotRepoSlugs() {
+	open := map[string]string{} // PR → head
+	read := map[string]bool{}   // repositories read whole in this pass
+	var merges []func()
+	repos := as.dependabotRepoSlugs()
+	for _, repo := range repos {
 		owner, name := splitRepo(repo)
 		prs, err := forge.ListOpenPRs(ctx, owner, name)
 		if err != nil {
 			log.Printf("dependabot: %s: list open PRs: %v", repo, err)
-			complete = false
 			continue
 		}
+		read[strings.ToLower(repo)] = true
 		sweep := &dependabotSweep{as: as, forge: forge, repo: repo, owner: owner, name: name,
-			tips: map[string]string{}, baseChecks: map[string][]gh.CheckDetail{}}
+			tips: map[string]string{}, checks: map[string][]gh.CheckDetail{}}
 		for _, pr := range prs {
 			if !isDependabotPR(repo, pr) || pr.Draft {
 				continue
 			}
-			open[fmt.Sprintf("%s#%d", repo, pr.Number)] = true
+			open[fmt.Sprintf("%s#%d", repo, pr.Number)] = pr.HeadSHA
 			keepCard, err := sweep.evaluate(ctx, pr)
 			if err != nil {
 				log.Printf("dependabot: %s#%d: %v", repo, pr.Number, err)
-				complete = false
+				delete(read, strings.ToLower(repo))
 				continue
 			}
 			if keepCard {
 				red = append(red, keyDependabotRed(repo, pr.Number))
 			}
 		}
+		merges = append(merges, sweep.merges...)
 	}
-	if !complete {
-		// Some PR or repository was not read: its card may still be true, and
-		// its memo entry may still be needed. Retract and prune nothing.
-		return
+	as.pruneDependabotMemos(open, read)
+	as.retractDependabotCards(red, open, read, len(repos))
+	// Started after the retraction, so a merge that fails at once cannot have
+	// the card it raises retracted on this pass's older reading.
+	for _, start := range merges {
+		start()
 	}
-	as.pruneDependabotMemos(open)
+}
+
+// retractDependabotCards retracts the cards this pass showed untrue. A
+// repository that was not read whole, or is no longer served, keeps all of
+// its own cards, and only those; so does a merge in progress or failed since the pass began.
+func (as *AutonomousScheduler) retractDependabotCards(red []string, open map[string]string, read map[string]bool, repos int) {
 	if as.attention == nil {
 		return
 	}
-	n, err := as.attention.AutoResolveUnobserved(producerDependabotRed, red,
-		fmt.Sprintf("the Dependabot supervisor read every open PR in %d repositories and found %d red", len(as.dependabotRepoSlugs()), len(red)))
+	keep := append([]string(nil), red...)
+	cards, err := as.attention.List(attention.ListFilter{})
+	if err != nil {
+		log.Printf("dependabot: cards unreadable, none retracted: %v", err)
+		return
+	}
+	for _, card := range cards {
+		if card.Producer == producerDependabotRed && !read[strings.ToLower(card.Context.Repo)] {
+			keep = append(keep, card.IdempotencyKey)
+		}
+	}
+	as.mu.Lock()
+	for key, head := range open {
+		failed := as.state != nil && as.state.DependabotMergeFailures[key].Head == head
+		if failed || as.dependabotMerging[key] {
+			keep = append(keep, producerDependabotRed+":"+key)
+		}
+	}
+	as.mu.Unlock()
+
+	n, err := as.attention.AutoResolveUnobserved(producerDependabotRed, keep,
+		fmt.Sprintf("the Dependabot supervisor read every open PR in %d of %d repositories and found %d red", len(read), repos, len(red)))
 	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", producerDependabotRed, err)
 	} else if n > 0 {
@@ -381,28 +550,35 @@ func (as *AutonomousScheduler) superviseDependabot(ctx context.Context) {
 	}
 }
 
-// dependabotSweep is one repository's part of one pass. A base branch's tip
-// and that tip's checks are read at most once in it.
+// dependabotSweep is one repository's part of one pass. A branch's tip and
+// each commit's checks are read at most once in it.
 type dependabotSweep struct {
 	as          *AutonomousScheduler
 	forge       DependabotForge
 	repo        string
 	owner, name string
 	tips        map[string]string
-	baseChecks  map[string][]gh.CheckDetail
+	checks      map[string][]gh.CheckDetail
+	// merges are started when the pass is over.
+	merges []func()
 }
 
 // evaluate decides and acts on one PR. keepCard reports whether the PR's card
 // still holds; an error means it could not be read, and nothing was done.
 func (s *dependabotSweep) evaluate(ctx context.Context, pr gh.OpenPRDetail) (keepCard bool, err error) {
+	key := fmt.Sprintf("%s#%d", s.repo, pr.Number)
 	s.as.mu.Lock()
-	merging := s.as.dependabotMerging[fmt.Sprintf("%s#%d", s.repo, pr.Number)]
+	merging := s.as.dependabotMerging[key]
 	s.as.mu.Unlock()
 	if merging {
 		// A queue wait lasts a CI run: nothing to read or decide meanwhile.
 		return false, nil
 	}
-	v, err := s.verdict(ctx, pr)
+	tip, err := s.tip(ctx, pr.BaseRef)
+	if err != nil {
+		return false, err
+	}
+	v, err := s.verdict(ctx, pr, tip)
 	if err != nil {
 		return false, err
 	}
@@ -425,58 +601,47 @@ func (s *dependabotSweep) evaluate(ctx context.Context, pr gh.OpenPRDetail) (kee
 		log.Printf("dependabot: %s#%d: the commit list does not end at %s — waiting", s.repo, pr.Number, pr.HeadSHA)
 		return true, nil
 	}
-	if v.Action == dependabotMerge {
-		s.as.mergeDependabotPR(s.forge, s.repo, pr)
-	} else {
+	if v.Action == dependabotRebase {
 		s.as.requestDependabotRebase(ctx, s.forge, s.repo, pr, v.Failing)
+		return false, nil
 	}
-	return false, nil
+
+	s.as.mu.Lock()
+	var failure DependabotMergeFailure
+	if s.as.state != nil {
+		failure = s.as.state.DependabotMergeFailures[key]
+	}
+	s.as.mu.Unlock()
+	failed := failure.Head == pr.HeadSHA
+	if failed {
+		s.as.raiseDependabotMergeFailed(s.repo, pr, failure)
+		if failure.BaseTip == tip || failure.Attempts >= maxDependabotMergeAttempts {
+			return true, nil
+		}
+	}
+	s.merges = append(s.merges, func() { s.as.mergeDependabotPR(s.forge, s.repo, pr, tip) })
+	return failed, nil
 }
 
 // verdict returns the PR's verdict: the remembered one while it applies, else
 // one read now.
-func (s *dependabotSweep) verdict(ctx context.Context, pr gh.OpenPRDetail) (dependabotVerdict, error) {
+func (s *dependabotSweep) verdict(ctx context.Context, pr gh.OpenPRDetail, tip string) (dependabotVerdict, error) {
 	key := fmt.Sprintf("%s#%d", s.repo, pr.Number)
 	s.as.mu.Lock()
 	last, known := s.as.dependabotReadings[key]
 	s.as.mu.Unlock()
-	if known && last.head == pr.HeadSHA && last.baseRef == pr.BaseRef && time.Since(last.readAt) < dependabotVerdictTTL {
-		tip, err := s.tip(ctx, pr.BaseRef)
-		if err != nil {
-			return dependabotVerdict{}, err
-		}
-		if tip == last.baseTip {
+	if known {
+		if last.head == pr.HeadSHA && last.baseRef == pr.BaseRef && last.baseTip == tip &&
+			time.Since(last.readAt) < dependabotVerdictTTL {
 			return last.verdict, nil
 		}
+		s.as.forgetDependabotReading(key)
 	}
-	if known {
-		s.as.mu.Lock()
-		delete(s.as.dependabotReadings, key)
-		s.as.mu.Unlock()
-	}
-	head, err := s.forge.Checks(ctx, s.owner, s.name, pr.HeadSHA)
-	if err != nil {
-		return dependabotVerdict{}, fmt.Errorf("read checks: %w", err)
-	}
-	v := classifyDependabotChecks(head, nil)
-	if v.Action != dependabotCard {
-		return v, nil
-	}
-	tip, err := s.tip(ctx, pr.BaseRef)
+
+	v, err := s.read(ctx, pr, tip)
 	if err != nil {
 		return dependabotVerdict{}, err
 	}
-	base, ok := s.baseChecks[tip]
-	if !ok {
-		if base, err = s.forge.Checks(ctx, s.owner, s.name, tip); err != nil {
-			return dependabotVerdict{}, fmt.Errorf("read %s checks: %w", pr.BaseRef, err)
-		}
-		if base == nil {
-			base = []gh.CheckDetail{}
-		}
-		s.baseChecks[tip] = base
-	}
-	v = classifyDependabotChecks(head, base)
 	if v.Settled {
 		s.as.mu.Lock()
 		if s.as.dependabotReadings == nil {
@@ -490,6 +655,143 @@ func (s *dependabotSweep) verdict(ctx context.Context, pr gh.OpenPRDetail) (depe
 	return v, nil
 }
 
+// read derives the verdict from revalidated checks.
+func (s *dependabotSweep) read(ctx context.Context, pr gh.OpenPRDetail, tip string) (dependabotVerdict, error) {
+	head, err := s.checksAt(ctx, pr.HeadSHA)
+	if err != nil {
+		return dependabotVerdict{}, err
+	}
+	v := classifyDependabotChecks(head, nil)
+	if v.Action != dependabotCard {
+		return v, nil
+	}
+	base, err := s.checksAt(ctx, tip)
+	if err != nil {
+		return dependabotVerdict{}, err
+	}
+	v = classifyDependabotChecks(head, base)
+	if v.Action != dependabotRebase {
+		return v, nil
+	}
+	return s.confirmFixedSince(ctx, pr, tip, v)
+}
+
+// confirmFixedSince turns a rebase candidate into a rebase only on evidence
+// that main was fixed since the PR was cut (ADR-015); without it, a card: a
+// bump that breaks a check on a green main looks the same at the tip.
+func (s *dependabotSweep) confirmFixedSince(ctx context.Context, pr gh.OpenPRDetail, tip string, v dependabotVerdict) (dependabotVerdict, error) {
+	cmp, err := s.forge.Compare(ctx, s.owner, s.name, pr.HeadSHA, tip)
+	if err != nil {
+		return dependabotVerdict{}, fmt.Errorf("compare with %s: %w", pr.BaseRef, err)
+	}
+	noFix := func(why string, settled bool) (dependabotVerdict, error) {
+		v.Action, v.NoFix, v.Settled = dependabotCard, why, settled
+		return v, nil
+	}
+	if cmp.MergeBase == tip {
+		return noFix(fmt.Sprintf("it already contains the tip of %s, where that passes, so the PR itself causes it", pr.BaseRef), true)
+	}
+
+	parent := map[string]string{}
+	for _, c := range cmp.Commits {
+		parent[c.SHA] = c.FirstParent
+	}
+	// main's own commits, newest first: first parents only, so a commit a
+	// merge brought in is never read as main having been broken.
+	var candidates []string
+	at, known := parent[tip]
+	for known && at != cmp.MergeBase && len(candidates) < maxMainEvidenceCommits {
+		var next string
+		if next, known = parent[at]; !known {
+			break
+		}
+		candidates = append(candidates, at)
+		at = next
+	}
+	if cmp.MergeBase != "" {
+		candidates = append(candidates, cmp.MergeBase)
+	}
+
+	missing := map[string]bool{}
+	for _, name := range v.Failing {
+		missing[name] = true
+	}
+	settled := true
+	for _, sha := range candidates {
+		reds, done, err := s.mainFailures(ctx, sha)
+		if err != nil {
+			return dependabotVerdict{}, err
+		}
+		settled = settled && done
+		for name := range reds {
+			delete(missing, name)
+		}
+		if len(missing) == 0 {
+			v.Settled = true
+			return v, nil
+		}
+	}
+	names := make([]string, 0, len(missing))
+	for name := range missing {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return noFix(fmt.Sprintf("%s passes on %s and was not seen failing there since the PR was cut (newest %d commits and the merge base read), so the PR itself may cause it",
+		strings.Join(names, ", "), pr.BaseRef, maxMainEvidenceCommits), settled)
+}
+
+// mainFailures names the checks that really failed on one main commit. A
+// finished commit's answer is kept by SHA.
+func (s *dependabotSweep) mainFailures(ctx context.Context, sha string) (reds map[string]bool, done bool, err error) {
+	key := s.repo + "@" + sha
+	s.as.mu.Lock()
+	cached, ok := s.as.dependabotMainReds[key]
+	s.as.mu.Unlock()
+	if ok {
+		return cached, true, nil
+	}
+	checks, err := s.checksAt(ctx, sha)
+	if err != nil {
+		return nil, false, err
+	}
+	latest := gh.LatestCheckRuns(checks)
+	reds, done = map[string]bool{}, true
+	for _, c := range latest {
+		switch {
+		case checkPending(c):
+			done = false
+		case checkReallyFailed(c):
+			reds[c.Name] = true
+		}
+	}
+	// No checks at all may be checks not created yet: not evidence, not kept.
+	if done && len(latest) > 0 {
+		s.as.mu.Lock()
+		if s.as.dependabotMainReds == nil || len(s.as.dependabotMainReds) >= maxMainRedMemo {
+			s.as.dependabotMainReds = map[string]map[string]bool{}
+		}
+		s.as.dependabotMainReds[key] = reds
+		s.as.mu.Unlock()
+	}
+	return reds, done, nil
+}
+
+// checksAt reads a commit's checks once per sweep.
+func (s *dependabotSweep) checksAt(ctx context.Context, sha string) ([]gh.CheckDetail, error) {
+	if checks, ok := s.checks[sha]; ok {
+		return checks, nil
+	}
+	checks, err := s.forge.Checks(ctx, s.owner, s.name, sha)
+	if err != nil {
+		return nil, fmt.Errorf("read checks of %s: %w", shortSHA(sha), err)
+	}
+	if checks == nil {
+		checks = []gh.CheckDetail{}
+	}
+	s.checks[sha] = checks
+	return checks, nil
+}
+
 // tip reads branch's tip once per sweep.
 func (s *dependabotSweep) tip(ctx context.Context, branch string) (string, error) {
 	if sha, ok := s.tips[branch]; ok {
@@ -501,6 +803,12 @@ func (s *dependabotSweep) tip(ctx context.Context, branch string) (string, error
 	}
 	s.tips[branch] = sha
 	return sha, nil
+}
+
+func (as *AutonomousScheduler) forgetDependabotReading(key string) {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	delete(as.dependabotReadings, key)
 }
 
 // vetCommits checks every commit of the PR, once per head. current is false
@@ -534,7 +842,7 @@ func (s *dependabotSweep) vetCommits(ctx context.Context, pr gh.OpenPRDetail) (f
 // mergeDependabotPR merges pr on a tracked goroutine: a merge-queue merge
 // waits for the queue, and green PRs in one pass should queue together rather
 // than one after another. A PR already being merged is skipped.
-func (as *AutonomousScheduler) mergeDependabotPR(forge DependabotForge, repo string, pr gh.OpenPRDetail) {
+func (as *AutonomousScheduler) mergeDependabotPR(forge DependabotForge, repo string, pr gh.OpenPRDetail, tip string) {
 	key := fmt.Sprintf("%s#%d", repo, pr.Number)
 	as.mu.Lock()
 	if as.dependabotMerging == nil {
@@ -555,73 +863,205 @@ func (as *AutonomousScheduler) mergeDependabotPR(forge DependabotForge, repo str
 		}()
 		// Green can turn red without a SHA change, so it is read again at
 		// the last moment; the merge itself is pinned to the same commit.
-		checks, err := forge.Checks(ctx, owner, name, pr.HeadSHA)
+		checks, err := forge.ChecksNow(ctx, owner, name, pr.HeadSHA)
 		if err != nil {
 			log.Printf("dependabot: %s: not merged, checks unreadable before the merge: %v", key, err)
 			return
 		}
 		if classifyDependabotChecks(checks, nil).Action != dependabotMerge {
+			// The remembered green is wrong now.
+			as.forgetDependabotReading(key)
 			log.Printf("dependabot: %s: not merged, no longer green at %s", key, pr.HeadSHA)
 			return
 		}
 		if err := forge.Merge(ctx, owner, name, pr); err != nil {
-			log.Printf("dependabot: %s: merge failed: %v", key, err)
+			as.noteDependabotMergeFailure(ctx, repo, pr, tip, err)
 			return
 		}
+		as.setDependabotMergeFailure(key, nil)
 		log.Printf("dependabot: %s merged — every check green at %s", key, pr.HeadSHA)
 		as.NoteSupervisor(supervisorlog.KindDependency, fmt.Sprintf("merged %s at %s", key, shortSHA(pr.HeadSHA)))
 	})
 }
 
+// DependabotMergeFailure is a merge that failed for a reason of the PR's own.
+type DependabotMergeFailure struct {
+	Head    string `json:"head"`
+	BaseTip string `json:"baseTip"`
+	// Attempts counts this head's failures.
+	Attempts int    `json:"attempts"`
+	Reason   string `json:"reason"`
+	// FailedChecks names the failing merge-group checks, when they were read.
+	FailedChecks []string `json:"failedChecks,omitempty"`
+}
+
+// noteDependabotMergeFailure records a deterministic merge failure and raises
+// the PR's card. A moved head, and a failure of the transport, the forge or
+// the rate limit, say nothing about the merge and are not recorded.
+func (as *AutonomousScheduler) noteDependabotMergeFailure(ctx context.Context, repo string, pr gh.OpenPRDetail, tip string, err error) {
+	key := fmt.Sprintf("%s#%d", repo, pr.Number)
+	var unsent unresolvedClientError
+	if ctx.Err() != nil || errors.As(err, &unsent) || errors.Is(err, gh.ErrHeadMoved) || gh.IsBaseMovedError(err) || gh.IsTransientError(err) {
+		log.Printf("dependabot: %s: merge not done, retried next pass: %v", key, err)
+		return
+	}
+	failure := DependabotMergeFailure{Head: pr.HeadSHA, BaseTip: tip, Attempts: 1, Reason: err.Error()}
+	if len(failure.Reason) > maxMergeFailureText {
+		failure.Reason = strings.ToValidUTF8(failure.Reason[:maxMergeFailureText], "") + "…"
+	}
+	var mqe *gh.MergeQueueError
+	if errors.As(err, &mqe) {
+		failure.FailedChecks = slices.Clone(mqe.FailedChecks)
+	}
+	as.mu.Lock()
+	if as.state != nil {
+		if prev := as.state.DependabotMergeFailures[key]; prev.Head == pr.HeadSHA {
+			failure.Attempts = prev.Attempts + 1
+		}
+	}
+	as.mu.Unlock()
+	as.setDependabotMergeFailure(key, &failure)
+	log.Printf("dependabot: %s: merge failed (attempt %d of %d at this head): %v", key, failure.Attempts, maxDependabotMergeAttempts, err)
+	as.raiseDependabotMergeFailed(repo, pr, failure)
+}
+
+// setDependabotMergeFailure records (or, with nil, forgets) a PR's merge
+// failure and persists it.
+func (as *AutonomousScheduler) setDependabotMergeFailure(key string, f *DependabotMergeFailure) {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	if as.state == nil {
+		return
+	}
+	if f == nil {
+		if _, ok := as.state.DependabotMergeFailures[key]; !ok {
+			return
+		}
+		delete(as.state.DependabotMergeFailures, key)
+	} else {
+		if as.state.DependabotMergeFailures == nil {
+			as.state.DependabotMergeFailures = map[string]DependabotMergeFailure{}
+		}
+		as.state.DependabotMergeFailures[key] = *f
+	}
+	as.persistStateLocked()
+}
+
 // requestDependabotRebase posts one rebase request per head SHA.
 func (as *AutonomousScheduler) requestDependabotRebase(ctx context.Context, forge DependabotForge, repo string, pr gh.OpenPRDetail, failing []string) {
 	key := fmt.Sprintf("%s#%d", repo, pr.Number)
+	owner, name := splitRepo(repo)
+	var asked bool
+	var lost string
 	as.mu.Lock()
-	asked := as.state != nil && as.state.DependabotRebaseHeads[key] == pr.HeadSHA
+	if as.state != nil {
+		asked = as.state.DependabotRebaseHeads[key] == pr.HeadSHA
+		lost = as.state.DependabotRebaseUnconfirmed[key]
+	}
 	as.mu.Unlock()
 	if asked {
-		return
+		if lost == "" {
+			return
+		}
+		// An earlier post's answer was lost: read before posting again.
+		since, err := time.Parse(time.RFC3339, lost)
+		if err != nil {
+			as.setDependabotRebaseUnconfirmed(key, time.Time{})
+			return
+		}
+		posted, err := forge.Commented(ctx, owner, name, pr.Number, dependabotRebaseComment, since)
+		if err != nil {
+			log.Printf("dependabot: %s: rebase request still unconfirmed: %v", key, err)
+			return
+		}
+		as.setDependabotRebaseUnconfirmed(key, time.Time{})
+		if posted {
+			return
+		}
 	}
 	// The memo is persisted BEFORE the comment, so a process that dies between
 	// the two (a self-update restart, a crash) never comments twice on one
-	// head; a failed post clears it so the next pass asks again.
+	// head; a post that certainly did not land clears it so the next pass
+	// asks again.
 	as.setDependabotRebaseHead(key, pr.HeadSHA)
-	if err := forge.Comment(ctx, pr, dependabotRebaseComment); err != nil {
+	as.setDependabotRebaseUnconfirmed(key, time.Time{})
+	since := time.Now().Add(-commentClockSkew)
+	if err := forge.Comment(ctx, owner, name, pr, dependabotRebaseComment); err != nil {
 		log.Printf("dependabot: %s: rebase request failed: %v", key, err)
+		if gh.IsTransientError(err) {
+			// It may have landed behind the lost response.
+			posted, rerr := forge.Commented(ctx, owner, name, pr.Number, dependabotRebaseComment, since)
+			if rerr != nil {
+				log.Printf("dependabot: %s: cannot tell whether it was posted, read again next pass: %v", key, rerr)
+				as.setDependabotRebaseUnconfirmed(key, since)
+				return
+			}
+			if posted {
+				return
+			}
+		}
 		as.setDependabotRebaseHead(key, "")
 		return
 	}
-	log.Printf("dependabot: %s asked to rebase at %s — red only on %s, green on %s",
+	log.Printf("dependabot: %s asked to rebase at %s — red only on %s, fixed on %s since",
 		key, pr.HeadSHA, strings.Join(failing, ", "), pr.BaseRef)
 }
 
-// pruneDependabotMemos drops every memo entry of a PR no longer open.
-func (as *AutonomousScheduler) pruneDependabotMemos(open map[string]bool) {
+// setDependabotRebaseUnconfirmed records (or, with the zero time, forgets) a
+// rebase comment whose response was lost, and persists it.
+func (as *AutonomousScheduler) setDependabotRebaseUnconfirmed(key string, since time.Time) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	for k := range as.dependabotReadings {
-		if !open[k] {
-			delete(as.dependabotReadings, k)
-		}
-	}
-	for k := range as.dependabotVetted {
-		if !open[k] {
-			delete(as.dependabotVetted, k)
-		}
-	}
-	if as.state == nil || len(as.state.DependabotRebaseHeads) == 0 {
+	if as.state == nil {
 		return
 	}
-	changed := false
-	for k := range as.state.DependabotRebaseHeads {
-		if !open[k] {
-			delete(as.state.DependabotRebaseHeads, k)
+	if since.IsZero() {
+		if _, ok := as.state.DependabotRebaseUnconfirmed[key]; !ok {
+			return
+		}
+		delete(as.state.DependabotRebaseUnconfirmed, key)
+	} else {
+		if as.state.DependabotRebaseUnconfirmed == nil {
+			as.state.DependabotRebaseUnconfirmed = map[string]string{}
+		}
+		as.state.DependabotRebaseUnconfirmed[key] = since.UTC().Format(time.RFC3339)
+	}
+	as.persistStateLocked()
+}
+
+// pruneDependabotMemos drops every memo entry of a PR no longer open. A
+// repository that was not read whole, or is no longer served, keeps its own.
+func (as *AutonomousScheduler) pruneDependabotMemos(open map[string]string, read map[string]bool) {
+	gone := func(key string) bool {
+		if _, ok := open[key]; ok {
+			return false
+		}
+		repo, _, _ := strings.Cut(key, "#")
+		return read[strings.ToLower(repo)]
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	pruneMemo(as.dependabotReadings, gone)
+	pruneMemo(as.dependabotVetted, gone)
+	if as.state == nil {
+		return
+	}
+	heads := pruneMemo(as.state.DependabotRebaseHeads, gone)
+	lost := pruneMemo(as.state.DependabotRebaseUnconfirmed, gone)
+	failed := pruneMemo(as.state.DependabotMergeFailures, gone)
+	if heads || lost || failed {
+		as.persistStateLocked()
+	}
+}
+
+func pruneMemo[V any](memo map[string]V, gone func(key string) bool) (changed bool) {
+	for k := range memo {
+		if gone(k) {
+			delete(memo, k)
 			changed = true
 		}
 	}
-	if changed {
-		as.persistStateLocked()
-	}
+	return changed
 }
 
 // raiseDependabotRed raises (or refreshes) the PR's red card. The
@@ -633,6 +1073,9 @@ func (as *AutonomousScheduler) raiseDependabotRed(repo string, pr gh.OpenPRDetai
 	fmt.Fprintf(&b, "Dependabot PR #%d is red on %s.", pr.Number, names)
 	if len(v.BaseRed) > 0 {
 		fmt.Fprintf(&b, " %s is also not green on %s, so a rebase will not fix it.", strings.Join(v.BaseRed, ", "), pr.BaseRef)
+	}
+	if v.NoFix != "" {
+		fmt.Fprintf(&b, " No rebase was requested: %s.", v.NoFix)
 	}
 	b.WriteString(" Fix the failure or close the PR; the card clears when the PR is green or gone.")
 	as.raiseAttention(attention.DecisionRequest{
@@ -648,6 +1091,35 @@ func (as *AutonomousScheduler) raiseDependabotRed(repo string, pr gh.OpenPRDetai
 		Options:        []attention.Option{noopOption("ack", "Acknowledge")},
 		DefaultAction:  attention.ExpireNoop,
 		ExpiresAt:      standingExpiry(),
+	})
+}
+
+// raiseDependabotMergeFailed raises the PR's card for a green PR whose merge
+// failed, naming the failure and any failing merge-group check.
+func (as *AutonomousScheduler) raiseDependabotMergeFailed(repo string, pr gh.OpenPRDetail, f DependabotMergeFailure) {
+	what := "the merge failed"
+	if len(f.FailedChecks) > 0 {
+		what = "merge-group check failed: " + strings.Join(f.FailedChecks, ", ")
+	}
+	next := "It is tried again when its head or the base moves."
+	if f.Attempts >= maxDependabotMergeAttempts {
+		next = "It is not tried again until its head changes."
+	}
+	as.raiseAttention(attention.DecisionRequest{
+		IdempotencyKey: keyDependabotRed(repo, pr.Number),
+		Kind:           attention.KindUnblock,
+		Severity:       attention.SeverityBlockingRun,
+		Title:          fmt.Sprintf("Dependabot PR %s#%d not merged: %s", repo, pr.Number, what),
+		Body: fmt.Sprintf("Dependabot PR #%d is green at %s and could not be merged (attempt %d of %d): %s\n\n%s "+
+			"The card clears when the PR merges, closes or gets a new head.",
+			pr.Number, shortSHA(f.Head), f.Attempts, maxDependabotMergeAttempts, f.Reason, next),
+		Producer:      producerDependabotRed,
+		Standing:      true,
+		Fingerprint:   fmt.Sprintf("merge:%s:%d:%s", f.Head, f.Attempts, what),
+		Context:       attention.Context{Repo: repo, URL: pr.URL, Blocker: f.Reason},
+		Options:       []attention.Option{noopOption("ack", "Acknowledge")},
+		DefaultAction: attention.ExpireNoop,
+		ExpiresAt:     standingExpiry(),
 	})
 }
 

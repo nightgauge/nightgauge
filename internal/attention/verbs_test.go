@@ -16,8 +16,7 @@ func TestRegistryIsClosedAllowlist(t *testing.T) {
 		VerbIssueClose, VerbBudgetRaiseCeiling, VerbRunRetryWithEscalation,
 		VerbIssueApproveArchitecture, VerbDependabotEnableAlerts,
 		VerbWorkspaceAddRepo, VerbBlockedFindingClear, VerbPRUpdateBranch,
-		VerbIssueRerunPostMerge, VerbDoctorApplyRemedy, VerbDoctorRecheck, VerbNoop,
-	}
+		VerbIssueRerunPostMerge, VerbDoctorApplyRemedy, VerbDoctorRecheck, VerbNoop, VerbSelfUpdateVerifyInstalled}
 	for _, v := range registered {
 		if !IsRegisteredVerb(v) {
 			t.Errorf("verb %q should be registered", v)
@@ -78,7 +77,9 @@ func TestRegistryIsClosedAllowlist(t *testing.T) {
 		// guessing: the card can bring one PR up to date with its base and
 		// nothing else. Merging, approving and force-pushing stay unreachable.
 		"pr.updateBranch ", "pr.update", "pr.merge", "pr.approve", "pr.rebase",
-		"pr.forcePush", "branch.update"} {
+		"pr.forcePush", "branch.update",
+		// Nothing can admit work on a build that does not verify, or name one.
+		"selfUpdate.verifyInstalled ", "selfUpdate.resume", "selfUpdate.admit", "selfUpdate.install"} {
 		if IsRegisteredVerb(v) {
 			t.Errorf("verb %q must NOT be registered", v)
 		}
@@ -102,7 +103,7 @@ func TestIsCLIExecutableVerb(t *testing.T) {
 		VerbAutonomousComplete, VerbAutonomousClearIssueFailures, VerbProjectSyncStatus,
 		VerbIssueClose, VerbIssueApproveArchitecture, VerbDependabotEnableAlerts,
 		VerbWorkspaceAddRepo, VerbBlockedFindingClear, VerbPRUpdateBranch,
-		VerbIssueRerunPostMerge, "unregistered.verb",
+		VerbIssueRerunPostMerge, VerbSelfUpdateVerifyInstalled, "unregistered.verb",
 	}
 	for _, v := range daemonOnly {
 		if IsCLIExecutableVerb(v) {
@@ -772,5 +773,41 @@ func TestExecuteRerunPostMerge_TargetFailureNamesTheCause(t *testing.T) {
 	var cause *VerbCauseError
 	if !errors.As(err, &cause) || !strings.Contains(cause.Cause, "no merged pull request") {
 		t.Fatalf("err = %v, want *VerbCauseError naming the cause", err)
+	}
+}
+
+type verifyInstalledStub struct {
+	restarting bool
+	err        error
+}
+
+func (v verifyInstalledStub) VerifyInstalledBuild(context.Context) (bool, error) {
+	return v.restarting, v.err
+}
+
+func TestExecuteVerifyInstalled(t *testing.T) {
+	card := &DecisionRequest{Producer: ProducerSelfUpdateMismatch}
+	opt := Option{ID: "verify-installed", Verb: VerbSelfUpdateVerifyInstalled}
+	ctx := context.Background()
+
+	if err := ExecuteVerifyInstalled(ctx, verifyInstalledStub{}, card, opt); err != nil {
+		t.Errorf("verified = %v, want the card resolved", err)
+	}
+	var accepted *VerbAcceptedError
+	if err := ExecuteVerifyInstalled(ctx, verifyInstalledStub{restarting: true}, card, opt); !errors.As(err, &accepted) {
+		t.Errorf("restarting = %v, want accepted with the card left open", err)
+	}
+	var cause *VerbCauseError
+	if err := ExecuteVerifyInstalled(ctx, verifyInstalledStub{err: errors.New("stale bundle")}, card, opt); !errors.As(err, &cause) {
+		t.Errorf("failed = %v, want its cause", err)
+	}
+	if err := ExecuteVerifyInstalled(ctx, nil, card, opt); !errors.As(err, &cause) {
+		t.Errorf("no daemon = %v, want its cause", err)
+	}
+	if err := ExecuteVerifyInstalled(ctx, verifyInstalledStub{}, nil, opt); err == nil {
+		t.Error("accepted without the persisted request")
+	}
+	if err := ExecuteVerifyInstalled(ctx, verifyInstalledStub{}, card, Option{Verb: VerbNoop}); err == nil {
+		t.Error("executed for another verb")
 	}
 }

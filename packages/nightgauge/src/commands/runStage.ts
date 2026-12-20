@@ -48,6 +48,7 @@ import { createPhaseTracker } from "../utils/phaseTracker";
 import { createToolCallData, type ToolCallData } from "../views/outputWindow/ToolCallIndicator";
 import { validateAskUserQuestionPayload, formatResponseForStdin } from "../types/askUserQuestion";
 import { getRepoIdentity } from "../utils/configPathResolver";
+import { admitRunStart } from "../utils/admissionGate";
 import { parsePositiveIssueNumber, validatePositiveIssueNumber } from "../utils/issue-number-input";
 
 /**
@@ -538,6 +539,9 @@ export function registerRunStageCommand(
           // Continue anyway - validation is a safety net, not a blocker
         }
       }
+
+      // The admission gate (#3477), before this start changes any state.
+      if (!(await admitRunStart(issueNumber))) return;
 
       // Set execution mode to 'manual' if not already set
       // This ensures proper notification behavior for individual stage runs

@@ -1332,47 +1332,110 @@ Each duty is a machine-tier opt-in ([CONFIGURATION.md](CONFIGURATION.md#self_upd
 Three of them call no model.
 
 **Release channel (`self_update`).** `internal/selfupdate` polls the channel.
-It first checks what it can without stopping anything: the release has
-this platform's assets and the CLI is not owned by a package manager (a
-Homebrew or Nix path is refused). A build that fails this check, or whose
-install fails, raises the `self-update-install-failed` card and is retried
-after six hours or as soon as a newer build appears; the fleet is never
-drained for it again in between. On a newer build that passes, it places the
-_drain hold_, which stops new pipeline and refinement dispatches and
-nothing else. The hold is checked where a run joins the running set, and the
-operator's Resume does not lift it while the drain lasts. Status, backoffs,
-the breaker and operator holds are untouched. Runs and tracked background work
-(board writes, a Dependabot merge, a judgment call) finish; none is killed.
-When none remain, it resolves the newest build again, so a build published
-during the drain is the one installed. The installer stages the CLI, checked
-against the release's `checksums.txt` and its own `version`. It sets the old
-CLI aside, moves the new one into place, then installs the extension, whose
-VSIX is checked against the same file. A failed extension install puts the old
-CLI back, so nothing changed and the drain hold is released. A swap that
-cannot be undone places the standing hold and raises `self-update-mismatch`.
-Before the restart it waits again for anything still in flight. On success the
-controller writes `self-update-pending.json` to the pipeline state directory
-and re-execs the CLI with the same arguments. The process id and the editor's
-stdio pipe survive the re-exec. `NIGHTGAUGE_BIN` and `NIGHTGAUGE_SKILLS_ROOT`
-values that pointed into an earlier extension bundle are moved to the new one.
+`stable` is the newest stable Release. `rc` is the newer of that and the newest
+staging build. A release candidate has no Release
+([GIT_WORKFLOW.md](GIT_WORKFLOW.md)), so a staging build is the
+`rc-artifacts-<tag>` artifact of a run that meets all of these:
+
+- `staging.yml`, event `push`, successful, from the source repository itself;
+- on an exact `vX.Y.Z-rc.N` tag that still resolves to the run's commit;
+- that commit is on the default branch;
+- the artifact is that run's, unexpired, and has a `sha256` digest.
+
+Main builds and dispatched scan runs never qualify, and a read error installs
+nothing. An rc machine runs builds that have not had the VirusTotal scan, which
+follows the soak ([RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)).
+
+Before it stops anything, the controller checks what it can: the build has this
+platform's files (or, for an artifact, a credential that can download it) and
+the CLI is not owned by a package manager (a Homebrew, Nix or Snap path is refused).
+A build that fails this check, or whose install fails, raises the
+`self-update-install-failed` card and is retried after six hours or as soon as a
+newer build appears; the fleet is never drained for it again in between. A
+channel GitHub refuses to show raises the same card, with no drain.
+
+On a newer build that passes, the controller places the _drain hold_ and waits
+until nothing is in flight. In flight is every run this daemon serves:
+
+- autonomous and refinement runs;
+- runs the Go scheduler executes (`pipeline.run`, `pipeline.runItem`, the
+  queue, epic waves) and stages waiting on the IPC bridge;
+- queue items this daemon handed out and the extension is running;
+- extension-registered runs with a fresh lease or a live stage process (an
+  orphan is neither, so it cannot wedge the drain);
+- admitted starts that have not registered yet;
+- tracked background work (board writes, a Dependabot merge, a judgment call).
+
+None is killed; the drain log names them. When none remain, the controller
+resolves the newest build again, so a build published during the drain is the
+one installed and one no longer published is not. It writes
+`self-update-pending.json` to the pipeline state directory (phase
+`installing`), then installs:
+
+1. A staging zip is checked against the API's digest. Every download is https
+   to GitHub's API, web, asset and artifact-storage hosts only, and the token
+   is never forwarded on a redirect.
+2. The archive and the VSIX are checked against `checksums.txt`, and the staged
+   CLI must report its version, before anything changes.
+3. The files shipped beside the binary (`opencode-plugin/`,
+   `git-hooks/pre-push`) and the CLI are swapped, then the extension is
+   installed. A failure puts all of them back, restores the marker and
+   releases the drain hold. A change that cannot be undone, or a CLI that
+   already differed from the running build, places the standing hold and
+   raises `self-update-mismatch`.
+
+An install holds `.nightgauge-install.lock` beside the CLI, so the daemons of
+several windows install one at a time, and each re-reads the installed version
+under it: a newer one is never replaced and places the standing hold. Every
+subprocess has a deadline (30 seconds to read a version, 5 minutes to install
+the extension). An extension install killed at its deadline is undone and
+places the standing hold, because the editor may have applied it.
+
+Before the restart it waits again, seals admission, and quiesces the autonomous
+loop: exec runs no deferred call, and this is what releases the sleep
+assertion. It then re-execs the CLI with the same arguments; if exec fails, the
+loop comes back held. The process id and the editor's stdio pipe survive the
+re-exec, so the extension reads a second `ipc.ready` on a live connection as
+a reconnect: it rejects what was in flight and sends again the state it had
+pushed (executor, workspace, session token, telemetry consent).
+`NIGHTGAUGE_BIN` and `NIGHTGAUGE_SKILLS_ROOT` values that pointed into
+an earlier extension bundle are moved to the new one.
 
 Admission has two holds. Each has one owner and its own release, and admission
 is stopped while either is set:
 
-| Hold     | Placed by                                                                                   | Lifted by                                   |
-| -------- | ------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| drain    | one check that found a newer build                                                          | that check's failed install, or the restart |
-| standing | a build that did not verify, could not be restarted into, or half installed (with its card) | a build that verifies, or the card's Resume |
+| Hold     | Placed by                                                                                   | Lifted by                                             |
+| -------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| drain    | one check that found a newer build                                                          | that check ending without an install, or the restart  |
+| standing | a build that did not verify, could not be restarted into, or half installed (with its card) | verification only: at start, or the card's one option |
 
-So a failed install of a later build never lifts an earlier mismatch's hold:
-admission resumes only when that card's own condition clears.
+So a failed install of a later build never lifts an earlier mismatch's hold.
+`autonomous.start`, `autonomous.resume` and other cards' resume options touch
+neither hold. The standing hold survives a restart through the marker, which is
+verified at start even when the channel is off.
+
+Both holds stop new runs on every route: autonomous and refinement dispatch,
+`pipeline.run`, `pipeline.runItem`, each queue pickup and dequeue, and the
+extension's run, resume, retry and run-stage starts, which ask `pipeline.admit`.
+An issue that is already admitted passes, and the next stage of a run and a
+backtrack never ask, so a run admitted before a hold continues through all its
+stages. A refused queue item keeps waiting; releasing the last hold wakes the
+queue. An epic's held sub-issue is queued with its epic link, labels and
+blockers, and later waves queue behind it. Status, backoffs, the breaker and operator holds are untouched.
+
+The card's **Verify and use the installed build** accepts only a CLI, extension
+bundle and skills that are one version. The running version must verify, and
+then the hold clears. Another version (a rollback, a manual install) is written
+to the marker and restarted into, and clears the hold when it verifies at
+start. There is no option that admits work on an unverified build.
 
 The new process verifies three things before it admits anything. Anything it
 cannot check fails, and the failure names the part:
 
 1. The installed CLI: this process's version and `<installed CLI> version`. The
    path is resolved on the machine as the installer resolves it, never read
-   back from the marker, which agent stages could write.
+   back from the marker, which agent stages could write. The files shipped
+   beside it must match the digests the running binary pins.
 2. The extension's bundled binary: `code` lists the extension at that version,
    and `<bundle>/dist/bin/nightgauge version` reports it. The bundle is the one
    VS Code records, with a verified signature, never another directory that
@@ -1383,9 +1446,16 @@ cannot check fails, and the failure names the part:
 
 The outcome:
 
-- A match clears the marker and starts the autonomous loop again when the
-  fleet was dispatching before (a paused or halted fleet comes back stopped).
-  It calls only Start, never Resume, so the breaker and failure counters stay.
+- A match clears the marker, both self-update cards and the hold, and starts
+  the autonomous loop again when the fleet was dispatching before. The intent
+  is sampled again just before the restart and carried through a mismatch. A
+  Pause or Stop at any point since revokes it, so a paused, stopped or halted
+  fleet comes back stopped. It calls only Start, never Resume, so the breaker
+  and failure counters stay. The repository allowlist it was started with is
+  in the marker and is applied first; it can only narrow what the new process
+  serves, and with no repository in common the loop is not started.
+- An `installing` marker also clears when the previous build is still
+  consistently installed: the interrupted install changed nothing.
 - A mismatch keeps the hold and raises `self-update-mismatch`. The marker stays,
   so every later start re-verifies.
 
@@ -1399,18 +1469,28 @@ Labels are never enough, and a fork's branch never counts. Drafts are skipped.
 The supervisor reads every page of each served repository's open PRs and uses
 the latest run of each check:
 
-| PR checks                                             | Action                                                                                 |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| any pending, or none yet                              | wait                                                                                   |
-| all green (success, neutral or skipped)               | merge at that head with `MergePRAtHead` (`nightgauge pr merge`'s path, queue included) |
-| every failing check green on the base's latest commit | one `@dependabot rebase` per head SHA, remembered in `state.json`                      |
-| anything else                                         | one `dependabot-red` card naming the failing checks                                    |
+| PR checks                                            | Action                                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| any pending, or none yet                             | wait                                                                                   |
+| all green (success, neutral or skipped)              | merge at that head with `MergePRAtHead` (`nightgauge pr merge`'s path, queue included) |
+| every failing check went green on main since the cut | one `@dependabot rebase` per head SHA, remembered in `state.json`                      |
+| anything else                                        | one `dependabot-red` card naming the failing checks                                    |
+
+"Went green since the cut" takes evidence, because a bump that breaks a check
+itself looks the same at the tip. All three must hold: the head does not
+contain the base tip; the check passed on the tip; and it really failed
+(failure, error, timed out or startup failure, never cancelled or absent) on a
+main commit from the merge base up to the tip. The newest 20 first-parent
+commits and the merge base are read. No evidence means a card.
 
 A failing check still running on the base means wait, not a card. A pass is
 skipped while admission is held, and runs as tracked work a self-update drain
 waits for. The rebase memo is saved before the comment is posted, so a restart
-between them never comments twice. A read error means nothing is merged,
-commented or retracted on its strength.
+between them never comments twice. A post whose response was lost is looked for
+in the PR's comments before another is sent. A read error means nothing is
+merged, commented or retracted on its strength, and protects only that
+repository's cards and memos. Each repository is read and written as its own
+configured identity.
 
 Before a merge or a rebase comment, every commit of the PR is checked, not only
 its opener. Each needs `dependabot[bot]` as author, `dependabot[bot]` or
@@ -1423,11 +1503,18 @@ more just before it. The direct merge and the enqueue both send
 `expectedHeadOid`. A different head is refused, a queued entry whose head moved
 is dequeued, and a pinned merge never rewords a commit.
 
-A settled red verdict is reused with no check read while the PR's head and its
-base branch's tip are unchanged, for at most an hour. After a manual re-run on
-the same commit, the card can therefore take up to an hour to clear. Pending,
-absent and green checks are read every pass, because they change without a
-SHA change.
+A failed merge keeps the PR's card, naming the failure or the failing
+merge-group checks. It is not retried until the head or base tip changes, and
+at most three times per head. Transport, 5xx and rate-limit failures are
+retried without counting.
+
+A settled verdict, green or red, is reused with no check request while the PR's
+head and its base branch's tip are unchanged. What can change without a SHA
+change (pending or absent checks, and any verdict older than an hour, which a
+manual re-run may have changed) is read with ETag-conditional requests, whose
+304 reuses the stored reading. After a re-run on the same commit a card can
+therefore take up to an hour to clear. The only deliberate fresh read is the
+one immediately before a merge.
 
 **Self-clearing fleet cards.** See
 [ATTENTION_PRODUCERS.md](ATTENTION_PRODUCERS.md#the-dogfood-supervisors-producers-3477).
@@ -1468,12 +1555,20 @@ The answer must validate as one of `release_with_steer`, `file_defect`,
 | Decision             | Acts through                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `release_with_steer` | an operator steer, then `ClearIssueFailures` for that issue and a rescan (a repository halt stays for the operator) |
-| `file_defect`        | a `producer:judgment` discovered-work record                                                                        |
-| `fold_defect`        | a comment on the named issue                                                                                        |
+| `file_defect`        | the follow-up materializer, for that one `producer:judgment` record (its gate, trust check and dedupe)              |
+| `fold_defect`        | an inert comment on the named open issue                                                                            |
 | `leave_for_owner`    | a `judgment-owner` card                                                                                             |
 
 The decision record is written to `judgment/<key>.json` in the pipeline state
 directory. Invalid answers and failed actions also become owner cards.
+`file_defect` is `acted` only with the number of the issue it created or
+folded into; a closed filing gate, a refusal or an error is an owner card.
+
+Credential shapes are redacted on both sides of the model: in every record,
+event detail and issue text before the prompt, and in every answer field before
+it is stored, carded, steered or posted (the run's log too). Text posted to
+GitHub is also fenced, with mentions, slash and bot commands and HTML comments
+made inert.
 
 **Supervisor log.** The daemon appends one UTC-dated line to
 `~/.nightgauge/supervisor/supervisor.log` when it installs an update, verifies

@@ -2,9 +2,10 @@ package selfupdate
 
 // Verification after the restart (#3477). Three artifacts were installed and
 // each is checked by itself, because any one of them can be stale while the
-// others read right: the CLI, the binary inside the editor extension's bundle
-// and the skills inside that bundle. Anything that cannot be checked is a
-// failure, never a pass.
+// others read right: the CLI (with the files shipped beside it, whose digests
+// it pins), the binary inside the editor extension's bundle and the skills
+// inside that bundle. Anything that cannot be checked is a failure, never a
+// pass.
 
 import (
 	"context"
@@ -48,7 +49,10 @@ type RunningVerifier struct {
 	// SkillsOverride is NIGHTGAUGE_SKILLS_ROOT as this process sees it; when
 	// set it is the tree stages render from, so it must be the bundle's.
 	SkillsOverride string
-	Run            CommandRunner
+	// ShippedFiles is the running build's check of the files shipped beside
+	// it against the digests it pins. Nil fails verification.
+	ShippedFiles func() error
+	Run          CommandRunner
 }
 
 // Verify implements Verifier. The error names the part that failed.
@@ -70,7 +74,44 @@ func (v RunningVerifier) Verify(ctx context.Context, p Pending) error {
 	if err := v.verifySkills(bundle, p); err != nil {
 		return fmt.Errorf("installed skills: %w", err)
 	}
+	if err := v.verifyOverride(bundle); err != nil {
+		return fmt.Errorf("installed skills: %w", err)
+	}
+	if v.ShippedFiles == nil {
+		return errors.New("installed CLI: no check for the files shipped beside it")
+	}
+	if err := v.ShippedFiles(); err != nil {
+		return fmt.Errorf("installed CLI: shipped files: %w", err)
+	}
 	return nil
+}
+
+// Installed implements Verifier: the installed CLI's version, when the
+// extension, its bundled binary and the bundled skills are that same version.
+// The running process, its skills root and its pins are not compared: those
+// belong to a build that may not be the installed one, and the restart into
+// it verifies them.
+func (v RunningVerifier) Installed(ctx context.Context) (version, cliPath string, err error) {
+	run := v.Run
+	if run == nil {
+		run = ExecRunner
+	}
+	if v.CLIPath == "" {
+		return "", "", errors.New("installed CLI: no installed CLI was found to check")
+	}
+	got, err := binaryVersion(ctx, run, v.CLIPath)
+	if err != nil {
+		return "", "", fmt.Errorf("installed CLI: run %s: %w", v.CLIPath, err)
+	}
+	p := Pending{Version: got}
+	bundle, err := v.verifyExtension(ctx, run, p)
+	if err != nil {
+		return "", "", fmt.Errorf("extension's bundled binary: %w", err)
+	}
+	if err := v.verifySkills(bundle, p); err != nil {
+		return "", "", fmt.Errorf("installed skills: %w", err)
+	}
+	return got, v.CLIPath, nil
 }
 
 func (v RunningVerifier) verifyCLI(ctx context.Context, run CommandRunner, p Pending) error {
@@ -113,8 +154,8 @@ func (v RunningVerifier) verifyExtension(ctx context.Context, run CommandRunner,
 	return dir, nil
 }
 
-// verifySkills checks the bundle's build stamp, that every stage's skill is in
-// it, and that an explicit skills root points at it.
+// verifySkills checks the bundle's build stamp and that every stage's skill
+// is in it.
 func (v RunningVerifier) verifySkills(bundle string, p Pending) error {
 	path := filepath.Join(bundle, bundleBuildInfoRel)
 	data, err := os.ReadFile(path)
@@ -136,6 +177,12 @@ func (v RunningVerifier) verifySkills(bundle string, p Pending) error {
 			return fmt.Errorf("the bundle has no %s skill: %w", stage, err)
 		}
 	}
+	return nil
+}
+
+// verifyOverride checks that an explicit skills root points at the bundle.
+func (v RunningVerifier) verifyOverride(bundle string) error {
+	root := filepath.Join(bundle, BundleSkillsRel)
 	if v.SkillsOverride == "" {
 		return nil
 	}

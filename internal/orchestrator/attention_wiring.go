@@ -424,7 +424,9 @@ func (as *AutonomousScheduler) raiseCascadePause(repo string, issue int, reason,
 	if as == nil {
 		return
 	}
-	as.cascadeCardSettled.Store(false)
+	// Before the card is written: a retraction observed before this raise
+	// must not resolve it (#3477).
+	as.cascadeTrips.Add(1)
 	as.raiseAttention(attention.DecisionRequest{
 		IdempotencyKey: keyCascadePause,
 		Kind:           attention.KindResume,

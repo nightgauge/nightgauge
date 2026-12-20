@@ -185,9 +185,15 @@ func (as *AutonomousScheduler) vetPartialReadmits(ctx context.Context, items []C
 	for _, c := range items {
 		v := as.scheduler.vetPartialReadmit(ctx, c.Repo, c.Number)
 		// #3477 Part D: each re-admitted partial delivery extends the issue's
-		// streak; one with no pending remainder ends it.
+		// streak; one with no pending remainder, or with all of it met on
+		// main, ends it: that issue is held for a human (#3160), and a
+		// judgment's release would lift the hold.
 		if v.Read {
-			as.notePartialDelivery(c.Repo, c.Number, v.PR)
+			pr := v.PR
+			if v.AllMet {
+				pr = 0
+			}
+			as.notePartialDelivery(c.Repo, c.Number, pr)
 		}
 		if !v.AllMet {
 			continue

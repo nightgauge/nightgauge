@@ -82,6 +82,7 @@ import type {
   LicenseInfo,
   ModelRouteResult,
   NotificationsReloadTokensResult,
+  PipelineAdmitResult,
   PipelineMaxConcurrentResult,
   PipelineResolveStageBudgetsResult,
   PipelineStatus,
@@ -264,6 +265,10 @@ export class IpcClientGenerated extends IpcClientBase {
 
   async pipelineRunningSummary(): Promise<RunningPipelinesResult> {
     return this.call<RunningPipelinesResult>('pipeline.runningSummary');
+  }
+
+  async pipelineAdmit(issueNumber: number, repo?: string): Promise<PipelineAdmitResult> {
+    return this.call<PipelineAdmitResult>('pipeline.admit', { issueNumber, repo });
   }
 
   async pipelineStop(executionId: string): Promise<void> {

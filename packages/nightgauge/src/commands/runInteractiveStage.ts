@@ -38,6 +38,7 @@ import { createToolCallData, type ToolCallData } from "../views/outputWindow/Too
 import { getExecutionAdapter } from "../utils/nightgaugeConfig";
 import { uuidV7 } from "@nightgauge/sdk";
 import { getRepoIdentity } from "../utils/configPathResolver";
+import { admitRunStart } from "../utils/admissionGate";
 import { parsePositiveIssueNumber, validatePositiveIssueNumber } from "../utils/issue-number-input";
 
 /**
@@ -205,6 +206,9 @@ export function registerRunInteractiveStageCommand(
           logger.warn("Failed to validate stage transition", { error });
         }
       }
+
+      // The admission gate (#3477), before this start changes any state.
+      if (!(await admitRunStart(issueNumber))) return;
 
       // Set execution mode to 'manual' for interactive runs
       if (pipelineStateService) {

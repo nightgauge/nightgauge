@@ -958,6 +958,7 @@ main ──●──●──●──●──●──
 3. Push the tag: `git push origin v0.2.0-rc.1`
 4. `staging.yml` runs → builds artifacts and uploads them as a run artifact —
    but does NOT publish or create a GitHub Release
+   (a machine on `self_update.channel: rc` installs from that run artifact)
 5. Validate the RC artifacts (install VSIX, test Docker image, etc.)
 6. When satisfied: `git tag -a v0.2.0 -m "Release 0.2.0"` on the same commit
    (`release.yml` pins GoReleaser to the triggering tag via

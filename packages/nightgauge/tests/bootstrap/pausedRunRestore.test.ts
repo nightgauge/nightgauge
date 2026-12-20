@@ -87,6 +87,7 @@ function makeDeps(holds: ReloadInterruptedRunHolds, answers: Array<Promise<strin
         asked.push(issueNumber);
         return answers.shift() ?? Promise.resolve(undefined);
       }),
+      admit: vi.fn(async () => true),
       resume: vi.fn(async () => {}),
       gone: vi.fn(),
       logger: { info: vi.fn(), warn: vi.fn() },
@@ -139,6 +140,19 @@ describe("restorePausedRuns (#2339)", () => {
     expect(window.held.has("run-4")).toBe(false);
     expect(deps.resume).toHaveBeenCalledWith(4, undefined, undefined);
     expect(deps.gone).not.toHaveBeenCalled();
+  });
+
+  // #3477: refused before anything is given up, so the Resume can be repeated.
+  it("keeps the snapshot and the hold when the daemon refuses admission", async () => {
+    const window = makeWindow(101);
+    const { deps } = makeDeps(window.holds, [Promise.resolve("Resume")]);
+    deps.admit.mockResolvedValue(false);
+    const paused = snapshot(8, "run-8");
+
+    await restorePausedRuns([paused], deps);
+    expect(fs.existsSync(paused.filePath)).toBe(true);
+    expect(window.held.has("run-8")).toBe(true);
+    expect(deps.resume).not.toHaveBeenCalled();
   });
 
   // Every window on a worktree of one clone finds the same snapshot and

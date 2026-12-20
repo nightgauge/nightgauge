@@ -193,6 +193,13 @@ const (
 	// fingerprint. See ExecuteDoctorRecheck.
 	VerbDoctorRecheck Verb = "doctor.recheck"
 
+	// VerbSelfUpdateVerifyInstalled verifies the installed CLI, extension
+	// bundle and skills as one build and lets the daemon use it (#3477). It is
+	// the self-update-mismatch card's one option and the only operator release
+	// of that card's admission hold. It takes no argument and never admits
+	// work on a build that does not verify.
+	VerbSelfUpdateVerifyInstalled Verb = "selfUpdate.verifyInstalled"
+
 	// VerbNoop is the explicit "do nothing but resolve" choice — the registry
 	// binding for the ADR's leave / keep-paused / wait / halt options, where the
 	// operator deliberately declines to mutate the fleet. Registry-gated like any
@@ -221,6 +228,7 @@ var registry = map[Verb]struct{}{
 	VerbPRUpdateBranch:               {},
 	VerbDoctorApplyRemedy:            {},
 	VerbDoctorRecheck:                {},
+	VerbSelfUpdateVerifyInstalled:    {},
 	VerbNoop:                         {},
 }
 
@@ -877,6 +885,56 @@ func ExecuteDoctorRecheck(ctx context.Context, runner DoctorRemedyRunner, req *D
 	}
 	if present {
 		return fmt.Errorf("%w: %s still reports it", ErrDoctorFindingStillPresent, check)
+	}
+	return nil
+}
+
+// ProducerSelfUpdateMismatch is the producer of the one card the
+// selfUpdate.verifyInstalled verb is accepted from.
+const ProducerSelfUpdateMismatch = "self-update-mismatch"
+
+// InstalledBuildVerifier is what the selfUpdate.verifyInstalled verb needs.
+// Only the daemon has one.
+type InstalledBuildVerifier interface {
+	// VerifyInstalledBuild runs under the store's lock and must not write to
+	// the store. restarting means the installed build is consistent and the
+	// daemon is restarting into it, so it is not verified yet.
+	VerifyInstalledBuild(ctx context.Context) (restarting bool, err error)
+}
+
+// VerbAcceptedError reports a verb whose effect completes after the resolve:
+// the card stays open and its producer retracts it when the effect is true.
+type VerbAcceptedError struct {
+	Detail string
+}
+
+func (e *VerbAcceptedError) Error() string { return e.Detail }
+
+// ExecuteVerifyInstalled is the only implementation of
+// selfUpdate.verifyInstalled. A failed verification is an error, so the card
+// stays open; a build that still has to be restarted into is accepted.
+func ExecuteVerifyInstalled(ctx context.Context, v InstalledBuildVerifier, req *DecisionRequest, opt Option) error {
+	if req == nil {
+		return fmt.Errorf("attention: %s requires the persisted request", VerbSelfUpdateVerifyInstalled)
+	}
+	if opt.Verb != VerbSelfUpdateVerifyInstalled {
+		return fmt.Errorf("attention: %s executor invoked for verb %q", VerbSelfUpdateVerifyInstalled, opt.Verb)
+	}
+	if len(opt.Args) > 0 {
+		return fmt.Errorf("attention: %s takes no arguments", VerbSelfUpdateVerifyInstalled)
+	}
+	if req.Producer != ProducerSelfUpdateMismatch {
+		return fmt.Errorf("attention: %s is accepted only from the %s card", VerbSelfUpdateVerifyInstalled, ProducerSelfUpdateMismatch)
+	}
+	if v == nil {
+		return &VerbCauseError{Cause: "only the daemon that holds admission can verify the installed build"}
+	}
+	restarting, err := v.VerifyInstalledBuild(ctx)
+	if err != nil {
+		return &VerbCauseError{Cause: "admission stays held: " + err.Error()}
+	}
+	if restarting {
+		return &VerbAcceptedError{Detail: "restarting into the installed build; the card clears when it verifies"}
 	}
 	return nil
 }

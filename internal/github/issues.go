@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/forge"
 	"github.com/nightgauge/nightgauge/pkg/types"
@@ -1557,4 +1558,39 @@ func (s *IssueService) GetEpicProgressByNumber(ctx context.Context, owner, repo 
 	}
 
 	return epic, nil
+}
+
+// HasCommentSince reports whether an issue or PR has a comment whose whole
+// body is body, created at or after since. It is how a write whose response
+// was lost is read back (#3477).
+func (s *IssueService) HasCommentSince(ctx context.Context, owner, repo string, number int, body string, since time.Time) (bool, error) {
+	const perPage, maxPages = 100, 20
+	for page := 1; page <= maxPages; page++ {
+		path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?since=%s&per_page=%d&page=%d",
+			url.PathEscape(owner), url.PathEscape(repo), number, since.UTC().Format(time.RFC3339), perPage, page)
+		raw, status, _, err := s.client.restDoURL(ctx, http.MethodGet, s.client.restBaseURL()+path, path, nil, nil)
+		if err != nil {
+			return false, fmt.Errorf("list comments of #%d: %w", number, err)
+		}
+		if status != http.StatusOK {
+			return false, fmt.Errorf("list comments of #%d: %w", number, restStatusErr(status, raw))
+		}
+		var comments []struct {
+			Body      string    `json:"body"`
+			CreatedAt time.Time `json:"created_at"`
+		}
+		if err := json.Unmarshal(raw, &comments); err != nil {
+			return false, fmt.Errorf("decode comments of #%d: %w", number, err)
+		}
+		for _, c := range comments {
+			// GitHub's clock has second resolution.
+			if strings.TrimSpace(c.Body) == body && !c.CreatedAt.Before(since.Truncate(time.Second)) {
+				return true, nil
+			}
+		}
+		if len(comments) < perPage {
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("list comments of #%d: more than %d pages", number, maxPages)
 }

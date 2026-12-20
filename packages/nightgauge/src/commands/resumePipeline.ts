@@ -9,6 +9,7 @@
  */
 
 import * as vscode from "vscode";
+import { admitRunStart } from "../utils/admissionGate";
 import type { PipelineStateService } from "../services/PipelineStateService";
 import type { HeadlessOrchestrator, PipelineCallbacks } from "../services/HeadlessOrchestrator";
 import type { ConcurrentPipelineManager } from "../services/ConcurrentPipelineManager";
@@ -87,6 +88,15 @@ export function registerResumePipelineCommand(
     });
 
     try {
+      // A resume with no live call holding the run starts it again, so it asks
+      // the admission gate (#3477) before it clears the pause. A held run
+      // continues, and the next stage of a run never asks.
+      const startsRun =
+        nextStage &&
+        !(concurrentPipelineManager && concurrentPipelineManager.activeSlotCount > 0) &&
+        !(service === stateService && orchestrator.getIsRunning());
+      if (startsRun && !(await admitRunStart(issueNumber))) return;
+
       // Clear paused flag in state service. Reports whether the CLEAR reached
       // Go; `false` means the persisted pause is still on disk and will
       // re-prompt on the next activation (no run identity — ADR-017 step 8).

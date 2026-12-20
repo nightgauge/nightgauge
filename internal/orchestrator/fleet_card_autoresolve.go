@@ -10,7 +10,8 @@ package orchestrator
 //
 // The card is now STANDING, and each scheduler cycle re-observes its condition.
 // It is retracted through the store's single retraction path
-// (AutoResolveKey) only when all three hold, read in one critical section:
+// (AutoResolveKeyIf) only when all three hold, read in one critical section,
+// and no trip has happened since they were read:
 //
 //   - the scheduler status is "running";
 //   - no machine halt is latched (#405) — a latched halt is a human gate;
@@ -90,24 +91,43 @@ func (as *AutonomousScheduler) observeCascadeHalt(now time.Time) cascadeHaltObse
 // holds. Runs at the top of each cycle, without as.mu held (the store lock is
 // taken after as.mu is released; lock order #2528).
 //
-// cascadeCardSettled skips the store scan when no card can be open: it starts
-// false, so the first cycle after a restart looks once, and raiseCascadePause
-// clears it again. Fail-open: a store error leaves it unsettled, so the next
-// cycle tries again.
+// cascadeTrips is the trip generation: it moves when the breaker trips,
+// before that trip's card is raised. The retraction checks, inside the store's
+// critical section and without as.mu (lock order #2528), that it is still the
+// generation it observed, so a trip between the observation and the resolve
+// keeps its card.
+//
+// cascadeSettled is one more than the generation last confirmed to have no
+// open card, so the store is not scanned again until the next trip. It starts
+// unsettled, so the first cycle after a restart looks once. Fail-open: a store
+// error leaves it unsettled, so the next cycle tries again.
 func (as *AutonomousScheduler) autoResolveFleetCards() {
-	if as == nil || as.attention == nil || as.cascadeCardSettled.Load() {
+	if as == nil || as.attention == nil {
+		return
+	}
+	generation, settled := as.cascadeTrips.Load(), as.cascadeSettled.Load()
+	if settled == generation+1 {
 		return
 	}
 	cleared, evidence := cascadeHaltCleared(as.observeCascadeHalt(time.Now()))
 	if !cleared {
 		return
 	}
-	resolved, err := as.attention.AutoResolveKey(producerCascadeBreaker, keyCascadePause, evidence)
+	as.retractCascadeCard(generation, settled, evidence)
+}
+
+// retractCascadeCard retracts the card on evidence observed at generation.
+func (as *AutonomousScheduler) retractCascadeCard(generation, settled uint64, evidence string) {
+	resolved, current, err := as.attention.AutoResolveKeyIf(producerCascadeBreaker, keyCascadePause, evidence,
+		func() bool { return as.cascadeTrips.Load() == generation })
 	if err != nil {
 		log.Printf("attention: auto-resolve %q failed (fail-open): %v", keyCascadePause, err)
 		return
 	}
-	as.cascadeCardSettled.Store(true)
+	if !current {
+		return
+	}
+	as.cascadeSettled.CompareAndSwap(settled, generation+1)
 	if resolved {
 		log.Printf("attention: retracted the cascade-breaker card — %s", evidence)
 		as.NoteSupervisor(supervisorlog.KindCard, producerCascadeBreaker+" auto-resolved: "+evidence)

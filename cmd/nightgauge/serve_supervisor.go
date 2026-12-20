@@ -8,15 +8,14 @@ import (
 	"os"
 
 	"github.com/nightgauge/nightgauge/internal/config"
-	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/supervisorlog"
 )
 
 // configureSupervisor installs the supervisor log and the machine-tier
 // opt-ins on the scheduler (#3477): the Dependabot supervisor's forge and the
-// judgment stage.
-func configureSupervisor(sched *orchestrator.AutonomousScheduler, cfg *config.Config, client *gh.Client, workspaceRoot string) {
+// judgment stage. client resolves each repository's own identity.
+func configureSupervisor(sched *orchestrator.AutonomousScheduler, cfg *config.Config, client clientResolver, workspaceRoot string) {
 	if sched == nil || cfg == nil {
 		return
 	}
@@ -26,7 +25,7 @@ func configureSupervisor(sched *orchestrator.AutonomousScheduler, cfg *config.Co
 		log.Printf("serve: supervisor log disabled — %v", err)
 	}
 	if cfg.Supervisor.DependabotEnabled() && client != nil {
-		sched.SetDependabotForge(orchestrator.GitHubDependabotForge{Client: client})
+		sched.SetDependabotForge(orchestrator.GitHubDependabotForge{Resolve: client})
 	}
 	if cfg.Supervisor.JudgmentEnabled() {
 		p, err := newJudgmentProvider(cfg, workspaceRoot)
@@ -34,6 +33,7 @@ func configureSupervisor(sched *orchestrator.AutonomousScheduler, cfg *config.Co
 			log.Printf("serve: judgment stage disabled — %v", err)
 			return
 		}
+		sched.SetDefectFiler(judgmentDefectFiler{client: client})
 		sched.SetJudgment(p)
 	}
 }

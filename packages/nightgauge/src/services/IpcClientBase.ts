@@ -1135,6 +1135,13 @@ export interface RecoveryClaimResult {
   expiresAt: string;
 }
 
+/** The admission gate's answer to `pipeline.admit` (#3477). */
+export interface PipelineAdmitResult {
+  admitted: boolean;
+  /** Why the start was refused. */
+  reason?: string;
+}
+
 /** Result from pipeline.recoveryExecute — which journal steps ran or were skipped (#794). */
 export interface RecoveryExecuteResult {
   action: string;
@@ -2080,6 +2087,10 @@ export abstract class IpcClientBase implements vscode.Disposable {
    */
   private startPromise: Promise<void> | null = null;
   protected disposed = false;
+  /** Whether the current connection has announced itself with `ipc.ready`. */
+  private readySeen = false;
+  /** The last of each push the daemon keeps only in memory, replayed after an exec. */
+  private readonly pushedState = new Map<string, { method: string; params?: unknown }>();
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   protected restartAttempts = 0;
   protected readonly maxRestartAttempts = 5;
@@ -2245,6 +2256,7 @@ export abstract class IpcClientBase implements vscode.Disposable {
     });
 
     this.process = proc;
+    this.readySeen = false;
 
     // Read newline-delimited JSON from stdout
     this.readline = createInterface({ input: proc.stdout! });
@@ -2280,6 +2292,10 @@ export abstract class IpcClientBase implements vscode.Disposable {
     // Unsolicited event (no id)
     if ("event" in parsed && typeof (parsed as IpcEvent).event === "string") {
       const evt = parsed as IpcEvent;
+      const reExeced = evt.event === "ipc.ready" && this.readySeen;
+      if (evt.event === "ipc.ready") this.readySeen = true;
+      // Before the handlers, so a request one of them makes is not rejected.
+      if (reExeced) this.rejectForReExec();
       const handlers = this.eventHandlers.get(evt.event);
       if (handlers) {
         for (const handler of handlers) {
@@ -2290,6 +2306,8 @@ export abstract class IpcClientBase implements vscode.Disposable {
           }
         }
       }
+      // A handler may have refused the new build (protocol mismatch).
+      if (reExeced && this.isConnected) this.reconnectAfterReExec();
       return;
     }
 
@@ -2315,6 +2333,55 @@ export abstract class IpcClientBase implements vscode.Disposable {
       pending.resolve(resp.result);
     }
   }
+
+  /**
+   * A second `ipc.ready` on a live connection is a self-update: the daemon
+   * exec'd in place, so pid and pipe survived and no exit will be seen (#3477).
+   * Whatever the replaced process was asked will never be answered.
+   */
+  private rejectForReExec(): void {
+    for (const [id, pending] of this.pending) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("Go backend restarted into an update"));
+      this.pending.delete(id);
+    }
+  }
+
+  /**
+   * Hand the new process what only the old one's memory held, then report the
+   * connection. No disconnect is fired: the transport never dropped, and the
+   * autonomous liveness watch reads one as a crash.
+   */
+  private reconnectAfterReExec(): void {
+    // A snapshot: each replayed call records itself in the map again.
+    for (const { method, params } of [...this.pushedState.values()]) {
+      this.call(method, params).catch((err: unknown) => {
+        this.log(`[IpcClientBase] ${method} replay after restart failed: ${String(err)}`);
+      });
+    }
+    // The new process inherited the consent of the first spawn's environment.
+    this.sendTelemetryConsent();
+    this.syncPlatformSessionToken();
+    this._onDidChangeStatus.fire(true);
+  }
+
+  private rememberPushedState(method: string, params: unknown): void {
+    if (!IpcClientBase.REPLAYED_METHODS.has(method)) return;
+    // One registration per repository or forge instance, one value otherwise.
+    const key =
+      method === "workspace.setRoot" || method === "pipeline.setMaxConcurrent"
+        ? method
+        : `${method}:${JSON.stringify(params)}`;
+    this.pushedState.delete(key);
+    this.pushedState.set(key, { method, params });
+  }
+
+  private static readonly REPLAYED_METHODS: ReadonlySet<string> = new Set([
+    "workspace.setRoot",
+    "workspace.registerRepo",
+    "workspace.configureForgeInstance",
+    "pipeline.setMaxConcurrent",
+  ]);
 
   private handleProcessExit(code: number): void {
     const pendingCount = this.pending.size;
@@ -2524,6 +2591,7 @@ export abstract class IpcClientBase implements vscode.Disposable {
       throw new Error("Go backend not connected");
     }
 
+    this.rememberPushedState(method, params);
     const id = this.nextId++;
     const request: IpcRequest = { id, method };
     if (params !== undefined) {
@@ -2894,15 +2962,7 @@ export abstract class IpcClientBase implements vscode.Disposable {
    */
   private watchTelemetryConsent(): void {
     if (this.telemetryConsentWatch) return;
-    const send = (): void => {
-      if (!this.isConnected) return; // the next spawn reads it from its env
-      this.call<{ ok: boolean }>("platform.setTelemetryConsent", {
-        enabled: editorTelemetryConsent(),
-        streams: editorTelemetryStreams(),
-      }).catch((err: unknown) => {
-        this.log(`[IpcClientBase] telemetry consent sync failed: ${String(err)}`);
-      });
-    };
+    const send = (): void => this.sendTelemetryConsent();
     const watches: vscode.Disposable[] = [];
     const onSetting = vscode.workspace.onDidChangeConfiguration?.((e) => {
       if (
@@ -2916,6 +2976,16 @@ export abstract class IpcClientBase implements vscode.Disposable {
     const onLevel = vscode.env?.onDidChangeTelemetryEnabled?.(() => send());
     if (onLevel) watches.push(onLevel);
     this.telemetryConsentWatch = { dispose: () => watches.forEach((w) => w.dispose()) };
+  }
+
+  private sendTelemetryConsent(): void {
+    if (!this.isConnected) return; // the next spawn reads it from its env
+    this.call<{ ok: boolean }>("platform.setTelemetryConsent", {
+      enabled: editorTelemetryConsent(),
+      streams: editorTelemetryStreams(),
+    }).catch((err: unknown) => {
+      this.log(`[IpcClientBase] telemetry consent sync failed: ${String(err)}`);
+    });
   }
 
   private async resolveBinaryPath(): Promise<string | null> {

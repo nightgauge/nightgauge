@@ -41,7 +41,10 @@ const mocks = vi.hoisted(() => ({
   createStreamOutputHandler: vi.fn(),
   getNextStage: vi.fn(),
   getStageLabel: vi.fn(),
+  admitRunStart: vi.fn(async () => true),
 }));
+
+vi.mock("../../src/utils/admissionGate", () => ({ admitRunStart: mocks.admitRunStart }));
 
 vi.mock("vscode", () => ({
   window: {
@@ -213,6 +216,18 @@ describe("registerRetryStageCommand", () => {
     expect(stateService.getState).toHaveBeenCalledOnce();
     expect(mocks.showInputBox).not.toHaveBeenCalled();
     expect(statusBar.showComplete).toHaveBeenCalledWith("feature-dev");
+  });
+
+  // #3477: refused before the stage's error is cleared or anything is shown running.
+  it("starts nothing when the daemon refuses admission", async () => {
+    mocks.admitRunStart.mockResolvedValueOnce(false);
+    const item = createStageItem();
+
+    await handler(item);
+
+    expect(mocks.admitRunStart).toHaveBeenCalledWith(42);
+    expect(orchestrator.runStage).not.toHaveBeenCalled();
+    expect(statusBar.showRunning).not.toHaveBeenCalled();
   });
 
   it("falls back to validated issue input when state lookup fails", async () => {

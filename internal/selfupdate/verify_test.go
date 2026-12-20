@@ -41,6 +41,7 @@ func newVerifyFixture(t *testing.T) *verifyFixture {
 		CLIPath:        cli,
 		EditorCLI:      "code",
 		RecordedBundle: func() (string, error) { return f.bundle, nil },
+		ShippedFiles:   func() error { return nil },
 		Run: func(_ context.Context, name string, _ ...string) ([]byte, error) {
 			if name == "code" {
 				return []byte(f.listed), nil
@@ -130,6 +131,46 @@ func TestRunningVerifierFailsEachArtifactByName(t *testing.T) {
 			err := f.v.Verify(context.Background(), f.p)
 			if err == nil || !strings.HasPrefix(err.Error(), c.part) {
 				t.Errorf("Verify = %v, want a failure named %q", err, c.part)
+			}
+		})
+	}
+}
+
+// Installed is the mismatch card's check: one consistent build, whatever runs.
+//
+// BEHAVIOURAL RED-PROOF: return the CLI's version unchecked and every broken
+// case reports a consistent install.
+func TestRunningVerifierInstalled(t *testing.T) {
+	ctx := context.Background()
+	f := newVerifyFixture(t)
+	// Neither the running version nor this process's skills root is compared.
+	f.v.Running = "0.8.6"
+	f.v.SkillsOverride = t.TempDir()
+	if got, path, err := f.v.Installed(ctx); err != nil || got != verifyTarget || path != f.v.CLIPath {
+		t.Fatalf("Installed = %q, %q, %v; want the consistent build", got, path, err)
+	}
+
+	for name, breakIt := range map[string]func(t *testing.T, f *verifyFixture){
+		"no CLI":                    func(_ *testing.T, f *verifyFixture) { f.v.CLIPath = "" },
+		"CLI does not run":          func(_ *testing.T, f *verifyFixture) { delete(f.versions, f.v.CLIPath) },
+		"CLI at another version":    func(_ *testing.T, f *verifyFixture) { f.versions[f.v.CLIPath] = "0.8.6" },
+		"no editor":                 func(_ *testing.T, f *verifyFixture) { f.v.EditorCLI = "" },
+		"extension at another":      func(_ *testing.T, f *verifyFixture) { f.listed = "nightgauge.nightgauge@0.8.6\n" },
+		"bundled binary at another": func(_ *testing.T, f *verifyFixture) { f.versions[filepath.Join(f.bundle, bundleBinaryRel)] = "0.8.6" },
+		"skills at another": func(t *testing.T, f *verifyFixture) {
+			writeVerifyFile(t, filepath.Join(f.bundle, bundleBuildInfoRel), `{"version":"0.8.6"}`)
+		},
+		"a skill missing": func(t *testing.T, f *verifyFixture) {
+			if err := os.RemoveAll(filepath.Join(f.bundle, BundleSkillsRel)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newVerifyFixture(t)
+			breakIt(t, f)
+			if got, _, err := f.v.Installed(ctx); err == nil || got != "" {
+				t.Fatalf("Installed = %q, %v: an inconsistent install read as one build", got, err)
 			}
 		})
 	}

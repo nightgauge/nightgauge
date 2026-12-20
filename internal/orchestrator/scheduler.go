@@ -1135,6 +1135,12 @@ type Scheduler struct {
 	// whose answer the window never read. In memory only: a token names one
 	// call of this process. Guarded by mu.
 	dequeuedBy map[string]string
+	// handedOut marks the items this process marked processing (#3477): what
+	// the self-update drain counts. Under mu, in memory only.
+	handedOut map[string]bool
+	// admitter is the autonomous scheduler whose admission gate every start
+	// here asks; nil means no self-update holds exist in this process.
+	admitter atomic.Pointer[AutonomousScheduler]
 
 	// OnFailureStatus: "ready" (default), "backlog", or "unchanged"
 	onFailureStatus string
@@ -2754,8 +2760,15 @@ func (s *Scheduler) RunAuto(ctx context.Context, pollInterval time.Duration) err
 			// The throttle changed while the board was read.
 			log.Printf("auto-scheduler: the workspace throttle holds dispatch; #%d waits", item.Number)
 		} else if item != nil {
-			log.Printf("dispatching #%d: %s (%s)", item.Number, item.Title, item.Repo)
-			go s.dispatchItem(ctx, *item)
+			if release, err := s.admit(item.Repo, item.Number); err != nil {
+				log.Printf("auto-scheduler: #%d waits — %v", item.Number, err)
+			} else {
+				log.Printf("dispatching #%d: %s (%s)", item.Number, item.Title, item.Repo)
+				go func() { // lifecycle: bounded by ctx, like the dispatch it wraps
+					defer release()
+					s.dispatchItem(ctx, *item)
+				}()
+			}
 		}
 
 		select {
@@ -2875,12 +2888,26 @@ func (s *Scheduler) RunQueue(ctx context.Context) (QueueRunSummary, error) {
 		}
 	}
 
+	// Each pickup's reservation lasts until the next one, so the run is
+	// counted from before its registration to after its completion hooks.
+	release := func() {}
+	defer func() { release() }()
 	for _, entry := range queue {
+		release()
+		release = func() {}
 		select {
 		case <-ctx.Done():
 			return summary, ctx.Err()
 		default:
 		}
+
+		admitted, err := s.admit(entry.Repo, entry.IssueNumber)
+		if err != nil {
+			log.Printf("queue: #%d (%s) stays waiting — %v", entry.IssueNumber, entry.Repo, err)
+			s.requeueHeld(entry)
+			continue
+		}
+		release = admitted
 
 		log.Printf("processing queue: #%d (%s)", entry.IssueNumber, entry.Repo)
 
@@ -3401,6 +3428,7 @@ func (s *Scheduler) QueueClear() {
 	defer s.mu.Unlock()
 	s.queue = nil
 	s.dequeuedBy = nil
+	s.handedOut = nil
 	s.persistQueue()
 	s.emitQueueChangedUnlocked()
 }
@@ -3498,6 +3526,7 @@ func (s *Scheduler) QueueDropProcessing(handBack []QueueHandBack, unanswered []s
 		key := repoIssueKey(item.Repo, item.IssueNumber)
 		token := s.dequeuedBy[key]
 		delete(s.dequeuedBy, key)
+		delete(s.handedOut, key)
 		if h, ok := back[key]; ok {
 			item.Status = "pending"
 			item.RemoteRunID = h.RemoteRunID
@@ -3577,6 +3606,7 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 	// Pre-dispatch repo affinity (#139), decided before the lock for the same
 	// reason: it reads the forge and git.
 	affinity := s.queueAffinity(ctx, verdicts)
+	admit := s.dequeueAdmission()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -3756,6 +3786,16 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 		// after the first sub-issue completed. The blockedBy guard above already
 		// handles real intra-epic ordering via GitHub's blockedBy relationships.
 
+		// The admission gate (#3477), last and before the item is marked:
+		// a refused item keeps waiting and takes no slot.
+		release, err := admit(item.Repo, item.IssueNumber)
+		if err != nil {
+			log.Printf("DequeueIndependent: #%d stays waiting — %v", item.IssueNumber, err)
+			continue
+		}
+		// Released when the pass returns: it is processing, and counted, by then.
+		defer release()
+
 		item.Status = "processing"
 		dequeued = append(dequeued, item)
 		inFlight[repoIssueKey(item.Repo, item.IssueNumber)] = true
@@ -3770,6 +3810,10 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 	// once the pipeline reaches a terminal state.
 	for _, idx := range toRemoveIdx {
 		s.queue[idx].Status = "processing"
+		if s.handedOut == nil {
+			s.handedOut = make(map[string]bool)
+		}
+		s.handedOut[repoIssueKey(s.queue[idx].Repo, s.queue[idx].IssueNumber)] = true
 		if dispatch != "" {
 			if s.dequeuedBy == nil {
 				s.dequeuedBy = make(map[string]string)
@@ -3799,6 +3843,7 @@ func (s *Scheduler) completeQueueItemLocked(repo string, issueNumber int) {
 			continue
 		}
 		delete(s.dequeuedBy, repoIssueKey(repo, issueNumber))
+		delete(s.handedOut, repoIssueKey(repo, issueNumber))
 		s.queue = append(s.queue[:i], s.queue[i+1:]...)
 		s.recalculatePositions()
 		s.persistQueue()
