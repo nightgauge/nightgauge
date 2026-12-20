@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- pr-merge now reads commit statuses (such as `cla`) by their context and
+  state. Before, it saw them as unnamed checks still running, so a failing
+  status was waited on and a required status looked absent. The merge stage
+  and recovery now share one classifier for check runs and commit statuses
+  (#4272).
 - The post-merge partial-delivery comment no longer reports a criterion as
   unmet because of an unchecked copy inside a `<details>` block, such as
   issue-refine's "Original Issue (before refinement)" archive. Checkboxes in
