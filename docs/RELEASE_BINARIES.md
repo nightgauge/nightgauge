@@ -635,7 +635,8 @@ guards in `cmd/release-dwarf-check` keep the dependencies out:
 - `TestReleaseCLIDoesNotLinkGoGitSQLiteOrGoTypes` runs `go list -deps` for the
   linux/amd64 CLI and fails, naming the importer, on any `github.com/go-git/`,
   `modernc.org/`, ProtonMail or circl package, or on an exact entry of
-  `unlinkedPackages` (`go/types`, `log/slog`, `testing/fstest`).
+  `unlinkedPackages` (`go/types`, `log/slog`, `testing/fstest`,
+  `github.com/Masterminds/semver/v3`).
 - The checker itself fails (exit `1`) a Linux amd64 binary whose stripped size —
   file size less its DWARF sections, `.symtab` and `.strtab` — exceeds 30 MiB.
   `staging.yml` and `release.yml` run it on every packaged binary, and
@@ -668,6 +669,18 @@ package-local read-only `fs.FS` (tested with `fstest.TestFS`) replaced them.
 `log/slog/internal/buffer`, `testing/fstest` and `testing/iotest`, and the CLI
 built with the release flags measures 31,383,849 bytes (29.93 MiB). Both are in
 `unlinkedPackages`; test files may still import them.
+
+#### Masterminds semver (#4278)
+
+The linux/amd64 CLI measured 31,453,480 bytes stripped at `35c07ce83`, 3,800
+bytes under the limit. `github.com/Masterminds/semver/v3` had one production
+caller: the version-downgrade gate's range parser, which only needed a
+(major, minor, patch) triple and `LessThan`. A package-local parser of the
+library's default (coerced, loose) grammar replaced it, checked against the
+library by a table and a fuzz target. `go list -deps` lost only
+`github.com/Masterminds/semver/v3`, and the CLI built with the release flags
+measures 31,412,516 bytes (29.96 MiB), 40,964 bytes smaller. The module is in
+`unlinkedPackages`; the parity test still imports it.
 
 ### Cause measurement: the four required variants
 
