@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -65,7 +66,7 @@ func siblingClaimTrusted(root string, trustedRoots []string,
 		return false, "sibling: " + err.Error()
 	}
 	if !sameOwner(rootOwner, checkoutOwner) {
-		return false, fmt.Sprintf("their git origins name different owners (%s vs %s)",
+		return false, fmt.Sprintf("their git origins name different owners (%q vs %q)",
 			rootOwner, checkoutOwner)
 	}
 	return true, ""
@@ -215,6 +216,12 @@ func redactURL(raw string) string {
 }
 
 func parseRemoteURL(rawURL string) (remoteOwner, error) {
+	// git ends a URL's authority at '?' or '#', while the split below ends it
+	// at the first '/'; a query, fragment or control character would let the
+	// two disagree about the host, so any of them fails closed.
+	if strings.ContainsAny(rawURL, "?#") || strings.ContainsFunc(rawURL, unicode.IsControl) {
+		return remoteOwner{}, errors.New("has a query, fragment or control character")
+	}
 	var host, rest string
 	switch {
 	case strings.HasPrefix(rawURL, "https://"), strings.HasPrefix(rawURL, "http://"),
@@ -258,7 +265,8 @@ func parseRemoteURL(rawURL string) (remoteOwner, error) {
 	parts := strings.Split(trimmed, "/")
 	for i, seg := range parts {
 		dec, err := url.PathUnescape(seg)
-		if err != nil || dec == "" || dec == "." || dec == ".." || strings.Contains(dec, "/") {
+		if err != nil || dec == "" || dec == "." || dec == ".." || strings.Contains(dec, "/") ||
+			strings.ContainsFunc(dec, unicode.IsControl) {
 			return remoteOwner{}, errors.New("has an invalid, dot or empty path segment")
 		}
 		parts[i] = strings.ToLower(dec)

@@ -74,6 +74,22 @@ func TestParseRemote_ForgeOwners(t *testing.T) {
 	}
 }
 
+// git ends the authority at '?' or '#'; a URL the two parsers could read with
+// different hosts, or one carrying control characters into a log, fails closed.
+func TestParseRemote_RejectsQueryFragmentAndControl(t *testing.T) {
+	for _, in := range []string{
+		"https://evil.example?@github.com/acme/x",
+		"https://evil.example#@github.com/acme/x",
+		"https://github.com/acme/x?ref=1",
+		"https://github.com/ac\x1bme/x",
+		"https://github.com/ac%1bme/x",
+	} {
+		if o, err := parseRemote(in); err == nil {
+			t.Errorf("parseRemote(%q) = %v, want an error", in, o)
+		}
+	}
+}
+
 func TestParseRemote_AzureShapeMismatchFailsClosed(t *testing.T) {
 	for _, in := range []string{
 		"https://dev.azure.com/orga/proj/repo",
@@ -203,7 +219,7 @@ func TestRootOf_SiblingRefusalReasons(t *testing.T) {
 			"checkout: ", false},
 		{"azure cross-org",
 			"https://dev.azure.com/orgb/p/_git/ws", "git@ssh.dev.azure.com:v3/orga/p/repo",
-			"different owners (azure-devops dev.azure.com/orgb vs azure-devops dev.azure.com/orga)", false},
+			`different owners ("azure-devops dev.azure.com/orgb" vs "azure-devops dev.azure.com/orga")`, false},
 		{"gitlab subgroups differ", "https://gitlab.com/g/other/ws", "https://gitlab.com/g/sub/repo",
 			"different owners", false},
 		{"sibling not a repository", "", "https://github.com/acme/repo", "is not a git repository", true},
