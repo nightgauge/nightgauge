@@ -23,7 +23,11 @@ pr:
   delete_branch: true
   auto_fix_ci: true
   auto_fix_max_attempts: 3
-  ci_check_timeout: 600
+  # Must exceed the `Go build & test` job's duration (15 to 20 minutes), or
+  # pr-merge punts with ci-wait-timeout while CI is still passing. Leaving it
+  # unset falls back to a 15-minute wait, which is also too short. Seconds:
+  # 1800 = 30 minutes (#4275).
+  ci_check_timeout: 1800
 
 pipeline:
   budget_preset: conservative

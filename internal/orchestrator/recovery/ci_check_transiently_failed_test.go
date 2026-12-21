@@ -2,11 +2,13 @@ package recovery
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
+	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
 
@@ -148,5 +150,20 @@ func TestAction_CICheckTransientlyFailed_CommitStatusFailureCounts(t *testing.T)
 				t.Errorf("Reason = %q, want it to contain %q", res.Reason, c.wantReason)
 			}
 		})
+	}
+}
+
+// The embedded shared RollupRow must still decode from gh JSON (#4272).
+func TestStatusCheckRollupEntry_DecodesEmbeddedRow(t *testing.T) {
+	var snap prChecksSnapshot
+	raw := `{"statusCheckRollup":[{"context":"cla","state":"FAILURE"},` +
+		`{"__typename":"CheckRun","name":"ci","conclusion":"SUCCESS","detailsUrl":"u"}]}`
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatal(err)
+	}
+	rows := snap.StatusCheckRollup
+	if len(rows) != 2 || pmstages.RollupRowLabel(rows[0].RollupRow) != "cla" || !pmstages.RollupRowFailing(rows[0].RollupRow) ||
+		pmstages.RollupRowLabel(rows[1].RollupRow) != "ci" || pmstages.RollupRowVerdict(rows[1].RollupRow) != checksGreen || rows[1].DetailsURL != "u" {
+		t.Fatalf("decoded %+v", rows)
 	}
 }

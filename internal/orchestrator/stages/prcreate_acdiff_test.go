@@ -3160,3 +3160,105 @@ func TestCollectACDiff_OversizeDiffRejected(t *testing.T) {
 		t.Errorf("worktree: err = %q, want it to name merge base %s", err, mergeBase)
 	}
 }
+
+// Regression (#4264): a removal naming several spans is met only when every
+// one is gone, on the pr-create judge.
+func TestVerifyACAgainstDiff_RemovalMultiSpan(t *testing.T) {
+	const seed = "package w\n\nfunc TestA(t *testing.T) {}\n\nfunc TestB(t *testing.T) {}\n\nfunc TestC(t *testing.T) {}\n"
+	wordings := []string{
+		"`TestA` and `TestB` are removed.",
+		"Remove `TestB` and `TestA`.",
+		"`TestA`, `TestB`, and `TestC` are deleted.",
+	}
+	build := func(keep string) *ACDiff {
+		dir := changelogRepo(t)
+		gitOut(t, dir, "checkout", "-q", "main")
+		writeFile(t, dir, "multi_test.go", seed)
+		gitOut(t, dir, "add", "-A")
+		gitOut(t, dir, "commit", "-qm", "seed")
+		gitOut(t, dir, "checkout", "-q", "docs/2661-changelog")
+		gitOut(t, dir, "merge", "-q", "main")
+		body := "package w\n"
+		if keep != "" {
+			body += "\nfunc " + keep + "(t *testing.T) {}\n"
+		}
+		writeFile(t, dir, "multi_test.go", body)
+		return collect(t, dir)
+	}
+	all := build("")
+	for _, text := range wordings {
+		got, ok := VerifyACAgainstDiff(text, nil, all, ACTestState{})
+		if !ok || got.Status != ACMet {
+			t.Errorf("%q, all removed: got %+v ok=%v, want met", text, got, ok)
+		}
+	}
+	for _, keep := range []string{"TestA", "TestB"} {
+		survivor := build(keep)
+		for _, text := range wordings {
+			got, ok := VerifyACAgainstDiff(text, nil, survivor, ACTestState{})
+			if !ok || got.Status != ACUnmet || !strings.Contains(got.Evidence, keep) {
+				t.Errorf("%q, %s survives: got %+v ok=%v, want unmet citing it", text, keep, got, ok)
+			}
+		}
+	}
+	// One span removed and one never in the diff is undecided, not met.
+	if got, ok := VerifyACAgainstDiff("`TestA` and `TestNever` are removed.", nil, all, ACTestState{}); ok && got.Status == ACMet {
+		t.Errorf("one span undecided: got %+v, must not be met", got)
+	}
+}
+
+// Regression (#4264): the merge judge requires every named span absent.
+func TestVerifyACOnMerge_MultiSpan(t *testing.T) {
+	const funcs = "\nfunc multiA() {}\n\nfunc multiB() {}\n\nfunc multiC() {}\n"
+	wordings := []string{
+		"`multiA` and `multiB` are removed",
+		"Remove `multiB` and `multiA`",
+		"`multiA`, `multiB`, and `multiC` are deleted",
+	}
+	build := func(keep string) (string, string) {
+		dir := scanRepo(t)
+		branch := strings.TrimSpace(gitOut(t, dir, "branch", "--show-current"))
+		gitOut(t, dir, "checkout", "-q", "main")
+		writeFile(t, dir, "internal/scan/multi.go", "package scan\n"+funcs)
+		gitOut(t, dir, "add", "-A")
+		gitOut(t, dir, "commit", "-qm", "seed")
+		gitOut(t, dir, "checkout", "-q", branch)
+		gitOut(t, dir, "merge", "-q", "main")
+		return mergeRepo2(t, dir, func(dir string) {
+			body := "package scan\n"
+			if keep != "" {
+				body += "\nfunc " + keep + "() {}\n"
+			}
+			writeFile(t, dir, "internal/scan/multi.go", body)
+		})
+	}
+	dir, merge := build("")
+	for _, text := range wordings {
+		if met, ev := judgeOnMerge(t, dir, merge, text); !met {
+			t.Errorf("%q, all removed: unmet (%s), want met", text, ev)
+		}
+	}
+	for _, keep := range []string{"multiA", "multiB"} {
+		dir, merge = build(keep)
+		for _, text := range wordings {
+			if met, ev := judgeOnMerge(t, dir, merge, text); met || !strings.Contains(ev, "still") || !strings.Contains(ev, keep) {
+				t.Errorf("%q, %s survives: met=%v (%s), want unmet naming it", text, keep, met, ev)
+			}
+		}
+	}
+}
+
+// mergeRepo2 is mergeRepo over a repo the caller already seeded.
+func mergeRepo2(t *testing.T, dir string, change func(dir string)) (string, string) {
+	t.Helper()
+	branch := strings.TrimSpace(gitOut(t, dir, "branch", "--show-current"))
+	change(dir)
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "change")
+	gitOut(t, dir, "checkout", "-q", "main")
+	writeFile(t, dir, "README.md", "main moved on\n")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "main")
+	gitOut(t, dir, "merge", "-q", "--no-ff", "-m", "merge", branch)
+	return dir, strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+}

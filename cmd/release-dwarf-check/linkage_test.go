@@ -27,10 +27,13 @@ var unlinkedModulePrefixes = []string{
 // ExprString call that a package-local printer now does (#3675). log/slog
 // and testing/fstest each had one production caller, replaced by
 // parity-tested package-local code when linux/amd64 crossed it again (#4197).
+// github.com/Masterminds/semver/v3 had one production caller, the
+// version-downgrade gate, now a fuzz-tested package-local parser (#4278).
 var unlinkedPackages = []string{
 	"go/types",
 	"log/slog",
 	"testing/fstest",
+	"github.com/Masterminds/semver/v3",
 }
 
 // TestReleaseCLIDoesNotLinkGoGitSQLiteOrGoTypes lists the linux/amd64 release CLI's
