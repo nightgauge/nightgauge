@@ -24,6 +24,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The release CLI no longer links `archive/tar` or `archive/zip`, which cuts
+  147,455 bytes from the stripped linux/amd64 binary. The bin-dir guard's
+  `tar -P` and `unzip -:` checks read member names with package-local listers
+  ported from the Go 1.27.5 readers and fuzz-tested against them. They report
+  the same members and links, honour the `GODEBUG` insecure-path settings, and
+  fail closed on the one construct where they differ (#4279).
 - The platform smoke canary can now pass on the user-scoped routes (analytics
   health, trends and cost; audit reports, retention and integrity). Those
   routes authorise a signed-in user and refuse any account key, so
@@ -31,7 +37,6 @@ changelog, and the release workflow refuses a tag that does not.
   `PLATFORM_SMOKE_ACCESS_KEY`, and sends the session token on them; the API key
   stays on the account-scoped routes. Without the access key those eight rows
   report `SKIP` with a notice instead of failing (#4290).
-
 - pr-merge no longer charges a merge-group failure to the PR when the same job
   and step also failed in the last 24 hours on the base branch or in another
   PR's merge group. It refuses with `merge-queue-base-failure` (terminal kind
