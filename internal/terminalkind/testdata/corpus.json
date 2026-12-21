@@ -100,6 +100,24 @@
       "rationale": "A merge group that failed in the repository's own check. It is a real failure of the PR: it must not take the non-fault merge_queue_infra_failed kind, and the recovery that sends it back to feature-dev matches it before any terminal kind is stamped."
     },
     {
+      "id": "synthetic-merge-queue-code-failure-job-named-base-token",
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-base-failure\" step \"Test\" failed in the repository's own check",
+      "expected": "",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "internal/orchestrator/stages/prmerge_queue_failure.go: MergeQueueCodeFailureReason (#3198)",
+      "rationale": "A genuine code failure whose PR-authored job is named `merge-queue-base-failure` (#4288). The token sits inside the quoted job name, after the reason head, so it must classify exactly as the plain code-failure row and never as the base kind."
+    },
+    {
+      "id": "synthetic-merge-queue-code-failure-job-named-infra-token",
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-infra-exhausted\" step \"Test\" failed in the repository's own check",
+      "expected": "",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "internal/orchestrator/stages/prmerge_queue_failure.go: MergeQueueCodeFailureReason (#3198)",
+      "rationale": "A genuine code failure whose PR-authored job is named `merge-queue-infra-exhausted` (#4288). The token sits inside the quoted job name, after the reason head, so it must classify exactly as the plain code-failure row and never as the infra kind."
+    },
+    {
       "id": "cloudflare-challenge-403",
       "input": "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare",
       "expected": "api_overloaded",

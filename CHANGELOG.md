@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- `hooks.allow_branch_force_delete: true` in your machine-tier config
+  (`~/.nightgauge/config.yaml` on macOS) lets `git branch -D` and
+  `git branch --delete --force` past the PreToolUse workflow gate in every
+  repository. It is off by default, a repository's own config cannot turn it on,
+  and `reset --hard`, `clean -f`, `checkout .`, `worktree remove --force` and
+  `update-ref -d` stay blocked with it on (#4284).
+
 ### Security
 
 - An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
@@ -23,6 +32,15 @@ changelog, and the release workflow refuses a tag that does not.
   it unset (#4261).
 
 ### Fixed
+
+- The integration-audit skill's hand-curated endpoint list no longer names the
+  retired `/v1/auth/web/github` and `/v1/auth/web/callback` routes; it names
+  `GET /v1/auth/whoami` and `POST /v1/auth/access-key` instead.
+- A merge-queue job or step named after a refusal token, such as
+  `merge-queue-base-failure`, no longer changes how pr-merge's refusal is
+  routed. Recovery, the parked-PR card, the terminal-kind table and the
+  extension now look for the token only before the first quoted job or step
+  name (#4288).
 
 - "Retry after fix" on a parked card now re-dispatches an issue left in "In review":
   the next scan moves it back to Ready once and the run resumes at pr-merge, whatever
