@@ -14,8 +14,6 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
-## [0.8.14] - 2026-12-21
-
 ### Added
 
 - A stored provider key can stand in for the subscription instead of replacing
@@ -27,6 +25,11 @@ changelog, and the release workflow refuses a tag that does not.
   for those stages, and `nightgauge doctor --adapters` shows `prefer`,
   `on_plan_exhausted` and the current plan episode. Both default to today's
   behaviour (`prefer: key`, `on_plan_exhausted: wait`).
+
+## [0.8.14] - 2026-12-21
+
+### Added
+
 - `hooks.allow_branch_force_delete: true` in your machine-tier config
   (`~/.nightgauge/config.yaml` on macOS) lets `git branch -D` and
   `git branch --delete --force` past the PreToolUse workflow gate in every
