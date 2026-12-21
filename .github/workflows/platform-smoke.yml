@@ -27,14 +27,20 @@
 # business being reachable from a fork's PR run, and a scheduled run attaches
 # its check-run to `main`'s HEAD, so a red one reads as a red merge (#1087).
 #
-# One credentialed tier (#4115): the platform API answers only credentialed
-# requests, so every probe, GET /v1/health included, sends this optional
-# secret as the bearer — see docs/PLATFORM_SMOKE.md:
-#   secrets.PLATFORM_SMOKE_API_KEY  API key for a DEDICATED production test
-#                                    account (never a personal one).
+# Credentials (#4115, #4290): the platform API answers only credentialed
+# requests, so every probe, GET /v1/health included, sends a bearer. Both
+# secrets are optional and belong to one DEDICATED production test account
+# (never a personal one) — see docs/PLATFORM_SMOKE.md:
+#   secrets.PLATFORM_SMOKE_API_KEY     the account's API key, for the
+#                                       account-scoped routes.
+#   secrets.PLATFORM_SMOKE_ACCESS_KEY  an access key for the same account; the
+#                                       script signs in with it once and sends
+#                                       the session token to the user-scoped
+#                                       routes, which refuse any account key.
 #
-# An unset key SKIPS the run with a ::notice:: and a summary line, makes no
-# request, and exits 0. The skip is never silent.
+# An unset API key SKIPS the run with a ::notice:: and a summary line, makes no
+# request, and exits 0. An unset access key skips only the user-scoped rows,
+# also with a ::notice::. No skip is ever silent.
 name: Platform Smoke
 
 on:
@@ -58,4 +64,5 @@ jobs:
       - name: Run platform smoke
         env:
           PLATFORM_SMOKE_API_KEY: ${{ secrets.PLATFORM_SMOKE_API_KEY }}
+          PLATFORM_SMOKE_ACCESS_KEY: ${{ secrets.PLATFORM_SMOKE_ACCESS_KEY }}
         run: bash scripts/platform-smoke.sh

@@ -16,6 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The platform smoke canary can now pass on the user-scoped routes (analytics
+  health, trends and cost; audit reports, retention and integrity). Those
+  routes authorise a signed-in user and refuse any account key, so
+  `scripts/platform-smoke.sh` now signs in with a new optional secret,
+  `PLATFORM_SMOKE_ACCESS_KEY`, and sends the session token on them; the API key
+  stays on the account-scoped routes. Without the access key those eight rows
+  report `SKIP` with a notice instead of failing (#4290).
+
 - pr-merge no longer charges a merge-group failure to the PR when the same job
   and step also failed in the last 24 hours on the base branch or in another
   PR's merge group. It refuses with `merge-queue-base-failure` (terminal kind
