@@ -22,10 +22,15 @@ export function reasonHead(text: string): string {
   return (i >= 0 ? text.slice(0, i) : text).toLowerCase();
 }
 
-/** Mirrors isQueueConflict in internal/orchestrator/recovery. */
+/**
+ * Mirrors isQueueConflictText in internal/orchestrator/recovery: both tokens
+ * must sit in the reason head, so a quoted PR-authored check, job or step name
+ * mentioning a merge conflict cannot route a refusal to conflict recovery
+ * (#4297, #4296).
+ */
 export function isQueueConflictRefusal(reason: string): boolean {
-  const lower = reason.toLowerCase();
-  return lower.includes(REASON_MERGE_QUEUE_FAILED) && lower.includes(MERGE_QUEUE_CONFLICT_MARKER);
+  const head = reasonHead(reason);
+  return head.includes(REASON_MERGE_QUEUE_FAILED) && head.includes(MERGE_QUEUE_CONFLICT_MARKER);
 }
 
 /** Mirrors recovery.IsQueueCodeFailureText (#3198, #4288). */

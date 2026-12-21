@@ -26,6 +26,12 @@ changelog, and the release workflow refuses a tag that does not.
   `on_plan_exhausted` and the current plan episode. Both default to today's
   behaviour (`prefer: key`, `on_plan_exhausted: wait`).
 
+### Fixed
+
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
+
 ## [0.8.14] - 2026-12-21
 
 ### Added
@@ -75,6 +81,13 @@ changelog, and the release workflow refuses a tag that does not.
   running to completion. An unknown or finished id is a no-op (#4138).
 
 ### Fixed
+
+- A merge-queue code failure whose job or step is named after a conflict
+  (`job "resolve conflict"`) no longer reroutes to conflict recovery and
+  re-dispatches feature-dev against a conflict that does not exist. Conflict
+  recovery now reads each field's reason head, before any quoted PR-authored
+  name, and a non-conflict merge-queue refusal or a `failed-ci-checks` punt
+  (whose check name arrives unquoted) never matches it (#4297).
 
 - `internal/state` tests now run with an isolated HOME and machine-state root, so
   the `LiveIssueHolder` tests no longer leave serve lease locks in the
