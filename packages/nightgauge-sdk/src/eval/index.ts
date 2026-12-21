@@ -171,6 +171,7 @@ export {
   RegistryFileSchema,
   activeModels,
   getModelDescriptor,
+  withSuccessors,
   resolveModelForAdapter,
   providerForAdapter,
   providerFor,

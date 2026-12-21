@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -907,5 +908,24 @@ func TestEffortOrderPinnedToSDKEffortLevels(t *testing.T) {
 			"Order matters as much as membership: the ladder is ascending reasoning depth "+
 			"and effortIndex compares positions in it. %s",
 			EffortOrder, want, tsEffortSourcePath, effortRealignHint)
+	}
+}
+
+// TestWithSuccessors: an excluded id covers the models that replaced it, and
+// never an older or unrelated one.
+func TestWithSuccessors(t *testing.T) {
+	leader, ok := Get("fable")
+	if !ok {
+		t.Fatal("no live fable model")
+	}
+	got := WithSuccessors([]string{"claude-fable-5", "gpt-5.5"})
+	if !slices.Contains(got, "claude-fable-5") || !slices.Contains(got, leader.ID) || !slices.Contains(got, "gpt-5.5") {
+		t.Errorf("WithSuccessors = %v, want the id, the live leader %s and gpt-5.5", got, leader.ID)
+	}
+	if got := WithSuccessors([]string{leader.ID}); len(got) != 1 {
+		t.Errorf("WithSuccessors(%s) = %v, want only itself", leader.ID, got)
+	}
+	if got := WithSuccessors([]string{"not-a-model"}); len(got) != 1 {
+		t.Errorf("WithSuccessors(unknown) = %v, want it unchanged", got)
 	}
 }

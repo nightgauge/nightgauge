@@ -2049,6 +2049,8 @@ model_routing:
 Under `frontier`, `feature-planning` and `feature-dev` at `L`/`XL` then run on
 `claude-opus-5-6` instead of Fable, while the rest of the mode is unchanged.
 
+- **Excluding a model excludes its successors.** When a newer model replaces a
+  listed one, the registry's `replacement` chain keeps the newer one out too.
 - **The candidate ladder is the one place exclusions apply.** An excluded model
   has no rung; excluded efforts are removed from each model's declared rungs,
   so a model descends to its next lower allowed effort, and a model left with

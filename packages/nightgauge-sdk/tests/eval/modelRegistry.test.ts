@@ -23,6 +23,7 @@ import {
   isLocalProvider,
   parseOpenCodeModel,
   dispatchModelFor,
+  withSuccessors,
   isKnownModel,
   computeCostUsd,
   ratesForProviderTier,
@@ -74,6 +75,12 @@ describe("model registry — integrity", () => {
         expect(getModelDescriptor(old)?.replacement).toBe(live);
       }
     }
+  });
+
+  it("withSuccessors adds the models that replaced an id, and nothing else", () => {
+    expect(withSuccessors(["claude-fable-5-1"])).toEqual(["claude-fable-5-1", "claude-fable-5-2"]);
+    expect(withSuccessors(["claude-fable-5-2"])).toEqual(["claude-fable-5-2"]);
+    expect(withSuccessors(["not-a-model"])).toEqual(["not-a-model"]);
   });
 
   it("claude-fable-5-2 leads the fable band; 5.1 and 5 are deprecated behind it (#1274)", () => {

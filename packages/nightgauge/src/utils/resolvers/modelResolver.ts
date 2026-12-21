@@ -22,6 +22,7 @@ import {
   escalationLadder,
   isTierBand,
   NO_EXCLUSIONS,
+  withSuccessors,
   type Exclusions,
   retiredAdapterMessage,
   type TierBand,
@@ -1844,7 +1845,8 @@ export function getEscalatedModelWithin(
  * models and effort levels AUTOMATIC routing must never select. Empty lists
  * (the default) exclude nothing. Values are validated by the config schema;
  * this reader keeps only strings, and fails open like `getMaxModel` — an
- * unreadable list must not silently reroute anything.
+ * unreadable list must not silently reroute anything. An excluded model's
+ * successors are excluded with it (`withSuccessors`).
  *
  * Go pair: `routing.ResolveExclusions`.
  */
@@ -1864,7 +1866,10 @@ export function getModelRoutingExclusions(workspaceRoot?: string): Exclusions {
       Array.isArray(v)
         ? v.filter((x): x is string => typeof x === "string").map((x) => x.trim())
         : [];
-    return { models: strings(mr?.excluded_models), efforts: strings(mr?.excluded_efforts) };
+    return {
+      models: withSuccessors(strings(mr?.excluded_models)),
+      efforts: strings(mr?.excluded_efforts),
+    };
   } catch {
     return NO_EXCLUSIONS;
   }

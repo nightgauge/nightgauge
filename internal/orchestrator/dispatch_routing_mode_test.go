@@ -679,6 +679,12 @@ func TestDispatchModelHonoursExcludedModels(t *testing.T) {
 	if got := s.resolveDispatchModel(state.StageFeatureDev, 1, dir, "fable", routing.Decision{}, nil, "", routing.ModelLabelOverride{}); got != "opus" {
 		t.Fatalf("frontier feature-dev with Fable excluded = %q, want opus", got)
 	}
+	// A list written before Fable 5.2 keeps Fable out.
+	old := t.TempDir()
+	writeExclusionsConfig(t, old, "model_routing:\n  excluded_models: [claude-fable-5-1]\n")
+	if got := s.resolveDispatchModel(state.StageFeatureDev, 1, old, "fable", routing.Decision{}, nil, "", routing.ModelLabelOverride{}); got != "opus" {
+		t.Fatalf("frontier feature-dev with the replaced Fable id excluded = %q, want opus", got)
+	}
 	// A minimum_model: fable floor and a forced fable tier land on opus too.
 	floors := map[string]string{"feature-dev": "fable"}
 	if got := s.resolveDispatchModel(state.StageFeatureDev, 1, dir, "sonnet", routing.Decision{}, floors, "", routing.ModelLabelOverride{}); got != "opus" {

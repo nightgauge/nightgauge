@@ -633,6 +633,26 @@ export function getModelDescriptor(
 }
 
 /**
+ * `ids` plus every model that replaces one of them, followed along
+ * `replacement`. A deprecated model is never selected automatically, so an
+ * exclusion naming one can only mean the line it led: without this,
+ * registering a successor would silently lift the exclusion. Mirrors the Go
+ * `models.WithSuccessors`.
+ */
+export function withSuccessors(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const start of ids) {
+    let id: string | undefined = start;
+    while (id && !out.includes(id)) {
+      out.push(id);
+      const current: string = id;
+      id = MODEL_REGISTRY.find((m) => m.id === current)?.replacement;
+    }
+  }
+  return out;
+}
+
+/**
  * Registry-first tier translation: resolve a routing tier (or concrete id)
  * for the given execution adapter. `resolve(tier, adapter)` from spike #33 §3
  * — the single replacement for the per-adapter tier maps. Returns `undefined`

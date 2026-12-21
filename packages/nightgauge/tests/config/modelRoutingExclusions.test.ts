@@ -46,6 +46,15 @@ describe("model_routing exclusions schema (#2063)", () => {
     expect(conflicts[0].message).toContain("claude-fable-5-2");
   });
 
+  it("a replaced id still excludes the model that replaced it", () => {
+    const conflicts = exclusionPinConflicts({
+      pipeline: { stage_models: { "feature-dev": "fable" } },
+      model_routing: { excluded_models: ["claude-fable-5-1"] },
+    });
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].message).toContain("claude-fable-5-2");
+  });
+
   it("flags a stage_efforts pin naming an excluded effort", () => {
     const conflicts = exclusionPinConflicts({
       model_routing: { excluded_efforts: ["max"], stage_efforts: { "feature-dev": "max" } },

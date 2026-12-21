@@ -12,9 +12,8 @@ and this project adheres to
 ### Added
 
 - Costs, efforts and skill guidance now match the models the Claude CLI runs:
-  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. If you exclude Fable with
-  `model_routing.excluded_models: [claude-fable-5-1]`, change it to
-  `claude-fable-5-2` (#4315).
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. `excluded_models` also covers
+  the models that replace a listed one (#4315).
 
 ### Fixed
 

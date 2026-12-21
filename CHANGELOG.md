@@ -20,9 +20,7 @@ changelog, and the release workflow refuses a tag that does not.
   The Claude CLI already runs its newest model for `opus`, `sonnet`, `haiku`
   and `fable`; the registry now matches it with Claude Opus 5.6 ($4/$20 per
   MTok), Sonnet 5.6 ($2/$10), Haiku 5.5 ($0.10/$0.50) and Fable 5.2 ($8/$40).
-  The models they replace stay registered, so past runs keep their prices. If
-  you exclude Fable with `model_routing.excluded_models: [claude-fable-5-1]`,
-  change it to `claude-fable-5-2`: the old id no longer covers the band.
+  The models they replace stay registered, so past runs keep their prices.
   - Opus 5.6 and Sonnet 5.6 declare the vendor's effort default, `medium`. The
     built-in stage efforts are unchanged.
   - Haiku now has an effort axis, so an effort you configure reaches its
@@ -35,6 +33,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- `model_routing.excluded_models` also excludes the models that replace a
+  listed one, so `[claude-fable-5-1]` still keeps Fable out now that Fable 5.2
+  leads the band (#4315).
 - `nightgauge followup materialize` files a run's unmatched follow-ups as one
   issue, up to six records each, with every further record as its own part;
   the filing cap counts that issue once. A review finding whose parent issue
@@ -44,6 +45,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `parse5` is updated past a high-severity denial-of-service advisory
+  (GHSA-wp8c-jm64-5g84).
 - Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
   not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
 - The VS Code extension no longer sends a merge-queue removal into conflict

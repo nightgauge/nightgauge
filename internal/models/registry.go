@@ -412,6 +412,29 @@ func Resolve(provider, idOrTier string) (ModelDescriptor, bool) {
 	return ModelDescriptor{}, false
 }
 
+// WithSuccessors returns ids plus every model that replaces one of them,
+// followed along Replacement. A deprecated model is never selected
+// automatically, so an exclusion naming one can only mean the line it led:
+// without this, registering a successor would silently lift the exclusion.
+// Mirrors withSuccessors in the SDK modelRegistry.ts.
+func WithSuccessors(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		for id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+			next := ""
+			for _, m := range registry {
+				if m.ID == id {
+					next = m.Replacement
+					break
+				}
+			}
+			id = next
+		}
+	}
+	return out
+}
+
 // ProviderForAdapter maps an execution adapter name to its registry
 // provider: a registered adapter (claude-headless, claude-sdk, codex, gemini,
 // gemini-sdk, grok, copilot) or an alias either layer accepts for one (claude,
