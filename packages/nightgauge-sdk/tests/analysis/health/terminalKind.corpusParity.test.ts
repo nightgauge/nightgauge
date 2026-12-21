@@ -184,19 +184,26 @@ describe("named predicates", () => {
       expect(p.probes_true.length, `${p.name} declares no true-probes`).toBeGreaterThan(0);
       expect(p.probes_false.length, `${p.name} declares no false-probes`).toBeGreaterThan(0);
 
+      // Exercised through the classifier rather than by reaching into the
+      // predicate: what matters is the rule it gates. The input is the gated
+      // clause's other literal terms followed by the probe.
+      const ref = `@${p.name}`;
+      const rule = TERMINAL_KIND_TABLE.rules.find((r) => r.clauses.some((c) => c.includes(ref)));
+      expect(rule, `no rule references ${ref}`).toBeDefined();
+      const clause = rule!.clauses.find((c) => c.includes(ref))!;
+      const lead = clause.filter((t) => t !== ref).join(" ");
+      const input = (probe: string) => (lead ? `${lead} ${probe}` : probe);
       for (const probe of p.probes_true) {
-        // Exercised through the classifier rather than by reaching into the
-        // predicate: what matters is the rule it gates.
         expect(
-          classifyTerminalKind(`usage limit reached for ${probe}`),
+          classifyTerminalKind(input(probe)),
           `${p.name} should accept ${JSON.stringify(probe)}`
-        ).toBe("model_unavailable");
+        ).toBe(rule!.kind);
       }
       for (const probe of p.probes_false) {
         expect(
-          classifyTerminalKind(`usage limit reached ${probe}`),
+          classifyTerminalKind(input(probe)),
           `${p.name} should reject ${JSON.stringify(probe)}`
-        ).not.toBe("model_unavailable");
+        ).not.toBe(rule!.kind);
       }
     }
   });
@@ -243,6 +250,12 @@ describe("the interpreter module", () => {
     '" | "',
     '" "',
     '"s"',
+    // The merge-queue reason-head predicates (#4288): the tokens they look for
+    // before the first double quote, mirroring predicates.go.
+    '"merge-queue-base-failure"',
+    '"merge-queue-infra-exhausted"',
+    // The reason-head boundary: the first double quote (#4288).
+    "'\"'",
   ];
 
   it("contains no string literal outside the declared allowlist", () => {

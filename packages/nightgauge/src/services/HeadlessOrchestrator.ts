@@ -16,6 +16,7 @@
  */
 
 import * as vscode from "vscode";
+import { isQueueCodeFailureRefusal, isRecoverableQueueRefusal } from "./mergeQueueRefusal";
 import { confirmAndReportPrivateRun } from "./RunVisibility";
 import * as fs from "fs";
 import * as path from "path";
@@ -1343,30 +1344,6 @@ interface PrStageRecoverResult {
   conflicting_files?: string[];
   backtrack_signal?: PipelineFeedbackSignal;
   max_dev_redispatch?: number;
-}
-
-/** pmstages.ReasonMergeQueueFailed (internal/orchestrator/stages/prmerge.go). */
-const REASON_MERGE_QUEUE_FAILED = "merge-queue-failed";
-/** pmstages.MergeQueueCodeFailureMarker (stages/prmerge_queue_failure.go). */
-const MERGE_QUEUE_CODE_FAILURE_MARKER = "merge-group code failure";
-
-/** Mirrors isQueueConflict in internal/orchestrator/recovery. */
-function isQueueConflictRefusal(reason: string): boolean {
-  const lower = reason.toLowerCase();
-  return lower.includes(REASON_MERGE_QUEUE_FAILED) && lower.includes("merge conflict with");
-}
-
-/** Mirrors recovery.IsQueueCodeFailureText (#3198). */
-function isQueueCodeFailureRefusal(reason: string): boolean {
-  const lower = reason.toLowerCase();
-  return (
-    lower.includes(REASON_MERGE_QUEUE_FAILED) && lower.includes(MERGE_QUEUE_CODE_FAILURE_MARKER)
-  );
-}
-
-/** A merge-queue refusal the Go registry can recover (#2841, #3339). */
-function isRecoverableQueueRefusal(reason: string): boolean {
-  return isQueueConflictRefusal(reason) || isQueueCodeFailureRefusal(reason);
 }
 
 /**

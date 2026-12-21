@@ -315,7 +315,7 @@ func TestMergePRWithStrategy_Dequeued_ReturnsClassifiedFailureWithChecks(t *test
 	if strings.Join(qe.FailedChecks, ",") != "ext/scan,go-test" {
 		t.Errorf("FailedChecks = %v", qe.FailedChecks)
 	}
-	if !strings.Contains(err.Error(), "failed merge-group checks: ext/scan, go-test") {
+	if !strings.Contains(err.Error(), `failed merge-group checks: "ext/scan", "go-test"`) {
 		t.Errorf("error does not name the failing checks: %v", err)
 	}
 	if qs.directMerge != 0 {
@@ -560,7 +560,7 @@ func TestMergePRWithStrategy_RedChecks_ChecksFailedWithoutEnqueue(t *testing.T) 
 	if !errors.As(err, &qe) || qe.Kind != MergeQueueChecksFailed {
 		t.Fatalf("err = %v, want checks_failed MergeQueueError", err)
 	}
-	if strings.Join(qe.FailedChecks, ",") != "go-test" || !strings.Contains(err.Error(), "failed checks: go-test") {
+	if strings.Join(qe.FailedChecks, ",") != "go-test" || !strings.Contains(err.Error(), `failed checks: "go-test"`) {
 		t.Errorf("FailedChecks = %v, err = %v", qe.FailedChecks, err)
 	}
 	if qs.enqueued != 0 {
