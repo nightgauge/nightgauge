@@ -176,6 +176,21 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "MERGE-QUEUE-BASE-FAILURE",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -3216,6 +3231,11 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | merge-queue-base-failure",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | stage_budget_exceeded:",
       "kind": "bin_tamper",
       "signal": ""
@@ -3542,6 +3562,11 @@
     },
     {
       "input": "attention required! cloudflare | merge-queue-infra-exhausted",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "attention required! cloudflare | merge-queue-base-failure",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
     },
@@ -3876,6 +3901,11 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | merge-queue-base-failure",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | stage_budget_exceeded:",
       "kind": "host_slept",
       "signal": ""
@@ -4202,6 +4232,11 @@
     },
     {
       "input": "[merge-conflict] | merge-queue-infra-exhausted",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | merge-queue-base-failure",
       "kind": "merge_conflict",
       "signal": ""
     },
@@ -4536,6 +4571,11 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt] | merge-queue-base-failure",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
       "input": "[commit-contract-halt] | stage_budget_exceeded:",
       "kind": "commit_contract_halt",
       "signal": ""
@@ -4862,6 +4902,11 @@
     },
     {
       "input": "merge-queue-enqueue-exhausted | merge-queue-infra-exhausted",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | merge-queue-base-failure",
       "kind": "merge_queue_enqueue_failed",
       "signal": ""
     },
@@ -5196,6 +5241,11 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-infra-exhausted | merge-queue-base-failure",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-infra-exhausted | stage_budget_exceeded:",
       "kind": "merge_queue_infra_failed",
       "signal": ""
@@ -5496,6 +5546,341 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-base-failure | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | attention required! cloudflare",
+      "kind": "api_overloaded",
+      "signal": "api_overloaded"
+    },
+    {
+      "input": "merge-queue-base-failure | [host-slept]",
+      "kind": "host_slept",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [commit-contract-halt]",
+      "kind": "commit_contract_halt",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | merge-queue-enqueue-exhausted",
+      "kind": "merge_queue_enqueue_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | merge-queue-infra-exhausted",
+      "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | stage_budget_exceeded:",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | network unavailable: extended github connectivity loss",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | adapter_incompatible",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [opencode-provider-failure] adapter_provider_error",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [model-stream-stalled]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | stream idle timeout",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | overloaded",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | socket connection was closed",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [provider-billing]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [harness-permission-check-unavailable]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [rate-limit-quota-exhausted]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [adapter-auth-failed]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [environment-halt]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [gate-plugin-missing]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | ai_apicallerror context_length_exceeded",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | not_found_error model",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | pipeline-start-failure issue-closed",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [blocked-dependency]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | architecture approval required",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | github-quota-low",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | github-network-outage",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | secondary rate limit",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [pr-merge-unmerged",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [stage:worktree-containment]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [not-pipeline-actionable]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [dev-produced-no-changes]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [dev-worktree-unchanged]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [dev-handoff-missing]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [dev-step-cap-reached]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [dev-step-progress-unproven]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [push-auth-failed]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | premature turn end",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | worktree_uncommitted",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | budget_ceiling_hit",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [runaway-progress-exceeded]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [runaway-ceiling-exceeded]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [cost-cap-exceeded]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | stage-no-output-timeout",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [stage-cap-killed]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [stall-killed]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | pipeline_budget_exceeded",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | schema validation",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [no-changes-produced]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [needs-decomposition]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [review-cap-reached]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [validation-failed]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [validation-inconclusive]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [branch-forked]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [commit-orphaned]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [adapter-permission-rejected]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [permission-denied]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | stage_context_unreadable",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | dev_build_verification_missing",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | dev_build_verification_failed",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [dev-context-stale]",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | dev_tests_failed",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | pr_merge_lookup_failed",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | subagent crash",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "stage_budget_exceeded: | [bin-tamper]",
       "kind": "bin_tamper",
       "signal": ""
@@ -5528,6 +5913,11 @@
     {
       "input": "stage_budget_exceeded: | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "stage_budget_exceeded: | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -5861,6 +6251,11 @@
       "signal": ""
     },
     {
+      "input": "network unavailable: extended github connectivity loss | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "network unavailable: extended github connectivity loss | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -6188,6 +6583,11 @@
     {
       "input": "adapter_incompatible | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "adapter_incompatible | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -6521,6 +6921,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_no_route | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -6848,6 +7253,11 @@
     {
       "input": "[opencode-provider-failure] adapter_provider_transport | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_transport | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -7181,6 +7591,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_error | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_error | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -7508,6 +7923,11 @@
     {
       "input": "[model-stream-stalled] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[model-stream-stalled] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -7841,6 +8261,11 @@
       "signal": ""
     },
     {
+      "input": "stream idle timeout | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "stream idle timeout | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -8168,6 +8593,11 @@
     {
       "input": "overloaded | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "overloaded | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -8501,6 +8931,11 @@
       "signal": ""
     },
     {
+      "input": "socket connection was closed | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "socket connection was closed | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -8828,6 +9263,11 @@
     {
       "input": "[provider-billing] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -9161,6 +9601,11 @@
       "signal": ""
     },
     {
+      "input": "[harness-permission-check-unavailable] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[harness-permission-check-unavailable] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -9488,6 +9933,11 @@
     {
       "input": "[rate-limit-quota-exhausted] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[rate-limit-quota-exhausted] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -9821,6 +10271,11 @@
       "signal": ""
     },
     {
+      "input": "[adapter-auth-failed] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[adapter-auth-failed] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -10148,6 +10603,11 @@
     {
       "input": "[environment-halt] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[environment-halt] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -10481,6 +10941,11 @@
       "signal": ""
     },
     {
+      "input": "[gate-plugin-missing] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[gate-plugin-missing] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -10808,6 +11273,11 @@
     {
       "input": "ai_apicallerror context_length_exceeded | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "ai_apicallerror context_length_exceeded | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -11141,6 +11611,11 @@
       "signal": ""
     },
     {
+      "input": "not_found_error model | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "not_found_error model | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -11468,6 +11943,11 @@
     {
       "input": "pipeline-start-failure issue-closed | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "pipeline-start-failure issue-closed | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -11801,6 +12281,11 @@
       "signal": ""
     },
     {
+      "input": "[blocked-dependency] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[blocked-dependency] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -12128,6 +12613,11 @@
     {
       "input": "architecture approval required | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "architecture approval required | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -12461,6 +12951,11 @@
       "signal": ""
     },
     {
+      "input": "github-quota-low | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "github-quota-low | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -12788,6 +13283,11 @@
     {
       "input": "github-network-outage | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "github-network-outage | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -13121,6 +13621,11 @@
       "signal": ""
     },
     {
+      "input": "secondary rate limit | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "secondary rate limit | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -13448,6 +13953,11 @@
     {
       "input": "[pr-merge-unmerged | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[pr-merge-unmerged | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -13781,6 +14291,11 @@
       "signal": ""
     },
     {
+      "input": "[stage:worktree-containment] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[stage:worktree-containment] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -14108,6 +14623,11 @@
     {
       "input": "[not-pipeline-actionable] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[not-pipeline-actionable] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -14441,6 +14961,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-produced-no-changes] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[dev-produced-no-changes] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -14768,6 +15293,11 @@
     {
       "input": "[dev-worktree-unchanged] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -15101,6 +15631,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-handoff-missing] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[dev-handoff-missing] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -15428,6 +15963,11 @@
     {
       "input": "[dev-step-cap-reached] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-cap-reached] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -15761,6 +16301,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-step-progress-unproven] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[dev-step-progress-unproven] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -16088,6 +16633,11 @@
     {
       "input": "[push-auth-failed] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[push-auth-failed] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -16421,6 +16971,11 @@
       "signal": ""
     },
     {
+      "input": "premature turn end | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "premature turn end | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -16748,6 +17303,11 @@
     {
       "input": "worktree_uncommitted | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "worktree_uncommitted | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -17081,6 +17641,11 @@
       "signal": ""
     },
     {
+      "input": "budget_ceiling_hit | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "budget_ceiling_hit | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -17408,6 +17973,11 @@
     {
       "input": "[runaway-progress-exceeded] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[runaway-progress-exceeded] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -17741,6 +18311,11 @@
       "signal": ""
     },
     {
+      "input": "[runaway-ceiling-exceeded] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[runaway-ceiling-exceeded] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -18068,6 +18643,11 @@
     {
       "input": "[cost-cap-exceeded] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[cost-cap-exceeded] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -18401,6 +18981,11 @@
       "signal": ""
     },
     {
+      "input": "stage-no-output-timeout | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "stage-no-output-timeout | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -18728,6 +19313,11 @@
     {
       "input": "[stage-cap-killed] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[stage-cap-killed] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -19061,6 +19651,11 @@
       "signal": ""
     },
     {
+      "input": "[stall-killed] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[stall-killed] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -19388,6 +19983,11 @@
     {
       "input": "pipeline_budget_exceeded | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "pipeline_budget_exceeded | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -19721,6 +20321,11 @@
       "signal": ""
     },
     {
+      "input": "schema validation | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "schema validation | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -20048,6 +20653,11 @@
     {
       "input": "[no-changes-produced] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[no-changes-produced] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -20381,6 +20991,11 @@
       "signal": ""
     },
     {
+      "input": "[needs-decomposition] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[needs-decomposition] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -20708,6 +21323,11 @@
     {
       "input": "[review-cap-reached] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[review-cap-reached] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -21041,6 +21661,11 @@
       "signal": ""
     },
     {
+      "input": "[validation-failed] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[validation-failed] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -21368,6 +21993,11 @@
     {
       "input": "[validation-inconclusive] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[validation-inconclusive] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -21701,6 +22331,11 @@
       "signal": ""
     },
     {
+      "input": "[branch-forked] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[branch-forked] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -22028,6 +22663,11 @@
     {
       "input": "[commit-orphaned] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[commit-orphaned] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -22361,6 +23001,11 @@
       "signal": ""
     },
     {
+      "input": "[adapter-permission-rejected] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "[adapter-permission-rejected] | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -22688,6 +23333,11 @@
     {
       "input": "[permission-denied] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[permission-denied] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -23021,6 +23671,11 @@
       "signal": ""
     },
     {
+      "input": "stage_context_unreadable | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "stage_context_unreadable | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -23348,6 +24003,11 @@
     {
       "input": "dev_build_verification_missing | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_missing | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -23681,6 +24341,11 @@
       "signal": ""
     },
     {
+      "input": "dev_build_verification_failed | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "dev_build_verification_failed | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -24008,6 +24673,11 @@
     {
       "input": "[dev-context-stale] | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "[dev-context-stale] | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {
@@ -24341,6 +25011,11 @@
       "signal": ""
     },
     {
+      "input": "dev_tests_failed | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "dev_tests_failed | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -24671,6 +25346,11 @@
       "signal": ""
     },
     {
+      "input": "pr_merge_lookup_failed | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": ""
+    },
+    {
       "input": "pr_merge_lookup_failed | stage_budget_exceeded:",
       "kind": "budget_exceeded",
       "signal": ""
@@ -24998,6 +25678,11 @@
     {
       "input": "subagent crash | merge-queue-infra-exhausted",
       "kind": "merge_queue_infra_failed",
+      "signal": ""
+    },
+    {
+      "input": "subagent crash | merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
       "signal": ""
     },
     {

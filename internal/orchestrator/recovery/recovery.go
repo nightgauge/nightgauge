@@ -172,6 +172,11 @@ func (r *Registry) TryRecover(ctx context.Context, failure StageFailure, attempt
 	if isMergeQueueInfraExhausted(failure) {
 		return RecoveryResult{}, false
 	}
+	// A base failure (#3979): the same job and step failed without the PR, so
+	// rewinding to feature-dev or re-running pr-merge cannot help.
+	if isMergeQueueBaseFailure(failure) {
+		return RecoveryResult{}, false
+	}
 	for _, action := range r.actions {
 		if !action.Matches(failure) {
 			continue

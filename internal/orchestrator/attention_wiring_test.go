@@ -2316,3 +2316,36 @@ func TestResumeNoOpAfterReleaseRaisesANewCard(t *testing.T) {
 		t.Fatalf("the second no-op must raise one card, got %d", len(reqs))
 	}
 }
+
+// #3979: a base failure parks with a card that says the PR needs no change and
+// offers a primary retry-merge, not "Retry after fix".
+func TestBuildPrMergeParkedBlock_BaseFailure(t *testing.T) {
+	t.Parallel()
+
+	v := pmstages.MergeGroupVerdict{Class: pmstages.MergeGroupCode, Job: "Go build & test", Step: "Test"}
+	reason := pmstages.MergeQueueBaseFailureReason(v, pmstages.OtherRunFailure{RunID: 7, URL: "https://github.com/o/r/actions/runs/7", Event: "push"})
+	req := BuildPrMergeParkedBlock("octocat/acme", 42, 99, "run-1", reason)
+	if req.IdempotencyKey != "pr-merge-parked:octocat/acme#42" || req.Producer != ProducerPrMergeParked || !req.Standing {
+		t.Errorf("key/producer/standing = %q/%q/%v", req.IdempotencyKey, req.Producer, req.Standing)
+	}
+	if !strings.Contains(req.Title, "base failure") || !strings.Contains(req.Title, "the PR needs no change") || !strings.Contains(req.Title, "PR #99") {
+		t.Errorf("title = %q", req.Title)
+	}
+	if !strings.Contains(req.Body, "the PR needs no change") || !strings.Contains(req.Body, "Re-enqueue once the base is green") ||
+		strings.Contains(req.Body, "Fix the PR") {
+		t.Errorf("body = %q", req.Body)
+	}
+	if len(req.Options) == 0 {
+		t.Fatal("no options")
+	}
+	primary := req.Options[0]
+	if primary.ID != "retry-merge" || primary.Style != attention.StylePrimary || primary.Verb != attention.VerbAutonomousClearIssueFailures ||
+		primary.Args["key"] != "octocat/acme#42" || primary.Args["then"] != "autonomous.rescan" {
+		t.Errorf("primary option = %+v", primary)
+	}
+	for _, o := range req.Options {
+		if o.ID == "retry-after-fix" {
+			t.Errorf("base card offers %q, which asks for a fix the PR does not need", o.ID)
+		}
+	}
+}

@@ -256,3 +256,23 @@ func isMergeQueueInfraExhausted(failure StageFailure) bool {
 	combined := strings.ToLower(failure.Reason + " " + failure.StageError + " " + strings.Join(failure.Evidence, " "))
 	return strings.Contains(combined, pmstages.ReasonMergeQueueInfraExhausted)
 }
+
+// terminalKindMergeQueueBaseFailed mirrors
+// orchestrator.TerminalKindMergeQueueBaseFailed, which this package cannot
+// import (#3979).
+const terminalKindMergeQueueBaseFailed = "merge_queue_base_failed"
+
+// isMergeQueueBaseFailure reports whether failure is pr-merge's refusal after
+// a code removal whose job and step also failed in another run without the PR
+// (#3979). The base is red, not the PR, so no recovery runs: neither the
+// feature-dev rewind nor a generic pr-merge re-run.
+func isMergeQueueBaseFailure(failure StageFailure) bool {
+	if failure.Stage != state.StagePRMerge {
+		return false
+	}
+	if failure.TerminalKind == terminalKindMergeQueueBaseFailed {
+		return true
+	}
+	combined := strings.ToLower(failure.Reason + " " + failure.StageError + " " + strings.Join(failure.Evidence, " "))
+	return strings.Contains(combined, pmstages.ReasonMergeQueueBaseFailure)
+}
