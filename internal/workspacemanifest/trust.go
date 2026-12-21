@@ -1,6 +1,7 @@
 package workspacemanifest
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -71,20 +72,44 @@ func logRefusedClaim(root, checkout string) {
 			"host and owner and the root is not in %s\n", root, checkout, trustedRootsKey)
 }
 
-// originOwner returns the owner of dir's own `origin` remote. It reads only
+// originOwners memoises originOwner per canonical directory for the life of
+// the process (#4268): RootOf runs on every workspace store resolution. The
+// accepted trade-off is that a re-pointed origin is not seen until the process
+// restarts; trusted_roots and manifests stay uncached and take effect at once.
+// Every answer git gives is cached, including "no recognisable origin", so a
+// refused claim does not re-exec git; a failure to run git at all is not.
+var originOwners sync.Map // canonical dir -> remoteOwner
+
+// originOwner returns the memoised owner of dir's own `origin` remote.
+func originOwner(dir string) remoteOwner {
+	if v, ok := originOwners.Load(dir); ok {
+		return v.(remoteOwner)
+	}
+	owner, ran := readOriginOwner(dir)
+	if !ran {
+		return owner
+	}
+	v, _ := originOwners.LoadOrStore(dir, owner)
+	return v.(remoteOwner)
+}
+
+// readOriginOwner returns the owner of dir's own `origin` remote. It reads only
 // dir's repository config (--local), so it runs no hooks, and it drops the
 // git environment variables that would redirect it to another repository or
 // inject a value (GIT_DIR from a hook, GIT_CONFIG_* pairs), either of which
 // would make every directory report the same origin.
-func originOwner(dir string) remoteOwner {
+func readOriginOwner(dir string) (owner remoteOwner, ran bool) {
 	cmd := exec.Command("git", "-C", dir, "config", "--local", "--get", "remote.origin.url")
 	cmd.Env = scrubGitEnv(os.Environ())
 	out, err := cmd.Output()
 	if err != nil {
-		return remoteOwner{}
+		// An exit status is git's answer (no such key, not a repository);
+		// any other error means git did not run, so it is not an answer.
+		var exitErr *exec.ExitError
+		return remoteOwner{}, errors.As(err, &exitErr)
 	}
 	h, o, ok := parseRemoteOwner(strings.TrimSpace(string(out)))
-	return remoteOwner{h, o, ok}
+	return remoteOwner{h, o, ok}, true
 }
 
 func scrubGitEnv(env []string) []string {
