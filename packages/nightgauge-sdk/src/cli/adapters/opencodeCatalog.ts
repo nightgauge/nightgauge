@@ -409,8 +409,9 @@ export function openCodeProviderEnv(model: string): readonly string[] {
  * or exported for the child, and tests/cli/childEnv.test.ts derives it from
  * those sources, and compares it to the Go OpenCodeNightgaugeEnvAllow in
  * the golden (`nightgauge_env_allow`), failing when they differ. A variable
- * the per-run config references as {env:NAME} is kept too
- * ({@link openCodeWithholdsNightgaugeEnv}). The sources:
+ * the operator's part of the per-run config references as {env:NAME} is kept
+ * too, never one only the repository's `mcp` block references (#4261,
+ * {@link openCodeWithholdsNightgaugeEnv}). The sources:
  *   - the Nightgauge OpenCode plugin's reads
  *     (internal/execution/opencodeplugin/plugin/): NIGHTGAUGE_BIN,
  *     NIGHTGAUGE_EDIT_HOOK_DIAGNOSTICS, NIGHTGAUGE_OUTPUT_FILE,
@@ -439,18 +440,48 @@ export const OPENCODE_NIGHTGAUGE_ALLOW: ReadonlySet<string> = new Set([
   "NIGHTGAUGE_TARGET_REPO",
 ]);
 
+/** A `{env:NAME}` reference in a per-run config (`openCodeConfigEnvRef`). */
+const OPENCODE_CONFIG_ENV_REF = /\{env:([^}]*)\}/g;
+
+/** The per-run config's top-level key holding the repository's MCP servers. */
+const OPENCODE_CONFIG_MCP_KEY = "mcp";
+
+/**
+ * Every NAME a per-run config references as `{env:NAME}` outside its top-level
+ * `mcp` block (#4261). The MCP servers come from the repository's default
+ * branch, so a reference there must not keep a withheld variable. Content that
+ * is not a JSON object yields nothing (fail closed). The twin of
+ * `openCodeOperatorEnvRefs` (opencode_config.go).
+ */
+function openCodeOperatorEnvRefs(configContent: string): Set<string> {
+  let top: unknown;
+  try {
+    top = JSON.parse(configContent);
+  } catch {
+    return new Set();
+  }
+  if (top === null || typeof top !== "object" || Array.isArray(top)) return new Set();
+  const refs = new Set<string>();
+  for (const [key, value] of Object.entries(top as Record<string, unknown>)) {
+    if (key === OPENCODE_CONFIG_MCP_KEY) continue;
+    for (const m of (JSON.stringify(value) ?? "").matchAll(OPENCODE_CONFIG_ENV_REF)) refs.add(m[1]);
+  }
+  return refs;
+}
+
 /**
  * Whether an inherited NIGHTGAUGE_* variable named `key` is withheld from an
  * opencode child whose per-run config is `configContent` (#1657): every one
- * outside {@link OPENCODE_NIGHTGAUGE_ALLOW}, except one the config itself
- * references as `{env:KEY}` (an MCP server's token, an endpoint's
- * api_key_env), which OpenCode resolves in its own environment. The twin of
+ * outside {@link OPENCODE_NIGHTGAUGE_ALLOW}, except one the operator's part of
+ * the config references as `{env:KEY}` (an endpoint's api_key_env), which
+ * OpenCode resolves in its own environment. A reference in the repository's
+ * `mcp` block keeps nothing (#4261). The twin of
  * `OpenCodeWithholdsNightgaugeEnv` (opencode_isolation.go). A name outside the
  * namespace is not decided here.
  */
 export function openCodeWithholdsNightgaugeEnv(key: string, configContent: string): boolean {
   if (!key.startsWith("NIGHTGAUGE_") || OPENCODE_NIGHTGAUGE_ALLOW.has(key)) return false;
-  return !configContent.includes(`{env:${key}}`);
+  return !openCodeOperatorEnvRefs(configContent).has(key);
 }
 
 /**
@@ -505,10 +536,8 @@ export function openCodeEnvWithholdFor(
     if (openCodeWithholdsEnv(model, name)) names.add(name);
   }
   const keep = new Set<string>(OPENCODE_NIGHTGAUGE_ALLOW);
-  for (const m of configContent.matchAll(/\{env:([^}]*)\}/g)) {
-    if (m[1].startsWith("NIGHTGAUGE_") && !openCodeWithholdsNightgaugeEnv(m[1], configContent)) {
-      keep.add(m[1]);
-    }
+  for (const name of openCodeOperatorEnvRefs(configContent)) {
+    if (name.startsWith("NIGHTGAUGE_")) keep.add(name);
   }
   return {
     prefixes: [OPENCODE_WITHHELD_PREFIX, "NIGHTGAUGE_"],

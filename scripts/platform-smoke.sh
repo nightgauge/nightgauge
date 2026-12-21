@@ -15,17 +15,33 @@
 # or 403 from a valid credential on ANY of these routes is that same class
 # of defect and must fail the run loudly — never a quiet per-endpoint skip.
 #
-# Credential: the platform API answers only credentialed requests (#4115), so
-# every probe, GET /v1/health included, sends one bearer. There is no anonymous
-# tier and no expected-401 probe.
+# Credentials: the platform API answers only credentialed requests (#4115), so
+# every probe, GET /v1/health included, sends a bearer. There is no anonymous
+# tier and no expected-401 probe. Two kinds of route need two credentials
+# (#4290), the same split internal/platform/client.go bearer() and
+# sessionBearer() make:
 #
-# Optional credential:
-#   PLATFORM_SMOKE_API_KEY  An API key for a DEDICATED test account, sent as
-#                           `Authorization: Bearer`. Never a personal credential.
+#   - account-scoped routes (health, agents, analytics dashboard and runs,
+#     attention sync) take the account's API key;
+#   - user-scoped routes (analytics health, trends and cost; audit reports,
+#     retention and integrity) authorise a signed-in USER and refuse any
+#     account key. They get a session token.
 #
-# An unset key SKIPS the run: the script prints a ::notice:: and a summary line
-# that say so, makes no request, and exits 0. A set key runs every probe, and
-# any 401/403 fails loudly.
+# Optional credentials, both for the same DEDICATED test account, never a
+# personal one:
+#   PLATFORM_SMOKE_API_KEY     The account's API key, sent as
+#                              `Authorization: Bearer` on account-scoped routes.
+#   PLATFORM_SMOKE_ACCESS_KEY  An access key (`session:mobile`) for the same
+#                              account. The script exchanges it once at
+#                              POST /v1/auth/access-key, the access-key sign-in
+#                              the mobile app uses, and sends the returned
+#                              session token on the user-scoped routes.
+#
+# An unset API key SKIPS the whole run: the script prints a ::notice:: and a
+# summary line that say so, makes no request, and exits 0. With the API key set
+# and the access key unset, the user-scoped rows are reported as SKIP (not run)
+# with their own ::notice::, never as passing; the rest run. A set credential
+# that is refused fails loudly: any 401/403, the sign-in exchange included.
 #
 # Optional environment:
 #   PLATFORM_SMOKE_BASE_URL    Base URL of the platform API. Default: the public
@@ -53,6 +69,7 @@ set -uo pipefail
 
 BASE_URL="${PLATFORM_SMOKE_BASE_URL:-https://api.nightgauge.dev}"
 API_KEY="${PLATFORM_SMOKE_API_KEY:-}"
+ACCESS_KEY="${PLATFORM_SMOKE_ACCESS_KEY:-}"
 MACHINE_ID="${PLATFORM_SMOKE_MACHINE_ID:-ci-platform-smoke}"
 
 SKIP_NOTICE="PLATFORM_SMOKE_API_KEY is not set, so no probe ran. See docs/PLATFORM_SMOKE.md."
@@ -80,6 +97,7 @@ fi
 # own test suite — the opposite of the goal.
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
   echo "::add-mask::${API_KEY}"
+  if [ -n "$ACCESS_KEY" ]; then echo "::add-mask::${ACCESS_KEY}"; fi
 fi
 
 command -v curl >/dev/null 2>&1 || { echo "::error::curl is required" >&2; exit 1; }
@@ -96,10 +114,18 @@ OVERALL_STATUS=0
 LAST_STATUS=""
 LAST_BODY_FILE=""
 CALL_INDEX=0
+# The bearer `call` sends. The account key by default; `call_user` swaps in the
+# session token for one call, and the sign-in exchange sends the access key.
+BEARER="$API_KEY"
+# The session token for user-scoped routes, from the access-key exchange below.
+SESSION_TOKEN=""
+# Why the user-scoped rows did not run, when they did not.
+USER_SKIP_REASON=""
+USER_SKIP_KIND=""
 
-# call METHOD PATH LABEL [JSON_BODY]
+# call METHOD PATH LABEL [JSON_BODY | @FILE]
 # Populates LAST_STATUS and LAST_BODY_FILE for callers that need the response
-# (agent registration -> agent id). Never prints $API_KEY.
+# (agent registration -> agent id). Never prints a credential.
 call() {
   local method="$1" path="$2" label="$3" data="${4:-}"
   local url="${BASE_URL%/}${path}"
@@ -110,7 +136,7 @@ call() {
   local -a curl_args=(
     -sS -o "$body_file" -w '%{http_code}'
     -X "$method"
-    -H "Authorization: Bearer ${API_KEY}"
+    -H "Authorization: Bearer ${BEARER}"
     -H "Accept: application/json"
     --max-time 20
     --retry 0
@@ -195,6 +221,73 @@ record_skipped() {
   echo "::error::${label} (${endpoint}) — ${reason}"
 }
 
+USER_SKIPPED=0
+# call_user METHOD PATH LABEL [JSON_BODY]
+# A user-scoped probe: sent with the session token. Without one it does not
+# run. If no access key is configured the row is SKIP (not run, exit status
+# unchanged); if the access key was refused, the row FAILs, because a
+# configured credential that does not work is a failure.
+call_user() {
+  local method="$1" path="$2" label="$3"
+  if [ -z "$SESSION_TOKEN" ]; then
+    LAST_STATUS="-"
+    LAST_BODY_FILE=""
+    if [ "$USER_SKIP_KIND" = "skip" ]; then
+      USER_SKIPPED=$((USER_SKIPPED + 1))
+      printf '%s\t%s %s\t-\tSKIP (%s)\n' "$label" "$method" "${path%%\?*}" "$USER_SKIP_REASON" >> "$RESULTS_FILE"
+    else
+      record_skipped "$label" "$method ${path%%\?*}" "$USER_SKIP_REASON"
+    fi
+    return 0
+  fi
+  BEARER="$SESSION_TOKEN"
+  call "$@"
+  BEARER="$API_KEY"
+}
+
+# sign_in_with_access_key: exchange PLATFORM_SMOKE_ACCESS_KEY for a session
+# token, the way the mobile app signs in with an access key. The key goes in
+# the Authorization header (the route is reached with it) and in the body the
+# route reads; the body is written to a file so the key is not on curl's
+# command line twice. Sets SESSION_TOKEN, or USER_SKIP_KIND/REASON.
+sign_in_with_access_key() {
+  if [ -z "$ACCESS_KEY" ]; then
+    USER_SKIP_KIND="skip"
+    USER_SKIP_REASON="PLATFORM_SMOKE_ACCESS_KEY not set"
+    echo "::notice title=Platform smoke: user-scoped probes skipped::PLATFORM_SMOKE_ACCESS_KEY is not set, so the user-scoped probes (analytics health, trends and cost; audit reports, retention and integrity) did not run. They need a session, which no account key can give. See docs/PLATFORM_SMOKE.md."
+    return 0
+  fi
+  local body="$WORKDIR/access_key_body.json"
+  (umask 077 && jq -nc --arg k "$ACCESS_KEY" '{access_key: $k}' > "$body")
+  BEARER="$ACCESS_KEY"
+  call POST "/v1/auth/access-key" "Access-key sign-in (session for user-scoped probes)" "@${body}"
+  BEARER="$API_KEY"
+  rm -f "$body"
+  USER_SKIP_KIND="fail"
+  case "$LAST_STATUS" in
+    2??) ;;
+    *)
+      USER_SKIP_REASON="no session: the access-key sign-in returned ${LAST_STATUS}"
+      return 0
+      ;;
+  esac
+  local token
+  token="$(jq -r '.access_token // empty' "$LAST_BODY_FILE" 2>/dev/null || true)"
+  # The response carries the session's tokens; drop it now it has been read.
+  : > "$LAST_BODY_FILE"
+  if [ -z "$token" ]; then
+    OVERALL_STATUS=1
+    echo "::error::The access-key sign-in returned ${LAST_STATUS} without an access_token."
+    printf '%s\t%s\t%s\t%s\n' "Access-key sign-in body shape" "-" "$LAST_STATUS" "FAIL (shape)" >> "$RESULTS_FILE"
+    USER_SKIP_REASON="no session: the sign-in returned no access_token"
+    return 0
+  fi
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "::add-mask::${token}"
+  fi
+  SESSION_TOKEN="$token"
+}
+
 echo "Platform smoke — target: ${BASE_URL}"
 echo ""
 
@@ -226,9 +319,12 @@ else
   record_skipped "Agent workspace throttles" "GET /v1/agents/:id/throttles" "no agent id returned by registration"
 fi
 
+# --- Session for the user-scoped probes (#4290) ----------------------------------
+sign_in_with_access_key
+
 # --- Analytics ---------------------------------------------------------------
 call GET "/v1/analytics/dashboard?range=7d" "Analytics dashboard / usage summary"
-call GET "/v1/analytics/health" "Analytics health"
+call_user GET "/v1/analytics/health" "Analytics health"
 assert_object_keys "Analytics health" compositeScore compositeGrade computedAt periodDays totalRunsAnalyzed
 # Runs and trends are called the way the extension calls them, and their
 # bodies are shape-checked. Both were previously probed for status only, and
@@ -250,10 +346,10 @@ assert_object_keys "Analytics runs" runs nextCursor
 # parameters, one call per metric, since the endpoint answers exactly one.
 TRENDS_FROM="$(date -u -v-30d '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '30 days ago' '+%Y-%m-%dT%H:%M:%SZ')"
 TRENDS_TO="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-call GET "/v1/analytics/trends?metric=tokens&granularity=daily&dateFrom=${TRENDS_FROM}&dateTo=${TRENDS_TO}" \
+call_user GET "/v1/analytics/trends?metric=tokens&granularity=daily&dateFrom=${TRENDS_FROM}&dateTo=${TRENDS_TO}" \
   "Analytics trends (tokens, as the Trends tab sends)"
 assert_object_keys "Analytics trends (tokens)" granularity dateFrom dateTo repos data
-call GET "/v1/analytics/trends?metric=success_rate&granularity=daily&dateFrom=${TRENDS_FROM}&dateTo=${TRENDS_TO}" \
+call_user GET "/v1/analytics/trends?metric=success_rate&granularity=daily&dateFrom=${TRENDS_FROM}&dateTo=${TRENDS_TO}" \
   "Analytics trends (success_rate, as the Trends tab sends)"
 assert_object_keys "Analytics trends (success_rate)" granularity dateFrom dateTo repos targetSuccessRate data
 
@@ -265,8 +361,8 @@ assert_object_keys "Analytics trends (success_rate)" granularity dateFrom dateTo
 # endpoint that is only ever exercised without its query string is not covered.
 COST_START="$(date -u -v-30d '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '30 days ago' '+%Y-%m-%dT%H:%M:%SZ')"
 COST_END="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-call GET "/v1/analytics/cost" "Analytics cost (no window)"
-call GET "/v1/analytics/cost?startDate=${COST_START}&endDate=${COST_END}" \
+call_user GET "/v1/analytics/cost" "Analytics cost (no window)"
+call_user GET "/v1/analytics/cost?startDate=${COST_START}&endDate=${COST_END}" \
   "Analytics cost (windowed, as the Cost tab sends)"
 
 # --- Audit --------------------------------------------------------------------
@@ -276,9 +372,9 @@ call GET "/v1/analytics/cost?startDate=${COST_START}&endDate=${COST_END}" \
 # hasMore} against a body that carries only `items` and rendered "no reports"
 # for every account (#803). The key asserted is the one the Go client decodes,
 # taken from the route.
-call GET "/v1/audit/reports" "Audit reports"
+call_user GET "/v1/audit/reports" "Audit reports"
 assert_object_keys "Audit reports" items
-call GET "/v1/audit/retention" "Audit log retention config"
+call_user GET "/v1/audit/retention" "Audit log retention config"
 # The Retention & Integrity panel's verify buttons. Until #822 this probe sent
 # {windowDays: 30} to /v1/audit/integrity/verify — a path the platform has never
 # mounted, with a body its schema has never accepted. Neither could ever have
@@ -287,7 +383,7 @@ call GET "/v1/audit/retention" "Audit log retention config"
 # path, and the RFC 3339 bounds VerifyIntegritySchema requires.
 INTEGRITY_START="$(date -u -v-30d '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '30 days ago' '+%Y-%m-%dT%H:%M:%SZ')"
 INTEGRITY_END="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-call POST "/v1/audit/integrity" "Audit integrity verify" \
+call_user POST "/v1/audit/integrity" "Audit integrity verify" \
   "$(jq -nc --arg s "$INTEGRITY_START" --arg e "$INTEGRITY_END" \
     '{startDate: $s, endDate: $e}')"
 # The keys internal/platform.IntegrityResult decodes, taken from the route.
@@ -328,7 +424,11 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     if [ "$OVERALL_STATUS" -eq 0 ]; then
       echo "Every probe that ran passed."
     else
-      echo "**One or more probes failed.** A FAIL (auth) row means the API key was rejected — see epic nightgauge/nightgauge#741."
+      echo "**One or more probes failed.** A FAIL (auth) row means a credential was rejected — see epic nightgauge/nightgauge#741."
+    fi
+    if [ "$USER_SKIPPED" -gt 0 ]; then
+      echo ""
+      echo "**${USER_SKIPPED} user-scoped probes skipped (not run):** PLATFORM_SMOKE_ACCESS_KEY is not set. See docs/PLATFORM_SMOKE.md."
     fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi

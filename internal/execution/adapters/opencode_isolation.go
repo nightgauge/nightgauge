@@ -285,14 +285,16 @@ const openCodeNightgaugePrefix = "NIGHTGAUGE_"
 // OpenCodeWithholdsNightgaugeEnv reports whether an inherited NIGHTGAUGE_*
 // variable named key is withheld from an opencode child whose per-run config
 // is configContent (#1657): every one outside OpenCodeNightgaugeEnvAllow,
-// except one the config itself references as {env:KEY}, such as an MCP
-// server's token or an endpoint's api_key_env, which OpenCode resolves in its
-// own environment. A name outside the namespace is not decided here.
+// except one the operator's part of the config references as {env:KEY}, such
+// as an endpoint's api_key_env, which OpenCode resolves in its own
+// environment. A reference in the "mcp" block does not count: those servers
+// come from the repository, and repository content must not unwithhold a
+// variable (#4261). A name outside the namespace is not decided here.
 func OpenCodeWithholdsNightgaugeEnv(key, configContent string) bool {
 	if !strings.HasPrefix(key, openCodeNightgaugePrefix) || slices.Contains(OpenCodeNightgaugeEnvAllow, key) {
 		return false
 	}
-	return !strings.Contains(configContent, "{env:"+key+"}")
+	return !slices.Contains(openCodeOperatorEnvRefs(configContent), key)
 }
 
 // openCodeWithheldProviderEnv returns, sorted, the name of every variable in
