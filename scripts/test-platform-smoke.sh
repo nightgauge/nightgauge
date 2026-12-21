@@ -14,7 +14,12 @@
 #      PLATFORM_SMOKE_API_KEY, exits 0 and makes no request at all (#4115);
 #      with the key set, an API health that is down fails the run.
 #   4. No credential value ever appears in the script's stdout, stderr, or
-#      $GITHUB_STEP_SUMMARY output, across a normal run.
+#      $GITHUB_STEP_SUMMARY output, across a normal run, and each route gets
+#      the right bearer: the account key on account-scoped routes, the session
+#      token from the access-key sign-in on user-scoped ones (#4290).
+#  12-14. The access key (#4290): unset, the user-scoped rows SKIP with a
+#      ::notice:: and the run still passes; refused, or answered without a
+#      token, the run fails and no user-scoped request is sent.
 #
 # Run: bash scripts/test-platform-smoke.sh
 # Also run by scripts/ci-local.sh.
@@ -94,8 +99,9 @@ class Handler(BaseHTTPRequestHandler):
                 "body": body.decode("utf-8", "replace"),
             }) + "\n")
         route = find(method, path_only)
-        # Like the platform, refuse every caller with no credential (#4115).
-        if not auth:
+        # Like the platform, refuse every caller with no credential (#4115),
+        # and a route that names its bearer refuses any other (#4290).
+        if not auth or (route and "auth" in route and auth != route["auth"]):
             route = {"status": 401, "body": {"error": "unauthorized"}}
         status = route["status"] if route else 200
         resp_body = json.dumps(route["body"]) if route and "body" in route else "{}"
@@ -134,26 +140,35 @@ server.serve_forever()
 PYEOF
 
 FAKE_TOKEN="sk-SMOKE-TEST-TOKEN-DO-NOT-LEAK-7f3a9c21"
+# The access key, and the session the mock's sign-in exchange returns (#4290).
+FAKE_ACCESS_KEY="ng_live_SMOKE-ACCESS-KEY-DO-NOT-LEAK-91c2"
+FAKE_SESSION="eyJ.SMOKE-SESSION-DO-NOT-LEAK.4d7e"
+FAKE_REFRESH="rt-SMOKE-REFRESH-DO-NOT-LEAK-55aa"
+# The user-scoped paths: only a session token reaches them.
+USER_PATHS="/v1/analytics/health /v1/analytics/trends /v1/analytics/cost /v1/audit/reports /v1/audit/retention /v1/audit/integrity"
 # Set by start_server to the port the mock server bound. Before the first
 # start it names no server: the scenarios that use it then make no request.
 PORT=0
 
 all_green_routes() {
+  local A="\"auth\":\"Bearer ${FAKE_TOKEN}\""
+  local U="\"auth\":\"Bearer ${FAKE_SESSION}\""
   cat <<EOF
 [
-  {"method":"GET","path":"/v1/health","status":200,"body":{"status":"ok","version":"test"}},
-  {"method":"POST","path":"/v1/agents/register","status":201,"body":{"agentId":"agent-123","commandsUrl":"/v1/agents/agent-123/commands","ttl_seconds":90}},
-  {"method":"PUT","path":"/v1/agents/agent-123/heartbeat","status":204,"body":{}},
-  {"method":"GET","path":"/v1/agents/agent-123/throttles","status":200,"body":{"workspaces":[]}},
-  {"method":"GET","path":"/v1/analytics/dashboard","status":200,"body":{}},
-  {"method":"GET","path":"/v1/analytics/health","status":200,"body":{"compositeScore":87.5,"compositeGrade":"B","computedAt":"2026-04-16T12:00:00Z","periodDays":30,"totalRunsAnalyzed":24}},
-  {"method":"GET","path":"/v1/analytics/runs","status":200,"body":{"runs":[],"nextCursor":null}},
-  {"method":"GET","path":"/v1/analytics/trends","status":200,"body":{"granularity":"daily","dateFrom":"2026-07-23T00:00:00.000Z","dateTo":"2026-08-22T00:00:00.000Z","repos":[],"targetSuccessRate":95,"data":[]}},
-  {"method":"GET","path":"/v1/analytics/cost","status":200,"body":{}},
-  {"method":"GET","path":"/v1/audit/reports","status":200,"body":{"items":[]}},
-  {"method":"GET","path":"/v1/audit/retention","status":200,"body":{}},
-  {"method":"POST","path":"/v1/audit/integrity","status":200,"body":{"valid":true,"checkedCount":12,"brokenLinks":[]}},
-  {"method":"PUT","path":"/v1/attention/sync","status":200,"body":{}}
+  {"method":"GET","path":"/v1/health","status":200,$A,"body":{"status":"ok","version":"test"}},
+  {"method":"POST","path":"/v1/agents/register","status":201,$A,"body":{"agentId":"agent-123","commandsUrl":"/v1/agents/agent-123/commands","ttl_seconds":90}},
+  {"method":"PUT","path":"/v1/agents/agent-123/heartbeat","status":204,$A,"body":{}},
+  {"method":"GET","path":"/v1/agents/agent-123/throttles","status":200,$A,"body":{"workspaces":[]}},
+  {"method":"POST","path":"/v1/auth/access-key","status":200,"auth":"Bearer ${FAKE_ACCESS_KEY}","body":{"status":"authorized","access_token":"${FAKE_SESSION}","refresh_token":"${FAKE_REFRESH}","token_type":"Bearer","expires_in":3600}},
+  {"method":"GET","path":"/v1/analytics/dashboard","status":200,$A,"body":{}},
+  {"method":"GET","path":"/v1/analytics/health","status":200,$U,"body":{"compositeScore":87.5,"compositeGrade":"B","computedAt":"2026-04-16T12:00:00Z","periodDays":30,"totalRunsAnalyzed":24}},
+  {"method":"GET","path":"/v1/analytics/runs","status":200,$A,"body":{"runs":[],"nextCursor":null}},
+  {"method":"GET","path":"/v1/analytics/trends","status":200,$U,"body":{"granularity":"daily","dateFrom":"2026-07-23T00:00:00.000Z","dateTo":"2026-08-22T00:00:00.000Z","repos":[],"targetSuccessRate":95,"data":[]}},
+  {"method":"GET","path":"/v1/analytics/cost","status":200,$U,"body":{}},
+  {"method":"GET","path":"/v1/audit/reports","status":200,$U,"body":{"items":[]}},
+  {"method":"GET","path":"/v1/audit/retention","status":200,$U,"body":{}},
+  {"method":"POST","path":"/v1/audit/integrity","status":200,$U,"body":{"valid":true,"checkedCount":12,"brokenLinks":[]}},
+  {"method":"PUT","path":"/v1/attention/sync","status":200,$A,"body":{}}
 ]
 EOF
 }
@@ -198,6 +213,7 @@ SUMMARY="$TMP/scenario1.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -225,6 +241,7 @@ SUMMARY="$TMP/scenario2.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -245,6 +262,7 @@ SUMMARY="$TMP/scenario3.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -253,7 +271,7 @@ check "missing key prints a ::notice:: naming PLATFORM_SMOKE_API_KEY" \
   "$(contains "$OUT" "::notice title=Platform smoke: probes skipped::PLATFORM_SMOKE_API_KEY is not set" && echo 0 || echo 1)"
 check "missing key: the summary says the probes were skipped" \
   "$(contains "$SUMMARY" "Probes skipped." && echo 0 || echo 1)"
-check "missing key: no request was made at all" \
+check "missing key: no request was made at all, even with the access key set" \
   "$([ ! -s "$TMP/server.log" ] && echo 0 || echo 1)"
 stop_server
 
@@ -271,6 +289,7 @@ start_server "$ROUTES_DOWN"
 OUT="$TMP/scenario3c.out"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
 check "API health 503 with the key set exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
@@ -290,6 +309,7 @@ start_server "$ROUTES_DEGRADED"
 OUT="$TMP/scenario3d.out"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
 check "API health 200 without status ok exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
@@ -316,6 +336,7 @@ SUMMARY="$TMP/scenario4.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 
@@ -324,12 +345,34 @@ GITHUB_STEP_SUMMARY="$SUMMARY" \
 check "the mock server actually received the bearer token" "$(contains "$TMP/server.log" "Bearer ${FAKE_TOKEN}" && echo 0 || echo 1)"
 
 cat "$OUT" "$SUMMARY" > "$TMP/scenario4.combined"
-check "every request carried the bearer, health included" \
+# Each route gets its own bearer (#4290): the session token on the user-scoped
+# routes, the access key on the sign-in alone, the account key everywhere else,
+# health included. Every user-scoped path was actually reached.
+check "each route carried the right bearer, health included" \
   "$(python3 -c 'import json,sys
 rows=[json.loads(l) for l in open(sys.argv[1])]
-ok=rows and all(r["auth"]=="Bearer "+sys.argv[2] for r in rows) and any(r["path"]=="/v1/health" for r in rows)
-sys.exit(0 if ok else 1)' "$TMP/server.log" "$FAKE_TOKEN" && echo 0 || echo 1)"
-check "the token never appears in stdout/stderr/summary" "$(not_contains "$TMP/scenario4.combined" "$FAKE_TOKEN" && echo 0 || echo 1)"
+key, access, session = sys.argv[2], sys.argv[3], sys.argv[4]
+user = set(sys.argv[5].split())
+def want(path):
+    p = path.split("?", 1)[0]
+    if p == "/v1/auth/access-key": return access
+    return session if p in user else key
+ok = rows and all(r["auth"] == "Bearer " + want(r["path"]) for r in rows)
+ok = ok and any(r["path"] == "/v1/health" for r in rows)
+ok = ok and user <= {r["path"].split("?", 1)[0] for r in rows}
+sys.exit(0 if ok else 1)' "$TMP/server.log" "$FAKE_TOKEN" "$FAKE_ACCESS_KEY" "$FAKE_SESSION" "$USER_PATHS" && echo 0 || echo 1)"
+check "the sign-in body carries the same access key as its header" \
+  "$(python3 -c 'import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["path"]=="/v1/auth/access-key"]
+ok=len(rows)==1 and json.loads(rows[0]["body"])=={"access_key": sys.argv[2]}
+sys.exit(0 if ok else 1)' "$TMP/server.log" "$FAKE_ACCESS_KEY" && echo 0 || echo 1)"
+check "the sign-in runs before the first user-scoped probe" \
+  "$(python3 -c 'import json,sys
+paths=[json.loads(l)["path"].split("?",1)[0] for l in open(sys.argv[1])]
+sys.exit(0 if paths.index("/v1/auth/access-key") < paths.index("/v1/analytics/health") else 1)' "$TMP/server.log" && echo 0 || echo 1)"
+for secret in "$FAKE_TOKEN" "$FAKE_ACCESS_KEY" "$FAKE_SESSION" "$FAKE_REFRESH"; do
+  check "no credential (${secret:0:12}…) appears in stdout/stderr/summary" "$(not_contains "$TMP/scenario4.combined" "$secret" && echo 0 || echo 1)"
+done
 
 stop_server
 
@@ -359,6 +402,7 @@ SUMMARY="$TMP/scenario5.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -397,6 +441,7 @@ SUMMARY="$TMP/scenario6.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -425,6 +470,7 @@ SUMMARY="$TMP/scenario7.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -457,6 +503,7 @@ SUMMARY="$TMP/scenario8.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -492,6 +539,7 @@ SUMMARY="$TMP/scenario9.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
@@ -521,12 +569,84 @@ SUMMARY="$TMP/scenario10.summary"
 : > "$SUMMARY"
 PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
 PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
 GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$SCRIPT" > "$OUT" 2>&1
 RC=$?
 check "a platform that mounts only the old verify path exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
 check "the integrity row names every key the empty body is missing" "$(contains "$OUT" "missing required keys: valid checkedCount brokenLinks" && echo 0 || echo 1)"
 
+stop_server
+
+# --- Scenario 12: no access key -> user-scoped rows SKIP, run passes (#4290) --
+start_server "$(all_green_routes)"
+OUT="$TMP/scenario12.out"
+SUMMARY="$TMP/scenario12.summary"
+: > "$SUMMARY"
+PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="" \
+GITHUB_STEP_SUMMARY="$SUMMARY" \
+  bash "$SCRIPT" > "$OUT" 2>&1
+RC=$?
+check "no access key: the run still exits 0" "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "no access key: a ::notice:: names PLATFORM_SMOKE_ACCESS_KEY" \
+  "$(contains "$OUT" "::notice title=Platform smoke: user-scoped probes skipped::PLATFORM_SMOKE_ACCESS_KEY is not set" && echo 0 || echo 1)"
+check "no access key: all eight user-scoped rows are SKIP, none PASS" \
+  "$([ "$(grep -c 'SKIP (PLATFORM_SMOKE_ACCESS_KEY not set)' "$OUT")" -eq 8 ] \
+    && [ "$(grep -E '^(Analytics (health|trends|cost)|Audit (reports|log retention|integrity))' "$OUT" | grep -c 'PASS')" -eq 0 ] && echo 0 || echo 1)"
+check "no access key: the summary counts the skipped probes" \
+  "$(contains "$SUMMARY" "8 user-scoped probes skipped (not run)" && echo 0 || echo 1)"
+check "no access key: no sign-in and no user-scoped request was sent" \
+  "$(python3 -c 'import json,sys
+paths={json.loads(l)["path"].split("?",1)[0] for l in open(sys.argv[1])}
+bad=set(sys.argv[2].split())|{"/v1/auth/access-key"}
+sys.exit(0 if paths and not (paths & bad) else 1)' "$TMP/server.log" "$USER_PATHS" && echo 0 || echo 1)"
+check "no access key: the account-scoped probes still ran" \
+  "$(contains "$TMP/server.log" '"/v1/analytics/runs?limit=1"' && echo 0 || echo 1)"
+stop_server
+
+# --- Scenario 13: a refused access key fails the run (#4290) -----------------
+start_server "$(all_green_routes)"
+OUT="$TMP/scenario13.out"
+SUMMARY="$TMP/scenario13.summary"
+: > "$SUMMARY"
+PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="ng_live_WRONG" \
+GITHUB_STEP_SUMMARY="$SUMMARY" \
+  bash "$SCRIPT" > "$OUT" 2>&1
+RC=$?
+check "a refused access key exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
+check "a refused access key is an AUTH FAILURE on the sign-in" \
+  "$(contains "$OUT" "::error::AUTH FAILURE — Access-key sign-in" && echo 0 || echo 1)"
+check "a refused access key fails the user-scoped rows, never skips them" \
+  "$([ "$(grep -c 'FAIL (no session: the access-key sign-in returned 401)' "$OUT")" -eq 8 ] && not_contains "$OUT" "SKIP (" && echo 0 || echo 1)"
+check "a refused access key sends no user-scoped request" \
+  "$(python3 -c 'import json,sys
+paths={json.loads(l)["path"].split("?",1)[0] for l in open(sys.argv[1])}
+sys.exit(0 if not (paths & set(sys.argv[2].split())) else 1)' "$TMP/server.log" "$USER_PATHS" && echo 0 || echo 1)"
+stop_server
+
+# --- Scenario 14: a sign-in 200 without a token fails the run (#4290) -------
+ROUTES_NO_TOKEN=$(all_green_routes | python3 -c '
+import json, sys
+routes = json.load(sys.stdin)
+for r in routes:
+    if r["path"] == "/v1/auth/access-key":
+        r["body"] = {"status": "authorized"}
+print(json.dumps(routes))
+')
+start_server "$ROUTES_NO_TOKEN"
+OUT="$TMP/scenario14.out"
+PLATFORM_SMOKE_BASE_URL="http://127.0.0.1:${PORT}" \
+PLATFORM_SMOKE_API_KEY="$FAKE_TOKEN" \
+PLATFORM_SMOKE_ACCESS_KEY="$FAKE_ACCESS_KEY" \
+  bash "$SCRIPT" > "$OUT" 2>&1
+RC=$?
+check "a sign-in without an access_token exits non-zero" "$([ "$RC" -ne 0 ] && echo 0 || echo 1)"
+check "a sign-in without an access_token is reported" \
+  "$(contains "$OUT" "without an access_token" && echo 0 || echo 1)"
 stop_server
 
 # --- Scenario 11: the workflow is dispatch-only and targets production -----
@@ -569,6 +689,9 @@ check "the smoke workflow has NO schedule trigger (#1087)" \
 # shellcheck disable=SC2016 # a literal GitHub expression, not a shell one
 check "the workflow passes the production test account's API key" \
   "$(contains "$WF" 'PLATFORM_SMOKE_API_KEY: ${{ secrets.PLATFORM_SMOKE_API_KEY }}' && echo 0 || echo 1)"
+# shellcheck disable=SC2016 # a literal GitHub expression, not a shell one
+check "the workflow passes the test account's access key (#4290)" \
+  "$(contains "$WF" 'PLATFORM_SMOKE_ACCESS_KEY: ${{ secrets.PLATFORM_SMOKE_ACCESS_KEY }}' && echo 0 || echo 1)"
 check "the workflow no longer names the session-token secret" \
   "$(not_contains "$WF" PLATFORM_SMOKE_SESSION_TOKEN && echo 0 || echo 1)"
 check "the workflow targets no other deployment (#2401)" \
