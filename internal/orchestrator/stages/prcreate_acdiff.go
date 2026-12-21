@@ -828,6 +828,10 @@ func acSpanContent(s string) string {
 	}
 }
 
+// acSpanListRE matches text that is only code spans joined by commas: the
+// head of a serial list, which an Oxford ", and" continues.
+var acSpanListRE = regexp.MustCompile("^\\s*`[^`]+`(?:\\s*,\\s*`[^`]+`)*\\s*$")
+
 // splitACClauses splits on ", and" and ";" outside code spans, so each
 // predicate of a compound criterion is checked on its own.
 func splitACClauses(text string) []string {
@@ -841,6 +845,12 @@ func splitACClauses(text string) []string {
 			continue
 		}
 		if m := acClauseSplitRE.FindString(text[i:]); m != "" {
+			if strings.HasPrefix(m, ",") && acSpanListRE.MatchString(text[start:i]) &&
+				strings.HasPrefix(text[i+len(m):], "`") {
+				// "`A`, `B`, and `C` are removed" is one list, not two
+				// predicates (#4264).
+				continue
+			}
 			out = append(out, text[start:i])
 			start = i + len(m)
 			i = start - 1
@@ -1113,8 +1123,8 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 			// A removal check answers only half a mixed clause.
 			return acResult{}
 		}
-		if name, re, ok := acRemovalTarget(c); ok {
-			return acRemoved(name, re, d, c.Paths)
+		if r, ok := acRemovedAll(c, d); ok {
+			return r
 		}
 		if !acNegContentRE.MatchString(c.Prose) {
 			// The presence rules below would answer a removal inverted.
@@ -1789,9 +1799,9 @@ func acIsRemoval(c acClause) bool {
 // acRemovalTarget names what a removal clause asks to remove: a Go or Python
 // test, or a Go function written as a code span. A name written with a
 // trailing `*` (`TestCheckParity_*`) is a prefix. The regex is ERE-portable
-// because findDefinition also hands it to git grep.
-func acRemovalTarget(c acClause) (string, *regexp.Regexp, bool) {
-	span := preflight.ACRemovalSpan(c.Raw)
+// because findDefinition also hands it to git grep. span is one of the
+// clause's removal spans; an empty span has no target.
+func acRemovalTarget(c acClause, span string) (string, *regexp.Regexp, bool) {
 	if span == "" {
 		return "", nil, false
 	}
@@ -1826,6 +1836,51 @@ func acRemovalTarget(c acClause) (string, *regexp.Regexp, bool) {
 		return span, goDef(name, name != span), true
 	}
 	return "", nil, false
+}
+
+// acRemovedAll answers a removal clause over every span it names (#4264): any
+// span still present is unmet, any undecided span leaves the clause to the
+// judge, and only every span removed is met. It reports false when a span has
+// no target, so the caller falls through as it would for no target at all.
+func acRemovedAll(c acClause, d *ACDiff) (acResult, bool) {
+	spans := preflight.ACRemovalSpans(c.Raw)
+	if len(spans) == 0 {
+		return acResult{}, false
+	}
+	type target struct {
+		name string
+		re   *regexp.Regexp
+	}
+	targets := make([]target, 0, len(spans))
+	for _, span := range spans {
+		name, re, ok := acRemovalTarget(c, span)
+		if !ok {
+			return acResult{}, false
+		}
+		targets = append(targets, target{name, re})
+	}
+	var evidence, paths []string
+	undecided := false
+	for _, t := range targets {
+		r := acRemoved(t.name, t.re, d, c.Paths)
+		switch {
+		case r.ok && r.status == ACUnmet:
+			return r, true
+		case !r.ok:
+			undecided = true
+		default:
+			evidence = append(evidence, r.evidence)
+			for _, p := range r.paths {
+				if !slices.Contains(paths, p) {
+					paths = append(paths, p)
+				}
+			}
+		}
+	}
+	if undecided {
+		return acResult{}, true
+	}
+	return acAnswer(ACMet, strings.Join(evidence, "; "), paths...), true
 }
 
 // acRemoved answers a removal criterion (#3385). Absence on the branch is the
@@ -3901,16 +3956,30 @@ func acPathsPreservedOnMerge(c acClause, d *ACDiff) (bool, string) {
 	return true, fmt.Sprintf("%s untouched by %s", acList(c.Paths, 3), ShortRev(d.ToRev))
 }
 
-// acRemovedOnMerge answers a removal on a merged diff: met only when the span
-// existed at the first parent and is absent at the merge. A span that never
-// existed is not removed — it is undecidable, so unmet.
+// acRemovedOnMerge answers a removal on a merged diff: met only when every
+// span the clause names existed at the first parent and is absent at the merge
+// (#4264). The first span that fails decides it; a span that never existed is
+// not removed — it is undecidable, so unmet.
 func acRemovedOnMerge(c acClause, d *ACDiff) (bool, string) {
-	span := preflight.ACRemovalSpan(c.Raw)
-	if span == "" {
+	spans := preflight.ACRemovalSpans(c.Raw)
+	if len(spans) == 0 {
 		return false, "undecidable: no removal span"
 	}
+	evidence := make([]string, 0, len(spans))
+	for _, span := range spans {
+		ok, msg := acSpanRemovedOnMerge(c, d, span)
+		if !ok {
+			return false, msg
+		}
+		evidence = append(evidence, msg)
+	}
+	return true, strings.Join(evidence, "; ")
+}
+
+// acSpanRemovedOnMerge answers one removal span on a merged diff.
+func acSpanRemovedOnMerge(c acClause, d *ACDiff, span string) (bool, string) {
 	mode, pat, shown := "-F", span, span
-	if name, re, ok := acRemovalTarget(c); ok {
+	if name, re, ok := acRemovalTarget(c, span); ok {
 		mode, pat, shown = "-E", re.String(), name
 	}
 	from, found, err := acGitGrepRev(d.Workdir, d.FromRev, mode, pat, c.Paths)
