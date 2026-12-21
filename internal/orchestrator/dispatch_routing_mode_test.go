@@ -661,8 +661,8 @@ func writeExclusionsConfig(t *testing.T, dir, body string) {
 }
 
 // TestDispatchModelHonoursExcludedModels pins #2063's headline case: frontier
-// routes feature-dev at L/XL to Fable, and excluding claude-fable-5-1 lands it
-// on the strongest remaining rung (opus → claude-opus-5-5) instead.
+// routes feature-dev at L/XL to Fable, and excluding claude-fable-5-2 lands it
+// on the strongest remaining rung (opus → claude-opus-5-6) instead.
 //
 // Serial: sets the environment.
 func TestDispatchModelHonoursExcludedModels(t *testing.T) {
@@ -675,7 +675,7 @@ func TestDispatchModelHonoursExcludedModels(t *testing.T) {
 		t.Fatalf("frontier feature-dev without exclusions = %q, want fable", got)
 	}
 
-	writeExclusionsConfig(t, dir, "model_routing:\n  excluded_models: [claude-fable-5-1]\n")
+	writeExclusionsConfig(t, dir, "model_routing:\n  excluded_models: [claude-fable-5-2]\n")
 	if got := s.resolveDispatchModel(state.StageFeatureDev, 1, dir, "fable", routing.Decision{}, nil, "", routing.ModelLabelOverride{}); got != "opus" {
 		t.Fatalf("frontier feature-dev with Fable excluded = %q, want opus", got)
 	}
@@ -688,7 +688,7 @@ func TestDispatchModelHonoursExcludedModels(t *testing.T) {
 		t.Fatalf("PlannedStageModel with Fable excluded = %q, want opus", got)
 	}
 	// The dispatch gate lowers a mid-envelope excluded band too.
-	writeExclusionsConfig(t, dir, "model_routing:\n  excluded_models: [claude-opus-5-5]\n")
+	writeExclusionsConfig(t, dir, "model_routing:\n  excluded_models: [claude-opus-5-6]\n")
 	if got, err := eligibleDispatchModel(dir, state.StageFeatureValidate, "opus", ""); err != nil || got != "sonnet" {
 		t.Fatalf("eligibleDispatchModel(opus excluded) = %q, %v; want sonnet", got, err)
 	}

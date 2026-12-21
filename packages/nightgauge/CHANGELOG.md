@@ -9,8 +9,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Costs, efforts and skill guidance now match the models the Claude CLI runs:
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. If you exclude Fable with
+  `model_routing.excluded_models: [claude-fable-5-1]`, change it to
+  `claude-fable-5-2` (#4315).
+
 ### Fixed
 
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
 - The VS Code extension no longer sends a merge-queue removal into conflict
   recovery when only a quoted check, job or step name mentions a merge
   conflict. It now reads the refusal head, as the Go classifier does (#4296).

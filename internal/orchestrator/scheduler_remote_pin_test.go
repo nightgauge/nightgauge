@@ -250,7 +250,7 @@ func TestRemotePinContextBudgetRefusesInsteadOfReRouting(t *testing.T) {
 	s := newRefusalScheduler(root, runner)
 	item := types.BoardItem{Number: 1649, Repo: "nightgauge/nightgauge", ID: "item-1649"}
 	s.queue = []QueueItem{{Repo: item.Repo, IssueNumber: item.Number, Status: "processing",
-		RequestedAdapter: "claude", RequestedModel: "haiku"}}
+		RequestedAdapter: "claude", RequestedModel: "claude-haiku-4-5-20251001"}}
 	logs := captureLog(t, func() { s.runPipeline(context.Background(), item) })
 
 	if got := runner.count(state.StageIssuePickup); got != 0 {
@@ -264,7 +264,7 @@ func TestRemotePinContextBudgetRefusesInsteadOfReRouting(t *testing.T) {
 		t.Errorf("rec.TerminalFailureKind = %q, want %q", rec.TerminalFailureKind, TerminalKindContextWindowExceeded)
 	}
 	reason := rec.Stages[string(state.StageIssuePickup)].Error
-	for _, want := range []string{"context_window_exceeded", "pinned to haiku by a remote run request"} {
+	for _, want := range []string{"context_window_exceeded", "pinned to claude-haiku-4-5-20251001 by a remote run request"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("stage error = %q, want it to contain %q", reason, want)
 		}

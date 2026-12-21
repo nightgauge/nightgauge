@@ -14,6 +14,25 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **The four Claude bands are priced and adapted for the current models.**
+  The Claude CLI already runs its newest model for `opus`, `sonnet`, `haiku`
+  and `fable`; the registry now matches it with Claude Opus 5.6 ($4/$20 per
+  MTok), Sonnet 5.6 ($2/$10), Haiku 5.5 ($0.10/$0.50) and Fable 5.2 ($8/$40).
+  The models they replace stay registered, so past runs keep their prices. If
+  you exclude Fable with `model_routing.excluded_models: [claude-fable-5-1]`,
+  change it to `claude-fable-5-2`: the old id no longer covers the band.
+  - Opus 5.6 and Sonnet 5.6 declare the vendor's effort default, `medium`. The
+    built-in stage efforts are unchanged.
+  - Haiku now has an effort axis, so an effort you configure reaches its
+    stages. A Haiku 5.5 request over 100,000 prompt tokens bills 5x; a cost
+    derived from tokens does not show that, a CLI-reported one does.
+  - The skill overlays moved to the new ids, and the live judge defaults to
+    `claude-sonnet-5-6`.
+  - Through the OpenCode adapter, `opus` and `sonnet` dispatch the 5.5 models
+    until its pinned catalog lists 5.6 (#4315).
+
 ### Changed
 
 - `nightgauge followup materialize` files a run's unmatched follow-ups as one
@@ -25,6 +44,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
 - The VS Code extension no longer sends a merge-queue removal into conflict
   recovery when only a quoted check, job or step name mentions a merge
   conflict. It now reads the refusal head, as the Go classifier does (#4296).

@@ -72,6 +72,7 @@
       "context_window": 123456,
       "deprecated": false,
       "replacement": "zqxsentinel-replacement",
+      "opencode_fallback": "zqxsentinel-opencode-fallback",
       "recommended": false,
       "research_preview": false,
       "behavior": {

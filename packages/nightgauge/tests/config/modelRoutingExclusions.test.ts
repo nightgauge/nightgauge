@@ -15,7 +15,7 @@ describe("model_routing exclusions schema (#2063)", () => {
   it("accepts registry ids and effort levels; empty lists pass", () => {
     expect(
       ModelRoutingConfigSchema.safeParse({
-        excluded_models: ["claude-fable-5-1"],
+        excluded_models: ["claude-fable-5-2"],
         excluded_efforts: ["xhigh", "max"],
       }).success
     ).toBe(true);
@@ -27,7 +27,7 @@ describe("model_routing exclusions schema (#2063)", () => {
     expect(r.success).toBe(false);
     const msg = JSON.stringify(r.error?.issues);
     expect(msg).toContain("Unknown model id");
-    expect(msg).toContain("claude-fable-5-1");
+    expect(msg).toContain("claude-fable-5-2");
   });
 
   it("rejects an unknown effort and lists the ladder", () => {
@@ -39,11 +39,11 @@ describe("model_routing exclusions schema (#2063)", () => {
   it("flags a stage_models band pin that resolves to an excluded id", () => {
     const conflicts = exclusionPinConflicts({
       pipeline: { stage_models: { "feature-dev": "fable", "pr-create": "haiku" } },
-      model_routing: { excluded_models: ["claude-fable-5-1"] },
+      model_routing: { excluded_models: ["claude-fable-5-2"] },
     });
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0].path).toEqual(["pipeline", "stage_models", "feature-dev"]);
-    expect(conflicts[0].message).toContain("claude-fable-5-1");
+    expect(conflicts[0].message).toContain("claude-fable-5-2");
   });
 
   it("flags a stage_efforts pin naming an excluded effort", () => {
@@ -58,7 +58,7 @@ describe("model_routing exclusions schema (#2063)", () => {
   it("validateConfig surfaces the pin conflict as an error", () => {
     const r = validateConfig({
       pipeline: { stage_models: { "feature-dev": "fable" } },
-      model_routing: { excluded_models: ["claude-fable-5-1"] },
+      model_routing: { excluded_models: ["claude-fable-5-2"] },
     });
     expect(r.valid).toBe(false);
     expect(JSON.stringify(r.errors)).toContain("pipeline.stage_models.feature-dev");

@@ -556,7 +556,8 @@ export type DispatchModelResult = { ok: true; model: string } | { ok: false; err
  * an empty one returns `configuredModel`; a band is resolved against
  * `configuredModel`'s provider — a local provider returns `configuredModel`,
  * since the configured local model serves every band, and a hosted provider
- * returns `<provider>/<id>` for the registry model serving that band.
+ * returns `<provider>/<id>` for the registry model serving that band, or for
+ * its `opencode_fallback` while OpenCode's pinned catalog does not list it.
  * Anything else is an error: a bare id (a registry id included) is never
  * qualified to a provider, a provider with no model in the band cannot serve
  * it, and a band with no configured provider has none to resolve against.
@@ -601,7 +602,9 @@ export function dispatchModelFor(
   const { provider } = parseOpenCodeModel(configuredModel);
   if (isLocalProvider(provider)) return { ok: true, model: configuredModel };
   const m = getModelDescriptor(bandOrId, provider);
-  if (m && m.provider === provider) return { ok: true, model: `${configured.key}/${m.id}` };
+  if (m && m.provider === provider) {
+    return { ok: true, model: `${configured.key}/${m.opencode_fallback ?? m.id}` };
+  }
   return {
     ok: false,
     error:
