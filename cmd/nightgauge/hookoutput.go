@@ -120,6 +120,18 @@ func resolvePushGate() *config.PushGateConfig {
 	return cfg.Hooks.PushGateOrNil()
 }
 
+// resolveGatePolicy assembles the workflow gate's configuration: the
+// repository's hooks.push_gate, and hooks.allow_branch_force_delete from the
+// machine tier alone (#4284), so the switch applies in every repository,
+// including one with no .nightgauge/config.yaml, and no repository can turn it
+// on for the operator.
+func resolveGatePolicy() hooks.GatePolicy {
+	return hooks.GatePolicy{
+		PushGate:               resolvePushGate(),
+		AllowBranchForceDelete: config.MachineAllowsBranchForceDelete(),
+	}
+}
+
 func readHookInput(cmd *cobra.Command) []byte {
 	data, err := io.ReadAll(cmd.InOrStdin())
 	if err != nil {

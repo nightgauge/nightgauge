@@ -1457,7 +1457,10 @@ larger budget. Never `--paginate` a whole project-items connection.
 Pruning drops the remote-tracking ref that lets `-d` recognize a squash merge.
 After a prune, `-d` refuses, and since `git branch -D` is blocked by the
 destructive-operation guard, prune-first turns routine teardown into an operator
-ask. Delete the branch first, prune second.
+ask. Delete the branch first, prune second. An operator who wants `-D` available
+everywhere sets
+[`hooks.allow_branch_force_delete: true`](CONFIGURATION.md#hooksallow_branch_force_delete)
+in their machine-tier config; a repository's own config cannot turn it on.
 
 See [GIT_WORKFLOW.md § After Merge](GIT_WORKFLOW.md#after-merge) and
 `scripts/branch-merged-check.sh` for deciding whether a branch is safe to delete

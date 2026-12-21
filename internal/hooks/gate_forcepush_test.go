@@ -43,7 +43,7 @@ func gateWithPolicy(t *testing.T, cmd, cwd string, policy *config.PushGateConfig
 	t.Helper()
 	ti, _ := json.Marshal(BashToolInput{Command: cmd})
 	data, _ := json.Marshal(GateInput{ToolName: "Bash", ToolInput: ti, Cwd: cwd})
-	return EvaluateGateWithPushGate(data, config.SanitizationModeBlock, policy)
+	return EvaluateGateWithPolicy(data, config.SanitizationModeBlock, GatePolicy{PushGate: policy})
 }
 
 // TestBlockForcePushGate covers hooks.push_gate.block_force_push (#2124).
