@@ -14,6 +14,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- The skill configuration table now documents `pr.ci_check_timeout` in seconds,
+  unset by default, matching the code; it said minutes with a default of 10 (#4281).
+
 ### Changed
 
 - The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
