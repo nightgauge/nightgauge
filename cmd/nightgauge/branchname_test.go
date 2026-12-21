@@ -100,6 +100,7 @@ func epicBranchCheckout(t *testing.T) (*gitpkg.Service, string) {
 	gittest.Run(t, root, "commit", "-m", "seed")
 	remote := filepath.Join(t.TempDir(), "origin.git")
 	gittest.Run(t, root, "init", "--bare", remote)
+	gittest.DisarmReceiveMaintenance(t, remote)
 	gittest.Run(t, root, "remote", "add", "origin", remote)
 	gittest.Run(t, root, "push", "-q", "origin", "main")
 	gittest.Run(t, root, "push", "-q", "origin", "main:refs/heads/epic/20-unrelated-issue")

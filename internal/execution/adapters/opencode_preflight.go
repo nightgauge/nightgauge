@@ -199,6 +199,9 @@ const openCodeProbeMaxOutput = 4 << 20
 // repository.
 const openCodeDisableProjectConfig = "OPENCODE_DISABLE_PROJECT_CONFIG"
 
+// openCodeDisableFileWatcherEnv turns off opencode's file watchers (#4092).
+const openCodeDisableFileWatcherEnv = "OPENCODE_DISABLE_FILEWATCHER"
+
 // openCodeProbePlaceholder is the value a probe gives a provider variable in
 // place of the credential (OpenCodeProviderVars). OpenCode loads a catalog
 // provider when any one of its variables is set, whatever the value, and
@@ -274,7 +277,8 @@ func OpenCodeStandaloneArgs(args []string) []string {
 // (openCodeDisableFlags), OPENCODE_DISABLE_MODELS_FETCH among them,
 // OPENCODE_MODELS_PATH at the pinned models catalog, written into the probe's
 // directory on its first use (`--version` reads no catalog and gets none), and
-// OPENCODE_DISABLE_PROJECT_CONFIG (openCodeDisableProjectConfig). No
+// OPENCODE_DISABLE_PROJECT_CONFIG (openCodeDisableProjectConfig) and
+// OPENCODE_DISABLE_FILEWATCHER (openCodeDisableFileWatcherEnv). No
 // credential and no inherited OPENCODE_* variable reaches it.
 // providerVars, when given, are variables OpenCode's catalog binds to a model
 // provider (OpenCodeProviderVars), each set to a placeholder and never to its
@@ -327,6 +331,9 @@ func (p *OpenCodeProbe) Run(ctx context.Context, bin string, args []string, cont
 		env = append(env, openCodeModelsPathEnv+"="+OpenCodeModelsCatalogPath(p.root))
 	}
 	env = append(env, openCodeDisableProjectConfig+"=1")
+	// A probe lists and exits, so it needs no file watcher; concurrent
+	// probes serialize on the watchers' fs-events subscriptions (#4092).
+	env = append(env, openCodeDisableFileWatcherEnv+"=1")
 	for _, name := range providerVars {
 		env = append(env, name+"="+openCodeProbePlaceholder)
 	}

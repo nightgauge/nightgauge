@@ -277,6 +277,11 @@ func capACText(s string) string {
 // A non-blank, non-list line indented past the checkbox line's own indent and
 // directly under it (no blank line between) is a wrapped continuation: its
 // text joins the criterion with one space (#3297).
+//
+// A prose line ending in `:` (not HTML or a table row) after the open
+// section's first criterion is a lead-in (#4256): plain and numbered bullets
+// after it are reference material, not criteria. Checkboxes still count, and
+// only a heading ends the lead-in, not a blank line or later prose.
 func parseACs(body string) []acCriterion {
 	var out []acCriterion
 	seen := map[string]bool{}
@@ -290,6 +295,10 @@ func parseACs(body string) []acCriterion {
 	// boxIdx, ended by a blank line, list item, heading or fence. boxIndent is
 	// that checkbox line's own leading indent; a continuation is deeper.
 	proseIdx, boxIndent := -1, 0
+	// leadIn is set by a prose lead-in (`Closed file list:`) after the open
+	// section's first criterion; the plain and numbered bullets under it are
+	// reference material, not criteria (#4256). A heading clears both.
+	leadIn, sawCriterion := false, false
 	for _, line := range stripDetailsBlocks(strings.Split(body, "\n")) {
 		line = strings.TrimRight(line, "\r")
 		if fence.step(line) {
@@ -307,6 +316,7 @@ func parseACs(body string) []acCriterion {
 				sectionLevel = 0
 			}
 			itemCol, joinIdx, boxIdx, proseIdx = 0, -1, -1, -1
+			leadIn, sawCriterion = false, false
 			continue
 		}
 		checkbox := checkboxRE.FindStringSubmatch(line)
@@ -355,6 +365,9 @@ func parseACs(body string) []acCriterion {
 			if item != nil && strings.TrimSpace(item[2]) == "" {
 				item = nil
 			}
+			if leadIn {
+				item = nil
+			}
 		}
 		trimmed := strings.TrimSpace(line)
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
@@ -387,6 +400,9 @@ func parseACs(body string) []acCriterion {
 				box, text = b[1], b[2]
 			}
 		} else {
+			if sectionLevel > 0 && checkbox == nil && sawCriterion && isACLeadIn(trimmed) {
+				leadIn = true
+			}
 			continue
 		}
 		joinIdx = -1
@@ -396,6 +412,9 @@ func parseACs(body string) []acCriterion {
 		}
 		text = capACText(text)
 		key := NormalizeACText(text)
+		if sectionLevel > 0 {
+			sawCriterion = true
+		}
 		if seen[key] {
 			if checkbox != nil {
 				for i := range out {
@@ -421,6 +440,14 @@ func parseACs(body string) []acCriterion {
 		out = append(out, acCriterion{index: len(out), text: text, state: state})
 	}
 	return out
+}
+
+// isACLeadIn reports whether a trimmed prose line introduces reference
+// bullets (`Closed file list:`) rather than criteria (#4256, #3947): it ends
+// in a colon and is not HTML or a table row.
+func isACLeadIn(trimmed string) bool {
+	return strings.HasSuffix(trimmed, ":") &&
+		!strings.HasPrefix(trimmed, "<") && !strings.HasPrefix(trimmed, "|")
 }
 
 // acRule is one entry in the first-match rule library. applies returns
@@ -721,7 +748,7 @@ var (
 // marks prose where a test covers the removal ("`TestX` covers the deleted
 // case"); it is matched with code spans stripped, so a span cannot veto it.
 var (
-	acRemovalRE = regexp.MustCompile("(?i)`[^`]+`\\s+(?:(?:tests?|functions?|methods?|helpers?|types?|symbols?|files?|cases?)\\s+)?(?:(?:(?:is|are|was|were|gets?|has been|have been|is being)\\s+)?(?:fully\\s+|also\\s+)?(?:removed|deleted|dropped|gone)|no longer (?:exists?|defined|present))\\b" +
+	acRemovalRE = regexp.MustCompile("(?i)`[^`]+`\\s+(?:(?:tests?|functions?|methods?|helpers?|types?|symbols?|files?|cases?)\\s+)?(?:(?:(?:is|are|was|were|gets?|has been|have been|is being)\\s+)?(?:fully\\s+|also\\s+)?(?:removed|deleted|dropped|gone)|(?:(?:is|are|was|were|has been|have been)\\s+)?no longer (?:exists?|defined|present))\\b" +
 		"|(?:^|[.;:]\\s*|\\band\\s+)(?:remove|delete|drop)s?\\s+(?:the\\s+)?(?:\\w+\\s+)?`")
 	acRemovalCoverRE = regexp.MustCompile(`(?i)\b(?:covers?|pass(?:es)?|asserts?|verif(?:y|ies)|exercises?)\b`)
 	acCodeSpanRE     = regexp.MustCompile("`[^`]*`")
@@ -751,32 +778,84 @@ func acCoverVetoes(text string) bool {
 	return acRemovalCoverRE.MatchString(prose)
 }
 
-// ACRemovalSpan returns the code span a removal criterion asks to remove: the
-// span the removal verb governs, not the criterion's first span. "Add `TestNew`
-// and remove `TestOld`" names `TestOld`. It returns "" when no removal matches.
-func ACRemovalSpan(text string) string {
+// ACRemovalSpans returns the code spans a removal criterion asks to remove:
+// the span the removal verb governs plus the spans listed with it (#4264), in
+// text order. "Add `TestNew` and remove `TestOld`" names only `TestOld`;
+// "`A` and `B` are removed" names both. The list joins through ",", ", and" or
+// " and" directly before a span, and stops at the first other word, so
+// "`A` stays and `B` is deleted" names only `B`. A negated removal ("no `X`
+// remains") names its first span. It returns nil when no removal matches.
+func ACRemovalSpans(text string) []string {
 	if !ACAsksRemoval(text) {
-		return ""
+		return nil
 	}
 	loc := acRemovalRE.FindStringIndex(text)
-	if loc == nil {
-		negated := acNegatedRemovals(text)
-		if len(negated) == 0 {
-			return ""
+	negated := loc == nil
+	if negated {
+		nl := acNegatedRemovals(text)
+		if len(nl) == 0 {
+			return nil
 		}
-		loc = negated[0]
+		loc = nl[0]
 	}
 	m := text[loc[0]:loc[1]]
 	if strings.HasSuffix(m, "`") {
 		rest := text[loc[1]:]
-		if end := strings.IndexByte(rest, '`'); end >= 0 {
-			return rest[:end]
+		end := strings.IndexByte(rest, '`')
+		if end < 0 {
+			return nil
 		}
-		return ""
+		spans := []string{rest[:end]}
+		rest = rest[end+1:]
+		for !negated {
+			sm := acSpanListNextRE.FindStringSubmatch(rest)
+			if sm == nil {
+				break
+			}
+			spans = appendUniqueSpan(spans, sm[1])
+			rest = rest[len(sm[0]):]
+		}
+		return spans
 	}
 	start := strings.IndexByte(m, '`')
 	end := strings.IndexByte(m[start+1:], '`')
-	return m[start+1 : start+1+end]
+	spans := []string{m[start+1 : start+1+end]}
+	before := text[:loc[0]+start]
+	for !negated {
+		sm := acSpanListPrevRE.FindStringSubmatchIndex(before)
+		if sm == nil {
+			break
+		}
+		name := before[sm[2]:sm[3]]
+		if !containsSpan(spans, name) {
+			spans = append([]string{name}, spans...)
+		}
+		before = before[:sm[0]]
+	}
+	return spans
+}
+
+// acSpanListNextRE and acSpanListPrevRE step through a list of code spans
+// joined only by separators, forwards and backwards.
+var (
+	acSpanListNextRE = regexp.MustCompile("^(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)`([^`]+)`")
+	acSpanListPrevRE = regexp.MustCompile("`([^`]+)`(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)$")
+)
+
+func containsSpan(spans []string, s string) bool {
+	for _, x := range spans {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueSpan(spans []string, s string) []string {
+	if containsSpan(spans, s) {
+		return spans
+	}
+	return append(spans, s)
 }
 
 // ACAsksAddition reports whether a criterion, code spans aside, also asks for

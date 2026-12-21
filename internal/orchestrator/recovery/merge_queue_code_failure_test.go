@@ -218,3 +218,43 @@ func TestDefaultRegistry_InfraExhaustedIsNotRecovered(t *testing.T) {
 		})
 	}
 }
+
+// A base failure (#3979) is not the PR's: neither the feature-dev rewind nor
+// any generic pr-merge recovery may run on it.
+func TestDefaultRegistry_BaseFailureIsNotRecovered(t *testing.T) {
+	ws := layouttest.Repo(t)
+	reg := Default(ws, nil, nil)
+	v := pmstages.MergeGroupVerdict{Class: pmstages.MergeGroupCode, Job: "Go build & test", Step: "Test"}
+	reason := pmstages.MergeQueueBaseFailureReason(v, pmstages.OtherRunFailure{RunID: 9, URL: "https://github.com/o/r/actions/runs/9", Event: "merge_group"})
+	for name, f := range map[string]StageFailure{
+		"by reason": {Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: ws,
+			IssueNumber: codeFailureIssue, PRNumber: 3194, StageError: "pr-merge refused: " + reason},
+		"by terminal kind": {Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: ws,
+			IssueNumber: codeFailureIssue, PRNumber: 3194, TerminalKind: "merge_queue_base_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if res, ok := reg.TryRecover(context.Background(), f, 0); ok {
+				t.Fatalf("recovery %s ran on a base failure: %+v", res.Action, res)
+			}
+			if NewMergeQueueCodeFailure().Matches(f) {
+				t.Error("the code-failure rewind matches a base failure")
+			}
+		})
+	}
+}
+
+// The base-failure skip is pr-merge's alone (#3979): another stage carrying
+// the reason or kind is not declined by it.
+func TestIsMergeQueueBaseFailure_OnlyPrMerge(t *testing.T) {
+	for _, f := range []StageFailure{
+		{Stage: state.StageFeatureDev, TerminalKind: "merge_queue_base_failed"},
+		{Stage: state.StageFeatureDev, StageError: pmstages.ReasonMergeQueueBaseFailure + ": base failure"},
+	} {
+		if isMergeQueueBaseFailure(f) {
+			t.Errorf("isMergeQueueBaseFailure(%+v) = true for a stage other than pr-merge", f)
+		}
+	}
+	if !isMergeQueueBaseFailure(StageFailure{Stage: state.StagePRMerge, TerminalKind: "merge_queue_base_failed"}) {
+		t.Error("pr-merge's base failure kind was not recognised")
+	}
+}

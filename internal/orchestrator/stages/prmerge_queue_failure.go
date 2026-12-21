@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/ci"
@@ -50,6 +51,9 @@ const (
 	DefaultQueueInfraRetries = config.MergeQueueInfraRetries
 	// DefaultQueueInfraRetryDelay is the wait before each re-enqueue.
 	DefaultQueueInfraRetryDelay = config.MergeQueueInfraRetryDelay
+	// DefaultQueueBaseLookback is how far back a code removal looks for the
+	// same job and step failing in another run (#3979).
+	DefaultQueueBaseLookback = config.MergeQueueBaseFailureLookback
 )
 
 // MergeGroupJobResult is one failed merge-group job with its steps, in
@@ -373,4 +377,138 @@ func writeMergeQueueFailureRecord(workdir string, rec MergeQueueFailureRecord) e
 	}
 	_, err = layout.WriteClassFile(workdir, layout.ClassPipeline, MergeQueueFailureFile(rec.IssueNumber), bytes.NewReader(data))
 	return err
+}
+
+// maxBaseFailureCandidates bounds the failed runs FindBaseFailure inspects,
+// so one removal costs at most that many job reads and compares (#3979).
+const maxBaseFailureCandidates = 20
+
+// OtherRunFailure is another workflow run that failed in the same job and
+// step as a merge-group removal (#3979).
+type OtherRunFailure struct {
+	RunID int64
+	URL   string
+	Event string
+}
+
+// FindBaseFailure looks for positive evidence that a code removal is not the
+// PR's own failure (#3979): another completed run of the same workflow, in
+// runs, that failed in v's job and step. A candidate is a run other than
+// v.RunID with conclusion failure or timed_out that is either a push to
+// baseRef or a merge group whose head does not contain prHead (so this PR's
+// own earlier merge groups never count). A job matches when its name is v.Job
+// and its first failed step is named v.Step.
+//
+// It fails safe toward code: a jobs read or a containment check that errors
+// skips that run, so an error only ever removes evidence. At most
+// maxBaseFailureCandidates candidates are inspected. Listing the runs is the
+// caller's, and a listing error keeps the code verdict there.
+func FindBaseFailure(v MergeGroupVerdict, prNumber int, prHead, baseRef string, runs []github.WorkflowRun,
+	jobs func(runID int64) ([]github.WorkflowRunJob, error),
+	contains func(ancestor, head string) (bool, error)) (OtherRunFailure, bool) {
+	if jobs == nil || contains == nil || v.Job == "" || v.Step == "" || prHead == "" {
+		return OtherRunFailure{}, false
+	}
+	inspected := 0
+	for _, run := range runs {
+		if inspected >= maxBaseFailureCandidates {
+			break
+		}
+		if run.ID == 0 || run.ID == v.RunID {
+			continue
+		}
+		switch strings.ToLower(run.Conclusion) {
+		case "failure", "timed_out":
+		default:
+			continue
+		}
+		switch run.Event {
+		case "push":
+			if baseRef == "" || run.HeadBranch != baseRef {
+				continue
+			}
+		case "merge_group":
+			if run.HeadSHA == "" {
+				continue
+			}
+		default:
+			continue
+		}
+		inspected++
+		list, err := jobs(run.ID)
+		if err != nil {
+			log.Printf("pr-merge: base-failure lookup: reading the jobs of run %d failed, not counting it: %v", run.ID, err)
+			continue
+		}
+		if !failedInStep(list, v.Job, v.Step) {
+			continue
+		}
+		if run.Event == "merge_group" && isOwnMergeGroupBranch(run.HeadBranch, prNumber) {
+			continue
+		}
+		// Only a matching merge group pays for the compare: one that
+		// contains this PR's head is this PR's own earlier attempt.
+		if run.Event == "merge_group" {
+			in, err := contains(prHead, run.HeadSHA)
+			if err != nil {
+				log.Printf("pr-merge: base-failure lookup: comparing merge group %s with PR head %s failed, not counting run %d: %v",
+					run.HeadSHA, prHead, run.ID, err)
+				continue
+			}
+			if in {
+				continue
+			}
+		}
+		return OtherRunFailure{RunID: run.ID, URL: run.HTMLURL, Event: run.Event}, true
+	}
+	return OtherRunFailure{}, false
+}
+
+// isOwnMergeGroupBranch reports whether a merge-group head branch
+// (gh-readonly-queue/<base>/pr-<N>-<sha>) names PR prNumber. It catches this
+// PR's earlier attempts at an older head, which the containment check misses
+// once a rewind has pushed a new head (#3979).
+func isOwnMergeGroupBranch(branch string, prNumber int) bool {
+	if prNumber <= 0 || !strings.HasPrefix(branch, "gh-readonly-queue/") {
+		return false
+	}
+	return strings.Contains(branch, fmt.Sprintf("/pr-%d-", prNumber))
+}
+
+// failedInStep reports whether a job named job in jobs failed first in step.
+func failedInStep(jobs []github.WorkflowRunJob, job, step string) bool {
+	for _, j := range jobs {
+		if j.Name != job {
+			continue
+		}
+		if name, ok := firstFailedStep(j.Steps); ok && name == step {
+			return true
+		}
+	}
+	return false
+}
+
+// firstFailedStep is the name of the first step that failed or timed out, the
+// same step classifyMergeGroupJob decides on.
+func firstFailedStep(steps []github.WorkflowRunStep) (string, bool) {
+	for _, s := range steps {
+		switch strings.ToLower(s.Conclusion) {
+		case "failure", "timed_out":
+			return s.Name, true
+		}
+	}
+	return "", false
+}
+
+// MergeQueueBaseFailureReason is the refusal when a code removal's job and
+// step also failed in another run that does not contain the PR (#3979). It
+// maps to the non-fault merge_queue_base_failed terminal kind and never
+// carries MergeQueueCodeFailureMarker, so no recovery rewinds to feature-dev.
+func MergeQueueBaseFailureReason(v MergeGroupVerdict, o OtherRunFailure) string {
+	ref := o.URL
+	if ref == "" {
+		ref = fmt.Sprintf("run %d", o.RunID)
+	}
+	return fmt.Sprintf("%s: base failure: job %q step %q also failed in %s (%s); the PR needs no change",
+		ReasonMergeQueueBaseFailure, v.Job, v.Step, ref, o.Event)
 }

@@ -198,11 +198,7 @@ describe("parseAcceptanceCriteria", () => {
       ["a", "b"],
     ],
     ["first item at 3 spaces counts", "## Acceptance Criteria\n   1. lone\n", ["lone"]],
-    [
-      "unindented line ends the item",
-      "## Acceptance Criteria\n1. a\nNotes:\n   1. b\n",
-      ["a", "b"],
-    ],
+    ["unindented line ends the item", "## Acceptance Criteria\n1. a\nNotes\n   1. b\n", ["a", "b"]],
     ["heading ends the item", "## Acceptance Criteria\n1. a\n### More\n   1. b\n", ["a", "b"]],
   ])("numbered sub-steps: %s", (_name, body, want) => {
     expect(parseAcceptanceCriteria(body).map((a) => a.text)).toEqual(want);
@@ -340,5 +336,47 @@ describe("parseAcceptanceCriteria", () => {
     const got = parseAcceptanceCriteria(body).map((a) => a.text);
     expect(Date.now() - start).toBeLessThan(1000);
     expect(got).toEqual(["x", "y", "z"]);
+  });
+
+  // #4256: bullets after a prose lead-in ending in `:` are reference
+  // material. Byte-identical to the Go fixture; same expected texts.
+  it("skips reference bullets after a lead-in (#4256)", () => {
+    const body = readFileSync(join(__dirname, "fixtures", "issue-4256-body.md"), "utf8");
+    expect(parseAcceptanceCriteria(body).map((c) => c.text)).toEqual([
+      "First checkbox criterion",
+      "Second checkbox criterion",
+      "Plain bullet criterion",
+      "Box after lead-in",
+      "Part B plain bullet",
+    ]);
+  });
+
+  it.each([
+    [
+      "intro before first criterion",
+      "## Acceptance Criteria\n\nThe change must:\n\n1. alpha\n2. beta\n",
+      ["alpha", "beta"],
+    ],
+    ["lead-in without blank line", "## Acceptance Criteria\n\n- [ ] A\nFiles:\n- `a.go`\n", ["A"]],
+    ["bullets under heading", "## Acceptance Criteria\n- alpha\n- beta\n", ["alpha", "beta"]],
+    [
+      "non-colon prose",
+      "## Acceptance Criteria\n\n- alpha\n\nSome prose.\n\n- beta\n",
+      ["alpha", "beta"],
+    ],
+    ["html line", "## Acceptance Criteria\n\n- alpha\n\n<b>Files:\n\n- beta\n", ["alpha", "beta"]],
+    [
+      "table row",
+      "## Acceptance Criteria\n\n- alpha\n\n| key | value:\n\n- beta\n",
+      ["alpha", "beta"],
+    ],
+    ["numbered sub-item under lead-in", "## Acceptance Criteria\n1. a\nNotes:\n   1. b\n", ["a"]],
+    [
+      "heading reset",
+      "## Acceptance Criteria\n\n- alpha\n\nFiles:\n\n- `x`\n\n## Acceptance Criteria 2\n\n- beta\n",
+      ["alpha", "beta"],
+    ],
+  ])("lead-in case: %s (#4256)", (_name, body, want) => {
+    expect(parseAcceptanceCriteria(body).map((c) => c.text)).toEqual(want);
   });
 });

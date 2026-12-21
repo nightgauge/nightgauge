@@ -62,8 +62,8 @@ fi
 ```bash
 # ONE bounded 90s chunk per Bash call (#187) — a 10-minute wait is SIGTERMed
 # by the tool budget. Exit 2 = still pending: re-run this block in a NEW Bash
-# call while the cumulative budget (NIGHTGAUGE_PR_CI_CHECK_TIMEOUT minutes,
-# default 10) remains.
+# call while the cumulative budget (NIGHTGAUGE_PR_CI_CHECK_TIMEOUT seconds,
+# unset keeps the built-in budget) remains.
 CI_RESULT=$("${NIGHTGAUGE_BIN:-nightgauge}" ci wait "$PR_NUMBER" --timeout-secs 90 --json 2>/dev/null) || true
 
 # Re-check PR state after CI wait: the PR may have been merged out-of-band

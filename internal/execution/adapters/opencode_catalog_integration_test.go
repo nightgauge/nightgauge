@@ -90,6 +90,11 @@ func openCodeModelsFrom(t *testing.T, path string, catalog []byte, content strin
 		env = append(env, flag+"=1")
 	}
 	env = append(env, openCodeDisableProjectConfig+"=1")
+	// `models` lists and exits, so it needs no file watcher. On macOS each
+	// process subscribes fs-events watchers at boot, and concurrent probes
+	// serialize on them: measured on 2.3.2, 15 concurrent probes took 31 s
+	// with the watcher and 2.1 s without, listing the same models (#4092).
+	env = append(env, openCodeDisableFileWatcherEnv+"=1")
 	if catalog != nil {
 		if err := os.WriteFile(OpenCodeModelsCatalogPath(dir), catalog, 0o600); err != nil {
 			t.Fatal(err)

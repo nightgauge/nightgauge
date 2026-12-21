@@ -18,6 +18,7 @@ func forcePushFixture(t *testing.T) (repo, detached, onMain string) {
 	remote := filepath.Join(root, "remote.git")
 	seed := filepath.Join(root, "seed")
 	run(root, "init", "-q", "--bare", "-b", "main", remote)
+	gittest.DisarmReceiveMaintenance(t, remote)
 	run(root, "init", "-q", "-b", "main", seed)
 	run(seed, "commit", "-q", "--allow-empty", "-m", "init")
 	run(seed, "remote", "add", "origin", remote)

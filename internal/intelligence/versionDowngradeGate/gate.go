@@ -22,8 +22,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/Masterminds/semver/v3"
 )
 
 // EnforcementMode controls how the gate reacts when a downgrade is detected.
@@ -447,16 +445,16 @@ func isRangeMinDowngrade(oldRange, newRange string) bool {
 //   - "1.x" / "1.*" → 1.0.0
 //   - "*", "x", "" → unparseable (returns false)
 //
-// The returned semver.Version is always stripped of prerelease/build metadata
+// The returned version is always stripped of prerelease/build metadata
 // so comparisons compare on (Major, Minor, Patch) only.
-func minVersionFromRange(rangeExpr string) (*semver.Version, bool) {
+func minVersionFromRange(rangeExpr string) (version, bool) {
 	r := strings.TrimSpace(rangeExpr)
 	if r == "" || r == "*" || strings.EqualFold(r, "x") || strings.EqualFold(r, "latest") {
-		return nil, false
+		return version{}, false
 	}
 	// Handle workspace, file, npm:, git:, http: protocols — out of scope.
 	if strings.ContainsAny(r, ":") && !strings.HasPrefix(r, ">=") && !strings.HasPrefix(r, ">") {
-		return nil, false
+		return version{}, false
 	}
 
 	// Hyphen ranges: "1.2.3 - 2.3.4" → leftmost.
@@ -472,7 +470,7 @@ func minVersionFromRange(rangeExpr string) (*semver.Version, bool) {
 			return v, true
 		}
 	}
-	return nil, false
+	return version{}, false
 }
 
 // splitRangeTokens splits a range expression on "||" and whitespace.
@@ -486,34 +484,27 @@ func splitRangeTokens(r string) []string {
 // stripping leading operators. Upper-bound-only tokens (<, <=) are skipped.
 var operatorPrefix = regexp.MustCompile(`^(>=|<=|>|<|=|\^|~|v)`)
 
-func versionFromConstraint(tok string) (*semver.Version, bool) {
+func versionFromConstraint(tok string) (version, bool) {
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
-		return nil, false
+		return version{}, false
 	}
 	// Reject upper-bound operators outright.
 	if strings.HasPrefix(tok, "<") {
-		return nil, false
+		return version{}, false
 	}
 	stripped := operatorPrefix.ReplaceAllString(tok, "")
 	stripped = strings.TrimSpace(stripped)
 	if stripped == "" {
-		return nil, false
+		return version{}, false
 	}
-	// Replace x/X wildcards with 0 so semver can parse.
+	// Replace x/X wildcards with 0 so parseVersion can parse.
 	stripped = strings.ReplaceAll(stripped, ".x", ".0")
 	stripped = strings.ReplaceAll(stripped, ".X", ".0")
 	stripped = strings.ReplaceAll(stripped, ".*", ".0")
-	v, err := semver.NewVersion(stripped)
-	if err != nil {
-		return nil, false
-	}
-	// Drop prerelease/build metadata so comparisons are on (Major, Minor, Patch).
-	cleaned, err := semver.NewVersion(fmt.Sprintf("%d.%d.%d", v.Major(), v.Minor(), v.Patch()))
-	if err != nil {
-		return nil, false
-	}
-	return cleaned, true
+	// parseVersion drops prerelease/build metadata, so comparisons are on
+	// (Major, Minor, Patch).
+	return parseVersion(stripped)
 }
 
 // decodeJSONLenient decodes JSON allowing extra fields. tsconfigs occasionally

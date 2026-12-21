@@ -77,6 +77,7 @@ func setupCleanupSweepRepo(t *testing.T) cleanupSweepRepo {
 	// Cloning rather than pushing main keeps the repository's own push guard
 	// out of the fixture.
 	gitIn(t, root, "clone", "--bare", primary, origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	gitIn(t, primary, "remote", "add", "origin", origin)
 	gitIn(t, primary, "fetch", "origin")
 

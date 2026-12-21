@@ -101,11 +101,18 @@ var (
 	checkboxHeadRe = regexp.MustCompile(`^[-*+]\s+\[[ xX]\]`)
 )
 
-// issueCriteria returns every checkbox in the issue body plus the numbered and
-// plain list items under an "Acceptance criteria" heading, in document order.
-// Items inside code fences are ignored; numbered and plain items inside
-// <details> blocks are ignored too (checkboxes there still count, as
-// acparse.List counts them).
+// issueCriteria returns every checkbox outside <details> in the issue body plus
+// the numbered and plain list items under an "Acceptance criteria" heading, in
+// document order. Items inside code fences are ignored; every item inside a
+// <details> block, checkbox or not, is ignored too: those blocks hold archived
+// copies such as issue-refine's original issue (#4257). Kept boxes keep their
+// acparse.List Index. Once the section has produced a criterion, a top-level
+// prose paragraph such as "Closed file list:" introduces a reference
+// list rather than more criteria, so numbered and plain items after it are
+// ignored until the next heading (#3947). Prose before the first criterion
+// ("The change must:") is an introduction and does not stop collection; a
+// lazy continuation line, a thematic break, a table row and an HTML line are
+// never lead-ins.
 func issueCriteria(body string) []issueCriterion {
 	boxes := acparse.List(body)
 	boxAt := make(map[int]acparse.Item, len(boxes))
@@ -114,13 +121,17 @@ func issueCriteria(body string) []issueCriterion {
 	}
 	var out []issueCriterion
 	lines := strings.Split(body, "\n")
-	inFence, details := false, 0
-	acLevel := 0 // heading level of the open Acceptance criteria section; 0 = none
+	inFence := false
+	archived := detailsLines(lines)
+	// acLevel is the heading level of the open Acceptance criteria section; 0 = none.
+	acLevel := 0
+	// sawCriterion: the open section has produced a criterion. leadIn: a prose
+	// paragraph followed it. prevBlank: the previous line was blank.
+	sawCriterion, leadIn, prevBlank := false, false, true
 	for i, raw := range lines {
-		if b, ok := boxAt[i]; ok {
-			out = append(out, issueCriterion{Text: b.Text, Checked: b.Checked, Box: true, Index: b.Index})
-			continue
-		}
+		blank := strings.TrimSpace(raw) == ""
+		paragraphStart := prevBlank
+		prevBlank = blank
 		line := strings.TrimRight(raw, "\r")
 		if fenceLineRe.MatchString(line) {
 			inFence = !inFence
@@ -129,13 +140,20 @@ func issueCriteria(body string) []issueCriterion {
 		if inFence {
 			continue
 		}
-		lower := strings.ToLower(line)
-		details += strings.Count(lower, "<details") - strings.Count(lower, "</details>")
-		if details < 0 {
-			details = 0
+		if b, ok := boxAt[i]; ok {
+			// A box inside <details> is an archived copy (issue-refine's
+			// "Original Issue"), not a live criterion (#4257).
+			if !archived[i] {
+				out = append(out, issueCriterion{Text: b.Text, Checked: b.Checked, Box: true, Index: b.Index})
+				if acLevel > 0 {
+					sawCriterion = true
+				}
+			}
+			continue
 		}
 		if m := headingRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 			level := len(m[1])
+			sawCriterion, leadIn = false, false
 			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m[2])), acceptanceHeadingWord) {
 				acLevel = level
 			} else if acLevel > 0 && level <= acLevel {
@@ -143,18 +161,38 @@ func issueCriteria(body string) []issueCriterion {
 			}
 			continue
 		}
-		if acLevel == 0 || details > 0 || line != strings.TrimLeft(line, " \t") {
+		if acLevel == 0 || archived[i] || line != strings.TrimLeft(line, " \t") {
 			continue
 		}
 		t := strings.TrimSpace(line)
 		if checkboxHeadRe.MatchString(t) {
 			continue
 		}
-		if m := listItemRe.FindStringSubmatch(t); m != nil && strings.TrimSpace(m[1]) != "" {
+		m := listItemRe.FindStringSubmatch(t)
+		if m == nil {
+			if sawCriterion && paragraphStart && isLeadInProse(t) {
+				leadIn = true
+			}
+			continue
+		}
+		if !leadIn && strings.TrimSpace(m[1]) != "" {
 			out = append(out, issueCriterion{Text: strings.TrimSpace(m[1])})
+			sawCriterion = true
 		}
 	}
 	return out
+}
+
+var thematicBreakRe = regexp.MustCompile(`^([-*_])(\s*[-*_])*$`)
+
+// isLeadInProse reports whether a trimmed, unindented, non-list line is prose
+// that can introduce a reference list. Blank lines, HTML (<details>, <summary>,
+// comments), table rows and thematic breaks are structure, not prose.
+func isLeadInProse(t string) bool {
+	if t == "" || strings.HasPrefix(t, "<") || strings.HasPrefix(t, "|") {
+		return false
+	}
+	return !thematicBreakRe.MatchString(t)
 }
 
 var spaceRe = regexp.MustCompile(`\s+`)
@@ -355,4 +393,43 @@ func RecordedCriterionMatches(criterion, recorded string) bool {
 func RemainingCriteria(issueBody, prBody string) (remaining []string, found bool) {
 	plan := computeRemainder(issueBody, prBody, nil)
 	return plan.Remaining, plan.Found
+}
+
+// detailsLines reports, per line, whether it sits inside a closed <details>
+// block outside code fences (#4257). Only a line that starts with the tag opens
+// a block, so a criterion naming `<details>` in inline code opens nothing; a
+// closing tag counts anywhere on its line. A block with no closing tag hides
+// nothing, as preflight.stripDetailsBlocks keeps it whole: hiding a live box risks
+// closing an issue whose criterion is unmet.
+func detailsLines(lines []string) []bool {
+	out := make([]bool, len(lines))
+	inFence, depth, start := false, 0, 0
+	for i, raw := range lines {
+		line := strings.TrimRight(raw, "\r")
+		if fenceLineRe.MatchString(line) {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(lower, "<details") {
+			if depth == 0 {
+				start = i
+			}
+			depth += strings.Count(lower, "<details")
+		}
+		if depth == 0 {
+			continue
+		}
+		depth -= strings.Count(lower, "</details>")
+		if depth <= 0 {
+			depth = 0
+			for j := start; j <= i; j++ {
+				out[j] = true
+			}
+		}
+	}
+	return out
 }

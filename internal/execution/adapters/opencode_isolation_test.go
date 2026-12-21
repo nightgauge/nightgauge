@@ -1349,11 +1349,35 @@ func TestOpenCodePrepareRunRoot(t *testing.T) {
 }
 
 // TestOpenCodeWithholdsNightgaugeEnv: the opencode child inherits only the
-// NIGHTGAUGE_* names in OpenCodeNightgaugeEnvAllow, plus one its per-run
-// config references as {env:NAME} (#1657). Other namespaces are not decided
-// here, and the adapter's hook applies both rules.
+// NIGHTGAUGE_* names in OpenCodeNightgaugeEnvAllow, plus one the operator's
+// part of its per-run config references as {env:NAME} (#1657). A reference in
+// the repository-sourced "mcp" block keeps nothing (#4261). Other namespaces
+// are not decided here, and the adapter's hook applies both rules.
 func TestOpenCodeWithholdsNightgaugeEnv(t *testing.T) {
-	content := `{"mcp":{"n":{"headers":{"Authorization":"Bearer {env:NIGHTGAUGE_MCP_TOKEN}"}}}}`
+	content := `{"provider":{"p":{"options":{"apiKey":"{env:NIGHTGAUGE_LLM_KEY}"}}},` +
+		`"mcp":{"n":{"headers":{"Authorization":"Bearer {env:NIGHTGAUGE_MCP_TOKEN}"}}}}`
+	for _, tc := range []struct {
+		name, key, content string
+		want               bool
+	}{
+		{"mcp-only reference is withheld", "NIGHTGAUGE_MCP_TOKEN", content, true},
+		{"mcp environment reference is withheld", "NIGHTGAUGE_DEPLOY_TOKEN",
+			`{"mcp":{"x":{"environment":{"T":"{env:NIGHTGAUGE_DEPLOY_TOKEN}"}}}}`, true},
+		{"operator endpoint reference is kept", "NIGHTGAUGE_LLM_KEY", content, false},
+		{"allow-listed name is kept", "NIGHTGAUGE_STAGE", content, false},
+		{"name outside the namespace is not decided", "STRIPE_SECRET_KEY",
+			`{"mcp":{"x":{"environment":{"T":"{env:STRIPE_SECRET_KEY}"}}}}`, false},
+		{"unparseable content keeps nothing", "NIGHTGAUGE_LLM_KEY", `{env:NIGHTGAUGE_LLM_KEY}`, true},
+		{"non-object content keeps nothing", "NIGHTGAUGE_LLM_KEY", `["{env:NIGHTGAUGE_LLM_KEY}"]`, true},
+	} {
+		if got := OpenCodeWithholdsNightgaugeEnv(tc.key, tc.content); got != tc.want {
+			t.Errorf("%s: OpenCodeWithholdsNightgaugeEnv(%s) = %v, want %v", tc.name, tc.key, got, tc.want)
+		}
+	}
+	keep := OpenCodeEnvWithholdFor("lmstudio/x", content).Keep
+	if slices.Contains(keep, "NIGHTGAUGE_MCP_TOKEN") || !slices.Contains(keep, "NIGHTGAUGE_LLM_KEY") {
+		t.Errorf("OpenCodeEnvWithholdFor Keep = %v; want NIGHTGAUGE_LLM_KEY and not NIGHTGAUGE_MCP_TOKEN", keep)
+	}
 	for _, k := range []string{"NIGHTGAUGE_JIRA_TOKEN", "NIGHTGAUGE_LM_STUDIO_API_KEY", "NIGHTGAUGE_AUDIT_API_KEY", "NIGHTGAUGE_OPENCODE_PLUGIN_NONCE"} {
 		if !OpenCodeWithholdsNightgaugeEnv(k, content) {
 			t.Errorf("%s is not withheld", k)
@@ -1364,10 +1388,10 @@ func TestOpenCodeWithholdsNightgaugeEnv(t *testing.T) {
 			t.Errorf("%s, which the child needs, is withheld", k)
 		}
 	}
-	if OpenCodeWithholdsNightgaugeEnv("NIGHTGAUGE_MCP_TOKEN", content) {
-		t.Error("a variable the run's config references is withheld")
+	if OpenCodeWithholdsNightgaugeEnv("NIGHTGAUGE_LLM_KEY", content) {
+		t.Error("a variable the operator's config references is withheld")
 	}
-	if !OpenCodeWithholdsNightgaugeEnv("NIGHTGAUGE_MCP_TOKEN", "") {
+	if !OpenCodeWithholdsNightgaugeEnv("NIGHTGAUGE_LLM_KEY", "") {
 		t.Error("a variable no config references is kept")
 	}
 	if OpenCodeWithholdsNightgaugeEnv("GH_TOKEN", "") || OpenCodeWithholdsNightgaugeEnv("PATH", "") {
@@ -1381,7 +1405,8 @@ func TestOpenCodeWithholdsNightgaugeEnv(t *testing.T) {
 	opts := RunOptions{Model: "lmstudio/x", RunRoot: &RunRoot{Env: map[string]string{openCodeConfigContentEnvVar: content}}}
 	for key, want := range map[string]bool{
 		"NIGHTGAUGE_JIRA_TOKEN": true,
-		"NIGHTGAUGE_MCP_TOKEN":  false,
+		"NIGHTGAUGE_MCP_TOKEN":  true,
+		"NIGHTGAUGE_LLM_KEY":    false,
 		"NIGHTGAUGE_STAGE":      false,
 		"OPENAI_API_KEY":        true,
 		"GITHUB_TOKEN":          false,

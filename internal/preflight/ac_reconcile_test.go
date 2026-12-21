@@ -3,6 +3,7 @@ package preflight
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -374,7 +375,7 @@ func TestParseACs_Forms(t *testing.T) {
 		{"4-column content keeps a 3-space item a sibling", "## Acceptance Criteria\n10. x\n   1. y\n", []string{"x", "y"}},
 		{"2-space item below the column is a sibling", "## Acceptance Criteria\n1. a\n  2. b\n", []string{"a", "b"}},
 		{"first item at 3 spaces counts", "## Acceptance Criteria\n   1. lone\n", []string{"lone"}},
-		{"unindented line ends the item", "## Acceptance Criteria\n1. a\nNotes:\n   1. b\n", []string{"a", "b"}},
+		{"unindented line ends the item", "## Acceptance Criteria\n1. a\nNotes\n   1. b\n", []string{"a", "b"}},
 		{"heading ends the item", "## Acceptance Criteria\n1. a\n### More\n   1. b\n", []string{"a", "b"}},
 		// #2906: wider section names, plain bullets, wrapped continuation lines.
 		{"verification numbered", "## Verification\n\n1. one\n2. two\n", []string{"one", "two"}},
@@ -632,25 +633,53 @@ func TestACAsksRemoval(t *testing.T) {
 	}
 }
 
-func TestACRemovalSpan(t *testing.T) {
-	for text, want := range map[string]string{
-		"Add `TestNew` and remove `TestOld`":                                "TestOld",
-		"Add `newFn` and remove `oldOne`":                                   "oldOne",
-		"`TestOld` is removed":                                              "TestOld",
-		"`TestNew` stays and `TestOld` is deleted":                          "TestOld",
-		"function `RemoveStale` is added":                                   "",
-		"`A` runs; no `execSync` call with a `gh` string remains in `a.go`": "execSync",
-		"Ensure no `X` remains":                                             "X",
-		"Verify that no `X` call remains":                                   "X",
-		"`A` runs so that no `X` remains":                                   "X",
-		"no `X` call or wrapper remains in `a.ts`":                          "X",
+func TestACRemovalSpans(t *testing.T) {
+	for text, want := range map[string][]string{
+		"Add `TestNew` and remove `TestOld`":                                {"TestOld"},
+		"Add `newFn` and remove `oldOne`":                                   {"oldOne"},
+		"`TestOld` is removed":                                              {"TestOld"},
+		"`TestNew` stays and `TestOld` is deleted":                          {"TestOld"},
+		"function `RemoveStale` is added":                                   nil,
+		"`A` runs; no `execSync` call with a `gh` string remains in `a.go`": {"execSync"},
+		"Ensure no `X` remains":                                             {"X"},
+		"Verify that no `X` call remains":                                   {"X"},
+		"`A` runs so that no `X` remains":                                   {"X"},
+		"no `X` call or wrapper remains in `a.ts`":                          {"X"},
+		// #4264: every span in the removal verb's list.
+		"`A` and `B` are removed":       {"A", "B"},
+		"Remove `B` and `A`":            {"B", "A"},
+		"`A`, `B` and `C` are deleted":  {"A", "B", "C"},
+		"`A`, `B`, and `C` are deleted": {"A", "B", "C"},
+		"Remove `B` and add `A`":        {"B"},
+		"`X` is removed from `a.go`":    {"X"},
+		"Remove `X` from `a.go`":        {"X"},
 	} {
-		if got := ACRemovalSpan(text); got != want {
-			t.Errorf("ACRemovalSpan(%q) = %q, want %q", text, got, want)
+		if got := ACRemovalSpans(text); !slices.Equal(got, want) {
+			t.Errorf("ACRemovalSpans(%q) = %q, want %q", text, got, want)
 		}
 	}
 	if !ACAsksAddition("Add `TestNew` and remove `TestOld`") || ACAsksAddition("Remove `TestOld`") {
 		t.Error("ACAsksAddition misjudged a mixed or a pure removal clause")
+	}
+}
+
+// #4264: a copula before "no longer" still marks a removal.
+func TestACAsksRemoval_NoLongerCopula(t *testing.T) {
+	for _, text := range []string{
+		"`X` no longer exists",
+		"`X` is no longer defined",
+		"`X` are no longer present",
+		"`X` was no longer present",
+		"`X` were no longer defined",
+		"`X` has been no longer present",
+		"`X` have been no longer defined",
+	} {
+		if !ACAsksRemoval(text) || !slices.Equal(ACRemovalSpans(text), []string{"X"}) {
+			t.Errorf("%q: ACAsksRemoval=%v spans=%q, want true [X]", text, ACAsksRemoval(text), ACRemovalSpans(text))
+		}
+	}
+	if ACAsksRemoval("`TestX` verifies `Y` is no longer defined") {
+		t.Error("a test covering the removal was read as a removal")
 	}
 }
 
@@ -701,7 +730,7 @@ func TestACAsksPreservation(t *testing.T) {
 // its span is kept, so absence would answer it inverted.
 func TestACPreservationNotRemoval(t *testing.T) {
 	text := "`DiffSecretsExcludePattern` keeps its current value"
-	if ACAsksRemoval(text) || ACRemovalSpan(text) != "" {
+	if ACAsksRemoval(text) || ACRemovalSpans(text) != nil {
 		t.Fatalf("preservation criterion %q read as a removal", text)
 	}
 	if got := ACPreservationVerbs("Keep `X` and add `Y`, so `Z` still passes"); len(got) != 2 || got[0][0] != 0 {
@@ -715,5 +744,58 @@ func TestACPreservationVerbsDropsNegatedClause(t *testing.T) {
 	got := ACPreservationVerbs(text)
 	if len(got) != 1 || got[0][0] != strings.Index(text, "remains") {
 		t.Errorf("ACPreservationVerbs(%q) = %v, want only the first remains", text, got)
+	}
+}
+
+// TestParseACs_Issue4256LeadIn: plain and numbered bullets after a prose
+// lead-in ending in `:` are reference material, not criteria (#4256, #3947).
+// The SDK test reads a byte-identical fixture and expects the same texts.
+func TestParseACs_Issue4256LeadIn(t *testing.T) {
+	raw, err := os.ReadFile("testdata/issue-4256-body.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"First checkbox criterion", "Second checkbox criterion", "Plain bullet criterion",
+		"Box after lead-in", "Part B plain bullet",
+	}
+	assertACTexts(t, parseACs(string(raw)), want)
+}
+
+func TestParseACs_LeadInCases(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       []string
+	}{
+		{"intro before first criterion", "## Acceptance Criteria\n\nThe change must:\n\n1. alpha\n2. beta\n",
+			[]string{"alpha", "beta"}},
+		{"lead-in without blank line", "## Acceptance Criteria\n\n- [ ] A\nFiles:\n- `a.go`\n",
+			[]string{"A"}},
+		{"bullets under heading", "## Acceptance Criteria\n- alpha\n- beta\n",
+			[]string{"alpha", "beta"}},
+		{"non-colon prose", "## Acceptance Criteria\n\n- alpha\n\nSome prose.\n\n- beta\n",
+			[]string{"alpha", "beta"}},
+		{"html line", "## Acceptance Criteria\n\n- alpha\n\n<b>Files:\n\n- beta\n",
+			[]string{"alpha", "beta"}},
+		{"table row", "## Acceptance Criteria\n\n- alpha\n\n| key | value:\n\n- beta\n",
+			[]string{"alpha", "beta"}},
+		{"numbered sub-item under lead-in", "## Acceptance Criteria\n1. a\nNotes:\n   1. b\n",
+			[]string{"a"}},
+		{"heading reset", "## Acceptance Criteria\n\n- alpha\n\nFiles:\n\n- `x`\n\n## Acceptance Criteria 2\n\n- beta\n",
+			[]string{"alpha", "beta"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { assertACTexts(t, parseACs(c.body), c.want) })
+	}
+}
+
+func assertACTexts(t *testing.T, got []acCriterion, want []string) {
+	t.Helper()
+	texts := make([]string, len(got))
+	for i, c := range got {
+		texts[i] = c.text
+	}
+	if strings.Join(texts, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got %q, want %q", texts, want)
 	}
 }

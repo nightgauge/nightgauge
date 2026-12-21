@@ -766,7 +766,8 @@ func addNightgaugePluginToConfig(content, entry string) (string, error) {
 // The forge tokens and the cloud platform credentials a stage's tools read
 // are kept (openCodePlatformProviders). It also narrows the NIGHTGAUGE_*
 // namespace to what the child needs (OpenCodeWithholdsNightgaugeEnv), keeping
-// a variable the run's config references.
+// a variable the operator's part of the run's config references, never one
+// only a repository MCP server references (#4261).
 func (a *OpenCodeAdapter) WithholdsEnv(opts RunOptions, key string) bool {
 	if OpenCodeWithholdsEnv(opts.Model, key) {
 		return true

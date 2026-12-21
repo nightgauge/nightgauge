@@ -134,6 +134,7 @@ func openCodeGitWorktree(t *testing.T, files map[string]string) (workspace, work
 	gittest.Run(t, seed, "commit", "-qm", "base")
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	gittest.Run(t, seed, "clone", "-q", "--bare", seed, origin)
+	gittest.DisarmReceiveMaintenance(t, origin)
 	workspace = t.TempDir()
 	parent := filepath.Join(workspace, ".nightgauge", "worktrees")
 	if err := os.MkdirAll(parent, 0o755); err != nil {
