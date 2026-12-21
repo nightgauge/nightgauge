@@ -9547,10 +9547,13 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			// A spent merge-queue infrastructure bound (#3198): pr-merge
 			// already re-enqueued the PR as many times as it may. Re-running
 			// pr-merge on another model would spend another round of
-			// re-enqueues on the same outage, so the outcome is terminal.
-			queueInfraSpent := resolvedFailureKind == TerminalKindMergeQueueInfraFailed
+			// re-enqueues on the same outage, so the outcome is terminal. A
+			// base failure (#3979) is the same: the base branch is red, and
+			// no model can change that from this PR.
+			queueInfraSpent := resolvedFailureKind == TerminalKindMergeQueueInfraFailed ||
+				resolvedFailureKind == TerminalKindMergeQueueBaseFailed
 			if queueInfraSpent {
-				terminalFailureKind = TerminalKindMergeQueueInfraFailed
+				terminalFailureKind = resolvedFailureKind
 			}
 			// USAGE-CAP RECOVERY (#42 descent, #1545 attribution + provider
 			// walk). One decision covers both cap kinds and both dispatch
@@ -9679,8 +9682,8 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 					item.Number, stage)
 			}
 			if queueInfraSpent {
-				log.Printf("#%d: stage %s failed — NOT escalating model: the merge-queue infrastructure re-enqueues are spent (merge_queue_infra_failed); another run would spend them again",
-					item.Number, stage)
+				log.Printf("#%d: stage %s failed — NOT escalating model: the merge group failed outside the PR (%s); another model cannot change that",
+					item.Number, stage, resolvedFailureKind)
 			}
 			if !modelRejected && !capRejected && !authFailed && !catBlocked && !parked && !budgetStopped && !softQuotaStall && !queueInfraSpent {
 				escalation := s.retryEngine.EvaluateEscalation(string(stage), model)

@@ -294,6 +294,14 @@ type FailedItem struct {
 	// the key, instead of the unchanged condition the hold exists to prevent.
 	// recordFailureLocked clears it on the next attempt, like RetryCapped.
 	KeyFallbackRetry bool `json:"keyFallbackRetry,omitempty"`
+
+	// RetryMerge marks a merge_queue_base_failed entry the operator asked to
+	// retry from the parked card (#3979). The in-review reconcile moves its
+	// CLEAN, green PR back to Ready once, so the next dispatch re-runs
+	// pr-merge and re-enqueues the same PR without a feature-dev pass. Without
+	// the flag a base failure is never re-admitted: the base may still be red.
+	// recordFailureLocked clears it on the next attempt, like RetryCapped.
+	RetryMerge bool `json:"retryMerge,omitempty"`
 }
 
 // hold returns the human act this entry waits for: HoldNone for an entry
@@ -1297,6 +1305,9 @@ type AutonomousScheduler struct {
 	// releaseMoveStatus overrides the architecture release's board write in
 	// tests; nil writes through projectService.
 	releaseMoveStatus func(ctx context.Context, owner, repoName string, project int, ownerType gh.OwnerType, issue int, status string) error
+	// stuckInReviewMoveStatus overrides reconcileStuckInReviewPRs' In review
+	// → Ready board write in tests (#3979); nil uses the project service.
+	stuckInReviewMoveStatus func(ctx context.Context, owner, repoName string, project int, ownerType gh.OwnerType, issue int, status string) error
 	// parkedMoveStatus overrides moveParkedToBacklog's board write in tests
 	// (#3698); nil uses the project service.
 	parkedMoveStatus func(ctx context.Context, owner, repoName string, project int, ownerType gh.OwnerType, issue int, status string) error
@@ -4044,6 +4055,11 @@ func (as *AutonomousScheduler) ClearIssueFailures(key string) (cleared int, circ
 	// every return path below would leave the hold in place. Clearing an
 	// issue's failures IS the explicit operator act the hold waits for.
 	released := as.releaseOperatorHoldsLocked(key)
+	// A base failure the operator retries from the parked card (#3979) is
+	// re-admitted by the in-review reconcile, which reads this flag.
+	if as.markRetryMergeLocked(key) {
+		as.persistStateLocked()
+	}
 	// An issue is counted once whether it was carrying a lifetime counter, a
 	// hold, or both — `cleared` is a count of issues, not of records.
 	countReleasedOutside := func(lifetime map[string]int) int {
@@ -7336,7 +7352,7 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 		}
 
 		if terminalFailureKind == TerminalKindPrMergeUnmerged || terminalFailureKind == TerminalKindMergeQueueEnqueueFailed ||
-			terminalFailureKind == TerminalKindMergeQueueInfraFailed {
+			terminalFailureKind == TerminalKindMergeQueueInfraFailed || terminalFailureKind == TerminalKindMergeQueueBaseFailed {
 			detail := failureDetail
 			if detail == "" {
 				detail = "pr-merge: PR was not merged"
@@ -9176,6 +9192,7 @@ func (as *AutonomousScheduler) recordFailureLocked(repo string, number int, titl
 			// retry schedule (#4232): only the branch that wrote this
 			// attempt re-arms the flag.
 			f.KeyFallbackRetry = false
+			f.RetryMerge = false
 			if f.AttemptCount < 1 {
 				// Legacy entry without count — treat as one prior attempt.
 				f.AttemptCount = 1
@@ -9213,6 +9230,29 @@ func (as *AutonomousScheduler) markRetryCappedLocked(repo string, number int) {
 			return
 		}
 	}
+}
+
+// markRetryMergeLocked flags every merge_queue_base_failed entry in scope
+// (an issue key, or "" for all) for one re-admission by the in-review
+// reconcile (#3979). Reports whether any entry changed. Caller must hold
+// as.mu.
+func (as *AutonomousScheduler) markRetryMergeLocked(scope string) bool {
+	if as.state == nil {
+		return false
+	}
+	changed := false
+	for i := range as.state.Failed {
+		f := &as.state.Failed[i]
+		if f.Kind != TerminalKindMergeQueueBaseFailed || f.RetryMerge {
+			continue
+		}
+		if scope != "" && fmt.Sprintf("%s#%d", f.Repo, f.Number) != scope {
+			continue
+		}
+		f.RetryMerge = true
+		changed = true
+	}
+	return changed
 }
 
 // markKeyFallbackRetryLocked flags the issue's Failed entry as carrying a

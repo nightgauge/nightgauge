@@ -92,6 +92,16 @@ the merge runner and start a second round, so `Registry.TryRecover` declines
 the failure, the scheduler does not escalate the model, and the run ends in its
 non-fault kind.
 
+No action runs on pr-merge's `merge-queue-base-failure` refusal either (terminal
+kind `merge_queue_base_failed`, #3979). pr-merge returns it for a code-class
+merge-group removal only when the same job and step also failed, within the
+last 24 hours, in another completed run of the same workflow that does not
+contain the PR: a push to the base branch, or another PR's merge group. The
+base is red, not the PR, so no feature-dev rewind and no failure record are
+written, the scheduler does not escalate the model, and the PR parks in In
+review with a card whose **Retry merge** re-enqueues the same PR once the base
+is green. Any lookup error keeps the code-failure verdict.
+
 > **Ordering note (#4072):** `conflict-recovery-loop` is registered **before**
 > `branch-out-of-date`. A plain `BEHIND` is an update the base merge resolves
 > on its own; a genuine **content conflict** needs the LLM dev stage, so it must

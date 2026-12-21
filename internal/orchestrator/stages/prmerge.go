@@ -144,6 +144,13 @@ const (
 	// every re-enqueue (#3198). It maps to the non-fault
 	// merge_queue_infra_failed terminal kind: the PR needs no change.
 	ReasonMergeQueueInfraExhausted = "merge-queue-infra-exhausted"
+	// ReasonMergeQueueBaseFailure (PathRefused): a merge-group job failed in
+	// one of the repository's own checks, and the same job and step also
+	// failed in another run that does not contain the PR: a default-branch
+	// push or another PR's merge group (#3979). It maps to the non-fault
+	// merge_queue_base_failed terminal kind: the PR needs no change, and no
+	// recovery rewinds it to feature-dev.
+	ReasonMergeQueueBaseFailure = "merge-queue-base-failure"
 	// ReasonReviewFixNeeded (PathPunt) hands a hold finding to the LLM stage for
 	// one fix round (#2730).
 	ReasonReviewFixNeeded = "review-fix-needed"
@@ -369,6 +376,19 @@ type mergeGroupJobReader interface {
 	WorkflowJobLog(ctx context.Context, jobID int64) (string, error)
 }
 
+// mergeGroupRunLister is implemented by merge-queue clients that can look at
+// other runs of a merge-group job's workflow (#3979). A client without it
+// leaves every code removal charged to the PR, as before.
+type mergeGroupRunLister interface {
+	// WorkflowRunsLike lists completed runs of the workflow that ran runID,
+	// created at or after since.
+	WorkflowRunsLike(ctx context.Context, runID int64, since time.Time) ([]github.WorkflowRun, error)
+	// WorkflowRunJobs lists a run's jobs with their steps.
+	WorkflowRunJobs(ctx context.Context, runID int64) ([]github.WorkflowRunJob, error)
+	// CommitContains reports whether head contains ancestor.
+	CommitContains(ctx context.Context, ancestor, head string) (bool, error)
+}
+
 // MergeDecision is the output of the pure decision rule. The shell-out
 // populates a snapshot, Decide() evaluates it, and the runner reacts.
 type MergeDecision struct {
@@ -518,6 +538,9 @@ type DeterministicRunner struct {
 	// setup or other (#3198). nil, an error or a nil classifier leaves a removal
 	// unclassified.
 	stepKinds func(ctx context.Context, workdir string) (func(StepRef) ci.StepKind, error)
+	// queueBaseLookback is how far back a code removal looks for the same
+	// job and step failing in another run (#3979).
+	queueBaseLookback time.Duration
 }
 
 // SetReviewFiling wires the filer the enqueue gate uses for open findings.
@@ -582,6 +605,7 @@ func NewDeterministicRunner() *DeterministicRunner {
 		queueInfraRetryDelay: DefaultQueueInfraRetryDelay,
 		queueSleep:           sleepCtx,
 		stepKinds:            discoverStepKinds,
+		queueBaseLookback:    DefaultQueueBaseLookback,
 	}
 }
 
@@ -1104,6 +1128,9 @@ func (r *DeterministicRunner) awaitMergeQueue(ctx context.Context, ph *phaseEmit
 		verdict := r.classifyQueueRemoval(ctx, mq, workdir, removal)
 		switch verdict.Class {
 		case MergeGroupCode:
+			if res, ok := r.queueBaseFailure(ctx, ph, mq, prNumber, st, final, snap, verdict); ok {
+				return res
+			}
 			return r.queueCodeFailure(ctx, ph, mq, workdir, issueNumber, prNumber, final, snap, verdict)
 		case MergeGroupInfra:
 			if reenqueues >= r.queueInfraRetries {
@@ -1261,6 +1288,56 @@ func (r *DeterministicRunner) queueCodeFailure(ctx context.Context, ph *phaseEmi
 		}
 	}
 	return PRMergeResult{Path: PathRefused, PRNumber: prNumber, PRState: queueState(final, snap), Reason: MergeQueueCodeFailureReason(v)}
+}
+
+// queueBaseFailure checks a code removal against other completed runs of the
+// same workflow (#3979). When the same job and step failed in a default-branch
+// push or another PR's merge group within queueBaseLookback, the removal is
+// refused as merge-queue-base-failure: no failure record is written, so
+// nothing rewinds to feature-dev. Without a run lister, a run id or the PR's
+// head, or when listing the runs fails, ok is false and the caller keeps the
+// code verdict.
+func (r *DeterministicRunner) queueBaseFailure(ctx context.Context, ph *phaseEmitter, mq mergeQueueClient, prNumber int, st, final github.MergeQueueStatus, snap PRViewSnapshot, v MergeGroupVerdict) (PRMergeResult, bool) {
+	lister, ok := mq.(mergeGroupRunLister)
+	if !ok {
+		return PRMergeResult{}, false
+	}
+	prHead := final.HeadOID
+	if prHead == "" {
+		prHead = st.HeadOID
+	}
+	baseRef := final.BaseRef
+	if baseRef == "" {
+		baseRef = st.BaseRef
+	}
+	if v.RunID == 0 || prHead == "" {
+		log.Printf("pr-merge: no base-failure lookup for PR #%d (run id %d, head %q), keeping the code-failure verdict", prNumber, v.RunID, prHead)
+		return PRMergeResult{}, false
+	}
+	lookback := r.queueBaseLookback
+	if lookback <= 0 {
+		lookback = DefaultQueueBaseLookback
+	}
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	runs, err := lister.WorkflowRunsLike(ctx, v.RunID, now().Add(-lookback))
+	if err != nil {
+		log.Printf("pr-merge: base-failure lookup for PR #%d failed, keeping the code-failure verdict: %v", prNumber, err)
+		return PRMergeResult{}, false
+	}
+	other, found := FindBaseFailure(v, prNumber, prHead, baseRef, runs,
+		func(runID int64) ([]github.WorkflowRunJob, error) { return lister.WorkflowRunJobs(ctx, runID) },
+		func(ancestor, head string) (bool, error) { return lister.CommitContains(ctx, ancestor, head) })
+	if !found {
+		return PRMergeResult{}, false
+	}
+	log.Printf("pr-merge: PR #%d merge group failed in job %q step %q, which also failed in run %d (%s) without this PR (base failure)",
+		prNumber, v.Job, v.Step, other.RunID, other.Event)
+	ph.supersedeInFlight()
+	return PRMergeResult{Path: PathRefused, PRNumber: prNumber, PRState: queueState(final, snap),
+		Reason: MergeQueueBaseFailureReason(v, other)}, true
 }
 
 // queueInfraInterrupted is the result when ctx ends during the retries of an
@@ -2309,6 +2386,84 @@ func (c *execGhClient) WorkflowJobLog(ctx context.Context, jobID int64) (string,
 		return "", normalizeGhError(err)
 	}
 	return string(out), nil
+}
+
+// baseLookupPageSize is the page size of the base-failure lookup's run and
+// job listings (#3979). One page is read: FindBaseFailure inspects at most
+// maxBaseFailureCandidates failed runs, and a workflow has far fewer jobs.
+const baseLookupPageSize = "per_page=100"
+
+// commitSHA matches a full hex commit id, the only form CommitContains puts
+// into an API path.
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// WorkflowRunsLike implements mergeGroupRunLister (#3979): the completed runs
+// of the workflow that ran runID, created at or after since, newest first.
+func (c *execGhClient) WorkflowRunsLike(ctx context.Context, runID int64, since time.Time) ([]github.WorkflowRun, error) {
+	out, err := github.RunGhSubprocess(ctx, c.workdir, "api", fmt.Sprintf("repos/{owner}/{repo}/actions/runs/%d", runID))
+	if err != nil {
+		return nil, normalizeGhError(err)
+	}
+	var run struct {
+		WorkflowID int64 `json:"workflow_id"`
+	}
+	if err := json.Unmarshal(out, &run); err != nil {
+		return nil, fmt.Errorf("decode workflow run %d: %w", runID, err)
+	}
+	if run.WorkflowID == 0 {
+		return nil, fmt.Errorf("workflow run %d carries no workflow id", runID)
+	}
+	out, err = github.RunGhSubprocess(ctx, c.workdir, "api", "-X", "GET",
+		fmt.Sprintf("repos/{owner}/{repo}/actions/workflows/%d/runs", run.WorkflowID),
+		"-f", "status=completed", "-f", "created=>="+since.UTC().Format(time.RFC3339), "-F", baseLookupPageSize)
+	if err != nil {
+		return nil, normalizeGhError(err)
+	}
+	var page struct {
+		WorkflowRuns []github.WorkflowRun `json:"workflow_runs"`
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		return nil, fmt.Errorf("decode runs of workflow %d: %w", run.WorkflowID, err)
+	}
+	return page.WorkflowRuns, nil
+}
+
+// WorkflowRunJobs implements mergeGroupRunLister (#3979): a run's jobs with
+// their steps.
+func (c *execGhClient) WorkflowRunJobs(ctx context.Context, runID int64) ([]github.WorkflowRunJob, error) {
+	out, err := github.RunGhSubprocess(ctx, c.workdir, "api", "-X", "GET",
+		fmt.Sprintf("repos/{owner}/{repo}/actions/runs/%d/jobs", runID), "-F", baseLookupPageSize)
+	if err != nil {
+		return nil, normalizeGhError(err)
+	}
+	var page struct {
+		Jobs []github.WorkflowRunJob `json:"jobs"`
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		return nil, fmt.Errorf("decode jobs of run %d: %w", runID, err)
+	}
+	return page.Jobs, nil
+}
+
+// CommitContains implements mergeGroupRunLister (#3979): whether head
+// contains ancestor, read from the compare API (identical or ahead).
+func (c *execGhClient) CommitContains(ctx context.Context, ancestor, head string) (bool, error) {
+	if !commitSHA.MatchString(ancestor) || !commitSHA.MatchString(head) {
+		return false, fmt.Errorf("compare %q...%q: not commit ids", ancestor, head)
+	}
+	out, err := github.RunGhSubprocess(ctx, c.workdir, "api",
+		fmt.Sprintf("repos/{owner}/{repo}/compare/%s...%s", ancestor, head), "--jq", ".status")
+	if err != nil {
+		return false, normalizeGhError(err)
+	}
+	switch status := strings.TrimSpace(string(out)); status {
+	case "identical", "ahead":
+		return true, nil
+	case "behind", "diverged":
+		return false, nil
+	default:
+		return false, fmt.Errorf("compare %s...%s: unexpected status %q", ancestor, head, status)
+	}
 }
 
 // graphQL is the github.GraphQLDoer for `gh api graphql`. String variables
