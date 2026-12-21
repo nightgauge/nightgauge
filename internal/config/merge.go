@@ -77,6 +77,10 @@ var MachineTierKeys = []string{
 	// origin owner differs (#3495). internal/workspacemanifest reads it from
 	// this tier alone: a committed file must not grant that trust.
 	"workspace.trusted_roots",
+	// hooks.allow_branch_force_delete lets `git branch -D` past the workflow
+	// gate (#4284). config.MachineAllowsBranchForceDelete reads it from this
+	// tier alone: a committed file must not loosen the operator's gate.
+	"hooks.allow_branch_force_delete",
 }
 
 // machineConfigPathHook lets tests override the resolved machine-tier path;

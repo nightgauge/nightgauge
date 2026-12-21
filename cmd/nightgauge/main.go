@@ -6964,7 +6964,7 @@ func hookWorkflowGateCmd() *cobra.Command {
 		Short:        "Evaluate PreToolUse workflow gate (reads JSON from stdin)",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return printPreToolUse(hooks.EvaluateGateWithPushGate(readHookInput(cmd), resolveSanitizationMode(), resolvePushGate()))
+			return printPreToolUse(hooks.EvaluateGateWithPolicy(readHookInput(cmd), resolveSanitizationMode(), resolveGatePolicy()))
 		},
 	}
 }
