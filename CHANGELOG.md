@@ -33,6 +33,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `internal/state` tests now run with an isolated HOME and machine-state root, so
+  the `LiveIssueHolder` tests no longer leave serve lease locks in the
+  operator's `<STATE>/serve` (#4302).
 - `TestResolveLocalFailuresAreReasons` in `internal/models` opens and closes its
   closed-port listener only after its own test servers are listening, so the
   "refused" case can no longer reach one of them on a reused port (#4300).
