@@ -461,7 +461,7 @@ describe("IPC path: a concrete registry id is understood, not silently mishandle
     expect(flagValue(claudeArgs(), "--effort")).toBe("high");
   });
 
-  it("omits --effort for haiku in either spelling", async () => {
+  it("omits --effort for a model with no effort axis (Haiku 4.5)", async () => {
     vi.mocked(getStageEffort).mockReturnValue("high");
 
     await dispatch(params({ model: "claude-haiku-4-5-20251001" }));

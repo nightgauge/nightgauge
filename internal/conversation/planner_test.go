@@ -61,8 +61,8 @@ func TestPlan_NoConfigurationReachesABypassFlag(t *testing.T) {
 					}
 					// The variations reach the plan: the enumeration is not
 					// one argv two hundred times.
-					if mode == "maximum" && p.model != "claude-opus-5-5" ||
-						mode == "" && model == "haiku" && p.model != "claude-haiku-4-5-20251001" {
+					if mode == "maximum" && p.model != "claude-opus-5-6" ||
+						mode == "" && model == "haiku" && p.model != "claude-haiku-5-5" {
 						t.Fatalf("mode %q model %q planned %s", mode, model, p.model)
 					}
 					args := p.args
@@ -108,11 +108,11 @@ func TestPlan_ResolvesModelAndEffortOnTheWorkspace(t *testing.T) {
 		name, config, mode string
 		model, effort      string
 	}{
-		{"default band", "model_routing:\n  default_effort: medium\n", "", "claude-sonnet-5-5", "medium"},
-		{"haiku has no effort axis", "ui:\n  core:\n    default_model: haiku\nmodel_routing:\n  default_effort: high\n", "", "claude-haiku-4-5-20251001", ""},
-		{"maximum floors the band and the effort", "ui:\n  core:\n    default_model: haiku\n", "maximum", "claude-opus-5-5", "high"},
-		{"efficiency caps the band and the effort", "ui:\n  core:\n    default_model: opus\nmodel_routing:\n  default_effort: max\n", "efficiency", "claude-sonnet-5-5", "medium"},
-		{"no effort named", "", "", "claude-sonnet-5-5", ""},
+		{"default band", "model_routing:\n  default_effort: medium\n", "", "claude-sonnet-5-6", "medium"},
+		{"haiku takes the effort", "ui:\n  core:\n    default_model: haiku\nmodel_routing:\n  default_effort: high\n", "", "claude-haiku-5-5", "high"},
+		{"maximum floors the band and the effort", "ui:\n  core:\n    default_model: haiku\n", "maximum", "claude-opus-5-6", "high"},
+		{"efficiency caps the band and the effort", "ui:\n  core:\n    default_model: opus\nmodel_routing:\n  default_effort: max\n", "efficiency", "claude-sonnet-5-6", "medium"},
+		{"no effort named", "", "", "claude-sonnet-5-6", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -556,8 +556,9 @@ describe("modelSupportsEffort (Issue #1235)", () => {
     expect(modelSupportsEffort("opus")).toBe(true);
   });
 
-  it("returns false for haiku", () => {
-    expect(modelSupportsEffort("haiku")).toBe(false);
+  it("returns true for haiku, and false for Haiku 4.5", () => {
+    expect(modelSupportsEffort("haiku")).toBe(true);
+    expect(modelSupportsEffort("claude-haiku-4-5-20251001")).toBe(false);
   });
 
   it("returns true for fable (#73 — effort must reach the CLI so xhigh/high are expressible)", () => {
@@ -572,7 +573,7 @@ describe("modelSupportsEffort (Issue #1235)", () => {
   });
 
   it("is decided by the registry's supported_efforts, not a hardcoded set (#336)", () => {
-    expect(supportedEffortsFor("haiku")).toEqual([]);
+    expect(supportedEffortsFor("claude-haiku-4-5-20251001")).toEqual([]);
     expect(supportedEffortsFor("sonnet")).toContain("high");
   });
 });

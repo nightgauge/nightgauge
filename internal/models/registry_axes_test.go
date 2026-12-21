@@ -216,12 +216,16 @@ func TestTransportAndProvenanceValuesMatchSpikeInventory(t *testing.T) {
 	subscription := want{cli: &yes, provenance: RateProvenanceSubscription}
 
 	wants := map[string]want{
+		"claude-opus-5-6":           declaredBoth,
 		"claude-opus-5-5":           declaredBoth,
 		"claude-opus-5":             declaredBoth,
 		"claude-opus-4-8":           declaredBoth,
+		"claude-sonnet-5-6":         declaredBoth,
 		"claude-sonnet-5-5":         declaredBoth,
 		"claude-sonnet-5":           declaredBoth,
+		"claude-haiku-5-5":          declaredBoth,
 		"claude-haiku-4-5-20251001": declaredBoth,
+		"claude-fable-5-2":          declaredBoth,
 		"claude-fable-5-1":          declaredBoth,
 		"claude-fable-5":            declaredBoth,
 		"claude-sonnet-4-6":         declaredBoth,

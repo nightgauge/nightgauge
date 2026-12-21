@@ -115,13 +115,17 @@ type ModelDescriptor struct {
 	// CheckTransportServed (#579) rather than reading the map directly.
 	Transports map[string]TransportFacts `json:"transports,omitempty"`
 	// SupportedEfforts: an empty slice is a positive declaration ("this model
-	// has no effort axis", e.g. Haiku), not missing data — the canonical schema
+	// has no effort axis", e.g. Haiku 4.5), not missing data — the canonical schema
 	// requires the field, so unknown is descriptor-absence, never `[]` (#336).
 	SupportedEfforts []string `json:"supported_efforts"`
 	ContextWindow    int      `json:"context_window"`
 	Deprecated       bool     `json:"deprecated,omitempty"`
 	// Replacement is the current id callers should migrate to (deprecated models).
 	Replacement string `json:"replacement,omitempty"`
+	// OpenCodeFallback is the id a band dispatches through the opencode adapter
+	// in this model's place, while OpenCode's pinned models catalog does not
+	// list this one (ADR-022 § 17). Empty when the catalog lists it.
+	OpenCodeFallback string `json:"opencode_fallback,omitempty"`
 	// Recommended marks the provider's default for its strongest band (UI hint).
 	Recommended bool `json:"recommended,omitempty"`
 	// ResearchPreview excludes the model from default catalog/UI listings.
@@ -408,6 +412,29 @@ func Resolve(provider, idOrTier string) (ModelDescriptor, bool) {
 	return ModelDescriptor{}, false
 }
 
+// WithSuccessors returns ids plus every model that replaces one of them,
+// followed along Replacement. A deprecated model is never selected
+// automatically, so an exclusion naming one can only mean the line it led:
+// without this, registering a successor would silently lift the exclusion.
+// Mirrors withSuccessors in the SDK modelRegistry.ts.
+func WithSuccessors(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		for id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+			next := ""
+			for _, m := range registry {
+				if m.ID == id {
+					next = m.Replacement
+					break
+				}
+			}
+			id = next
+		}
+	}
+	return out
+}
+
 // ProviderForAdapter maps an execution adapter name to its registry
 // provider: a registered adapter (claude-headless, claude-sdk, codex, gemini,
 // gemini-sdk, grok, copilot) or an alias either layer accepts for one (claude,
@@ -554,7 +581,8 @@ func ParseOpenCodeModel(raw string) (provider, bareID, upstream string) {
 //   - a band is resolved against configuredModel's provider: a local provider
 //     returns configuredModel, since the configured local model serves every
 //     band, and a hosted provider returns "<provider>/<id>" for the registry
-//     model serving that band;
+//     model serving that band, or for its OpenCodeFallback while OpenCode's
+//     pinned catalog does not list it;
 //   - anything else is an error: a bare id (a registry id included) is never
 //     qualified to a provider, a provider with no model in the band cannot
 //     serve it, and a band with no configured provider has none to resolve
@@ -593,6 +621,9 @@ func DispatchModelFor(adapter, bandOrID, configuredModel string) (string, error)
 		return configuredModel, nil
 	}
 	if m, found := Resolve(provider, bandOrID); found && m.Provider == provider {
+		if m.OpenCodeFallback != "" {
+			return key + "/" + m.OpenCodeFallback, nil
+		}
 		return key + "/" + m.ID, nil
 	}
 	return "", fmt.Errorf(

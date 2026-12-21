@@ -366,7 +366,7 @@ routing block to get it.
 | `pr-create`        | `haiku` | model default (omitted)                           |
 | `pr-merge`         | `opus`  | `medium`                                          |
 
-Prices per MTok (input/output): Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5
+Prices per MTok (input/output): Opus 5.6 $4/$20, Sonnet 5.6 $2/$10, Haiku 5.5
 $0.10/$0.50.
 
 - **Opus stages** take the higher of the default and the run's routed tier
