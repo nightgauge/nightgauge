@@ -49,9 +49,25 @@ func TestBaseFailureRetryMerge(t *testing.T) {
 		as.isBaseFailureRetryCleanPR(repo, 43, "CLEAN", openPR{Number: 64, MergeState: "CLEAN", FailedChecks: []string{"ci"}}) {
 		t.Error("a retried base failure was re-admitted with a PR that is not CLEAN and green")
 	}
+	if as.state.RetryInReview[key] {
+		t.Error("a base-failure retry was also recorded as an in-review retry (#4289)")
+	}
 	as.ClearIssueFailures(repo + "#45")
 	if as.isBaseFailureRetryCleanPR(repo, 45, "CLEAN", clean) {
 		t.Error("an infra failure was marked as a base-failure retry")
+	}
+	if !as.state.RetryInReview[repo+"#45"] {
+		t.Error("retry after fix on an infra failure was not recorded (#4289)")
+	}
+	as.mu.Lock()
+	as.recordFailureLocked(repo, 45, "", "2026-12-20T00:00:00Z", "again", TerminalKindMergeQueueInfraFailed)
+	as.mu.Unlock()
+	if as.state.RetryInReview[repo+"#45"] {
+		t.Error("a new failure kept the previous in-review retry (#4289)")
+	}
+	as.ClearIssueFailures("")
+	if len(as.state.RetryInReview) != 0 {
+		t.Errorf("a bulk clear recorded in-review retries: %v", as.state.RetryInReview)
 	}
 
 	as.mu.Lock()
