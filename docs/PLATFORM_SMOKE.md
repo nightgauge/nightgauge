@@ -1,12 +1,13 @@
 # Platform Smoke
 
 `.github/workflows/platform-smoke.yml` runs `scripts/platform-smoke.sh` on
-`workflow_dispatch` against the **real** production platform API, as one
-credentialed tier (#4115). The platform API answers only credentialed
-requests, so every probe, `GET /v1/health` included, sends
-`PLATFORM_SMOKE_API_KEY` as `Authorization: Bearer`. It authenticates as a
-dedicated test account and calls every platform-backed surface the Go daemon
-talks to, asserting on HTTP status codes, on `GET /v1/health` answering
+`workflow_dispatch` against the **real** production platform API (#4115). The
+platform API answers only credentialed requests, so every probe,
+`GET /v1/health` included, sends an `Authorization: Bearer`. Account-scoped
+routes get `PLATFORM_SMOKE_API_KEY`; user-scoped routes, which refuse any
+account key, get a session token the script signs in for with
+`PLATFORM_SMOKE_ACCESS_KEY` (#4290). Both belong to one dedicated test account.
+It calls every platform-backed surface the Go daemon talks to, asserting on HTTP status codes, on `GET /v1/health` answering
 `status: "ok"`, and — for Health — that the 200 body is a `PipelineHealthScore`
 (`compositeScore`, `compositeGrade`, `computedAt`, `periodDays`,
 `totalRunsAnalyzed`). A 200 whose body is some other contract still blanks the
@@ -25,8 +26,9 @@ provisioned, and because a scheduled run attaches its check-run to `main`'s HEAD
 commit, it made the post-merge verification `AGENTS.md` mandates report a
 failure against unrelated merges.
 
-**The key is optional.** A dispatch without it makes no request and says so
-(see [below](#an-unset-key-skips-the-run)).
+**The keys are optional.** A dispatch without the API key makes no request and
+says so (see [below](#an-unset-key-skips-the-run)); one without the access key
+skips only the user-scoped rows, and says so too.
 
 This exists because every other test tier for the platform integration (unit
 tests, the Go/vitest mocks) runs against a stub, and the defect that epic
@@ -56,6 +58,19 @@ client) — not guessed:
 | Audit integrity verification        | `POST /v1/audit/integrity`     | `internal/platform/audit_retention.go`               |
 | Attention (Action Center) sync      | `PUT /v1/attention/sync`       | `internal/platform/attention_sync.go`                |
 
+The rows marked **user** authorise a signed-in user, not an account, and refuse
+an account's API key with `401` by design: the daemon reaches them with the
+session token it holds once someone signs in (`internal/platform/client.go`
+`bearer()`). The script gets an equivalent session for the test account by
+exchanging `PLATFORM_SMOKE_ACCESS_KEY` once at `POST /v1/auth/access-key`, the
+access-key sign-in the mobile app uses, and sends the returned access token on
+those rows only. The API key stays on every other row.
+
+| User-scoped (session token) rows                                        |
+| ----------------------------------------------------------------------- |
+| Analytics health, trends (both metrics) and cost (bare and windowed)    |
+| Audit reports, audit log retention config, audit integrity verification |
+
 Any endpoint here that starts accepting an extra parameter, moving to a new
 path, or a new platform-backed surface being added to `internal/platform/`
 should get a matching row added to `scripts/platform-smoke.sh` — this
@@ -70,7 +85,7 @@ nothing).
 
 ## The one assertion that matters
 
-Any `401` or `403` from any endpoint fails the run loudly — a
+Any `401` or `403` from any endpoint, the access-key sign-in included, fails the run loudly — a
 `::error::` annotation naming the endpoint and status, a non-zero job exit,
 and a `FAIL (auth)` row in the job summary. This is not a generic "non-2xx
 fails" rule dressed up: it is specifically because a signed-in session
@@ -90,11 +105,12 @@ test, including those two**, or they will legitimately and correctly fail
 every run. If they start failing and nothing about auth or plan tier changed,
 that is real signal, not noise.
 
-## Optional secret
+## Optional secrets
 
-| Name                     | Kind                  | Purpose                                                                                                                                                                                                                                      |
-| ------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PLATFORM_SMOKE_API_KEY` | Repository **secret** | An API key for a **dedicated production test account** — never a maintainer's personal credential. It is sent as `Authorization: Bearer`, the shape the Go daemon sends for `NIGHTGAUGE_API_KEY` (`internal/platform/client.go` `bearer()`). |
+| Name                        | Kind                  | Purpose                                                                                                                                                                                                                                                                 |
+| --------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLATFORM_SMOKE_API_KEY`    | Repository **secret** | An API key for a **dedicated production test account** — never a maintainer's personal credential. It is sent as `Authorization: Bearer` on the account-scoped rows, the shape the Go daemon sends for `NIGHTGAUGE_API_KEY` (`internal/platform/client.go` `bearer()`). |
+| `PLATFORM_SMOKE_ACCESS_KEY` | Repository **secret** | An access key for the **same** test account. The script exchanges it once per run for a session and sends that session's access token on the user-scoped rows. Neither the key nor any token it yields is printed.                                                      |
 
 The target is the public API the daemon uses (`DefaultConfig` in
 `internal/platform/client.go`), so the workflow needs no base-URL variable. A
@@ -106,7 +122,12 @@ Set the secret under **Settings → Secrets and variables → Actions**, or via
 
 ```bash
 gh secret set PLATFORM_SMOKE_API_KEY --repo nightgauge/nightgauge
+gh secret set PLATFORM_SMOKE_ACCESS_KEY --repo nightgauge/nightgauge
 ```
+
+The test account has no interactive sign-in, so its access key is issued by
+the platform operator, who pipes it straight into
+`gh secret set PLATFORM_SMOKE_ACCESS_KEY` without displaying it.
 
 ### An unset key skips the run
 
@@ -117,6 +138,29 @@ to the job summary, makes no request, and exits `0`. The skip is never silent:
 a canary that reads as green while proving nothing is worse than none (see
 nightgauge/nightgauge#732 and #744), so the notice says exactly what did not
 run. A set key runs every probe, and any `401`/`403` fails loudly.
+
+### An unset access key skips the user-scoped rows
+
+With `PLATFORM_SMOKE_API_KEY` set and `PLATFORM_SMOKE_ACCESS_KEY` empty, the
+script prints a `::notice::` titled "Platform smoke: user-scoped probes
+skipped", sends no sign-in and no user-scoped request, reports each of those
+eight rows as `SKIP (PLATFORM_SMOKE_ACCESS_KEY not set)`, and adds a count of
+them to the job summary. The account-scoped rows still run and decide the exit
+code. A skipped row is never reported as passing.
+
+A set access key that the sign-in refuses (`401`/`403`), or a sign-in that
+answers without an access token, fails the run: the sign-in row fails and each
+user-scoped row fails as `no session`, because a configured credential that
+does not work is a failure, not a skip.
+
+### Rotating `PLATFORM_SMOKE_ACCESS_KEY`
+
+Access keys expire. The platform operator issues a replacement for the test
+account before the old one expires (or at once, if it may have been exposed),
+revokes the old key, and pipes the new one into
+`gh secret set PLATFORM_SMOKE_ACCESS_KEY --repo nightgauge/nightgauge`. Then
+dispatch the workflow and confirm the user-scoped rows pass. An expired or
+revoked key shows as a `FAIL (auth)` on the access-key sign-in row.
 
 ### Rotating `PLATFORM_SMOKE_API_KEY`
 
@@ -151,8 +195,10 @@ of any value sourced from `secrets.*`.
 `scripts/test-platform-smoke.sh` asserts this directly: it runs the
 probe against a local mock server with a distinctive fake token, captures
 every byte of the script's stdout, stderr, and `$GITHUB_STEP_SUMMARY` output,
-and fails the suite if that token string appears anywhere in the capture (see
-the "the token never appears in stdout/stderr/summary" case). Run it with:
+and fails the suite if any credential string (the API key, the access key, or
+the session and refresh tokens the mock sign-in returns) appears anywhere in
+the capture (see the "no credential … appears in stdout/stderr/summary"
+cases). Run it with:
 
 ```bash
 bash scripts/test-platform-smoke.sh
@@ -215,8 +261,15 @@ dimensions}` the Health tab used to decode) fails the run as
   key set, every request carries the bearer, and an API health that answers
   `503` fails the run. An unset base URL is not a failure: it means the public
   API.
-- The workflow is dispatch-only, passes the production test account's API key,
-  and names no other deployment.
+- Each row gets the right bearer: the session token on the eight user-scoped
+  rows, the access key on the sign-in alone (in its header and body), and the
+  API key everywhere else. The sign-in runs before the first user-scoped probe.
+- A missing `PLATFORM_SMOKE_ACCESS_KEY` skips the eight user-scoped rows with a
+  notice, sends no sign-in and no user-scoped request, and the run still exits
+  `0`. A refused access key, or a sign-in without an access token, fails the
+  run and sends no user-scoped request.
+- The workflow is dispatch-only, passes the production test account's API key
+  and access key, and names no other deployment.
 - The credential is actually sent as the bearer (so masking isn't silently
   hiding a broken auth header) and never appears in the script's own output.
 
@@ -224,7 +277,8 @@ dimensions}` the Health tab used to decode) fails the run as
 supplying the real secret and dispatching the workflow**: that the production
 API is reachable, that every endpoint's response _shape_ matches what
 `internal/platform/*.go` expects (the mock returns `{}` except for the shapes
-asserted above), that the `PLATFORM_SMOKE_API_KEY` a maintainer
+asserted above), that the `PLATFORM_SMOKE_ACCESS_KEY` signs in as the same
+account as `PLATFORM_SMOKE_API_KEY`, that the `PLATFORM_SMOKE_API_KEY` a maintainer
 provisions actually carries the right scopes/role for every route (in
 particular the audit endpoints' owner/admin role requirement), and that the
 dedicated test account is on the enterprise plan tier the retention/integrity

@@ -23,7 +23,23 @@ changelog, and the release workflow refuses a tag that does not.
   and `reset --hard`, `clean -f`, `checkout .`, `worktree remove --force` and
   `update-ref -d` stay blocked with it on (#4284).
 
+### Security
+
+- An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
+  repository's MCP server config references it as `{env:NAME}`. Only the
+  operator's part of the per-run config, such as an endpoint's API key, can
+  keep one; a repository MCP server that relied on such a reference now sees
+  it unset (#4261).
+
 ### Fixed
+
+- The platform smoke canary can now pass on the user-scoped routes (analytics
+  health, trends and cost; audit reports, retention and integrity). Those
+  routes authorise a signed-in user and refuse any account key, so
+  `scripts/platform-smoke.sh` now signs in with a new optional secret,
+  `PLATFORM_SMOKE_ACCESS_KEY`, and sends the session token on them; the API key
+  stays on the account-scoped routes. Without the access key those eight rows
+  report `SKIP` with a notice instead of failing (#4290).
 
 - pr-merge no longer charges a merge-group failure to the PR when the same job
   and step also failed in the last 24 hours on the base branch or in another
