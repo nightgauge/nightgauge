@@ -52,8 +52,13 @@ unmet or an unchecked criterion in the parent issue's body (tracked-by-parent),
 and a review record is not filed when it restates another producer's record for
 the same issue and run (duplicate); both are reported. Report-only and
 --dry-run runs read that body too, best effort, and write nothing to GitHub.
-Filed, deduped, reported, tracked and duplicate records are removed from the
-capture file.
+A review producer's record (producer:*) whose parent is open and is not an
+epic, blocked or owner-action is appended to the parent as a new part; any
+other record with an open issue in its subsystem is appended to that issue.
+A run's remaining records are filed together, at most six per issue, each
+further record a part reported as folded; the cap counts each issue once.
+Filed, folded, deduped, reported, tracked and duplicate records are removed
+from the capture file.
 
 Exit 0: done (including zero records, reported as an empty capture). Exit 3: the per-run
 cap refused records; they stay in the capture file. Exit 1: error.`,

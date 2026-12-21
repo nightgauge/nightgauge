@@ -48,6 +48,28 @@ func mixed(t *testing.T, specs ...spec) *discoveredwork.Capture {
 	return c
 }
 
+// closedParent closes the capture's parent #42, so a review record that is
+// not suppressed is filed or combined rather than appended to the parent
+// (#3992), which these suppression tests are not about.
+func closedParent(f *fakeFiler) *fakeFiler {
+	f.closed = map[int]bool{42: true}
+	return f
+}
+
+// materialized fails t unless every item left through an issue this run
+// filed (filed, or combined into one as folded) and none is a duplicate.
+func materialized(t *testing.T, res *Result, err error, f *fakeFiler, issues int) {
+	t.Helper()
+	if err != nil || len(f.created) != issues {
+		t.Fatalf("%v, %v, created %d, want %d", outcomes(res), err, len(f.created), issues)
+	}
+	for _, it := range res.Items {
+		if it.Outcome != OutcomeFiled && it.Outcome != OutcomeFolded {
+			t.Fatalf("%+v not materialized", it)
+		}
+	}
+}
+
 // review3184 is #3184's shape: a plan-compliance major naming the parent's
 // criterion on the manifest.
 func review3184(run *string) spec {
@@ -141,7 +163,7 @@ func TestReviewRecordsTheParentDoesNotTrackAreFiled(t *testing.T) {
 		"no pr context":        {review3184(strp("run-1")), Tracking{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFake()
+			f := closedParent(newFake())
 			res, err := Materialize(context.Background(), mixed(t, tc.rec), fileGate, true, tc.track, f)
 			if err != nil || len(f.created) != 1 || res.Items[0].Outcome != OutcomeFiled {
 				t.Fatalf("%v, %v, created %d", outcomes(res), err, len(f.created))
@@ -182,11 +204,10 @@ func TestDuplicateNeedsASharedCodeIdentifier(t *testing.T) {
 		"see opencode.json, i.e. the manifest", manifest, "", run}
 	security := spec{reviewProducer, "security: the loader trusts the path, e.g. a symlink, on the 2nd read",
 		manifest + " returns 404 bodies verbatim, i.e. unescaped", manifest, "", run}
-	f := newFake()
+	f := closedParent(newFake())
 	res, err := Materialize(context.Background(), mixed(t, dev, security), fileGate, true, Tracking{}, f)
-	if err != nil || len(f.created) != 2 {
-		t.Fatalf("%v, %v, created %d", outcomes(res), err, len(f.created))
-	}
+	// One run: the two records are combined into one issue (#3992).
+	materialized(t, res, err, f, 1)
 }
 
 // TestDuplicateNeedsAnotherProducerTheSameRunAndFile.
@@ -196,18 +217,21 @@ func TestDuplicateNeedsAnotherProducerTheSameRunAndFile(t *testing.T) {
 	sameProducer.summary = "security: max_tested is read without a bound"
 	otherFile := devRecord3183(strp("run-1"))
 	otherFile.file = "internal/adaptercompat/check.go"
-	for name, first := range map[string]spec{
-		"same producer": sameProducer,
-		"another run":   devRecord3183(strp("run-0")),
-		"another file":  otherFile,
+	// Records of one run are combined into one issue, another run's are not
+	// (#3992).
+	for name, tc := range map[string]struct {
+		first  spec
+		issues int
+	}{
+		"same producer": {sameProducer, 1},
+		"another run":   {devRecord3183(strp("run-0")), 2},
+		"another file":  {otherFile, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFake()
-			res, err := Materialize(context.Background(), mixed(t, first, review3184(strp("run-1"))),
+			f := closedParent(newFake())
+			res, err := Materialize(context.Background(), mixed(t, tc.first, review3184(strp("run-1"))),
 				fileGate, true, Tracking{}, f)
-			if err != nil || len(f.created) != 2 {
-				t.Fatalf("%v, %v, created %d", outcomes(res), err, len(f.created))
-			}
+			materialized(t, res, err, f, tc.issues)
 		})
 	}
 }
@@ -291,7 +315,7 @@ func TestGenericParentCriterionDoesNotSuppressASpecificFinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := newFake()
+	f := closedParent(newFake())
 	f.criteria = map[int][]string{42: {"Unit tests cover the new code paths"}}
 	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{RunID: run}, f)
 	if err != nil {

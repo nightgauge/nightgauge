@@ -233,6 +233,17 @@ func foundOf(is *types.Issue) Found {
 // issueOpen is GitHub's state for an open issue.
 const issueOpen = "OPEN"
 
+// ParentAcceptsParts reports whether issue number is open and carries no
+// foldExcludedLabels label (#3992). It reads the run's memo; a read error is
+// false.
+func (g *GitHubFiler) ParentAcceptsParts(ctx context.Context, number int) bool {
+	is, err := g.getIssue(ctx, number)
+	if err != nil || !strings.EqualFold(is.State, issueOpen) {
+		return false
+	}
+	return !hasFoldExcludedLabel(is.Labels)
+}
+
 // markerSearchLimit bounds the results FindByMarker reads.
 const markerSearchLimit = 20
 
