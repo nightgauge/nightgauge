@@ -107,7 +107,9 @@ blocked — only the actual operation is. Concretely:
   (including a bare `git push -f` while main is checked out, and forced
   `--all`/`--mirror`), and destructive verbs
   (`reset --hard`, `clean -f[d]`, `checkout .`/`restore .`, `branch -D`,
-  `worktree remove --force`, `update-ref -d`) are still **blocked**.
+  `worktree remove --force`, `update-ref -d`) are still **blocked**. Only
+  `branch -D` can be allowed, by the machine-tier
+  [`hooks.allow_branch_force_delete`](CONFIGURATION.md#hooksallow_branch_force_delete).
 
 When the parser is genuinely wrong for a legitimate command, set
 `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1` for that one invocation instead of

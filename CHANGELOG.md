@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- `hooks.allow_branch_force_delete: true` in your machine-tier config
+  (`~/.nightgauge/config.yaml` on macOS) lets `git branch -D` and
+  `git branch --delete --force` past the PreToolUse workflow gate in every
+  repository. It is off by default, a repository's own config cannot turn it on,
+  and `reset --hard`, `clean -f`, `checkout .`, `worktree remove --force` and
+  `update-ref -d` stay blocked with it on (#4284).
+
 ### Security
 
 - An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
