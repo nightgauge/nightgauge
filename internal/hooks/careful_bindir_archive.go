@@ -1,8 +1,6 @@
 package hooks
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bufio"
 	"bytes"
 	"compress/bzip2"
@@ -31,12 +29,18 @@ var (
 )
 
 // tarMembers returns the member names of a plain, gzip or bzip2 tar archive.
+// The header walk is the package-local tarLister (#4279).
 func tarMembers(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return tarMembersFrom(f)
+}
+
+// tarMembersFrom is tarMembers over an open stream.
+func tarMembersFrom(f io.Reader) ([]string, error) {
 	br := bufio.NewReader(f)
 	magic, _ := br.Peek(3)
 	var r io.Reader = br
@@ -52,10 +56,11 @@ func tarMembers(path string) ([]string, error) {
 		r = bzip2.NewReader(br)
 	}
 	lr := &io.LimitedReader{R: r, N: archiveMaxBytes + 1}
-	tr := tar.NewReader(lr)
+	tl := newTarLister(lr)
+	tl.insecure = godebugSetting("tarinsecurepath") == "0"
 	var names []string
 	for {
-		h, err := tr.Next()
+		name, link, err := tl.next()
 		if lr.N <= 0 {
 			return nil, errArchiveTooBig
 		}
@@ -65,44 +70,81 @@ func tarMembers(path string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink {
+		if link {
 			return nil, errArchiveLink
 		}
-		names = append(names, h.Name)
+		names = append(names, name)
 		if len(names) > archiveMaxMembers {
 			return nil, errArchiveTooBig
 		}
 	}
 	if len(names) == 0 {
-		// tar.Reader reads an unknown format (xz, zstd) as an empty archive.
+		// An unknown format (xz, zstd) can read as an empty archive.
 		return nil, errors.New("no tar members read")
 	}
 	return names, nil
 }
 
-// zipMembers returns the member names of a zip archive.
+// zipMembers returns the member names of a zip archive, read by the
+// package-local listZip (#4279).
 func zipMembers(path string) ([]string, error) {
 	if fi, err := os.Stat(path); err != nil {
 		return nil, err
 	} else if fi.Size() > archiveMaxBytes {
 		return nil, errArchiveTooBig
 	}
-	zr, err := zip.OpenReader(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer zr.Close()
-	if len(zr.File) > archiveMaxMembers {
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return zipMembersAt(f, fi.Size())
+}
+
+// zipMembersAt is zipMembers over an open archive of the given size.
+func zipMembersAt(f io.ReaderAt, size int64) ([]string, error) {
+	insecure := godebugSetting("zipinsecurepath") == "0"
+	entries, count, err := listZip(f, size, archiveMaxMembers, insecure)
+	if err != nil {
+		return nil, err
+	}
+	if count > archiveMaxMembers {
 		return nil, errArchiveTooBig
 	}
-	names := make([]string, 0, len(zr.File))
-	for _, f := range zr.File {
-		if f.Mode()&os.ModeSymlink != 0 {
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.symlink {
 			return nil, errArchiveLink
 		}
-		names = append(names, f.Name)
+		names = append(names, e.name)
 	}
 	return names, nil
+}
+
+// godebugSetting returns the value of one GODEBUG setting, the last one
+// given winning, as the runtime parses it. The listers read
+// tarinsecurepath and zipinsecurepath through it, where archive/tar and
+// archive/zip read them through internal/godebug; this module's go.mod sets
+// no //go:debug default for either.
+func godebugSetting(name string) string {
+	s := os.Getenv("GODEBUG")
+	for s != "" {
+		seg := s
+		if i := strings.LastIndexByte(s, ','); i >= 0 {
+			seg, s = s[i+1:], s[:i]
+		} else {
+			s = ""
+		}
+		if k, v, ok := strings.Cut(seg, "="); ok && k == name {
+			v, _, _ = strings.Cut(v, "#")
+			return v
+		}
+	}
+	return ""
 }
 
 // archivePath resolves an archive operand to an absolute path, or "" when it
@@ -150,7 +192,7 @@ func (e *binDirEval) tarAbsolute(o tarOpts) bool {
 	}
 	if o.ignoreZeros {
 		// Members after an end-of-archive block are read by tar -i but not
-		// by archive/tar.
+		// by the lister.
 		return e.deny(verb, "an archive read with --ignore-zeros (cannot be inspected)")
 	}
 	for _, op := range o.operands {
