@@ -9,9 +9,9 @@ import (
 // predicates are the named checks a table term may reference as `@name`.
 //
 // A predicate exists only for a condition that CANNOT be expressed as literal
-// containment — today exactly one, because "does this text name a model?"
-// depends on the model registry rather than on any fixed string. Everything
-// else is a literal in table.json, where it is visible to review and to the
+// containment: naming a registry model, and a merge-queue token sitting before
+// the first double quote (#4288). The first depends on the model registry
+// rather than on any fixed string. Everything else is a literal in table.json, where it is visible to review and to the
 // generated TypeScript.
 //
 // Every predicate here must have a TypeScript twin in the SDK classifier, and
@@ -19,7 +19,33 @@ import (
 // A predicate that answered differently in the two languages would be a silent
 // divergence inside a rule that otherwise cannot drift.
 var predicates = map[string]func(string) bool{
-	"mentions_registry_model": mentionsRegistryModel,
+	"mentions_registry_model":            mentionsRegistryModel,
+	"merge_queue_base_failure_reason":    mergeQueueBaseFailureReason,
+	"merge_queue_infra_exhausted_reason": mergeQueueInfraExhaustedReason,
+}
+
+// reasonHead is the text before the first double quote. pr-merge %q-quotes
+// every PR-authored job and step name in its merge-queue refusals, so a token
+// in the head was written by pr-merge, not forged by a job named after it
+// (#4288). The input is already lowercased, so unlike pmstages.ReasonHead
+// (which this package must not import) it does not lowercase.
+func reasonHead(t string) string {
+	if i := strings.Index(t, `"`); i >= 0 {
+		return t[:i]
+	}
+	return t
+}
+
+// mergeQueueBaseFailureReason: pmstages.ReasonMergeQueueBaseFailure in the
+// reason head (#3979, #4288). Not literal containment, so a predicate.
+func mergeQueueBaseFailureReason(t string) bool {
+	return strings.Contains(reasonHead(t), "merge-queue-base-failure")
+}
+
+// mergeQueueInfraExhaustedReason: pmstages.ReasonMergeQueueInfraExhausted in
+// the reason head (#3198, #4288).
+func mergeQueueInfraExhaustedReason(t string) bool {
+	return strings.Contains(reasonHead(t), "merge-queue-infra-exhausted")
 }
 
 // mentionsRegistryModel reports whether the (already lowercased) text names a

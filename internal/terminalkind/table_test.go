@@ -235,7 +235,17 @@ var packageLiteralAllowlist = map[string]bool{
 	"stage_cap_kill": true,
 	// predicates.go — the one predicate NAME, which table.json references as
 	// `@mentions_registry_model` and Parse refuses to accept without.
-	"mentions_registry_model":                               true,
+	"mentions_registry_model": true,
+	// predicates.go — the two head-anchored merge-queue predicates (#4288):
+	// their names, and the pr-merge reason tokens they look for before the
+	// first quote. Containment anywhere cannot express "before the first
+	// quote", so these tokens live in a predicate rather than table.json.
+	"merge_queue_base_failure_reason":    true,
+	"merge_queue_infra_exhausted_reason": true,
+	"merge-queue-base-failure":           true,
+	"merge-queue-infra-exhausted":        true,
+	// The reason-head boundary: the first double quote (#4288).
+	`"`: true,
 	"terminalkind: embedded table.json is invalid: %v":      true,
 	"unsupported schema_version %d":                         true,
 	"table has no rules":                                    true,

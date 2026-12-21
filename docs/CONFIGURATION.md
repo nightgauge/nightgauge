@@ -5536,7 +5536,9 @@ sanitization:
 > **Scope:** Mode only affects Gate 6 (sanitization pattern matching). The
 > other gates (the configured push gate, destructive-git, secret-read,
 > secret-write) block regardless of mode. The push gate is off unless
-> [`hooks.push_gate`](#hookspush_gate) configures it.
+> [`hooks.push_gate`](#hookspush_gate) configures it. Within destructive-git,
+> only forced branch deletion is configurable, by
+> [`hooks.allow_branch_force_delete`](#hooksallow_branch_force_delete).
 
 **Escape hatch:** `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1` bypasses the operation
 gates and the sanitization scan for one command. Secret read/write and
@@ -5573,6 +5575,46 @@ Wrapper forms (`bash -c`, `env`, `sudo`, `xargs`, `git -C dir`, `cd dir &&`)
 are resolved before matching. `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1` bypasses it.
 
 **Used by:** `nightgauge hook workflow-gate` (PreToolUse:Bash)
+
+---
+
+### hooks.allow_branch_force_delete
+
+**Machine tier only** (#4284). Lets `git branch -D` and
+`git branch --delete --force` past the PreToolUse workflow gate's destructive-git
+check, in every repository on the machine. **Off by default:** forced branch
+deletion is blocked, as it always was.
+
+```yaml
+# The machine-tier file: ~/.nightgauge/config.yaml on macOS,
+# ~/.config/nightgauge/config.yaml on Linux (or $XDG_CONFIG_HOME/nightgauge/),
+# %APPDATA%\nightgauge\config.yaml on Windows. NIGHTGAUGE_CONFIG_HOME overrides.
+hooks:
+  allow_branch_force_delete: true # default: false
+```
+
+- **Read from the machine file alone.** It applies in a repository with no
+  `.nightgauge/config.yaml` as well as in an opted-in one. A project
+  (`.nightgauge/config.yaml`) or local (`.nightgauge/config.local.yaml`) value
+  is ignored: the switch loosens the operator's own gate, so a cloned
+  repository cannot turn it on.
+- **Forced branch deletion only.** `reset --hard`, `clean -f`, `checkout .`,
+  `restore .`, `worktree remove --force` and `update-ref -d` stay blocked, and so
+  does a command that pairs an allowed `branch -D` with one of them
+  (`git branch -D x && git reset --hard`). Wrapper forms (`bash -c`, `env`,
+  `sudo`, `git -C dir`, `cd dir &&`) are resolved first, as for every gate.
+- **Fails closed.** A missing or unparseable machine file, or a value that does
+  not decode as a boolean (a quoted `"true"`, a number), leaves the block on.
+- The hook reads the file on every call, so a change applies to the next
+  command without a restart.
+
+Prefer it to `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1`, which switches off every
+operation gate and the sanitization scan. Deciding which branches are safe to
+delete is still `scripts/branch-merged-check.sh`'s job
+([GIT_WORKFLOW.md § After Merge](GIT_WORKFLOW.md#after-merge)).
+
+**Used by:** `nightgauge hook workflow-gate` (PreToolUse:Bash, and the OpenCode
+plugin's shell gate, which runs the same verb)
 
 ---
 

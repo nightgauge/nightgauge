@@ -333,6 +333,32 @@ func discoverStepKinds(ctx context.Context, workdir string) (func(StepRef) ci.St
 	return StepKinds(ci.ListWorkflowSteps(workdir), disc.Commands), nil
 }
 
+// ReasonHead is the lowercased text of a merge-queue refusal before its first
+// double quote (#4288). The refusal builders below %q-quote every PR-authored
+// job and step name, and %q escapes an embedded quote, so no PR-authored text
+// can reach the head: a structured token found there was written by pr-merge,
+// not forged by a job named after it. Unquoted wrappers ("pr-merge refused: ",
+// "exit 1: ") stay in the head.
+func ReasonHead(text string) string {
+	if i := strings.IndexByte(text, '"'); i >= 0 {
+		text = text[:i]
+	}
+	return strings.ToLower(text)
+}
+
+// ReasonHeadHas reports whether every token occurs in text's ReasonHead.
+// Apply it to one field at a time: a joined string's head ends at the first
+// quote of whichever field came first.
+func ReasonHeadHas(text string, tokens ...string) bool {
+	head := ReasonHead(text)
+	for _, t := range tokens {
+		if !strings.Contains(head, strings.ToLower(t)) {
+			return false
+		}
+	}
+	return len(tokens) > 0
+}
+
 // MergeQueueInfraExhaustedReason is the refusal when an infrastructure
 // removal persisted through every re-enqueue. It maps to the non-fault
 // merge_queue_infra_failed terminal kind.
