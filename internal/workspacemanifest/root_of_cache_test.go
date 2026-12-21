@@ -67,6 +67,34 @@ func TestRootOf_RefusedSiblingClaimCachesOrigins(t *testing.T) {
 	}
 }
 
+// A directory with no owner of its own is an answer too: the reason is cached
+// with it, so the repeated refusal re-runs neither git command (#3525).
+func TestRootOf_UnownedDirectoryCachesReason(t *testing.T) {
+	resetOriginCache(t)
+	isolateMachineConfig(t, "")
+	buf := captureRefusals(t)
+	base := realTemp(t)
+	writeManifestAt(t, mkdir(t, filepath.Join(base, "ws")), "../repo")
+	repo := withOrigin(t, mkdir(t, filepath.Join(base, "repo")), "https://github.com/acme/repo")
+	spawns := gittest.CountSpawns(t)
+	if got := RootOf(repo); got != repo {
+		t.Fatalf("first RootOf(%s) = %s, want %s", repo, got, repo)
+	}
+	first := spawns.Count()
+	if first == 0 {
+		t.Fatal("first call spawned no git")
+	}
+	if got := RootOf(repo); got != repo {
+		t.Fatalf("second RootOf(%s) = %s, want %s", repo, got, repo)
+	}
+	if n := spawns.Count(); n != first {
+		t.Fatalf("git spawns after second call = %d, want %d (cached)", n, first)
+	}
+	if out := buf.String(); !strings.Contains(out, "is not a git repository") {
+		t.Fatalf("refusal log = %q, want the reason", out)
+	}
+}
+
 // Regression guard: a checkout with no claiming manifest never reaches the
 // origin lookup, cached or not.
 func TestRootOf_SingleRepositorySpawnsNoGit(t *testing.T) {
