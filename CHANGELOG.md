@@ -14,7 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- The skill configuration table now documents `pr.ci_check_timeout` in seconds,
+  unset by default, matching the code; it said minutes with a default of 10 (#4281).
+
 ### Changed
+
+- The Claude plugin's version is now 1.29.9, because skill files changed after
+  0.8.13 (#4281), so installed plugins receive the corrected table.
 
 - The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
   the version-downgrade gate parses versions with a package-local parser
