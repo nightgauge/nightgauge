@@ -17,5 +17,9 @@ export default {
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node",
     globals: false,
+    // The freshness specs each spawn dozens of real git processes: under 1 s on
+    // an idle machine, 5.9-8.7 s beside other gates. They assert behaviour, not
+    // speed, so Vitest's 5 s default is not the bound to hold them to.
+    testTimeout: 30_000,
   },
 };
