@@ -14,6 +14,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Security
+
+- An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
+  repository's MCP server config references it as `{env:NAME}`. Only the
+  operator's part of the per-run config, such as an endpoint's API key, can
+  keep one; a repository MCP server that relied on such a reference now sees
+  it unset (#4261).
+
 ### Fixed
 
 - The platform smoke canary can now pass on the user-scoped routes (analytics
