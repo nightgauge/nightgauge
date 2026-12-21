@@ -49,6 +49,14 @@ changelog, and the release workflow refuses a tag that does not.
   (GHSA-wp8c-jm64-5g84).
 - Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
   not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
+- A sibling workspace manifest can no longer claim a checkout through a
+  look-alike owner. The same-owner test rejects `.`, `..` (also
+  percent-encoded) and empty path segments in `origin` URLs, reads an origin
+  only from a directory that is the top level of its own git repository, and
+  parses the owner per forge: the organisation on Azure DevOps, the project
+  key (with its context path) on Bitbucket Server, and the full namespace on
+  other hosts. A refused claim's log line now says why, with any credentials
+  removed from the URL it quotes (#3525).
 - The VS Code extension no longer sends a merge-queue removal into conflict
   recovery when only a quoted check, job or step name mentions a merge
   conflict. It now reads the refusal head, as the Go classifier does (#4296).
