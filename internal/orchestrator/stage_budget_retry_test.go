@@ -187,3 +187,52 @@ func TestMergeQueueInfraExhaustedIsTerminalAndNeverEscalated(t *testing.T) {
 		t.Errorf("pr-merge dispatched %d times, want 1", runner.failStageCalls)
 	}
 }
+
+// TestMergeQueueBaseFailureIsTerminalAndNeverEscalated is #3979: a base
+// failure is not the PR's, so neither a recovery nor a stronger model can
+// change it. pr-merge is dispatched once and the run ends
+// merge_queue_base_failed, not rewritten to the infra kind.
+func TestMergeQueueBaseFailureIsTerminalAndNeverEscalated(t *testing.T) {
+	t.Parallel()
+
+	root := gitWorkspace(t)
+	errText := pmstages.MergeQueueBaseFailureReason(pmstages.MergeGroupVerdict{
+		Class: pmstages.MergeGroupCode, Job: "Go build & test", Step: "Test",
+	}, pmstages.OtherRunFailure{RunID: 9, URL: "https://github.com/o/r/actions/runs/9", Event: "push"})
+	runner := &cliFailureStageRunner{failStage: state.StagePRMerge, errText: errText}
+	s := buildStallTestScheduler(t, root, runner)
+	s.retryEngine = NewRetryEngine(RetryConfig{
+		MaxBacktracks:          0,
+		MaxEscalationsPerStage: 1,
+		ModelLadder:            []string{"haiku", "sonnet", "opus", "fable"},
+	})
+	item := types.BoardItem{
+		Number: 3979,
+		Repo:   "nightgauge/nightgauge",
+		ID:     "item-3979",
+		Title:  "base failure is terminal",
+		Labels: []string{"type:bug", "component:go-binary"},
+	}
+	s.runPipeline(context.Background(), item)
+
+	var rec *state.V2RunRecord
+	for _, r := range readDailyJSONLRecords(t, root) {
+		if r.IssueNumber == item.Number {
+			r := r
+			rec = &r
+			break
+		}
+	}
+	if rec == nil {
+		t.Fatalf("no record for issue #%d", item.Number)
+	}
+	if rec.TerminalFailureKind != TerminalKindMergeQueueBaseFailed {
+		t.Errorf("terminal_failure_kind = %q, want %q", rec.TerminalFailureKind, TerminalKindMergeQueueBaseFailed)
+	}
+	if got := s.retryEngine.CurrentModel(string(state.StagePRMerge)); got != "" {
+		t.Errorf("pr-merge escalated to %q: a base failure must not be retried on another model", got)
+	}
+	if runner.failStageCalls != 1 {
+		t.Errorf("pr-merge dispatched %d times, want 1", runner.failStageCalls)
+	}
+}

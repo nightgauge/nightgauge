@@ -1343,6 +1343,8 @@ func TestGrokAdapterCarriesEverySentenceFromBeforeTheSplit(t *testing.T) {
 // the PREFLIGHT.md prose naming it.
 // All four captures were re-pinned for #2929: every changed line is the
 // PREFLIGHT.md prose dropping guard.sh's retired VS Code extensions fallback.
+// The pr-merge capture was re-pinned for #4281: the only changed lines are the
+// pr.ci_check_timeout config-table row and env example, now in seconds.
 func TestClaudeCodexGeminiRendersUnchanged(t *testing.T) {
 	root := realSkillsRoot(t)
 	// Render resolves _includes paths to their absolute filesystem form, which

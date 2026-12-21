@@ -1167,6 +1167,7 @@ func TestTransientFailuresNeverTripTheCircuitBreaker(t *testing.T) {
 		TerminalKindPrMergeUnmerged,
 		TerminalKindMergeQueueEnqueueFailed,
 		TerminalKindMergeQueueInfraFailed,
+		TerminalKindMergeQueueBaseFailed,
 	}
 
 	for _, kind := range nonFaultKinds {

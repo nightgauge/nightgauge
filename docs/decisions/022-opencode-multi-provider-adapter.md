@@ -1066,7 +1066,9 @@ reports it `non_loopback: true`, as it does every hosted provider's model.
   branch and commit the servers were read at. The servers are what GitHub
   serves for that repository's default branch, and no write a stage makes on
   the machine changes them. Each `${VAR}` becomes OpenCode's `{env:VAR}`, so
-  no variable's value is in the content, and a value already holding
+  no variable's value is in the content. Such a reference never keeps a
+  `NIGHTGAUGE_*` variable the spawn otherwise withholds: only the operator's
+  part of the per-run config can (#4261). A value already holding
   OpenCode's `{env:...}` or `{file:...}` syntax refuses its server, because
   OpenCode would substitute it. OpenCode resolves a
   `{env:VAR}` in its own process by pasting the variable's value into its

@@ -14,15 +14,68 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Security
+
+- An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
+  repository's MCP server config references it as `{env:NAME}`. Only the
+  operator's part of the per-run config, such as an endpoint's API key, can
+  keep one; a repository MCP server that relied on such a reference now sees
+  it unset (#4261).
+
+### Fixed
+
+- The release CLI no longer links `archive/tar` or `archive/zip`, which cuts
+  147,455 bytes from the stripped linux/amd64 binary. The bin-dir guard's
+  `tar -P` and `unzip -:` checks read member names with package-local listers
+  ported from the Go 1.27.5 readers and fuzz-tested against them. They report
+  the same members and links, honour the `GODEBUG` insecure-path settings, and
+  fail closed on the one construct where they differ (#4279).
+- The platform smoke canary can now pass on the user-scoped routes (analytics
+  health, trends and cost; audit reports, retention and integrity). Those
+  routes authorise a signed-in user and refuse any account key, so
+  `scripts/platform-smoke.sh` now signs in with a new optional secret,
+  `PLATFORM_SMOKE_ACCESS_KEY`, and sends the session token on them; the API key
+  stays on the account-scoped routes. Without the access key those eight rows
+  report `SKIP` with a notice instead of failing (#4290).
+- pr-merge no longer charges a merge-group failure to the PR when the same job
+  and step also failed in the last 24 hours on the base branch or in another
+  PR's merge group. It refuses with `merge-queue-base-failure` (terminal kind
+  `merge_queue_base_failed`): nothing rewinds to feature-dev, and the PR parks
+  In review with a **Retry merge** card that re-enqueues it once the base is
+  green. Without that evidence, or when the lookup fails, the failure is still
+  the PR's (#3979).
+- The acceptance-criteria judges now read "`X` is no longer defined" (and
+  `are`, `was`, `were`, `has been`, `have been` before "no longer") as a
+  removal. A removal that names several code spans ("`A` and `B` are
+  removed", "Remove `B` and `A`", "`A`, `B`, and `C` are deleted") is met
+  only when every span is gone, on both the pr-create and the merge judge
+  (#4264).
+- The skill configuration table now documents `pr.ci_check_timeout` in seconds,
+  unset by default, matching the code; it said minutes with a default of 10 (#4281).
+
 ### Changed
 
 - Resolving a workspace root no longer runs `git config` again for a directory
   it has already checked: each directory's origin owner is looked up once per
   process, so repeated workspace-store lookups under a sibling manifest spawn
   no git.
+- The Claude plugin's version is now 1.29.9, because skill files changed after
+  0.8.13 (#4281), so installed plugins receive the corrected table.
+
+- The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
+  the version-downgrade gate parses versions with a package-local parser
+  fuzz-tested against the library, cutting 40,964 stripped bytes (#4278).
+- pr-merge in this repository now waits up to 30 minutes for CI instead of
+  10, so a slow but passing `Go build & test` job no longer parks the pull
+  request In review with `ci-wait-timeout` (#4275).
 
 ### Fixed
 
+- pr-merge now reads commit statuses (such as `cla`) by their context and
+  state. Before, it saw them as unnamed checks still running, so a failing
+  status was waited on and a required status looked absent. The merge stage
+  and recovery now share one classifier for check runs and commit statuses
+  (#4272).
 - The post-merge partial-delivery comment no longer reports a criterion as
   unmet because of an unchecked copy inside a `<details>` block, such as
   issue-refine's "Original Issue (before refinement)" archive. Checkboxes in

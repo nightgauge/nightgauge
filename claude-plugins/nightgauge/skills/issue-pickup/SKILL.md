@@ -194,15 +194,15 @@ export NIGHTGAUGE_PROJECT_AUTO_DATES=true
 
 #### PR-Merge Configuration
 
-| Config Key                 | Default  | Description                                             |
-| -------------------------- | -------- | ------------------------------------------------------- |
-| `pr.merge_strategy`        | `squash` | Merge strategy for sub-issue PRs: squash, merge, rebase |
-| `pr.epic_merge_strategy`   | `merge`  | Merge strategy for epic→main PRs: merge, squash, rebase |
-| `pr.delete_branch`         | `true`   | Delete feature branch after merge                       |
-| `pr.auto_fix_ci`           | `true`   | Auto-fix CI failures before merge                       |
-| `pr.auto_fix_max_attempts` | `3`      | Maximum auto-fix retry attempts                         |
-| `pr.ci_check_timeout`      | `10`     | Timeout for CI checks in minutes                        |
-| `project.number`           | -        | GitHub Project number for status sync                   |
+| Config Key                 | Default  | Description                                                                             |
+| -------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| `pr.merge_strategy`        | `squash` | Merge strategy for sub-issue PRs: squash, merge, rebase                                 |
+| `pr.epic_merge_strategy`   | `merge`  | Merge strategy for epic→main PRs: merge, squash, rebase                                 |
+| `pr.delete_branch`         | `true`   | Delete feature branch after merge                                                       |
+| `pr.auto_fix_ci`           | `true`   | Auto-fix CI failures before merge                                                       |
+| `pr.auto_fix_max_attempts` | `3`      | Maximum auto-fix retry attempts                                                         |
+| `pr.ci_check_timeout`      | unset    | CI-wait budget per attempt, in seconds; unset or `0` keeps the runner's built-in budget |
+| `project.number`           | -        | GitHub Project number for status sync                                                   |
 
 **Environment overrides:**
 
@@ -212,7 +212,7 @@ export NIGHTGAUGE_PR_MERGE_STRATEGY=rebase
 export NIGHTGAUGE_PR_DELETE_BRANCH=false
 export NIGHTGAUGE_PR_AUTO_FIX_CI=true
 export NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS=3
-export NIGHTGAUGE_PR_CI_CHECK_TIMEOUT=10  # minutes (not seconds)
+export NIGHTGAUGE_PR_CI_CHECK_TIMEOUT=1800  # seconds
 ```
 
 **Important notes:**
