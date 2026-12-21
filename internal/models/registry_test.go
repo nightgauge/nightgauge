@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -150,8 +151,8 @@ func TestTierResolutionPrefersCurrentModel(t *testing.T) {
 	if !ok {
 		t.Fatal("sonnet tier did not resolve")
 	}
-	if got.ID != "claude-sonnet-5-5" {
-		t.Errorf("sonnet tier resolved to %q, want claude-sonnet-5-5 (current, not deprecated 5)", got.ID)
+	if got.ID != "claude-sonnet-5-6" {
+		t.Errorf("sonnet tier resolved to %q, want claude-sonnet-5-6 (current, not deprecated 5.5)", got.ID)
 	}
 	if got.Deprecated {
 		t.Error("tier resolution returned a deprecated model")
@@ -179,11 +180,13 @@ func TestResolveProviderTierBands(t *testing.T) {
 		{"xai", "sonnet", "grok-4.6"},
 		{"xai", "opus", "grok-4.6"},
 		{"xai", "fable", "grok-4.6"},
-		{"anthropic", "sonnet", "claude-sonnet-5-5"},
-		// Fable 5.1 is the band leader; 5 is deprecated behind it (#1274).
-		// Removing the `deprecated` flag from claude-fable-5 makes the
+		{"anthropic", "sonnet", "claude-sonnet-5-6"},
+		{"anthropic", "opus", "claude-opus-5-6"},
+		// Fable 5.2 is the band leader; 5.1 and 5 are deprecated behind it.
+		// Removing the `deprecated` flag from claude-fable-5-1 makes the
 		// one-leader-per-band check in TestBandUniquenessAcrossProviders fail.
-		{"anthropic", "fable", "claude-fable-5-1"},
+		{"anthropic", "fable", "claude-fable-5-2"},
+		{"anthropic", "haiku", "claude-haiku-5-5"},
 	}
 	for _, c := range cases {
 		got, ok := Resolve(c.provider, c.tier)
@@ -468,11 +471,15 @@ func TestActiveAnthropicModelsDeclareBehavior(t *testing.T) {
 		effortDefault   string
 		maxOutputTokens int
 	}{
+		{"claude-opus-5-6", true, ThinkingDisableNever, "medium", 128000},
 		{"claude-opus-5-5", true, ThinkingDisableNever, "low", 128000},
+		{"claude-sonnet-5-6", true, ThinkingDisableNever, "medium", 128000},
 		{"claude-opus-5", true, "high", "high", 128000},
 		{"claude-sonnet-5", true, "", "high", 128000},
+		{"claude-fable-5-2", true, ThinkingDisableNever, "high", 128000},
 		{"claude-fable-5-1", true, ThinkingDisableNever, "high", 128000},
 		{"claude-fable-5", true, ThinkingDisableNever, "high", 128000},
+		{"claude-haiku-5-5", true, "high", "medium", 128000},
 		{"claude-haiku-4-5-20251001", false, "", "", 64000},
 	}
 	for _, c := range cases {
@@ -744,13 +751,19 @@ func TestAnthropicCacheRatesFollowPublishedMultipliers(t *testing.T) {
 	// Claude Fable 5.1",
 	// https://platform.claude.com/docs/en/models/fable-5-1/whats-new-fable-5-1
 	// (#1274). Its cache WRITE pools are unchanged and stay on the derivation.
-	// Opus 5.5 prices cached reads at $0.20/MTok against a $4.00/MTok input
-	// sticker — 0.05x, half of Opus 5's line. Source: Claude pricing,
-	// https://platform.claude.com/docs/en/about-claude/pricing. Its cache
-	// WRITE pools ($5 / $8) stay on the derivation.
+	// Fable 5.2 keeps the multiplier: $0.20 against $8.00.
+	// Opus 5.5 and 5.6 price cached reads at $0.20/MTok against a $4.00/MTok
+	// input sticker, and Sonnet 5.5 and 5.6 at $0.10 against $2.00 — 0.05x,
+	// half of Opus 5's line. Source: Claude pricing (footnote 2, read
+	// 2026-12-21), https://platform.claude.com/docs/en/about-claude/pricing.
+	// Their cache WRITE pools stay on the derivation.
 	cacheReadMultiplierOverrides := map[string]float64{
-		"claude-fable-5-1": 0.025,
-		"claude-opus-5-5":  0.05,
+		"claude-fable-5-2":  0.025,
+		"claude-fable-5-1":  0.025,
+		"claude-opus-5-6":   0.05,
+		"claude-opus-5-5":   0.05,
+		"claude-sonnet-5-6": 0.05,
+		"claude-sonnet-5-5": 0.05,
 	}
 
 	seen := 0
@@ -895,5 +908,24 @@ func TestEffortOrderPinnedToSDKEffortLevels(t *testing.T) {
 			"Order matters as much as membership: the ladder is ascending reasoning depth "+
 			"and effortIndex compares positions in it. %s",
 			EffortOrder, want, tsEffortSourcePath, effortRealignHint)
+	}
+}
+
+// TestWithSuccessors: an excluded id covers the models that replaced it, and
+// never an older or unrelated one.
+func TestWithSuccessors(t *testing.T) {
+	leader, ok := Get("fable")
+	if !ok {
+		t.Fatal("no live fable model")
+	}
+	got := WithSuccessors([]string{"claude-fable-5", "gpt-5.5"})
+	if !slices.Contains(got, "claude-fable-5") || !slices.Contains(got, leader.ID) || !slices.Contains(got, "gpt-5.5") {
+		t.Errorf("WithSuccessors = %v, want the id, the live leader %s and gpt-5.5", got, leader.ID)
+	}
+	if got := WithSuccessors([]string{leader.ID}); len(got) != 1 {
+		t.Errorf("WithSuccessors(%s) = %v, want only itself", leader.ID, got)
+	}
+	if got := WithSuccessors([]string{"not-a-model"}); len(got) != 1 {
+		t.Errorf("WithSuccessors(unknown) = %v, want it unchanged", got)
 	}
 }

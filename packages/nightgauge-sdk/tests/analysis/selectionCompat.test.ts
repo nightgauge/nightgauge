@@ -95,10 +95,10 @@ function computeGolden(): Golden {
  * computeExclusionCompat): ladder, eligible-band and frontier-envelope rows.
  */
 const EXCLUSION_SETS = [
-  "claude-fable-5-1|",
+  "claude-fable-5-2|",
   "|xhigh,max",
   "|low,medium,high,xhigh,max",
-  "claude-opus-5-5,claude-fable-5-1|max",
+  "claude-opus-5-6,claude-fable-5-2|max",
 ];
 const NO_ELIGIBLE_RUNG = "error:no-eligible-rung";
 

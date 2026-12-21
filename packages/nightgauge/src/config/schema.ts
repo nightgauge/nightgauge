@@ -18,6 +18,7 @@ import {
   EFFORT_LEVELS,
   MODEL_REGISTRY,
   getModelDescriptor,
+  withSuccessors,
   REASONING_EFFORT_LEVELS,
   TIER_BANDS,
   retiredAdapterMessage,
@@ -4270,7 +4271,7 @@ export function exclusionPinConflicts(obj: {
   };
 }): Array<{ path: (string | number)[]; message: string }> {
   const out: Array<{ path: (string | number)[]; message: string }> = [];
-  const excludedModels = obj.model_routing?.excluded_models ?? [];
+  const excludedModels = withSuccessors(obj.model_routing?.excluded_models ?? []);
   const excludedEfforts = obj.model_routing?.excluded_efforts ?? [];
   for (const [stage, value] of Object.entries(obj.pipeline?.stage_models ?? {})) {
     const id = getModelDescriptor(value.trim(), "anthropic")?.id;

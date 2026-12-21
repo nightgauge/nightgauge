@@ -59,13 +59,14 @@ func TestResolveDispatchThinking(t *testing.T) {
 		want            string
 	}{
 		{"claude sonnet band defaults on", "claude", "sonnet", "", "on"},
-		{"claude haiku band defaults off", "claude", "haiku", "", "off"},
+		{"claude haiku band defaults on", "claude", "haiku", "", "on"},
+		{"claude haiku 4.5 defaults off", "claude", "claude-haiku-4-5-20251001", "", "off"},
 		{
 			"claude sonnet with the disable escape hatch set",
 			"claude", "sonnet", "1", "off",
 		},
 		{
-			"claude haiku with the disable escape hatch set stays off",
+			"claude haiku with the disable escape hatch set",
 			"claude", "haiku", "true", "off",
 		},
 		{
@@ -227,14 +228,15 @@ func TestResolveWireEffort(t *testing.T) {
 	})
 }
 
-// TestOpus55EffortDefault pins #2120: Opus 5.5 declares a provisional
-// effort_default of "low", and that default rules only the UNOVERRIDDEN case.
+// TestOpusStageEffortDefault pins #2120 for the opus band's holder: with no
+// override, feature-dev runs at the built-in stage default, "low", not at the
+// model's own effort_default ("medium" on Opus 5.6).
 // When no explicit effort resolves, the wire omits the flag and the opus
 // band's rung (the registry's declared default) is what the model runs at;
 // an explicit stage or default effort still outranks it.
 //
 // Serial: sets the environment.
-func TestOpus55EffortDefault(t *testing.T) {
+func TestOpusStageEffortDefault(t *testing.T) {
 	stage := state.StageFeatureDev
 	// effective mirrors the dispatch contract: a non-empty wire effort is
 	// sent; an empty one leaves the model's declared default in force.
@@ -246,13 +248,13 @@ func TestOpus55EffortDefault(t *testing.T) {
 		if !ok {
 			t.Fatalf("no anthropic rung for the opus band")
 		}
-		if rung.ModelID != "claude-opus-5-5" {
-			t.Fatalf("opus band resolves to %q, want claude-opus-5-5", rung.ModelID)
+		if rung.ModelID != "claude-opus-5-6" {
+			t.Fatalf("opus band resolves to %q, want claude-opus-5-6", rung.ModelID)
 		}
 		return rung.Effort
 	}
 
-	t.Run("no override: the declared default, low", func(t *testing.T) {
+	t.Run("no override: the built-in stage default, low", func(t *testing.T) {
 		dir := isolatedWorkspace(t)
 		isolateEffortEnv(t)
 		if got := effective(resolveWireEffort(dir, stage, 0)); got != "low" {
@@ -294,7 +296,7 @@ func TestResolveWireThinking(t *testing.T) {
 		want            string
 	}{
 		{"sonnet band: declared on", "sonnet", "", "on"},
-		{"haiku band: declared off", "haiku", "", "off"},
+		{"haiku band: declared on", "haiku", "", "on"},
 		{"concrete id collapses onto its band", "claude-sonnet-5", "", "on"},
 		{"disable interlock forces off", "sonnet", "1", "off"},
 		{"local model has no rung: absent", "my-local-model", "", ""},

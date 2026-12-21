@@ -102,8 +102,8 @@ func TestBundleShipsEverySkillFile(t *testing.T) {
 		t.Errorf("%+v: bundle and source disagree on this file", d)
 	}
 	for _, name := range []string{
-		"nightgauge-feature-dev/_overlays/claude-fable-5-1.md",
-		"nightgauge-feature-validate/_overlays/claude-fable-5-1.md",
+		"nightgauge-feature-dev/_overlays/claude-fable-5-2.md",
+		"nightgauge-feature-validate/_overlays/claude-fable-5-2.md",
 		"nightgauge-verify-ui/flows/dashboard-auth.md",
 		"nightgauge-pattern-mining/SKILL.md",
 		"_shared/_overlays/hosts/opencode.md",
@@ -140,7 +140,7 @@ func TestEverySkillPathInABundleRenderExists(t *testing.T) {
 			res, err := Render(Options{
 				Stage:          stage,
 				Profile:        profile,
-				Model:          "claude-fable-5-1",
+				Model:          "claude-fable-5-2",
 				SkillsRoots:    []string{root},
 				IncludeBudget:  EveryPhaseInclude,
 				SupplyIncludes: true,

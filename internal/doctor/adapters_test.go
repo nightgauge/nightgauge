@@ -194,11 +194,11 @@ func TestCheckAdapter_ClaudeRetentionRejectionIsNamed(t *testing.T) {
 
 	// The probe asks about the registry's CURRENT fable band leader — a band,
 	// not a literal, so registering a new leader re-points it automatically.
-	if h.Model != "claude-fable-5-1" {
-		t.Errorf("probed model = %q, want claude-fable-5-1 (the fable band leader)", h.Model)
+	if h.Model != "claude-fable-5-2" {
+		t.Errorf("probed model = %q, want claude-fable-5-2 (the fable band leader)", h.Model)
 	}
-	if !strings.Contains(strings.Join(probedArgs, " "), "claude-fable-5-1") {
-		t.Errorf("probe argv %v did not name claude-fable-5-1", probedArgs)
+	if !strings.Contains(strings.Join(probedArgs, " "), "claude-fable-5-2") {
+		t.Errorf("probe argv %v did not name claude-fable-5-2", probedArgs)
 	}
 	if h.ModelOK == nil || *h.ModelOK {
 		t.Fatalf("ModelOK = %v, want false — the model was rejected", h.ModelOK)

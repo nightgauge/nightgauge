@@ -1,4 +1,4 @@
-Claude Opus 5.5. This countermands parts of the guidance above.
+Claude Opus 5.6. This countermands parts of the guidance above.
 
 - The stage's own gates are the verification. Do not add an extra
   verify-your-work pass or a reviewer subagent on top of them, and

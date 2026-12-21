@@ -17,9 +17,9 @@ export default {
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node",
     globals: false,
-    // The freshness specs each spawn dozens of real git processes: under 1 s on
-    // an idle machine, 5.9-8.7 s beside other gates. They assert behaviour, not
-    // speed, so Vitest's 5 s default is not the bound to hold them to.
-    testTimeout: 30_000,
+    // These specs run shipped shell blocks against real git clones, dozens of
+    // processes per test: 1 s alone, over vitest's 5 s default under the full
+    // gate's parallel load. Same bound as packages/nightgauge/vitest.config.ts.
+    testTimeout: 15_000,
   },
 };

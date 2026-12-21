@@ -1,4 +1,4 @@
-Claude Fable 5.1. Each named block below is one prompt-tunable behavioral shift
+Claude Fable 5.2. Each named block below is one prompt-tunable behavioral shift
 Anthropic documents for this model, applied to a headless pipeline stage. Later
 fragments may countermand a block by name; nothing here restates a fact the
 registry already records.
