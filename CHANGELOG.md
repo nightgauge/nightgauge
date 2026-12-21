@@ -21,6 +21,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- The Claude plugin's version is now 1.29.9, because skill files changed after
+  0.8.13 (#4281), so installed plugins receive the corrected table.
+
 - The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
   the version-downgrade gate parses versions with a package-local parser
   fuzz-tested against the library, cutting 40,964 stripped bytes (#4278).
