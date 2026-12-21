@@ -105,7 +105,38 @@ func logRefusedClaim(root, checkout, reason string) {
 		root, checkout, reason, trustedRootsKey)
 }
 
-// originOwner returns the owner of dir's own `origin` remote, or an error
+// originOwners memoises originOwner per canonical directory for the life of
+// the process (#4268): RootOf runs on every workspace store resolution. The
+// accepted trade-off is that a re-pointed origin is not seen until the process
+// restarts; trusted_roots and manifests stay uncached and take effect at once.
+// Every answer git gives is cached, including the reason a directory has no
+// owner, so a refused claim does not re-exec git; a failure to run git at all
+// is not.
+var originOwners sync.Map // canonical dir -> originAnswer
+
+// originAnswer is one memoised readOriginOwner result.
+type originAnswer struct {
+	owner remoteOwner
+	err   error
+}
+
+// originOwner returns the memoised owner of dir's own `origin` remote, or the
+// memoised reason there is none.
+func originOwner(dir string) (remoteOwner, error) {
+	if v, ok := originOwners.Load(dir); ok {
+		a := v.(originAnswer)
+		return a.owner, a.err
+	}
+	owner, ran, err := readOriginOwner(dir)
+	if !ran {
+		return owner, err
+	}
+	v, _ := originOwners.LoadOrStore(dir, originAnswer{owner, err})
+	a := v.(originAnswer)
+	return a.owner, a.err
+}
+
+// readOriginOwner returns the owner of dir's own `origin` remote, or an error
 // saying why there is none. dir must be the top level of its own repository:
 // git discovers upward, so a plain directory inside another repository would
 // otherwise report that repository's origin. Discovery is bounded by
@@ -113,36 +144,39 @@ func logRefusedClaim(root, checkout, reason string) {
 // The origin is read from dir's repository config alone (--local), so no
 // hooks run, and the git environment variables that would redirect git to
 // another repository or inject a value (GIT_DIR from a hook, GIT_CONFIG_*
-// pairs, an inherited ceiling) are dropped.
-func originOwner(dir string) (remoteOwner, error) {
+// pairs, an inherited ceiling) are dropped. ran is false when git itself did
+// not run to an exit status, so the error is not an answer about dir.
+func readOriginOwner(dir string) (owner remoteOwner, ran bool, err error) {
 	env := append(scrubGitEnv(os.Environ()), "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	top := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
 	top.Env = env
 	out, err := top.Output()
 	if err != nil {
 		if exitErr := (*exec.ExitError)(nil); errors.As(err, &exitErr) {
-			return remoteOwner{}, fmt.Errorf("%s is not a git repository", dir)
+			return remoteOwner{}, true, fmt.Errorf("%s is not a git repository", dir)
 		}
-		return remoteOwner{}, fmt.Errorf("%s: running git: %w", dir, err)
+		return remoteOwner{}, false, fmt.Errorf("%s: running git: %w", dir, err)
 	}
 	if canonicalPath(strings.TrimSpace(string(out))) != canonicalPath(dir) {
-		return remoteOwner{}, fmt.Errorf("%s is not the top level of its own git repository", dir)
+		return remoteOwner{}, true, fmt.Errorf("%s is not the top level of its own git repository", dir)
 	}
 	get := exec.Command("git", "-C", dir, "config", "--local", "--get", "remote.origin.url")
 	get.Env = env
 	out, err = get.Output()
 	if err != nil {
 		// git config --get exits 1 exactly when the key is unset.
-		if exitErr := (*exec.ExitError)(nil); errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return remoteOwner{}, fmt.Errorf("%s has no origin remote", dir)
+		exitErr := (*exec.ExitError)(nil)
+		ran := errors.As(err, &exitErr)
+		if ran && exitErr.ExitCode() == 1 {
+			return remoteOwner{}, true, fmt.Errorf("%s has no origin remote", dir)
 		}
-		return remoteOwner{}, fmt.Errorf("%s: reading origin: %w", dir, err)
+		return remoteOwner{}, ran, fmt.Errorf("%s: reading origin: %w", dir, err)
 	}
 	o, err := parseRemote(strings.TrimSpace(string(out)))
 	if err != nil {
-		return remoteOwner{}, fmt.Errorf("%s: %w", dir, err)
+		return remoteOwner{}, true, fmt.Errorf("%s: %w", dir, err)
 	}
-	return o, nil
+	return o, true, nil
 }
 
 func scrubGitEnv(env []string) []string {

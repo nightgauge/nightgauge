@@ -34,7 +34,8 @@ import (
 //
 // Only a sibling claim costs more than a filesystem walk: it reads the
 // machine config, runs `git rev-parse` and `git config` in the checkout and
-// each claiming sibling, and writes a refused claim to stderr once per process.
+// each claiming sibling (memoised per directory per process, #4268), and
+// writes a refused claim to stderr once per process.
 //
 // A manifest that does not parse is ignored. A repository listed by two
 // workspaces' manifests resolves deterministically by that order.

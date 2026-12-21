@@ -7050,8 +7050,10 @@ another repository) have no owner. Mixed Bitbucket Server forms (`/scm/P/r` and 
 Otherwise the claim is refused and logged once per process, with the reason
 (for example `sibling: <dir> is not a git repository` or `their git origins
 name different owners (…)`), and the checkout is its own workspace (its own
-Action Center store). A workspace whose members have no `origin`, or whose
-origins differ (a fork), trusts its root explicitly:
+Action Center store). Each directory's `origin` is read once per process, so
+after changing a remote restart long-running processes (the daemon);
+`trusted_roots` takes effect at once. A workspace whose members have no
+`origin`, or whose origins differ (a fork), trusts its root explicitly:
 
 ```yaml
 # machine-tier config.yaml
