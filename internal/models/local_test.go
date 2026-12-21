@@ -682,18 +682,21 @@ func TestResolveLocalAsksOnce(t *testing.T) {
 // and none panics.
 func TestResolveLocalFailuresAreReasons(t *testing.T) {
 	resetLocalCache(t)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := "http://" + listener.Addr().String()
-	_ = listener.Close()
 	garbage := newLocalServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html>not json</html>"))
 	})
 	garbageOllama := newLocalServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html>not json</html>"))
 	})
+	// Close the listener only after every server the test starts is listening:
+	// a server started later could be handed the freed port, and the "refused"
+	// case would then reach one of this test's own servers (#4300).
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "http://" + listener.Addr().String()
+	_ = listener.Close()
 	for _, tc := range []struct {
 		name string
 		ep   LocalEndpoint
