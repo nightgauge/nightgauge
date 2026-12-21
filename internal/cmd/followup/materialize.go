@@ -68,9 +68,11 @@ type Filer interface {
 	// (#3278). A target whose board Priority is lower than priority is not
 	// returned: the follow-up is filed on its own instead (#2872).
 	FindOpenInSubsystem(ctx context.Context, parent int, files []string, priority string) (int, string, error)
-	// AppendPart appends rec to issue number as a new part (AppendPartToBody)
-	// and returns the part's label.
-	AppendPart(ctx context.Context, number int, rec discoveredwork.Record) (string, error)
+	// AppendParts appends each of recs to issue number as a new part
+	// (AppendPartToBody) in one body edit, and returns the parts' labels in
+	// recs' order, "" for a record the body already carries. On an error no
+	// part was written (#4314).
+	AppendParts(ctx context.Context, number int, recs []discoveredwork.Record) ([]string, error)
 	// ParentAcceptsParts reports whether issue number is open and carries no
 	// foldExcludedLabels label, so a review producer's finding is appended to
 	// it as a part (#3992). A read error is false: the record is folded or
@@ -510,7 +512,11 @@ func CommentBody(rec discoveredwork.Record) string {
 // a review producer's record (source stage producer:*) whose parent is open
 // and carries no foldExcludedLabels label is appended to the parent as a new
 // part, records with an open issue in the same subsystem are appended to it
-// as a new part (folded), and the rest are filed. Records of one run are
+// as a new part (folded), and the rest are filed. All the parts one run adds
+// to an issue are written in one edit: if it fails, none of those records is
+// decided and each carries the error in Detail. That edit follows every
+// record's lookups, so a lookup error leaves the queued parts unwritten and
+// their records undecided (#4314). Records of one run are
 // filed together, one issue per unit of at most maxCombinedParts: the first
 // record is the issue and each other is a part, reported folded with the new
 // issue's number (#3992). At most gate.Cap issues are created, each combined
@@ -601,7 +607,9 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 	var toCreate []int // indexes into res.Items
 	recs := map[int]discoveredwork.Record{}
 	batchDup := map[int]int{} // item index -> index of the earlier batch record it duplicates
-	folded := map[int][]int{} // subsystem issue -> indexes of items folded into it (#3713)
+	folded := map[int][]int{} // issue -> indexes of items folded, or queued to fold, into it (#3713)
+	var groups []*foldGroup   // queued folds, one group per issue in first-seen order (#4314)
+	groupOf := map[int]*foldGroup{}
 	var backlog []DedupCandidate
 	backlogLoaded := false
 	for _, rec := range capture.Records {
@@ -685,12 +693,14 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			res.Items = append(res.Items, it)
 			continue
 		}
-		// fold appends rec to open issue num as a new part. Folding creates no
-		// issue, so the cap does not count it. A near-duplicate of a record
-		// this batch already folded into the same issue adds no second part
-		// (#3713). what names num in the detail ("#N" or "parent #N").
+		// fold queues rec to be appended to open issue num as a new part;
+		// settle writes it. Folding creates no issue, so the cap does not count
+		// it. A near-duplicate of a record this batch already folded into the
+		// same issue adds no second part (#3713). what names num in the detail
+		// ("#N" or "parent #N").
 		fold := func(num int, url, what string) error {
-			if o, ok := batchDuplicate(rec, folded[num], recs); ok {
+			o, dup := batchDuplicate(rec, folded[num], recs)
+			if dup && res.Items[o].Outcome != "" { // the original is already on num
 				it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, num, url
 				it.Detail = batchDupDetail(res.Items[o].ID)
 				if err := commentOnce(ctx, f, num, rec); err != nil {
@@ -699,18 +709,21 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 				res.Items = append(res.Items, it)
 				return nil
 			}
-			part, err := f.AppendPart(ctx, num, rec)
-			if err != nil {
-				return fmt.Errorf("append %s to #%d: %w", rec.ID, num, err)
-			}
-			it.Outcome, it.IssueNumber, it.URL = OutcomeFolded, num, url
-			it.Detail = fmt.Sprintf("appended as Part %s of %s", part, what)
-			if part == "" {
-				it.Detail = "already a part of " + what
+			g := groupOf[num]
+			if g == nil {
+				g = &foldGroup{num: num, url: url, what: what}
+				groupOf[num] = g
+				groups = append(groups, g)
 			}
 			res.Items = append(res.Items, it)
-			recs[len(res.Items)-1] = rec
-			folded[num] = append(folded[num], len(res.Items)-1)
+			idx := len(res.Items) - 1
+			recs[idx] = rec
+			if dup {
+				g.dups = append(g.dups, foldDup{idx: idx, orig: o})
+				return nil
+			}
+			g.idxs = append(g.idxs, idx)
+			folded[num] = append(folded[num], idx)
 			return nil
 		}
 		// A review producer's finding on a still-open parent belongs on the
@@ -745,6 +758,13 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			continue
 		}
 		toCreate = append(toCreate, idx)
+	}
+
+	// Write the queued folds before anything is created: an error stops here.
+	for _, g := range groups {
+		if err := g.settle(ctx, f, res, recs); err != nil {
+			return res, err
+		}
 	}
 
 	// A run's unmatched records are filed together, one issue per unit of at
@@ -806,6 +826,58 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 		return res, capErr
 	}
 	return res, nil
+}
+
+// foldGroup is the records of one run to append to one open issue (#4314).
+type foldGroup struct {
+	num  int
+	url  string
+	what string    // names num in the detail: "#N" or "parent #N"
+	idxs []int     // items to append, in capture order
+	dups []foldDup // near-duplicates of idxs, commented on once those are written
+}
+
+// foldDup is item idx, a near-duplicate of the queued item orig.
+type foldDup struct{ idx, orig int }
+
+// settle appends g's records to its issue in one edit, then comments for its
+// near-duplicates. If the edit fails, every record and near-duplicate of g
+// stays undecided, so in the capture, with the error as its detail.
+func (g *foldGroup) settle(ctx context.Context, f Filer, res *Result, recs map[int]discoveredwork.Record) error {
+	batch := make([]discoveredwork.Record, len(g.idxs))
+	ids := make([]string, len(g.idxs))
+	for i, idx := range g.idxs {
+		batch[i], ids[i] = recs[idx], recs[idx].ID
+	}
+	labels, err := f.AppendParts(ctx, g.num, batch)
+	if err != nil {
+		for _, idx := range g.idxs {
+			res.Items[idx].Detail = err.Error()
+		}
+		for _, d := range g.dups {
+			res.Items[d.idx].Detail = err.Error()
+			ids = append(ids, res.Items[d.idx].ID)
+		}
+		return fmt.Errorf("append %s to #%d: %w", strings.Join(ids, ", "), g.num, err)
+	}
+	for i, idx := range g.idxs {
+		it := &res.Items[idx]
+		it.Outcome, it.IssueNumber, it.URL = OutcomeFolded, g.num, g.url
+		it.Detail = fmt.Sprintf("appended as Part %s of %s", labels[i], g.what)
+		if labels[i] == "" {
+			it.Detail = "already a part of " + g.what
+		}
+	}
+	for _, d := range g.dups {
+		it := &res.Items[d.idx]
+		if err := commentOnce(ctx, f, g.num, recs[d.idx]); err != nil {
+			it.Detail = err.Error()
+			return err
+		}
+		it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, g.num, g.url
+		it.Detail = batchDupDetail(res.Items[d.orig].ID)
+	}
+	return nil
 }
 
 // Deduplication against open discovered work (#3686).

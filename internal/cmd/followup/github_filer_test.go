@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,10 +153,10 @@ func TestGitHubFiler_ReadsACandidatesPlacementOnce(t *testing.T) {
 	}
 }
 
-// TestGitHubFiler_AppendPartRefreshesTheMemo: AppendPart edits a fresh body,
+// TestGitHubFiler_AppendPartsRefreshesTheMemo: AppendParts edits a fresh body,
 // not the memoized one, and a later FindByMarker on that issue sees the new
 // marker without reading it again.
-func TestGitHubFiler_AppendPartRefreshesTheMemo(t *testing.T) {
+func TestGitHubFiler_AppendPartsRefreshesTheMemo(t *testing.T) {
 	issues := map[int]*types.Issue{7: {Number: 7, NodeID: "N7", State: issueOpen, Body: "# Parent\n"}}
 	f := newCountingFiler(issues)
 	ctx := context.Background()
@@ -164,15 +165,15 @@ func TestGitHubFiler_AppendPartRefreshesTheMemo(t *testing.T) {
 	}
 	issues[7].Body = "# Parent\n\nedited by a human\n" // changes after the memo
 	rec := partRecord("dw-new", 7)
-	label, err := f.AppendPart(ctx, 7, rec)
+	labels, err := f.AppendParts(ctx, 7, []discoveredwork.Record{rec})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if label == "" {
-		t.Fatal("want a part appended, got no label")
+	if len(labels) != 1 || labels[0] == "" {
+		t.Fatalf("want a part appended, got labels %q", labels)
 	}
 	if !strings.Contains(issues[7].Body, "edited by a human") {
-		t.Fatalf("AppendPart edited a stale body: %q", issues[7].Body)
+		t.Fatalf("AppendParts edited a stale body: %q", issues[7].Body)
 	}
 	found, err := f.FindByMarker(ctx, Marker(rec))
 	if err != nil {
@@ -216,17 +217,68 @@ func TestGitHubFiler_FailedPlacementIsNotMemoized(t *testing.T) {
 }
 
 // TestGitHubFiler_FailedEditKeepsTheFreshBody: when the edit fails, the memo
-// holds the body AppendPart read, not the part it failed to write.
+// holds the body AppendParts read, not the parts it failed to write.
 func TestGitHubFiler_FailedEditKeepsTheFreshBody(t *testing.T) {
 	issues := map[int]*types.Issue{7: {Number: 7, NodeID: "N7", State: issueOpen, Body: "# Parent\n"}}
 	f := newCountingFiler(issues)
 	f.editErr = errors.New("forbidden")
-	rec := partRecord("dw-new", 7)
-	if _, err := f.AppendPart(context.Background(), 7, rec); err == nil || !strings.Contains(err.Error(), "#7") {
-		t.Fatalf("want an edit error naming #7, got %v", err)
+	recs := []discoveredwork.Record{partRecord("dw-new", 7), partRecord("dw-other", 7)}
+	labels, err := f.AppendParts(context.Background(), 7, recs)
+	if err == nil || !strings.Contains(err.Error(), "#7") || labels != nil {
+		t.Fatalf("want an edit error naming #7 and no labels, got %v, %q", err, labels)
 	}
-	if strings.Contains(f.issues[7].Body, Marker(rec)) {
-		t.Fatal("the memo claims a part the edit never wrote")
+	for _, rec := range recs {
+		if strings.Contains(f.issues[7].Body, Marker(rec)) {
+			t.Fatal("the memo claims a part the edit never wrote")
+		}
+	}
+}
+
+// TestGitHubFiler_AppendPartsReadsAndEditsOnce: however many records are
+// appended, the issue is read once and edited at most once, and a record the
+// body already carries adds no part (#4314).
+func TestGitHubFiler_AppendPartsReadsAndEditsOnce(t *testing.T) {
+	a, b, c := partRecord("dw-a", 7), partRecord("dw-b", 7), partRecord("dw-c", 7)
+	for name, tc := range map[string]struct {
+		body   string
+		labels []string
+		edits  int
+	}{
+		"all new":     {"# Parent\n", []string{"B", "C", "D"}, 1},
+		"one carried": {"# Parent\n\n" + Marker(b) + "\n", []string{"B", "", "C"}, 1},
+		"all carried": {Marker(a) + "\n" + Marker(b) + "\n" + Marker(c) + "\n", []string{"", "", ""}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issues := map[int]*types.Issue{7: {Number: 7, NodeID: "N7", State: issueOpen, Body: tc.body}}
+			f := newCountingFiler(issues)
+			// The body must be what appending one record at a time renders.
+			want := tc.body
+			for _, rec := range []discoveredwork.Record{a, b, c} {
+				want, _, _ = AppendPartToBody(want, rec)
+			}
+			labels, err := f.AppendParts(context.Background(), 7, []discoveredwork.Record{a, b, c})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(labels, tc.labels) {
+				t.Errorf("labels = %q, want %q", labels, tc.labels)
+			}
+			if f.issueReads[7] != 1 || f.edits[7] != tc.edits {
+				t.Errorf("reads %d edits %d, want 1 and %d", f.issueReads[7], f.edits[7], tc.edits)
+			}
+			if issues[7].Body != want || f.issues[7].Body != want {
+				t.Errorf("body:\n%s\nwant:\n%s", issues[7].Body, want)
+			}
+		})
+	}
+}
+
+// TestGitHubFiler_AppendPartsReadError: an unreadable issue is never edited.
+func TestGitHubFiler_AppendPartsReadError(t *testing.T) {
+	f := newCountingFiler(map[int]*types.Issue{})
+	labels, err := f.AppendParts(context.Background(), 5, []discoveredwork.Record{partRecord("dw-a", 5)})
+	if err == nil || !strings.Contains(err.Error(), "read #5") || labels != nil || len(f.edits) != 0 {
+		t.Fatalf("err=%v labels=%q edits=%v, want a read error naming #5 and no edit", err, labels, f.edits)
 	}
 }
 

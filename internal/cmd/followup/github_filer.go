@@ -79,7 +79,7 @@ type GitHubFiler struct {
 	// issues and placements memoize issue reads and board placements across
 	// the records of one Materialize run (#2872 Part E): records share their
 	// parent, epic, siblings and candidates. A GitHubFiler serves one run, so
-	// nothing outlives it; AppendPart writes its edit back into issues.
+	// nothing outlives it; AppendParts writes its edit back into issues.
 	issues     map[int]*types.Issue
 	placements map[int]gh.BoardPlacement
 	// fetchIssue, fetchPlacement and editIssue reach the forge; tests replace
@@ -197,7 +197,7 @@ var markerIssueRe = regexp.MustCompile(`issue=#(\d+)`)
 // closed issues for the record id and confirms the whole marker is in the
 // body. Reading the parent directly does not depend on the search index. That
 // read may come from the run's memo, which is current for this run's own
-// folds because AppendPart writes each edit back into it.
+// folds because AppendParts writes its edit back into it.
 func (g *GitHubFiler) FindByMarker(ctx context.Context, marker string) (Found, error) {
 	if m := markerIssueRe.FindStringSubmatch(marker); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
@@ -537,25 +537,33 @@ func sameRepo(full, owner, repo string) bool {
 	return full == "" || strings.EqualFold(full, owner+"/"+repo)
 }
 
-// AppendPart appends rec to issue number as a new part. A body already
-// carrying rec's marker is left alone. It reads the body fresh, never from the
-// run's memo, so the edit never starts from a stale body, and stores the
-// result in the memo, so a later FindByMarker on number sees the new marker.
-func (g *GitHubFiler) AppendPart(ctx context.Context, number int, rec discoveredwork.Record) (string, error) {
+// AppendParts appends each of recs to issue number as a new part, with one
+// read and at most one edit (#4314). A record whose marker the body already
+// carries adds nothing and gets the label "". It reads the body fresh, never
+// from the run's memo, so the edit never starts from a stale body, and stores
+// the result in the memo, so a later FindByMarker on number sees the new
+// markers.
+func (g *GitHubFiler) AppendParts(ctx context.Context, number int, recs []discoveredwork.Record) ([]string, error) {
 	is, err := g.fetchIssue(ctx, number)
 	if err != nil {
-		return "", fmt.Errorf("read #%d: %w", number, err)
+		return nil, fmt.Errorf("read #%d: %w", number, err)
 	}
 	g.issues[number] = is
-	body, label, changed := AppendPartToBody(is.Body, rec)
+	body, changed := is.Body, false
+	labels := make([]string, len(recs))
+	for i, rec := range recs {
+		var added bool
+		body, labels[i], added = AppendPartToBody(body, rec)
+		changed = changed || added
+	}
 	if !changed {
-		return "", nil
+		return labels, nil
 	}
 	if err := g.editIssue(ctx, is.NodeID, body); err != nil {
-		return "", fmt.Errorf("edit #%d: %w", number, err)
+		return nil, fmt.Errorf("edit #%d: %w", number, err)
 	}
 	edited := *is
 	edited.Body = body
 	g.issues[number] = &edited
-	return label, nil
+	return labels, nil
 }

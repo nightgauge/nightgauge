@@ -22,6 +22,9 @@ changelog, and the release workflow refuses a tag that does not.
   is still open, and not an epic, blocked or owner-action, is appended to the
   parent instead of filed. Feature-planning now names candidate files for its
   out-of-scope follow-ups (#3992).
+- `nightgauge followup materialize` appends all of a run's findings for one
+  issue in a single read and body edit instead of one of each per finding. If
+  that edit fails, all of them stay in the capture and report the error (#4314).
 
 ### Fixed
 

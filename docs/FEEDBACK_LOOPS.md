@@ -595,7 +595,7 @@ and doctor check NGD050 surface them until the materializer files them.
 
 `nightgauge followup materialize` files the records that survive dedupe (a
 marker already filed, open discovered work, an exact open title) and
-subsystem folding. Two rules shape what it files (#3992):
+subsystem folding. Three rules shape what it files (#3992, #4314):
 
 - **Review findings go onto their parent.** A record from a review producer
   (source stage `producer:*`) whose parent issue is still open and carries no
@@ -603,6 +603,10 @@ subsystem folding. Two rules shape what it files (#3992):
   a new part, before any subsystem lookup: the parent runs again and picks it
   up. A closed or excluded parent falls back to folding or filing. A
   feature-planning out-of-scope entry is never appended to its own parent.
+- **One edit per issue.** All the parts a run adds to one issue, parent or
+  subsystem, are written in a single body edit. If that edit fails, none of
+  those records is decided: they stay in the capture and each reports the
+  error.
 - **A run's records are filed together.** Two or more unmatched records from
   one run become one issue, at most six records each; records past the sixth
   start another. A record with no run id is filed on its own. The most urgent

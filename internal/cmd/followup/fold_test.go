@@ -3,6 +3,7 @@ package followup
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,9 +309,9 @@ func TestUncheckedCriteria(t *testing.T) {
 }
 
 // reviewCapture is one record from source stage stage, parent #42, run run-1.
-func reviewCapture(t *testing.T, stage, summary string) *discoveredwork.Capture {
+func reviewCapture(t *testing.T, stage string, summaries ...string) *discoveredwork.Capture {
 	t.Helper()
-	return captureWith(t, func(_ int, rec *discoveredwork.Record) { rec.SourceStage = stage }, summary)
+	return captureWith(t, func(_ int, rec *discoveredwork.Record) { rec.SourceStage = stage }, summaries...)
 }
 
 // #3992: a review producer's finding whose parent is open and not excluded is
@@ -397,7 +398,156 @@ func TestMaterialize_ParentAppendErrorStopsTheRun(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "to #42: edit refused") {
 		t.Fatalf("err = %v, want the append error", err)
 	}
-	if len(res.Items) != 0 || len(f.created) != 0 {
-		t.Fatalf("items=%+v created=%d, want nothing decided", res.Items, len(f.created))
+	if len(res.Items) != 1 || res.Consumed(res.Items[0].ID) || res.Items[0].Detail != "edit refused" || len(f.created) != 0 {
+		t.Fatalf("items=%+v created=%d, want one undecided item carrying the error", res.Items, len(f.created))
 	}
 }
+
+// #4314: a run's findings for one parent are appended in one call, each as its
+// own part; a near-duplicate among them adds a comment, not a part.
+func TestMaterialize_AppendsAParentsFindingsTogether(t *testing.T) {
+	f := newFake()
+	f.bodies[42] = "## Summary\n\nThe parent\n"
+	c := reviewCapture(t, reviewProducer, "Waiter ignores the ceiling", "Lock leaks on panic",
+		"waiter ignores the ceiling", "Missing audit entry")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.appends[42], []int{3}) || len(f.created) != 0 || len(f.comments[42]) != 1 {
+		t.Fatalf("appends=%v created=%d comments=%v, want one call with 3 records and one comment",
+			f.appends, len(f.created), f.comments)
+	}
+	for i, want := range []struct{ outcome, detail string }{
+		{OutcomeFolded, "appended as Part B of parent #42"},
+		{OutcomeFolded, "appended as Part C of parent #42"},
+		{OutcomeDeduped, "duplicates " + res.Items[0].ID + " in this batch"},
+		{OutcomeFolded, "appended as Part D of parent #42"},
+	} {
+		it := res.Items[i]
+		if it.ID != c.Records[i].ID || it.Outcome != want.outcome || it.Detail != want.detail ||
+			it.IssueNumber != 42 || !res.Consumed(it.ID) {
+			t.Errorf("item %d = %+v, want %+v", i, it, want)
+		}
+		if has := strings.Contains(f.bodies[42], Marker(c.Records[i])); has != (want.outcome == OutcomeFolded) {
+			t.Errorf("item %d: marker in the parent's body = %v", i, has)
+		}
+	}
+}
+
+// #4314: when the one edit fails, every record of the batch, its near-duplicate
+// included, stays undecided with the error, and nothing is commented or filed.
+func TestMaterialize_FailedAppendDecidesNothingInTheBatch(t *testing.T) {
+	f := newFake()
+	f.appendErr = errors.New("edit refused")
+	c := captureWith(t, func(i int, rec *discoveredwork.Record) {
+		if i < 3 {
+			rec.SourceStage = producerPrefix + "security-audit"
+		}
+	}, "Waiter ignores the ceiling", "Lock leaks on panic", "waiter ignores the ceiling", "Unrelated new work")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err == nil || len(res.Items) != 4 {
+		t.Fatalf("err=%v items=%+v", err, res.Items)
+	}
+	for i, it := range res.Items {
+		if res.Consumed(it.ID) || it.Status != StatusSkipped {
+			t.Errorf("item %d = %+v, want undecided", i, it)
+		}
+		if i < 3 && (it.Detail != "edit refused" || !strings.Contains(err.Error(), it.ID)) {
+			t.Errorf("item %d = %+v, want the error in it and its id in %q", i, it, err)
+		}
+	}
+	if len(f.comments) != 0 || len(f.created) != 0 {
+		t.Fatalf("comments=%v created=%d, want neither", f.comments, len(f.created))
+	}
+}
+
+// #4314: records folding into different issues are appended in one call each.
+func TestMaterialize_AppendsOncePerTarget(t *testing.T) {
+	f := newFake()
+	f.bodies[60] = "## Summary\n\nWork on x.go\n"
+	f.open = []SubsystemCandidate{{Number: 60, Body: "Work on x.go"}}
+	c := captureWith(t, func(i int, rec *discoveredwork.Record) {
+		if i%2 == 0 {
+			rec.SourceStage = producerPrefix + "security-audit"
+		}
+	}, "Waiter ignores the ceiling", "Lock leaks on panic", "Missing audit entry", "Rename the flag")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.appends[42], []int{2}) || !slices.Equal(f.appends[60], []int{2}) || len(f.created) != 0 {
+		t.Fatalf("appends=%v created=%d, want one call of 2 for #42 and #60", f.appends, len(f.created))
+	}
+	for i, num := range []int{42, 60, 42, 60} {
+		if it := res.Items[i]; it.Outcome != OutcomeFolded || it.IssueNumber != num {
+			t.Errorf("item %d = %+v, want folded into #%d", i, it, num)
+		}
+	}
+}
+
+// #4314: a failed edit on one issue leaves the parts already written to another
+// folded, and no later issue is touched.
+func TestMaterialize_FailedAppendKeepsEarlierTargets(t *testing.T) {
+	f := newFake()
+	f.appendErrOn = map[int]error{43: errors.New("edit refused")}
+	c := reviewCapture(t, producerPrefix+"security-audit", "Waiter ignores the ceiling", "Lock leaks on panic", "Missing audit entry")
+	for i := range c.Records {
+		c.Records[i].IssueNumber = 42 + i
+	}
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err == nil || !strings.Contains(err.Error(), "to #43: edit refused") {
+		t.Fatalf("err = %v, want #43's append error", err)
+	}
+	if len(f.appends[42]) != 1 || len(f.appends[43]) != 1 || len(f.appends[44]) != 0 {
+		t.Fatalf("appends = %v, want #42 and #43 only", f.appends)
+	}
+	for i, consumed := range []bool{true, false, false} {
+		if it := res.Items[i]; res.Consumed(it.ID) != consumed {
+			t.Errorf("item %d = %+v, want consumed=%v", i, it, consumed)
+		}
+	}
+}
+
+// #4314: when the edit succeeds but a near-duplicate's comment fails, the
+// written record is consumed and only the near-duplicate stays.
+func TestMaterialize_FailedDuplicateCommentKeepsTheWrittenPart(t *testing.T) {
+	f := newFake()
+	f.commentErr = errors.New("comment refused")
+	c := reviewCapture(t, reviewProducer, "Waiter ignores the ceiling", "waiter ignores the ceiling")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err == nil || !strings.Contains(err.Error(), "comment refused") {
+		t.Fatalf("err = %v, want the comment error", err)
+	}
+	orig, dup := res.Items[0], res.Items[1]
+	if orig.Outcome != OutcomeFolded || !res.Consumed(orig.ID) {
+		t.Errorf("original = %+v, want folded and consumed", orig)
+	}
+	if res.Consumed(dup.ID) || !strings.Contains(dup.Detail, "comment refused") {
+		t.Errorf("near-duplicate = %+v, want undecided with the error", dup)
+	}
+}
+
+// #4314: a record the issue already carries is reported as already a part,
+// beside the parts the same edit adds. The parent's body is unreadable at
+// first, so the marker is only seen by the append.
+func TestMaterialize_CarriedRecordAmongNewParts(t *testing.T) {
+	c := reviewCapture(t, reviewProducer, "Waiter ignores the ceiling", "Lock leaks on panic", "Missing audit entry")
+	f := &lateMarkerFiler{fakeFiler: newFake()}
+	f.bodies[42] = "The parent\n\n" + Marker(c.Records[1]) + "\n"
+	f.bodyErr = errors.New("unreadable")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"appended as Part B of parent #42", "already a part of parent #42", "appended as Part C of parent #42"} {
+		if it := res.Items[i]; it.Outcome != OutcomeFolded || it.Detail != want {
+			t.Errorf("item %d = %+v, want folded, %q", i, it, want)
+		}
+	}
+}
+
+// lateMarkerFiler finds no marker before the append reads the body.
+type lateMarkerFiler struct{ *fakeFiler }
+
+func (*lateMarkerFiler) FindByMarker(context.Context, string) (Found, error) { return Found{}, nil }

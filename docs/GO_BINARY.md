@@ -5335,7 +5335,8 @@ the PR says Refs`), or an unchecked `- [ ]` criterion in the parent issue's
   equal, or the shorter must be at least 24 characters and cover at least two
   thirds of the longer. A short, generic line contained in a longer, specific
   summary does not suppress the record. One `followup materialize` run reads
-  each issue and board placement once and reuses it across records.
+  each issue and board placement once and reuses it across records; only an
+  append reads its issue again, so the edit never starts from a stale body.
 - `duplicate` (detail `duplicates <id>`): a `producer:independent-review` record
   whose issue and run id match a valid record from another source stage, which
   shares a candidate file, and shares at least one
@@ -5346,7 +5347,11 @@ the PR says Refs`), or an unchecked `- [ ]` criterion in the parent issue's
 
 A record that restates neither files as before. Filed, folded, deduped,
 existing, reported, tracked and duplicate records are removed from the capture;
-refused and invalid ones stay.
+refused, invalid and undecided ones stay.
+
+All the parts one run adds to an issue are written in one body edit (#4314). If
+that edit fails, every record in it stays undecided with the error as its
+detail, and the run stops before it creates any issue (exit `1`).
 
 Exit `0` on success, including a silent no-op when the capture is absent or
 empty; exit `3` when the per-run cap refused records (`refused: K of T`);

@@ -38,8 +38,8 @@ func (f *runEndFiler) CreateIssue(context.Context, string, string, string, strin
 func (f *runEndFiler) FindOpenInSubsystem(context.Context, int, []string, string) (int, string, error) {
 	return 0, "", nil
 }
-func (f *runEndFiler) AppendPart(context.Context, int, discoveredwork.Record) (string, error) {
-	return "", nil
+func (f *runEndFiler) AppendParts(_ context.Context, _ int, recs []discoveredwork.Record) ([]string, error) {
+	return make([]string, len(recs)), nil
 }
 func (f *runEndFiler) ParentAcceptsParts(context.Context, int) bool { return false }
 
