@@ -58,17 +58,29 @@ func Block(reason string) GateDecision {
 //   - "block": block pattern matches (legacy default)
 //   - "disabled": skip sanitization pattern checks entirely
 //
-// EvaluateGate applies the shipped push-gate defaults: no protected branches
-// and no force-push block, so it blocks no push. Use EvaluateGateWithPushGate
-// to apply a repository's hooks.push_gate configuration.
+// EvaluateGate applies the shipped defaults, the zero GatePolicy: no protected
+// branches and no force-push block, so it blocks no push, and every forced
+// branch deletion is blocked. Use EvaluateGateWithPolicy to apply configuration.
 func EvaluateGate(inputJSON []byte, mode config.SanitizationMode) GateDecision {
-	return EvaluateGateWithPushGate(inputJSON, mode, nil)
+	return EvaluateGateWithPolicy(inputJSON, mode, GatePolicy{})
 }
 
-// EvaluateGateWithPushGate is EvaluateGate with the repository's
-// hooks.push_gate policy (#2124). A nil policy is the shipped default: the
-// hook blocks no push and repository rulesets decide.
-func EvaluateGateWithPushGate(inputJSON []byte, mode config.SanitizationMode, pushGate *config.PushGateConfig) GateDecision {
+// GatePolicy is the operator configuration the workflow gate applies. Its zero
+// value is the shipped default.
+type GatePolicy struct {
+	// PushGate is the repository's hooks.push_gate (#2124). Nil is the shipped
+	// default: the hook blocks no push and repository rulesets decide.
+	PushGate *config.PushGateConfig
+	// AllowBranchForceDelete is hooks.allow_branch_force_delete (#4284), read
+	// from the machine tier alone by config.MachineAllowsBranchForceDelete.
+	// When true, `git branch -D` and `git branch --delete --force` pass the
+	// destructive-git gate; every other destructive git operation stays
+	// blocked.
+	AllowBranchForceDelete bool
+}
+
+// EvaluateGateWithPolicy is EvaluateGate with the operator's configuration.
+func EvaluateGateWithPolicy(inputJSON []byte, mode config.SanitizationMode, policy GatePolicy) GateDecision {
 	var input GateInput
 	if err := json.Unmarshal(inputJSON, &input); err != nil {
 		// If we can't parse input, allow through (fail open)
@@ -77,7 +89,7 @@ func EvaluateGateWithPushGate(inputJSON []byte, mode config.SanitizationMode, pu
 
 	switch input.ToolName {
 	case "Bash":
-		return evaluateBashGate(input, mode, pushGate)
+		return evaluateBashGate(input, mode, policy)
 	case "Edit", "Write":
 		return evaluateFileGate(input.ToolInput)
 	default:
@@ -99,7 +111,7 @@ const skipWorkflowGateEnv = "NIGHTGAUGE_SKIP_WORKFLOW_GATE"
 // gates parse the command's real argv (per pipeline segment) rather than
 // substring-matching the raw command string, so words inside echoes, commit
 // messages, `--body` payloads, and heredocs no longer trigger false positives.
-func evaluateBashGate(input GateInput, mode config.SanitizationMode, pushGate *config.PushGateConfig) GateDecision {
+func evaluateBashGate(input GateInput, mode config.SanitizationMode, policy GatePolicy) GateDecision {
 	var toolInput BashToolInput
 	if err := json.Unmarshal(input.ToolInput, &toolInput); err != nil || toolInput.Command == "" {
 		return Allow()
@@ -115,12 +127,14 @@ func evaluateBashGate(input GateInput, mode config.SanitizationMode, pushGate *c
 		// Gate 1: configurable push gate (hooks.push_gate, #2124). Off by
 		// default: push policy belongs to server-side rulesets, and this gate
 		// is an opt-in local fallback for repositories without one.
-		if reason := pushGateReason(segments, gateCwd(input.Cwd), pushGate); reason != "" && !isModelUpdatePush(cmd) {
+		if reason := pushGateReason(segments, gateCwd(input.Cwd), policy.PushGate); reason != "" && !isModelUpdatePush(cmd) {
 			return Block(reason)
 		}
 
-		// Gate 3: Block destructive git operations
-		if reason := destructiveGitReason(segments); reason != "" {
+		// Gate 3: Block destructive git operations. A forced branch deletion
+		// passes when the machine tier sets hooks.allow_branch_force_delete
+		// (#4284); nothing else here is configurable.
+		if reason := destructiveGitReason(segments, policy.AllowBranchForceDelete); reason != "" {
 			return Block("Destructive git operation blocked (" + reason + "). This could result in data loss.")
 		}
 	}
@@ -541,7 +555,10 @@ func isModelUpdatePush(cmd string) bool {
 // destructiveGitReason returns a short reason naming the destructive git
 // operation if a segment performs one, or "" otherwise. It matches on the actual
 // verb + flags (not substrings), so destructive words inside prose never trip it.
-func destructiveGitReason(segments []Segment) string {
+// allowBranchForceDelete exempts `git branch -D` / `--delete --force` only: every
+// other segment is still classified, so a command that pairs an allowed branch
+// deletion with another destructive operation is still blocked.
+func destructiveGitReason(segments []Segment, allowBranchForceDelete bool) string {
 	for _, argv := range gitArgvs(segments) {
 		if len(argv) < 2 {
 			continue
@@ -564,6 +581,9 @@ func destructiveGitReason(segments []Segment) string {
 				}
 			}
 		case "branch":
+			if allowBranchForceDelete {
+				continue
+			}
 			if hasShortLetter(rest, 'D') || (hasLongFlag(rest, "--delete") && hasForceFlag(rest)) {
 				return "git branch -D"
 			}

@@ -990,9 +990,13 @@ interprets it:
 
 **Rule shape.** A rule is a kind plus an OR of ANDs: it fires when any clause is
 satisfied, and a clause is satisfied when every term holds. A term is a literal
-(the lowercased error text contains it) or a named predicate — used exactly once,
-for "does this text name a model?", which depends on the model registry and
-cannot be a literal. Rules are evaluated in order and the first match wins.
+(the lowercased error text contains it) or a named predicate, for a condition a
+literal cannot express: "does this text name a model?", which depends on the
+model registry, and "does a merge-queue refusal token sit before the first
+double quote?" (`@merge_queue_base_failure_reason`,
+`@merge_queue_infra_exhausted_reason`, #4288). pr-merge `%q`-quotes every
+PR-authored job and step name after its reason token, so a job named after a
+token cannot forge the kind. Rules are evaluated in order and the first match wins.
 
 **The order is the contract.** Many real failure strings satisfy two rules and
 the earlier one wins on purpose: cost-cap versus stall, the USD ceiling versus

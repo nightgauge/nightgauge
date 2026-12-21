@@ -522,6 +522,7 @@ func TestMachineTierKeysSnapshot(t *testing.T) {
 		"pipeline.logs.max_size_mb",
 		"pipeline.logs.max_age_days",
 		"workspace.trusted_roots",
+		"hooks.allow_branch_force_delete",
 	}
 	if len(MachineTierKeys) != len(want) {
 		t.Fatalf("MachineTierKeys length = %d, want %d (%v)", len(MachineTierKeys), len(want), MachineTierKeys)
