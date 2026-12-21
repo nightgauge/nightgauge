@@ -402,6 +402,9 @@ func TestMinVersionFromRange(t *testing.T) {
 		{"1.2.3 || 2.0.0", true, 1, 2, 3},
 		// Hyphen range.
 		{"1.2.3 - 2.3.4", true, 1, 2, 3},
+		// Prerelease and build metadata are dropped.
+		{"^1.2.3-rc.1", true, 1, 2, 3},
+		{">=2.0.0+build", true, 2, 0, 0},
 		// Unparseables.
 		{"*", false, 0, 0, 0},
 		{"", false, 0, 0, 0},

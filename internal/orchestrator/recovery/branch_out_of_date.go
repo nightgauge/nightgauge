@@ -453,12 +453,14 @@ func (a *BranchOutOfDate) waitForCI(ctx context.Context, failure StageFailure, e
 }
 
 // checksState classifies the aggregate of a PR's status check rollup.
-type checksState int
+// It is the shared rollup classifier's verdict (#4272); the alias keeps
+// existing callers and tests unchanged.
+type checksState = pmstages.RollupVerdict
 
 const (
-	checksPending checksState = iota
-	checksGreen
-	checksFailed
+	checksPending = pmstages.RollupPending
+	checksGreen   = pmstages.RollupGreen
+	checksFailed  = pmstages.RollupFailed
 )
 
 // maxPendingNames caps how many pending checks a give-up message lists.
@@ -481,7 +483,7 @@ func formatPending(names []string) string {
 // summarizeChecks reduces the rollup to a single state: any failed row is
 // terminal-failed; any in-flight row keeps the wait pending, and its label is
 // returned; otherwise all checks are complete-and-green. Each row is judged by
-// verdict(), so a commit status is read by its state (#3026).
+// the shared stages.RollupRowVerdict, so a commit status is read by its state (#3026).
 func summarizeChecks(rows []statusCheckRollupEntry) (checksState, []string) {
 	// An empty rollup right after a push means the new head's runs have not
 	// registered yet — treat it as PENDING (not
@@ -494,11 +496,11 @@ func summarizeChecks(rows []statusCheckRollupEntry) (checksState, []string) {
 	}
 	var pending []string
 	for _, c := range rows {
-		switch c.verdict() {
+		switch pmstages.RollupRowVerdict(c.RollupRow) {
 		case checksFailed:
 			return checksFailed, nil
 		case checksPending:
-			pending = append(pending, c.label())
+			pending = append(pending, pmstages.RollupRowLabel(c.RollupRow))
 		}
 	}
 	if len(pending) > 0 {

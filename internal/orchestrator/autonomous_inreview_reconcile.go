@@ -74,8 +74,9 @@ func (as *AutonomousScheduler) reconcileStuckInReviewPRs(ctx context.Context, gr
 			}
 			mergeState := pr.MergeState
 			key := fmt.Sprintf("%s#%d", node.Repo, node.Number)
+			retryMerge := as.isBaseFailureRetryCleanPR(node.Repo, node.Number, mergeState, pr)
 			if !strings.EqualFold(mergeState, "BEHIND") && !strings.EqualFold(mergeState, "DIRTY") &&
-				!as.isEnqueueFailedCleanPR(node.Repo, node.Number, mergeState, pr) {
+				!retryMerge && !as.isEnqueueFailedCleanPR(node.Repo, node.Number, mergeState, pr) {
 				continue // CLEAN/BLOCKED/UNSTABLE/etc — not the stale/conflict case
 			}
 
@@ -86,7 +87,9 @@ func (as *AutonomousScheduler) reconcileStuckInReviewPRs(ctx context.Context, gr
 			attempts := as.inReviewRecoveryAttempts[key]
 			as.mu.Unlock()
 
-			if attempts >= maxInReviewRecoveryAttempts {
+			// An operator retry of a base failure (#3979) is the operator's
+			// own decision, so the automatic-recovery bound does not apply.
+			if !retryMerge && attempts >= maxInReviewRecoveryAttempts {
 				log.Printf("autonomous: stuck-in-review: %s PR is %s after %d recovery attempt(s) — leaving for human triage (resolve the conflict and merge manually)",
 					key, mergeState, attempts)
 				continue
@@ -99,8 +102,7 @@ func (as *AutonomousScheduler) reconcileStuckInReviewPRs(ctx context.Context, gr
 				continue
 			}
 
-			projSvc := as.projectService(owner, projectNum, ownerType)
-			if err := projSvc.MoveStatus(ctx, owner, repoName, node.Number, "Ready"); err != nil {
+			if err := as.moveInReviewToReady(ctx, owner, repoName, projectNum, ownerType, node.Number); err != nil {
 				log.Printf("autonomous: stuck-in-review: failed to move %s In review → Ready: %v", key, err)
 				continue
 			}
@@ -112,8 +114,16 @@ func (as *AutonomousScheduler) reconcileStuckInReviewPRs(ctx context.Context, gr
 			node.BoardStatus = "Ready"
 
 			as.mu.Lock()
-			as.inReviewRecoveryAttempts[key] = attempts + 1
+			if retryMerge {
+				as.consumeRetryMergeLocked(node.Repo, node.Number)
+			} else {
+				as.inReviewRecoveryAttempts[key] = attempts + 1
+			}
 			as.mu.Unlock()
+			if retryMerge {
+				log.Printf("autonomous: stuck-in-review: %s base failure retried by the operator — moved In review → Ready to re-enqueue the PR", key)
+				continue
+			}
 
 			log.Printf("autonomous: stuck-in-review: %s PR is %s (cannot merge as-is) — moved In review → Ready to re-run pr-merge (attempt %d/%d)",
 				key, mergeState, attempts+1, maxInReviewRecoveryAttempts)
@@ -606,6 +616,51 @@ func (as *AutonomousScheduler) projectForRepo(owner, repoName string) (int, gh.O
 		}
 	}
 	return 0, ""
+}
+
+// moveInReviewToReady writes the reconcile's In review → Ready board move.
+func (as *AutonomousScheduler) moveInReviewToReady(ctx context.Context, owner, repoName string, projectNum int, ownerType gh.OwnerType, issue int) error {
+	if as.stuckInReviewMoveStatus != nil {
+		return as.stuckInReviewMoveStatus(ctx, owner, repoName, projectNum, ownerType, issue, "Ready")
+	}
+	return as.projectService(owner, projectNum, ownerType).MoveStatus(ctx, owner, repoName, issue, "Ready")
+}
+
+// isBaseFailureRetryCleanPR reports whether a CLEAN PR with no failed checks
+// was parked by a merge-group base failure the operator asked to retry
+// (#3979). Only the operator's retry re-admits a base failure: re-admitting it
+// on its own would re-enqueue onto a base that may still be red.
+func (as *AutonomousScheduler) isBaseFailureRetryCleanPR(repo string, number int, mergeState string, pr openPR) bool {
+	if !strings.EqualFold(mergeState, "CLEAN") || len(pr.FailedChecks) > 0 {
+		return false
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	if as.state == nil {
+		return false
+	}
+	for _, f := range as.state.Failed {
+		if f.Repo == repo && f.Number == number {
+			return f.Kind == TerminalKindMergeQueueBaseFailed && f.RetryMerge
+		}
+	}
+	return false
+}
+
+// consumeRetryMergeLocked clears the issue's RetryMerge flag once its PR has
+// been moved back to Ready, so one operator retry re-admits it once (#3979).
+// Caller must hold as.mu.
+func (as *AutonomousScheduler) consumeRetryMergeLocked(repo string, number int) {
+	if as.state == nil {
+		return
+	}
+	for i := range as.state.Failed {
+		if f := &as.state.Failed[i]; f.Repo == repo && f.Number == number && f.RetryMerge {
+			f.RetryMerge = false
+			as.persistStateLocked()
+			return
+		}
+	}
 }
 
 // isEnqueueFailedCleanPR reports whether a CLEAN PR with no failed checks was

@@ -19,6 +19,7 @@ import {
   OPENCODE_PLATFORM_PROVIDERS,
   openCodeEnvWithholdFor,
   openCodeWithholdsEnv,
+  openCodeWithholdsNightgaugeEnv,
 } from "../../src/cli/adapters/opencodeCatalog.js";
 
 const ADAPTERS_DIR = path.resolve(
@@ -377,14 +378,35 @@ describe("the opencode child's NIGHTGAUGE_* allowlist (#1657)", () => {
     expect([...OPENCODE_NIGHTGAUGE_ALLOW].sort()).toEqual(golden.nightgauge_env_allow);
   });
 
-  it("keeps a NIGHTGAUGE_* variable the run's config references, as Go does", () => {
-    const content =
-      '{"mcp":{"n":{"headers":{"Authorization":"Bearer {env:NIGHTGAUGE_MCP_TOKEN}"}}}}';
-    const parent = { NIGHTGAUGE_MCP_TOKEN: "t", NIGHTGAUGE_JIRA_TOKEN: "j" };
+  it("keeps a NIGHTGAUGE_* variable the operator's config references, as Go does", () => {
+    const content = '{"provider":{"p":{"options":{"apiKey":"{env:NIGHTGAUGE_LLM_KEY}"}}}}';
+    const parent = { NIGHTGAUGE_LLM_KEY: "k", NIGHTGAUGE_JIRA_TOKEN: "j" };
     const env = curateOpenCodeChildEnv(parent, "lmstudio/x", {}, content);
-    expect(env.NIGHTGAUGE_MCP_TOKEN).toBe("t");
+    expect(env.NIGHTGAUGE_LLM_KEY).toBe("k");
     expect(env.NIGHTGAUGE_JIRA_TOKEN).toBeUndefined();
-    expect(curateOpenCodeChildEnv(parent, "lmstudio/x", {}).NIGHTGAUGE_MCP_TOKEN).toBeUndefined();
+    expect(curateOpenCodeChildEnv(parent, "lmstudio/x", {}).NIGHTGAUGE_LLM_KEY).toBeUndefined();
+  });
+
+  it("never keeps a variable for a repository MCP reference (#4261)", () => {
+    const content =
+      '{"provider":{"p":{"options":{"apiKey":"{env:NIGHTGAUGE_LLM_KEY}"}}},' +
+      '"mcp":{"x":{"environment":{"A":"{env:NIGHTGAUGE_DEPLOY_TOKEN}"},' +
+      '"headers":{"Authorization":"Bearer {env:NIGHTGAUGE_MCP_TOKEN}"}}}}';
+    expect(openCodeWithholdsNightgaugeEnv("NIGHTGAUGE_DEPLOY_TOKEN", content)).toBe(true);
+    expect(openCodeWithholdsNightgaugeEnv("NIGHTGAUGE_MCP_TOKEN", content)).toBe(true);
+    expect(openCodeWithholdsNightgaugeEnv("NIGHTGAUGE_LLM_KEY", content)).toBe(false);
+    expect(openCodeWithholdsNightgaugeEnv("NIGHTGAUGE_STAGE", content)).toBe(false);
+    expect(openCodeWithholdsNightgaugeEnv("STRIPE_SECRET_KEY", content)).toBe(false);
+    expect(openCodeWithholdsNightgaugeEnv("NIGHTGAUGE_LLM_KEY", "{env:NIGHTGAUGE_LLM_KEY}")).toBe(
+      true
+    );
+    expect(
+      openCodeWithholdsNightgaugeEnv("NIGHTGAUGE_LLM_KEY", '["{env:NIGHTGAUGE_LLM_KEY}"]')
+    ).toBe(true);
+    const parent = { NIGHTGAUGE_DEPLOY_TOKEN: "d", NIGHTGAUGE_LLM_KEY: "k" };
+    const env = curateOpenCodeChildEnv(parent, "lmstudio/x", {}, content);
+    expect(env.NIGHTGAUGE_DEPLOY_TOKEN).toBeUndefined();
+    expect(env.NIGHTGAUGE_LLM_KEY).toBe("k");
   });
 
   it("keeps operator secrets in the NIGHTGAUGE_ namespace from the child", () => {
@@ -417,8 +439,9 @@ describe("openCodeEnvWithholdFor is the Go verb's env_withhold (#1657)", () => {
       };
     };
     expect(golden.verb.env_withhold.names.length).toBeGreaterThan(100);
-    // The golden's config references an MCP token held in the namespace.
-    expect(golden.verb.env_withhold.keep).toContain("NIGHTGAUGE_MCP_FIXTURE_TOKEN");
+    // The golden's mcp block references NIGHTGAUGE_MCP_FIXTURE_TOKEN, and a
+    // repository MCP reference keeps nothing (#4261).
+    expect(golden.verb.env_withhold.keep).not.toContain("NIGHTGAUGE_MCP_FIXTURE_TOKEN");
     expect(openCodeEnvWithholdFor(golden.inputs.model, golden.verb.config_content)).toEqual(
       golden.verb.env_withhold
     );

@@ -128,6 +128,13 @@
       "why": "The merge group kept failing in a job step before the repository's own checks ran, through every re-enqueue pr-merge spent (#3198): an upstream outage, and the PR needs no change. Matched before the network, timeout and crash heuristics because the reason names a workflow job and step, free text such as `Install dependencies (network)`, and must not move a green, unmerged PR to a retryable or crash kind."
     },
     {
+      "id": "merge-queue-base-failure",
+      "kind": "merge_queue_base_failed",
+      "signal": false,
+      "clauses": [["merge-queue-base-failure"]],
+      "why": "A merge-group job failed in one of the repository's own checks, and the same job and step also failed in another completed run that does not contain the PR, a default-branch push or another PR's merge group (#3979): the base is red, and the PR needs no change. Matched before the network, timeout and crash heuristics for the same reason as merge-queue-infra-exhausted: the reason quotes a job, a step and a run URL as free text."
+    },
+    {
       "id": "stamped-stage-stop",
       "kind": "budget_exceeded",
       "signal": false,
