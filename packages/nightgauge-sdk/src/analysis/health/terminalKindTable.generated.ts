@@ -159,6 +159,36 @@ export const TERMINAL_KIND_TABLE: TerminalKindTable = {
         "no recognisable engine is named in this text",
         "exit 1: the stage died"
       ]
+    },
+    {
+      "name": "merge_queue_base_failure_reason",
+      "description": "True when `merge-queue-base-failure` occurs before the text's first double quote. pr-merge %q-quotes every PR-authored job and step name after its reason token, so the head holds only pr-merge's own words (#4288).",
+      "go": "internal/terminalkind/predicates.go — reasonHead + containment.",
+      "ts": "packages/nightgauge-sdk/src/analysis/health/terminalKind.ts — reasonHead + containment.",
+      "why_both_sides_agree": "Both cut at the first U+0022 and test plain containment of the same token; the probes below pin a wrapped genuine reason and a forged quoted job and step name.",
+      "probes_true": [
+        "merge-queue-base-failure",
+        "pr-merge refused: merge-queue-base-failure: base failure: job \"go\" step \"test\" also failed in run 9 (push)"
+      ],
+      "probes_false": [
+        "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-base-failure\" step \"test\" failed",
+        "merge-queue-failed: merge-group code failure: job \"go\" step \"merge-queue-base-failure\" failed"
+      ]
+    },
+    {
+      "name": "merge_queue_infra_exhausted_reason",
+      "description": "True when `merge-queue-infra-exhausted` occurs before the text's first double quote (#4288); see merge_queue_base_failure_reason.",
+      "go": "internal/terminalkind/predicates.go — reasonHead + containment.",
+      "ts": "packages/nightgauge-sdk/src/analysis/health/terminalKind.ts — reasonHead + containment.",
+      "why_both_sides_agree": "Same head cut and containment as merge_queue_base_failure_reason, pinned by the probes below.",
+      "probes_true": [
+        "merge-queue-infra-exhausted",
+        "exit 1: merge-queue-infra-exhausted: infrastructure failure: job \"e2e\" step \"install\" failed"
+      ],
+      "probes_false": [
+        "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-infra-exhausted\" step \"test\" failed",
+        "merge-queue-failed: merge-group code failure: job \"go\" step \"merge-queue-infra-exhausted\" failed"
+      ]
     }
   ],
   "dead_terms": [
@@ -255,10 +285,10 @@ export const TERMINAL_KIND_TABLE: TerminalKindTable = {
       "signal": false,
       "clauses": [
         [
-          "merge-queue-infra-exhausted"
+          "@merge_queue_infra_exhausted_reason"
         ]
       ],
-      "why": "The merge group kept failing in a job step before the repository's own checks ran, through every re-enqueue pr-merge spent (#3198): an upstream outage, and the PR needs no change. Matched before the network, timeout and crash heuristics because the reason names a workflow job and step, free text such as `Install dependencies (network)`, and must not move a green, unmerged PR to a retryable or crash kind."
+      "why": "The merge group kept failing in a job step before the repository's own checks ran, through every re-enqueue pr-merge spent (#3198): an upstream outage, and the PR needs no change. Matched before the network, timeout and crash heuristics because the reason names a workflow job and step, free text such as `Install dependencies (network)`, and must not move a green, unmerged PR to a retryable or crash kind. The token must sit before the first double quote (@merge_queue_infra_exhausted_reason, #4288), so a job named after it cannot forge the kind."
     },
     {
       "id": "merge-queue-base-failure",
@@ -266,10 +296,10 @@ export const TERMINAL_KIND_TABLE: TerminalKindTable = {
       "signal": false,
       "clauses": [
         [
-          "merge-queue-base-failure"
+          "@merge_queue_base_failure_reason"
         ]
       ],
-      "why": "A merge-group job failed in one of the repository's own checks, and the same job and step also failed in another completed run that does not contain the PR, a default-branch push or another PR's merge group (#3979): the base is red, and the PR needs no change. Matched before the network, timeout and crash heuristics for the same reason as merge-queue-infra-exhausted: the reason quotes a job, a step and a run URL as free text."
+      "why": "A merge-group job failed in one of the repository's own checks, and the same job and step also failed in another completed run that does not contain the PR, a default-branch push or another PR's merge group (#3979): the base is red, and the PR needs no change. Matched before the network, timeout and crash heuristics for the same reason as merge-queue-infra-exhausted: the reason quotes a job, a step and a run URL as free text. The token must sit before the first double quote (@merge_queue_base_failure_reason, #4288), so a code failure whose job is named `merge-queue-base-failure` is not a base failure."
     },
     {
       "id": "stamped-stage-stop",

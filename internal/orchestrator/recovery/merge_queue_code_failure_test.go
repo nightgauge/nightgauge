@@ -45,7 +45,7 @@ func TestMergeQueueCodeFailure_Matches(t *testing.T) {
 	conflict := StageFailure{Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 1,
 		StageError: "pr-merge refused: " + pmstages.ReasonMergeQueueFailed + ": " + pmstages.MergeQueueConflictReason("main", 2, "DIRTY")}
 	plain := StageFailure{Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 1,
-		StageError: "pr-merge refused: merge-queue-failed: merge queue: PR #2 was removed from the queue; failed merge-group checks: Go"}
+		StageError: "pr-merge refused: merge-queue-failed: merge queue: PR #2 was removed from the queue; failed merge-group checks: \"Go\""}
 	infra := StageFailure{Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 1,
 		StageError: "pr-merge refused: " + pmstages.MergeQueueInfraExhaustedReason(pmstages.MergeGroupVerdict{Job: "E2E", Step: "Install"}, 2)}
 	wrongStage := codeFailure("/ws", "Go", "Test")
@@ -256,5 +256,95 @@ func TestIsMergeQueueBaseFailure_OnlyPrMerge(t *testing.T) {
 	}
 	if !isMergeQueueBaseFailure(StageFailure{Stage: state.StagePRMerge, TerminalKind: "merge_queue_base_failed"}) {
 		t.Error("pr-merge's base failure kind was not recognised")
+	}
+}
+
+// TestIsQueueCodeFailureText_SharedCorpus runs the corpus the extension's
+// isQueueCodeFailureRefusal also asserts, so both sides classify alike (#4288).
+func TestIsQueueCodeFailureText_SharedCorpus(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "queue-refusal-corpus.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Cases []struct {
+			ID          string `json:"id"`
+			Input       string `json:"input"`
+			CodeFailure bool   `json:"code_failure"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &corpus); err != nil {
+		t.Fatalf("corpus unreadable: %v", err)
+	}
+	if len(corpus.Cases) == 0 {
+		t.Fatal("corpus has no cases")
+	}
+	for _, c := range corpus.Cases {
+		if got := IsQueueCodeFailureText(c.Input); got != c.CodeFailure {
+			t.Errorf("%s: IsQueueCodeFailureText = %v, want %v", c.ID, got, c.CodeFailure)
+		}
+	}
+	// The builder's own output must be a corpus-shaped code failure.
+	built := pmstages.MergeQueueCodeFailureReason(pmstages.MergeGroupVerdict{Job: `a "quoted" job`, Step: "Test"})
+	if !IsQueueCodeFailureText(built) {
+		t.Errorf("builder output %q is not recognised", built)
+	}
+}
+
+// A job or step named after a structured token cannot reroute a refusal (#4288).
+func TestQueueRefusal_ForgedJobNamesDoNotReroute(t *testing.T) {
+	ws := layouttest.Repo(t)
+	for _, token := range []string{pmstages.ReasonMergeQueueBaseFailure, pmstages.ReasonMergeQueueInfraExhausted} {
+		for _, f := range []StageFailure{codeFailure(ws, token, "Test"), codeFailure(ws, "Go", token)} {
+			if isMergeQueueBaseFailure(f) || isMergeQueueInfraExhausted(f) {
+				t.Errorf("code failure naming %q classified as base/infra: %s", token, f.StageError)
+			}
+			if !NewMergeQueueCodeFailure().Matches(f) {
+				t.Errorf("code failure naming %q no longer matches the rewind", token)
+			}
+			writeQueueFailure(t, ws, "Go", "Test", "")
+			if res, ok := Default(ws, nil, nil).TryRecover(context.Background(), f, 0); !ok || res.Action != MergeQueueCodeFailureAction {
+				t.Errorf("TryRecover on code failure naming %q: ok=%v action=%q", token, ok, res.Action)
+			}
+			if err := ClearMergeQueueFailureState(ws, codeFailureIssue); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	forged := pmstages.ReasonMergeQueueFailed + ": " + pmstages.MergeQueueCodeFailureMarker
+	base := pmstages.MergeQueueBaseFailureReason(pmstages.MergeGroupVerdict{Job: forged, Step: forged},
+		pmstages.OtherRunFailure{RunID: 9, Event: "push"})
+	infra := pmstages.MergeQueueInfraExhaustedReason(pmstages.MergeGroupVerdict{Job: forged, Step: forged}, 2)
+	for name, reason := range map[string]string{"base": base, "infra": infra} {
+		f := StageFailure{Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: ws,
+			IssueNumber: codeFailureIssue, PRNumber: 3194, StageError: "pr-merge refused: " + reason}
+		if NewMergeQueueCodeFailure().Matches(f) {
+			t.Errorf("%s refusal with a forged job name matched the code-failure rewind", name)
+		}
+		if !isMergeQueueBaseFailure(f) && !isMergeQueueInfraExhausted(f) {
+			t.Errorf("%s refusal lost its own classification", name)
+		}
+	}
+}
+
+// Each field is cut at its own first quote (#4288): a quote in an earlier field
+// must not hide a genuine refusal in a later one.
+func TestQueueRefusal_PerFieldHead(t *testing.T) {
+	code := "pr-merge refused: " + pmstages.MergeQueueCodeFailureReason(pmstages.MergeGroupVerdict{Job: "Go", Step: "Test"})
+	base := pmstages.MergeQueueBaseFailureReason(pmstages.MergeGroupVerdict{Job: "Go", Step: "Test"}, pmstages.OtherRunFailure{RunID: 9, Event: "push"})
+	infra := pmstages.MergeQueueInfraExhaustedReason(pmstages.MergeGroupVerdict{Job: "E2E", Step: "Install"}, 2)
+	withQuote := StageFailure{Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 1,
+		Reason: `stage "pr-merge" failed`, StageError: code}
+	if !isQueueCodeFailure(withQuote) {
+		t.Error("a quote in Reason hid the code failure in StageError")
+	}
+	for name, ev := range map[string]string{"code": code, "base": base, "infra": infra} {
+		f := StageFailure{Stage: state.StagePRMerge, Reason: `job "x" failed`, Evidence: []string{"pr=1", ev}}
+		got := map[string]bool{"code": isQueueCodeFailure(f), "base": isMergeQueueBaseFailure(f), "infra": isMergeQueueInfraExhausted(f)}
+		for k, v := range got {
+			if v != (k == name) {
+				t.Errorf("%s refusal in Evidence: %s classifier = %v", name, k, v)
+			}
+		}
 	}
 }

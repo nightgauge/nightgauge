@@ -2349,3 +2349,15 @@ func TestBuildPrMergeParkedBlock_BaseFailure(t *testing.T) {
 		}
 	}
 }
+
+// #4288: a code failure whose job is named after the base-failure token gets
+// the ordinary parked card, not the retry-merge base card.
+func TestBuildPrMergeParkedBlock_ForgedBaseTokenInJobName(t *testing.T) {
+	t.Parallel()
+
+	v := pmstages.MergeGroupVerdict{Class: pmstages.MergeGroupCode, Job: pmstages.ReasonMergeQueueBaseFailure, Step: "Test"}
+	req := BuildPrMergeParkedBlock("octocat/acme", 42, 99, "run-1", "pr-merge refused: "+pmstages.MergeQueueCodeFailureReason(v))
+	if strings.Contains(req.Title, "base failure") || len(req.Options) == 0 || req.Options[0].ID != "retry-after-fix" {
+		t.Errorf("forged base token routed to the base card: title=%q options=%+v", req.Title, req.Options)
+	}
+}

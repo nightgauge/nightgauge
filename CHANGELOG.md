@@ -24,6 +24,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A merge-queue job or step named after a refusal token, such as
+  `merge-queue-base-failure`, no longer changes how pr-merge's refusal is
+  routed. Recovery, the parked-PR card, the terminal-kind table and the
+  extension now look for the token only before the first quoted job or step
+  name (#4288).
+
 - "Retry after fix" on a parked card now re-dispatches an issue left in "In review":
   the next scan moves it back to Ready once and the run resumes at pr-merge, whatever
   its PR's merge state. A new failure or the issue leaving "In review" drops the retry.

@@ -1576,7 +1576,7 @@ func keyPrMergeParked(repo string, issue int) string {
 // is distinct from the branch-protection card: that one is raised on a punt,
 // this one when the run failed.
 func BuildPrMergeParkedBlock(repo string, issue, prNumber int, runID, reason string) attention.DecisionRequest {
-	if strings.Contains(reason, pmstages.ReasonMergeQueueBaseFailure) {
+	if pmstages.ReasonHeadHas(reason, pmstages.ReasonMergeQueueBaseFailure) {
 		return buildPrMergeBaseFailureBlock(repo, issue, prNumber, runID, reason)
 	}
 	return attention.DecisionRequest{
