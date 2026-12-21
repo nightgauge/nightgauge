@@ -33,6 +33,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `TestResolveLocalFailuresAreReasons` in `internal/models` opens and closes its
+  closed-port listener only after its own test servers are listening, so the
+  "refused" case can no longer reach one of them on a reused port (#4300).
 - The integration-audit skill's hand-curated endpoint list no longer names the
   retired `/v1/auth/web/github` and `/v1/auth/web/callback` routes; it names
   `GET /v1/auth/whoami` and `POST /v1/auth/access-key` instead.
