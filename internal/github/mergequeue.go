@@ -296,7 +296,13 @@ func (e *MergeQueueError) Error() string {
 		if e.Kind == MergeQueueChecksFailed {
 			label = "checks"
 		}
-		fmt.Fprintf(&b, "; failed %s: %s", label, strings.Join(e.FailedChecks, ", "))
+		// %q each name (#4288): a check name is PR-authored, and ReasonHead
+		// trusts only the text before the first double quote.
+		quoted := make([]string, len(e.FailedChecks))
+		for i, c := range e.FailedChecks {
+			quoted[i] = fmt.Sprintf("%q", c)
+		}
+		fmt.Fprintf(&b, "; failed %s: %s", label, strings.Join(quoted, ", "))
 	}
 	if e.Cause != nil {
 		fmt.Fprintf(&b, ": %v", e.Cause)

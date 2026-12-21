@@ -166,16 +166,30 @@ function mentionsAnyModel(registry: readonly RegistryModelIdentity[], t: string)
 }
 
 /**
+ * Text before (the input is already lowercased) the first double quote: pr-merge %q-quotes every PR-authored job
+ * and step name in its merge-queue refusals (#4288). Twin of `reasonHead` in
+ * internal/terminalkind/predicates.go.
+ */
+function reasonHead(t: string): string {
+  const i = t.indexOf('"');
+  return i >= 0 ? t.slice(0, i) : t;
+}
+
+/**
  * Named predicates the table may reference as `@name` terms.
  *
- * One entry, deliberately: a predicate exists only for a condition that cannot
- * be written as literal containment. Everything else is a literal in
+ * A predicate exists only for a condition that cannot be written as literal
+ * containment: naming a registry model, and a merge-queue token sitting in the
+ * reason head (#4288). Everything else is a literal in
  * table.json, where review and the generated module can both see it. Each
  * predicate declares probes_true / probes_false in the table, and BOTH
  * languages assert them.
  */
+
 const TERMINAL_KIND_PREDICATES: Record<string, (lowered: string) => boolean> = {
   mentions_registry_model: mentionsRegistryModel,
+  merge_queue_base_failure_reason: (t) => reasonHead(t).includes("merge-queue-base-failure"),
+  merge_queue_infra_exhausted_reason: (t) => reasonHead(t).includes("merge-queue-infra-exhausted"),
 };
 
 /**

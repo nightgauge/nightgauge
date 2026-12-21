@@ -11,6 +11,10 @@ and this project adheres to
 
 ### Fixed
 
+- **A merge-queue job named after a refusal token no longer changes how the
+  refusal is routed.** The extension decides whether to run `pr-stage recover`
+  from the refusal's text before the first quoted job or step name (#4288).
+
 - **A resumed run no longer stops on work an earlier run left uncommitted.**
   When the branch has no commits of its own, the base refresh stashes the
   overlapping uncommitted work (find it with `git stash list`), logs the stash
