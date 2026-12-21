@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"reflect"
 	"strconv"
@@ -577,4 +578,16 @@ func FuzzTarMembers(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		checkTarRelation(t, b, tarDivergent)
 	})
+}
+
+// An octal field past int64 is a bad header, never a wrapped negative value.
+func TestTarParseOctalRefusesOverflow(t *testing.T) {
+	var p tarParser
+	if got := p.parseOctal([]byte("777777777777777777777")); got != math.MaxInt64 || p.err != nil {
+		t.Fatalf("max int64: got %d, err %v", got, p.err)
+	}
+	p = tarParser{}
+	if got := p.parseOctal([]byte("1000000000000000000000")); got != 0 || p.err != errTarHeader {
+		t.Fatalf("2^63: got %d, err %v; want 0, errTarHeader", got, p.err)
+	}
 }

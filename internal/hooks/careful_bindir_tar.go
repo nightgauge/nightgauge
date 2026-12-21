@@ -389,8 +389,10 @@ func (p *tarParser) parseOctal(b []byte) int64 {
 		return 0
 	}
 	x, err := strconv.ParseUint(tarParseString(b), 8, 64)
-	if err != nil {
+	if err != nil || x > math.MaxInt64 {
+		// A field past int64 would wrap negative; refuse it as a bad header.
 		p.err = errTarHeader
+		return 0
 	}
 	return int64(x)
 }
