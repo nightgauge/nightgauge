@@ -41,6 +41,7 @@ func (f *runEndFiler) FindOpenInSubsystem(context.Context, int, []string, string
 func (f *runEndFiler) AppendPart(context.Context, int, discoveredwork.Record) (string, error) {
 	return "", nil
 }
+func (f *runEndFiler) ParentAcceptsParts(context.Context, int) bool { return false }
 
 func runEndWorkspace(t *testing.T, stage string) (string, string) {
 	t.Helper()

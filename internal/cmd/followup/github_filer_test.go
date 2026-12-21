@@ -493,3 +493,24 @@ func TestGitHubFiler_FindOpenByTitle(t *testing.T) {
 		t.Fatalf("got #%d err=%v, want 0", n, err)
 	}
 }
+
+// #3992: only an open parent with no fold-excluded label takes parts, and an
+// unreadable one takes none.
+func TestGitHubFiler_ParentAcceptsParts(t *testing.T) {
+	f := newCountingFiler(map[int]*types.Issue{
+		1: {Number: 1, State: issueOpen, Labels: []string{"type:feature"}},
+		2: {Number: 2, State: "CLOSED"},
+		3: {Number: 3, State: issueOpen, Labels: []string{"Blocked"}},
+		4: {Number: 4, State: issueOpen, Labels: []string{"owner-action"}},
+	})
+	ctx := context.Background()
+	for n, want := range map[int]bool{1: true, 2: false, 3: false, 4: false, 5: false} {
+		if got := f.ParentAcceptsParts(ctx, n); got != want {
+			t.Errorf("#%d: got %v, want %v", n, got, want)
+		}
+	}
+	f.ParentAcceptsParts(ctx, 1)
+	if f.issueReads[1] != 1 {
+		t.Errorf("parent read %d times, want once (memo)", f.issueReads[1])
+	}
+}
