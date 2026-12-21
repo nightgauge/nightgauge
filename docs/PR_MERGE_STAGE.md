@@ -341,6 +341,13 @@ on core, #2225). The runner therefore:
    `merge-queue-code-rewinds-{N}.json`, not `max_dev_redispatch`. A second
    removal for the same check, or a call without a run id, escalates and fails
    the run as a plain refusal. `conflict_recovery.enabled` gates conflicts only.
+   Before that refusal, pr-merge looks at the last 24 hours of completed runs
+   of the same workflow (#3979). When the same job and step also failed in a
+   push to the base branch, or in a merge group that does not contain the PR,
+   the removal is refused as `merge-queue-base-failure` instead (terminal kind
+   `merge_queue_base_failed`): no rewind, and the parked card's **Retry merge**
+   re-enqueues the PR once the base is green. A lookup error keeps the code
+   verdict. See [AUTO_TRIAGE.md](AUTO_TRIAGE.md).
    When a failed pr-merge parks the issue in In review behind its open PR, the
    scheduler raises a `pr-merge-parked:<repo>#<issue>` Action Center card
    naming the PR and the refusal. Its lifecycle is in

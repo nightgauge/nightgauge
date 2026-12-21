@@ -3,6 +3,7 @@ package preflight
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -632,25 +633,53 @@ func TestACAsksRemoval(t *testing.T) {
 	}
 }
 
-func TestACRemovalSpan(t *testing.T) {
-	for text, want := range map[string]string{
-		"Add `TestNew` and remove `TestOld`":                                "TestOld",
-		"Add `newFn` and remove `oldOne`":                                   "oldOne",
-		"`TestOld` is removed":                                              "TestOld",
-		"`TestNew` stays and `TestOld` is deleted":                          "TestOld",
-		"function `RemoveStale` is added":                                   "",
-		"`A` runs; no `execSync` call with a `gh` string remains in `a.go`": "execSync",
-		"Ensure no `X` remains":                                             "X",
-		"Verify that no `X` call remains":                                   "X",
-		"`A` runs so that no `X` remains":                                   "X",
-		"no `X` call or wrapper remains in `a.ts`":                          "X",
+func TestACRemovalSpans(t *testing.T) {
+	for text, want := range map[string][]string{
+		"Add `TestNew` and remove `TestOld`":                                {"TestOld"},
+		"Add `newFn` and remove `oldOne`":                                   {"oldOne"},
+		"`TestOld` is removed":                                              {"TestOld"},
+		"`TestNew` stays and `TestOld` is deleted":                          {"TestOld"},
+		"function `RemoveStale` is added":                                   nil,
+		"`A` runs; no `execSync` call with a `gh` string remains in `a.go`": {"execSync"},
+		"Ensure no `X` remains":                                             {"X"},
+		"Verify that no `X` call remains":                                   {"X"},
+		"`A` runs so that no `X` remains":                                   {"X"},
+		"no `X` call or wrapper remains in `a.ts`":                          {"X"},
+		// #4264: every span in the removal verb's list.
+		"`A` and `B` are removed":       {"A", "B"},
+		"Remove `B` and `A`":            {"B", "A"},
+		"`A`, `B` and `C` are deleted":  {"A", "B", "C"},
+		"`A`, `B`, and `C` are deleted": {"A", "B", "C"},
+		"Remove `B` and add `A`":        {"B"},
+		"`X` is removed from `a.go`":    {"X"},
+		"Remove `X` from `a.go`":        {"X"},
 	} {
-		if got := ACRemovalSpan(text); got != want {
-			t.Errorf("ACRemovalSpan(%q) = %q, want %q", text, got, want)
+		if got := ACRemovalSpans(text); !slices.Equal(got, want) {
+			t.Errorf("ACRemovalSpans(%q) = %q, want %q", text, got, want)
 		}
 	}
 	if !ACAsksAddition("Add `TestNew` and remove `TestOld`") || ACAsksAddition("Remove `TestOld`") {
 		t.Error("ACAsksAddition misjudged a mixed or a pure removal clause")
+	}
+}
+
+// #4264: a copula before "no longer" still marks a removal.
+func TestACAsksRemoval_NoLongerCopula(t *testing.T) {
+	for _, text := range []string{
+		"`X` no longer exists",
+		"`X` is no longer defined",
+		"`X` are no longer present",
+		"`X` was no longer present",
+		"`X` were no longer defined",
+		"`X` has been no longer present",
+		"`X` have been no longer defined",
+	} {
+		if !ACAsksRemoval(text) || !slices.Equal(ACRemovalSpans(text), []string{"X"}) {
+			t.Errorf("%q: ACAsksRemoval=%v spans=%q, want true [X]", text, ACAsksRemoval(text), ACRemovalSpans(text))
+		}
+	}
+	if ACAsksRemoval("`TestX` verifies `Y` is no longer defined") {
+		t.Error("a test covering the removal was read as a removal")
 	}
 }
 
@@ -701,7 +730,7 @@ func TestACAsksPreservation(t *testing.T) {
 // its span is kept, so absence would answer it inverted.
 func TestACPreservationNotRemoval(t *testing.T) {
 	text := "`DiffSecretsExcludePattern` keeps its current value"
-	if ACAsksRemoval(text) || ACRemovalSpan(text) != "" {
+	if ACAsksRemoval(text) || ACRemovalSpans(text) != nil {
 		t.Fatalf("preservation criterion %q read as a removal", text)
 	}
 	if got := ACPreservationVerbs("Keep `X` and add `Y`, so `Z` still passes"); len(got) != 2 || got[0][0] != 0 {

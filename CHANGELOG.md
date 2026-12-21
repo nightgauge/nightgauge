@@ -25,6 +25,19 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- pr-merge no longer charges a merge-group failure to the PR when the same job
+  and step also failed in the last 24 hours on the base branch or in another
+  PR's merge group. It refuses with `merge-queue-base-failure` (terminal kind
+  `merge_queue_base_failed`): nothing rewinds to feature-dev, and the PR parks
+  In review with a **Retry merge** card that re-enqueues it once the base is
+  green. Without that evidence, or when the lookup fails, the failure is still
+  the PR's (#3979).
+- The acceptance-criteria judges now read "`X` is no longer defined" (and
+  `are`, `was`, `were`, `has been`, `have been` before "no longer") as a
+  removal. A removal that names several code spans ("`A` and `B` are
+  removed", "Remove `B` and `A`", "`A`, `B`, and `C` are deleted") is met
+  only when every span is gone, on both the pr-create and the merge judge
+  (#4264).
 - The skill configuration table now documents `pr.ci_check_timeout` in seconds,
   unset by default, matching the code; it said minutes with a default of 10 (#4281).
 

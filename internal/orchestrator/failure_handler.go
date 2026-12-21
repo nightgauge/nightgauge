@@ -270,6 +270,16 @@ const (
 	// like TerminalKindMergeQueueEnqueueFailed (non-fault, In review, and the
 	// in-review reconcile returns a CLEAN, green PR to Ready).
 	TerminalKindMergeQueueInfraFailed = "merge_queue_infra_failed"
+	// TerminalKindMergeQueueBaseFailed is set when a merge-group job failed in
+	// one of the repository's own checks and the same job and step also failed
+	// in another run without the PR, a default-branch push or another PR's
+	// merge group (#3979). The base is red, not the PR: routed like
+	// TerminalKindMergeQueueInfraFailed (non-fault, In review, no model
+	// escalation, no recovery rewind), but never re-admitted automatically,
+	// which would re-enqueue onto a base that is still red. The parked card's
+	// Retry merge sets FailedItem.RetryMerge, and the in-review reconcile then
+	// re-admits the CLEAN, green PR once.
+	TerminalKindMergeQueueBaseFailed = "merge_queue_base_failed"
 	// TerminalKindRunawayProgress is set when the progress-based runaway
 	// monitor fires: the stage made no new forward-progress signal for the
 	// configured window. Same recovery path as stall_kill (30m backoff, no
