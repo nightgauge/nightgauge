@@ -346,6 +346,20 @@
       "model": "anthropic/claude-sonnet-5-5"
     },
     {
+      "name": "a band whose holder the pinned OpenCode catalog lacks uses its fallback",
+      "adapter": "opencode",
+      "band_or_id": "opus",
+      "configured_model": "anthropic/claude-sonnet-5",
+      "model": "anthropic/claude-opus-5-5"
+    },
+    {
+      "name": "a band whose holder the pinned OpenCode catalog lists",
+      "adapter": "opencode",
+      "band_or_id": "haiku",
+      "configured_model": "anthropic/claude-sonnet-5",
+      "model": "anthropic/claude-haiku-5-5"
+    },
+    {
       "name": "openai opus",
       "adapter": "opencode",
       "band_or_id": "opus",

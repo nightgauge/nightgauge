@@ -200,7 +200,8 @@ describe("getAdapterModelForBand / getModeStageAdapterModel — opencode (#1657)
     const opus = getModelDescriptor("opus", "anthropic");
     expect(opus?.provider).toBe("anthropic");
     expect(getAdapterModelForBand("opus", "opencode", "anthropic/claude-sonnet-5")).toEqual({
-      model: `anthropic/${opus!.id}`,
+      // The pinned OpenCode catalog can lag the band's holder (ADR-022 § 17).
+      model: `anthropic/${opus!.opencode_fallback ?? opus!.id}`,
       mismatch: false,
     });
     // The band's Claude id is never returned bare: opencode needs <provider>/<model>.

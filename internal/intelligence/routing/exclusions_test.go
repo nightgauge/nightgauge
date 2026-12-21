@@ -27,12 +27,12 @@ func TestCandidateLadder_ZeroExclusionsIsIdentity(t *testing.T) {
 }
 
 func TestCandidateLadder_ExcludedModels(t *testing.T) {
-	rungs := CandidateLadderExcluding("anthropic", "", Exclusions{Models: []string{"claude-fable-5-1"}})
-	if len(rungs) == 0 || rungs[0].ModelID != "claude-opus-5-5" {
-		t.Fatalf("strongest rung with Fable excluded = %v, want claude-opus-5-5", ladderBands(rungs))
+	rungs := CandidateLadderExcluding("anthropic", "", Exclusions{Models: []string{"claude-fable-5-2"}})
+	if len(rungs) == 0 || rungs[0].ModelID != "claude-opus-5-6" {
+		t.Fatalf("strongest rung with Fable excluded = %v, want claude-opus-5-6", ladderBands(rungs))
 	}
 	for _, r := range rungs {
-		if r.ModelID == "claude-fable-5-1" {
+		if r.ModelID == "claude-fable-5-2" {
 			t.Fatalf("excluded model still on the ladder: %v", ladderBands(rungs))
 		}
 	}
@@ -67,7 +67,7 @@ func TestCandidateLadder_AllEffortsExcludedIsEmpty(t *testing.T) {
 }
 
 func TestEligibleBand(t *testing.T) {
-	fable := Exclusions{Models: []string{"claude-fable-5-1"}}
+	fable := Exclusions{Models: []string{"claude-fable-5-2"}}
 	if b, ok := EligibleBand("anthropic", TierFable, fable); !ok || b != TierOpus {
 		t.Fatalf("EligibleBand(fable, fable excluded) = %q,%v; want opus", b, ok)
 	}
@@ -90,7 +90,7 @@ func TestEligibleBand(t *testing.T) {
 
 func TestApplyExclusions_FloorAndCeilingLower(t *testing.T) {
 	env := ModeEnvelope{Floor: TierFable, Ceiling: TierFable}
-	got := ApplyExclusions(env, "anthropic", Exclusions{Models: []string{"claude-fable-5-1"}})
+	got := ApplyExclusions(env, "anthropic", Exclusions{Models: []string{"claude-fable-5-2"}})
 	if got.Floor != TierOpus || got.Ceiling != TierOpus {
 		t.Fatalf("ApplyExclusions = %+v, want floor/ceiling opus", got)
 	}
@@ -114,7 +114,7 @@ func TestRoutedTierEnvelopeForWorkspace_AppliesExclusions(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".nightgauge"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfg := "model_routing:\n  excluded_models: [claude-fable-5-1]\n"
+	cfg := "model_routing:\n  excluded_models: [claude-fable-5-2]\n"
 	if err := os.WriteFile(filepath.Join(root, ".nightgauge", "config.yaml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +128,12 @@ func TestRoutedTierEnvelopeForWorkspace_AppliesExclusions(t *testing.T) {
 
 func TestNoEligibleRungError_NamesEverything(t *testing.T) {
 	var err error = &NoEligibleRungError{Stage: "feature-dev", Provider: "anthropic",
-		ExcludedModels: []string{"claude-fable-5-1"}, ExcludedEfforts: []string{"low", "max"}}
+		ExcludedModels: []string{"claude-fable-5-2"}, ExcludedEfforts: []string{"low", "max"}}
 	var target *NoEligibleRungError
 	if !errors.As(err, &target) {
 		t.Fatal("errors.As failed")
 	}
-	for _, want := range []string{"feature-dev", "anthropic", "claude-fable-5-1", "low, max"} {
+	for _, want := range []string{"feature-dev", "anthropic", "claude-fable-5-2", "low, max"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q missing %q", err.Error(), want)
 		}
@@ -141,7 +141,7 @@ func TestNoEligibleRungError_NamesEverything(t *testing.T) {
 }
 
 func TestEscalationLadderExcluding(t *testing.T) {
-	ex := Exclusions{Models: []string{"claude-opus-5-5"}}
+	ex := Exclusions{Models: []string{"claude-opus-5-6"}}
 	for _, b := range EscalationLadderExcluding("anthropic", ex) {
 		if b == TierOpus {
 			t.Fatalf("excluded opus still an escalation target")
@@ -154,13 +154,13 @@ func TestEscalationLadderExcluding(t *testing.T) {
 
 func TestAdviseBand_ExcludedTopEntryNeverWins(t *testing.T) {
 	advice := RoutingAdvice{Entries: []RoutingAdviceEntry{
-		{JobClass: "bugfix", ModelID: "claude-opus-5-5", Backoff: "exact", Advisable: true, MeanQuality: 0.99, MeanCostUsd: 2},
+		{JobClass: "bugfix", ModelID: "claude-opus-5-6", Backoff: "exact", Advisable: true, MeanQuality: 0.99, MeanCostUsd: 2},
 		{JobClass: "bugfix", ModelID: "claude-sonnet-4-6", Backoff: "exact", Advisable: true, MeanQuality: 0.8, MeanCostUsd: 1},
 	}}
 	if TierBand("claude-sonnet-4-6") == "" {
 		t.Skip("registry has no claude-sonnet-4-6")
 	}
-	if got := AdviseBand(advice, "bugfix", ModeMaximum, Envelope(ModeMaximum), Exclusions{Models: []string{"claude-opus-5-5"}}); got == TierOpus {
+	if got := AdviseBand(advice, "bugfix", ModeMaximum, Envelope(ModeMaximum), Exclusions{Models: []string{"claude-opus-5-6"}}); got == TierOpus {
 		t.Fatalf("excluded top-quality entry won: %q", got)
 	}
 	if got := AdviseBand(advice, "bugfix", ModeMaximum, Envelope(ModeMaximum), Exclusions{}); got != TierOpus {

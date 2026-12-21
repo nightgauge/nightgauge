@@ -2003,7 +2003,7 @@ obvious. `frontier` widens the ceiling to Fable, and the frontier-reasoning
 escalation then fires on **`feature-planning` and `feature-dev` at complexity
 `L` or `XL`** — `L` is ordinary feature work, not the exceptional case the mode
 name suggests. Fable picked this way runs at `high` effort, the registry's
-`effort_default` for the band (it was `xhigh` before #1274; Fable 5.1's own
+`effort_default` for the band (it was `xhigh` before #1274; Fable's own
 guidance is to start at `high` and move up only on measured gain, because at
 `xhigh`/`max` the model drafts long deliverables inside thinking and writes
 them again, roughly doubling output tokens). `xhigh` remains reachable by an
@@ -2042,13 +2042,15 @@ whatever band it serves, list it:
 
 ```yaml
 model_routing:
-  excluded_models: [claude-fable-5-1] # registry ids, any provider
+  excluded_models: [claude-fable-5-2] # registry ids, any provider
   excluded_efforts: [max] # low | medium | high | xhigh | max
 ```
 
 Under `frontier`, `feature-planning` and `feature-dev` at `L`/`XL` then run on
-`claude-opus-5-5` instead of Fable, while the rest of the mode is unchanged.
+`claude-opus-5-6` instead of Fable, while the rest of the mode is unchanged.
 
+- **Excluding a model excludes its successors.** When a newer model replaces a
+  listed one, the registry's `replacement` chain keeps the newer one out too.
 - **The candidate ladder is the one place exclusions apply.** An excluded model
   has no rung; excluded efforts are removed from each model's declared rungs,
   so a model descends to its next lower allowed effort, and a model left with
@@ -2116,7 +2118,7 @@ labels that took effect (`model_override_label`). Calibration leaves those rows
 out of model accuracy and counts them in `modelSamplesExcludedOverride`.
 
 `frontier` is the premium opt-in tier: it widens the routing ceiling to
-**Fable 5.1** (`claude-fable-5-1`, ~2× Opus). It **pins nothing** — the router
+**Fable 5.2** (`claude-fable-5-2`, ~2× Opus). It **pins nothing** — the router
 reaches Fable only on a heavy reasoning stage (`feature-planning`,
 `feature-dev`) at L/XL complexity, plumbing stays on Haiku, and
 `feature-validate` never exceeds Opus. (#19 removed the earlier
@@ -3873,8 +3875,8 @@ use a different model tier to balance cost and capability.
 
 | Tier        | Model      | Cost (input/output per MTok) | Default for                                 |
 | ----------- | ---------- | ---------------------------- | ------------------------------------------- |
-| **Heavy**   | Opus 5.5   | $4/$20                       | Planning, development, validation, pr-merge |
-| **Default** | Sonnet 5.5 | $2/$10                       | Fallback for a stage with no default        |
+| **Heavy**   | Opus 5.6   | $4/$20                       | Planning, development, validation, pr-merge |
+| **Default** | Sonnet 5.6 | $2/$10                       | Fallback for a stage with no default        |
 | **Light**   | Haiku 5.5  | $0.10/$0.50                  | Issue refine, issue pickup, PR create       |
 
 **Built-in defaults (#2512).** Every routing mode a new install gets, including
@@ -4557,7 +4559,7 @@ When using the Claude adapter, effort is resolved with this precedence:
 > This is **registry data, not a code list** — no model names are hardcoded
 > anywhere on the dispatch path, and none are enumerated here. A model that
 > declares `supported_efforts: []` has no effort axis and the flag is dropped
-> (Haiku declares `[]` today); a model with no registry entry at all (a local
+> (Haiku 4.5 declares `[]`); a model with no registry entry at all (a local
 > OpenCode endpoint's model, unregistered ids) gets no `--effort` either — the gate
 > fails closed. Read the current answer from
 > `packages/nightgauge-sdk/src/eval/model-registry.json`; to change it, edit
@@ -4646,7 +4648,7 @@ When using the Claude adapter, effort is resolved with this precedence:
 > planning/dev) also gets `high`, and a deliberate Fable pin with no explicit
 > effort omits the flag so the server default applies. Coercions are logged on
 > the stage's stderr stream. The router-selected case was `xhigh` until #1274:
-> Fable 5.1's guidance is to start at `high` and raise only on measured gain,
+> Fable's guidance is to start at `high` and raise only on measured gain,
 > since at `xhigh`/`max` the model drafts complete files inside thinking and
 > then writes them again. An explicit `xhigh`/`max` still passes through
 > unchanged, so the higher levels remain available by deliberate pin.

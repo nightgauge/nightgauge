@@ -105,7 +105,7 @@ func TestTurn_StreamsTheReplyIncrementallyOverTheCommandStream(t *testing.T) {
 	if len(runs) != 1 || runs[0].Name != "claude" || runs[0].Stdin != "Write five sentences about rivers." {
 		t.Fatalf("adapter runs = %+v", runs)
 	}
-	for _, want := range [][]string{{"--model", "claude-sonnet-5-5"}, {"--effort", "low"}} {
+	for _, want := range [][]string{{"--model", "claude-sonnet-5-6"}, {"--effort", "low"}} {
 		if !containsPair(runs[0].Args, want[0], want[1]) {
 			t.Errorf("argv %v lacks %v", runs[0].Args, want)
 		}
@@ -196,7 +196,7 @@ func TestTurn_RunsOnTheWorkspacesProfileNotTheClients(t *testing.T) {
 	if len(runs) != 1 || runs[0].Name != "claude" {
 		t.Fatalf("runs = %+v, want one claude run", runs)
 	}
-	if !containsPair(runs[0].Args, "--model", "claude-opus-5-5") || !containsPair(runs[0].Args, "--effort", "high") {
+	if !containsPair(runs[0].Args, "--model", "claude-opus-5-6") || !containsPair(runs[0].Args, "--effort", "high") {
 		t.Errorf("argv %v does not carry the workspace's opus/high", runs[0].Args)
 	}
 	// Flag values only: --allowedTools is a flag, and the boundary prompt's

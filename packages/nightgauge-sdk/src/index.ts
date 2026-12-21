@@ -955,6 +955,7 @@ export {
   assertTransportRatesCarryProvenance,
   activeModels,
   getModelDescriptor,
+  withSuccessors,
   resolveModelForAdapter,
   providerForAdapter,
   providerFor,

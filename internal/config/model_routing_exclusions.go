@@ -47,7 +47,9 @@ func ValidateModelRoutingExclusions(cfg *Config, environ []string) error {
 				id, strings.Join(registryModelIDs(), ", ")))
 			continue
 		}
-		excludedModels[id] = true
+		for _, covered := range models.WithSuccessors([]string{id}) {
+			excludedModels[covered] = true
+		}
 	}
 	excludedEfforts := map[string]bool{}
 	for _, e := range mr.ExcludedEfforts {
