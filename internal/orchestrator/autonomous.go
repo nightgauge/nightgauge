@@ -395,6 +395,13 @@ type AutonomousState struct {
 	// at $21.59/run because Resume() reset the per-session counter.
 	LifetimeIssueFailures map[string]int `json:"lifetimeIssueFailures,omitempty"`
 
+	// RetryInReview holds the keys ("repo#number") an operator retried from a
+	// parked card (#4289). The in-review reconcile re-admits such an issue's
+	// OPEN PR once, whatever its merge state, then consumes the key. A new
+	// failure clears it. merge_queue_base_failed keeps its stricter
+	// FailedItem.RetryMerge rule (#3979) and is never recorded here.
+	RetryInReview map[string]bool `json:"retryInReview,omitempty"`
+
 	// QuarantinedIssues holds the keys ("repo#number") that tripped the
 	// per-issue lifetime-failure cap. A quarantined issue is skipped by the
 	// dispatch loop but every OTHER issue in the workspace keeps dispatching
@@ -4058,6 +4065,11 @@ func (as *AutonomousScheduler) ClearIssueFailures(key string) (cleared int, circ
 	// A base failure the operator retries from the parked card (#3979) is
 	// re-admitted by the in-review reconcile, which reads this flag.
 	if as.markRetryMergeLocked(key) {
+		as.persistStateLocked()
+	}
+	// Every other parked kind is re-admitted through the same reconcile
+	// (#4289), which reads RetryInReview.
+	if as.markRetryInReviewLocked(key) {
 		as.persistStateLocked()
 	}
 	// An issue is counted once whether it was carrying a lifetime counter, a
@@ -9171,6 +9183,8 @@ func (as *AutonomousScheduler) latestFailureKindLocked(repo string, number int) 
 }
 
 func (as *AutonomousScheduler) recordFailureLocked(repo string, number int, title, failedAt, reason, kind string) {
+	// A new attempt supersedes an operator retry of an In-review issue (#4289).
+	delete(as.state.RetryInReview, fmt.Sprintf("%s#%d", repo, number))
 	for i := range as.state.Failed {
 		f := &as.state.Failed[i]
 		if f.Repo == repo && f.Number == number {
@@ -9253,6 +9267,27 @@ func (as *AutonomousScheduler) markRetryMergeLocked(scope string) bool {
 		changed = true
 	}
 	return changed
+}
+
+// markRetryInReviewLocked records an operator retry of one parked issue for
+// one re-admission by the in-review reconcile (#4289). The bulk scope "" is
+// not a parked-card action and records nothing, and a
+// merge_queue_base_failed entry keeps its own RetryMerge rule (#3979).
+// Reports whether the state changed. Caller must hold as.mu.
+func (as *AutonomousScheduler) markRetryInReviewLocked(key string) bool {
+	if as.state == nil || key == "" || as.state.RetryInReview[key] {
+		return false
+	}
+	for _, f := range as.state.Failed {
+		if fmt.Sprintf("%s#%d", f.Repo, f.Number) == key && f.Kind == TerminalKindMergeQueueBaseFailed {
+			return false
+		}
+	}
+	if as.state.RetryInReview == nil {
+		as.state.RetryInReview = map[string]bool{}
+	}
+	as.state.RetryInReview[key] = true
+	return true
 }
 
 // markKeyFallbackRetryLocked flags the issue's Failed entry as carrying a
