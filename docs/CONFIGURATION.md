@@ -7030,7 +7030,9 @@ when that claim rests on evidence the sibling cannot commit (#3495):
   `config.yaml`. The key is read from that file alone and ignored elsewhere.
 
 Otherwise the claim is refused and logged once per process, and the checkout
-is its own workspace (its own Action Center store). A workspace whose members
+is its own workspace (its own Action Center store). Each directory's `origin`
+is read once per process, so after changing a remote restart long-running
+processes (the daemon); `trusted_roots` takes effect at once. A workspace whose members
 have no `origin`, or whose origins differ (a fork), trusts its root explicitly:
 
 ```yaml

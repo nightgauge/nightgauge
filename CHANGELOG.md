@@ -77,6 +77,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- Resolving a workspace root no longer runs `git config` again for a directory
+  it has already checked: each directory's origin owner is looked up once per
+  process, so repeated workspace-store lookups under a sibling manifest spawn
+  no git.
 - The Claude plugin's version is now 1.29.9, because skill files changed after
   0.8.13 (#4281), so installed plugins receive the corrected table.
 
