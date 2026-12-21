@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The acceptance-criteria judges now read "`X` is no longer defined" (and
+  `are`, `was`, `were`, `has been`, `have been` before "no longer") as a
+  removal. A removal that names several code spans ("`A` and `B` are
+  removed", "Remove `B` and `A`", "`A`, `B`, and `C` are deleted") is met
+  only when every span is gone, on both the pr-create and the merge judge
+  (#4264).
 - The skill configuration table now documents `pr.ci_check_timeout` in seconds,
   unset by default, matching the code; it said minutes with a default of 10 (#4281).
 
