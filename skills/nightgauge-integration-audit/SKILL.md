@@ -134,7 +134,7 @@ into the same shape. The endpoint list is maintained in
 both are unreachable, the canonical hand-curated list is:
 
 ```
-AUTH:       GET /v1/auth/me, POST /v1/auth/web/github, POST /v1/auth/web/callback,
+AUTH:       GET /v1/auth/me, GET /v1/auth/whoami, POST /v1/auth/access-key,
             POST /v1/auth/logout, POST /v1/auth/refresh, POST /v1/auth/signout,
             POST /v1/auth/token/refresh, POST /v1/auth/device-code,
             POST /v1/auth/device-token, POST /v1/auth/github

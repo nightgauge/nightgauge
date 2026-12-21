@@ -24,6 +24,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- The integration-audit skill's hand-curated endpoint list no longer names the
+  retired `/v1/auth/web/github` and `/v1/auth/web/callback` routes; it names
+  `GET /v1/auth/whoami` and `POST /v1/auth/access-key` instead.
 - A merge-queue job or step named after a refusal token, such as
   `merge-queue-base-failure`, no longer changes how pr-merge's refusal is
   routed. Recovery, the parked-PR card, the terminal-kind table and the
