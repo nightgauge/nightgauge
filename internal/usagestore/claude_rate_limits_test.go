@@ -331,6 +331,8 @@ func TestAtLimit(t *testing.T) {
 	}{
 		{"limited status", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "limited", Utilization: 40, ResetsAt: future}, true},
 		{"rejected without utilization", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "rejected", ResetsAt: future}, true},
+		{"rejected seven_day", Reading{RateLimitType: "seven_day", ObservedAt: at, Status: "rejected", ResetsAt: future}, true},
+		{"rejected model-scoped bucket", Reading{RateLimitType: "seven_day_overage_included", ObservedAt: at, Status: "rejected", ResetsAt: future}, false},
 		{"rejected, reset passed", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "rejected", ResetsAt: past}, false},
 		{"utilization at 100", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "unknown", Utilization: 100, ResetsAt: future}, true},
 		{"utilization above 100", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "allowed", Utilization: 104, ResetsAt: future}, true},

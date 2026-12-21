@@ -284,9 +284,22 @@ func bucketWindow(rateLimitType string) time.Duration {
 	}
 }
 
+// accountWideBucket reports whether a refusal on the bucket means the whole plan
+// is out. A cap on one model is also reported "rejected", under a bucket such
+// as "seven_day_overage_included", while the plan still serves other models
+// (#1545), so any other name is not assumed to be account-wide.
+func accountWideBucket(rateLimitType string) bool {
+	switch rateLimitType {
+	case "five_hour", "daily", "seven_day":
+		return true
+	default:
+		return false
+	}
+}
+
 // AtLimit reports whether r says its bucket is spent at now (#4244): the
-// bucket has a reset time still ahead and the vendor reported it "limited",
-// "rejected" or at 100% or more. A reading with no reset time, or one whose reset has
+// bucket has a reset time still ahead and the vendor reported it "limited"
+// or at 100% or more, or "rejected" on an account-wide bucket. A reading with no reset time, or one whose reset has
 // passed, is never at its limit, so a plan episode ends at the reset with no
 // extra state.
 //
@@ -304,7 +317,9 @@ func AtLimit(r Reading, now time.Time) bool {
 		resetsAt.After(r.ObservedAt.Add(bucketWindow(r.RateLimitType)+resetSlack)) {
 		return false
 	}
-	return r.Status == StatusLimited || r.Status == StatusRejected || r.Utilization >= fullUtilizationPct
+	return r.Status == StatusLimited ||
+		(r.Status == StatusRejected && accountWideBucket(r.RateLimitType)) ||
+		r.Utilization >= fullUtilizationPct
 }
 
 // LimitedBuckets returns the readings at their limit at now (AtLimit),

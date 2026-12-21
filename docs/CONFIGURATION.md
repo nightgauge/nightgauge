@@ -470,8 +470,11 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
   (`usage/claude-rate-limits.json` under the machine-state directory, written
   by the Claude statusline hook and by stages the scheduler runs through the VS
   Code extension) has a reading for it whose
-  reset time is still ahead and whose status is `limited` or `rejected` or whose
-  utilization is 100% or more. The reset time must also be plausible: no later
+  reset time is still ahead and whose status is `limited` or whose
+  utilization is 100% or more. The status `rejected` counts only for the
+  account-wide buckets `five_hour`, `daily` and `seven_day`: a cap on one model
+  is reported as `rejected` under another bucket name while the plan still
+  serves the other models. The reset time must also be plausible: no later
   than one bucket window after the reading was observed (5 hours for
   `five_hour`, 24 hours for `daily`, 7 days for any other bucket), with one
   hour of slack, and the reading itself observed no more than one hour in the
