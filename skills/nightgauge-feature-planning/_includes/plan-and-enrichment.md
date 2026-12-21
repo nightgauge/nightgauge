@@ -51,7 +51,9 @@ Write a concise plan that includes:
   [Record vs. Backtrack](../../../docs/FEEDBACK_LOOPS.md#record-vs-backtrack-deferrable-discovered-work),
   and append the printed `dw-` id to the plan entry so the two cross-reference.
   Pure boundary statements ("no UI changes") and work already tracked by an
-  issue are not recorded.
+  issue are not recorded. Whenever the plan knows the files a follow-up would
+  change, name each with `--candidate-file`, so the materializer can fold the
+  follow-up into an open issue in the same subsystem.
 
 ```bash
 ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
@@ -61,6 +63,7 @@ ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's
   --summary "Add pagination to the discovered-work list command" \
   --evidence "Out of Scope in the #$ISSUE_NUMBER plan: list output is unbounded" \
   --suggested-type feature --suggested-priority low --suggested-size S \
+  --candidate-file cmd/nightgauge/discovered_work.go \
   || echo "discovered work not recorded (non-fatal)"
 ```
 

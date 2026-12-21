@@ -23,7 +23,8 @@ import (
 //   - each adapter declares the names and prefixes its harness authenticates
 //     with (adapterCredentialEnv), and may declare more per dispatch through
 //     an optional DeclaredCredentialEnv hook: OpenCode declares every
-//     {env:NAME} its run config references (#3416);
+//     {env:NAME} the operator's part of its run config references, never a
+//     repository MCP server's (#3416, #4270);
 //   - every model service's key the OpenCode catalog names is withheld from a
 //     harness that does not declare it, whatever its name looks like;
 //   - the operator can pass more names, from the daemon's own environment,

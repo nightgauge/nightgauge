@@ -1,0 +1,113 @@
+{
+  "description": "Merge-queue refusal texts shared by the Go recovery classifiers (IsQueueCodeFailureText, isQueueConflictText) and the extension's isQueueCodeFailureRefusal and isQueueConflictRefusal (#4288, #4296). code_failure and conflict are true only when both of their tokens sit before the first double quote; PR-authored check, job and step names are %q-quoted after it. Every case states both fields.",
+  "cases": [
+    {
+      "id": "code-failure-builder",
+      "code_failure": true,
+      "conflict": false,
+      "input": "merge-queue-failed: merge-group code failure: job \"Go\" step \"Test\" failed in the repository's own check"
+    },
+    {
+      "id": "code-failure-wrapped",
+      "code_failure": true,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"Go\" step \"Test\" failed in the repository's own check"
+    },
+    {
+      "id": "code-failure-uppercase",
+      "code_failure": true,
+      "conflict": false,
+      "input": "PR-MERGE REFUSED: MERGE-QUEUE-FAILED: MERGE-GROUP CODE FAILURE: job \"Go\" step \"Test\" failed"
+    },
+    {
+      "id": "code-failure-job-named-base-token",
+      "code_failure": true,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-base-failure\" step \"Test\" failed in the repository's own check"
+    },
+    {
+      "id": "code-failure-step-named-infra-token",
+      "code_failure": true,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"Go\" step \"merge-queue-infra-exhausted\" failed in the repository's own check"
+    },
+    {
+      "id": "base-failure",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-base-failure: base failure: job \"Go\" step \"Test\" also failed in run 9 (push); the PR needs no change"
+    },
+    {
+      "id": "infra-exhausted",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-infra-exhausted: infrastructure failure: job \"E2E\" step \"Install\" failed before the build or test ran; re-enqueued 2 time(s); the PR needs no change"
+    },
+    {
+      "id": "base-failure-forged-marker-in-job",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-base-failure: base failure: job \"merge-queue-failed: merge-group code failure\" step \"Test\" also failed in run 9 (push); the PR needs no change"
+    },
+    {
+      "id": "infra-forged-marker-in-step",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-infra-exhausted: infrastructure failure: job \"E2E\" step \"merge-queue-failed merge-group code failure\" failed before the build or test ran; re-enqueued 2 time(s); the PR needs no change"
+    },
+    {
+      "id": "queue-failed-marker-only-quoted",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge queue: PR #2 was removed; failed merge-group checks: \"merge-group code failure\""
+    },
+    {
+      "id": "plain-removal",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge queue: PR #2 was removed from the queue; failed merge-group checks: \"Go\""
+    },
+    {
+      "id": "removal-check-named-code-failure",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge queue: PR #2 was removed from the queue; failed merge-group checks: \"merge-group code failure\", \"merge-queue-base-failure\""
+    },
+    {
+      "id": "conflict-genuine",
+      "code_failure": false,
+      "conflict": true,
+      "input": "pr-merge refused: merge-queue-failed: merge conflict with main: PR #42 is CONFLICTING (mergeStateStatus DIRTY)"
+    },
+    {
+      "id": "conflict-bare",
+      "code_failure": false,
+      "conflict": true,
+      "input": "merge-queue-failed: merge conflict with main: PR #42 is CONFLICTING (mergeStateStatus DIRTY)"
+    },
+    {
+      "id": "conflict-uppercase",
+      "code_failure": false,
+      "conflict": true,
+      "input": "PR-MERGE REFUSED: MERGE-QUEUE-FAILED: MERGE CONFLICT WITH MAIN: PR #42 IS CONFLICTING (MERGESTATESTATUS DIRTY)"
+    },
+    {
+      "id": "removal-check-named-conflict",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge queue: PR #2 was removed from the queue; failed merge-group checks: \"merge conflict with main\""
+    },
+    {
+      "id": "code-failure-step-named-conflict",
+      "code_failure": true,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"resolve conflict\" step \"merge conflict with main\" failed in the repository's own check"
+    },
+    {
+      "id": "base-failure-job-named-conflict",
+      "code_failure": false,
+      "conflict": false,
+      "input": "pr-merge refused: merge-queue-base-failure: base failure: job \"merge-queue-failed: merge conflict with main\" step \"Test\" also failed in run 9 (push); the PR needs no change"
+    }
+  ]
+}

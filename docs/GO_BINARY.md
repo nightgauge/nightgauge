@@ -9180,7 +9180,7 @@ adapter's warning and notices go to stderr.
 | `schema_version` | Output version (`1.3`); a caller refuses an unknown major version                                         |
 | `config_content` | `OPENCODE_CONFIG_CONTENT`, the per-run OpenCode config                                                    |
 | `env`            | Every variable the spawn sets from the run, the config included; no secret                                |
-| `env_withhold`   | The inherited variables the spawn must not get: every one in `names`, and every one starting with one of `prefixes` that is not in `keep`; remove them before adding `env`. `names` includes every credential in the verb's environment the stage credential allowlist withholds, less those the config references as `{env:NAME}` and those in `NIGHTGAUGE_STAGE_ENV_ALLOW` |
+| `env_withhold`   | The inherited variables the spawn must not get: every one in `names`, and every one starting with one of `prefixes` that is not in `keep`; remove them before adding `env`. `names` includes every credential in the verb's environment the stage credential allowlist withholds, less those the operator's part of the config (not a repository MCP server) references as `{env:NAME}` and those in `NIGHTGAUGE_STAGE_ENV_ALLOW` |
 | `plugin_dir`     | Where OpenCode loads the run's plugins from                                                               |
 | `run_dir`        | The run's private root                                                                                    |
 | `non_loopback`   | `false` only for a declared model server on this machine; `true` elsewhere and for any hosted provider    |

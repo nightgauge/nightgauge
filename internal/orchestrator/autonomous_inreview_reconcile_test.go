@@ -2,11 +2,13 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/depgraph"
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/pkg/types"
 )
 
@@ -453,6 +455,7 @@ func TestIsEnqueueFailedCleanPR(t *testing.T) {
 		{"blocked enqueue-failed", TerminalKindMergeQueueEnqueueFailed, "BLOCKED", nil, false},
 		{"clean green infra-failed stays for a human", TerminalKindMergeQueueInfraFailed, "CLEAN", nil, false},
 		{"blocked infra-failed", TerminalKindMergeQueueInfraFailed, "BLOCKED", nil, false},
+		{"clean green base-failed is never re-admitted on its own", TerminalKindMergeQueueBaseFailed, "CLEAN", nil, false},
 		{"no failure record", "", "CLEAN", nil, false},
 	}
 	for _, tc := range cases {
@@ -550,5 +553,150 @@ func TestRefreshBlockedReadyPRs_InheritedFailureResumesOnMovedBase(t *testing.T)
 				t.Errorf("base lookups = %d, want %d", lookups, tc.lookups)
 			}
 		})
+	}
+}
+
+// TestReconcileStuckInReview_BaseFailureRetryMerge is #3979: an operator's
+// Retry merge on a base failure moves its CLEAN, green PR back to Ready once,
+// even past the automatic-recovery cap, without spending an attempt; without
+// the retry, or on the next pass, the PR stays In review.
+//
+// Serial: swaps package var reconcileExecGh (via stubReconcileGh).
+func TestReconcileStuckInReview_BaseFailureRetryMerge(t *testing.T) {
+	stubReconcileGh(t, func(_ context.Context, _ ...string) ([]byte, error) {
+		return []byte(`[{"number":64,"headRefName":"feat/43-x","mergeStateStatus":"CLEAN"}]`), nil
+	})
+	const repo = "nightgauge/acmeapp-platform"
+	key := repo + "#43"
+	var moves []string
+	as := &AutonomousScheduler{
+		state:                    &AutonomousState{Failed: []FailedItem{{Repo: repo, Number: 43, Kind: TerminalKindMergeQueueBaseFailed}}},
+		repos:                    []depgraph.RepoConfig{{Owner: "nightgauge", Name: "acmeapp-platform", Project: 7}},
+		inReviewRecoveryAttempts: map[string]int{key: maxInReviewRecoveryAttempts},
+		stuckInReviewMoveStatus: func(_ context.Context, _, _ string, _ int, _ gh.OwnerType, issue int, status string) error {
+			moves = append(moves, fmt.Sprintf("#%d→%s", issue, status))
+			return nil
+		},
+	}
+	graph := func() *depgraph.Graph {
+		return &depgraph.Graph{Nodes: map[string]*depgraph.Node{
+			key: {Repo: repo, Number: 43, State: "OPEN", BoardStatus: "In review"},
+		}}
+	}
+
+	g := graph()
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if len(moves) != 0 || g.Nodes[key].BoardStatus != "In review" {
+		t.Fatalf("a base failure was re-admitted without an operator retry: moves=%v", moves)
+	}
+
+	as.ClearIssueFailures(key)
+	g = graph()
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if len(moves) != 1 || moves[0] != "#43→Ready" || g.Nodes[key].BoardStatus != "Ready" {
+		t.Fatalf("the retried base failure was not moved to Ready: moves=%v status=%s", moves, g.Nodes[key].BoardStatus)
+	}
+	if as.inReviewRecoveryAttempts[key] != maxInReviewRecoveryAttempts {
+		t.Errorf("the operator retry spent an automatic attempt: %d", as.inReviewRecoveryAttempts[key])
+	}
+	if as.state.Failed[0].RetryMerge {
+		t.Error("the retry mark was not consumed")
+	}
+
+	g = graph()
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if len(moves) != 1 {
+		t.Errorf("one retry re-admitted the PR twice: moves=%v", moves)
+	}
+}
+
+// #4289: "Retry after fix" on a parked card re-admits an In-review issue whose
+// PR is CLEAN once, outside the automatic bound; the dispatch then resumes at
+// pr-merge. Without the retry a CLEAN PR stays In review.
+//
+// Serial: swaps package var reconcileExecGh (via stubReconcileGh).
+func TestReconcileStuckInReview_OperatorRetryAfterFix(t *testing.T) {
+	stubReconcileGh(t, func(_ context.Context, _ ...string) ([]byte, error) {
+		return []byte(`[{"number":70,"headRefName":"feat/50-x","mergeStateStatus":"CLEAN"}]`), nil
+	})
+	const repo = "nightgauge/acmeapp-platform"
+	key := repo + "#50"
+	var moves []string
+	as := &AutonomousScheduler{
+		state:                    &AutonomousState{Failed: []FailedItem{{Repo: repo, Number: 50, Kind: TerminalKindMergeQueueInfraFailed}}},
+		repos:                    []depgraph.RepoConfig{{Owner: "nightgauge", Name: "acmeapp-platform", Project: 7}},
+		inReviewRecoveryAttempts: map[string]int{key: maxInReviewRecoveryAttempts},
+		stuckInReviewMoveStatus: func(_ context.Context, _, _ string, _ int, _ gh.OwnerType, issue int, status string) error {
+			moves = append(moves, fmt.Sprintf("#%d→%s", issue, status))
+			return nil
+		},
+	}
+	graph := func() *depgraph.Graph {
+		return &depgraph.Graph{Nodes: map[string]*depgraph.Node{
+			key: {Repo: repo, Number: 50, State: "OPEN", BoardStatus: "In review"},
+		}}
+	}
+
+	g := graph()
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if len(moves) != 0 {
+		t.Fatalf("a CLEAN PR was re-admitted without an operator retry: %v", moves)
+	}
+
+	as.ClearIssueFailures(key)
+	if !as.state.RetryInReview[key] {
+		t.Fatal("retry after fix did not record the retry")
+	}
+	g = graph()
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if len(moves) != 1 || moves[0] != "#50→Ready" || g.Nodes[key].BoardStatus != "Ready" {
+		t.Fatalf("the retried issue was not moved to Ready: moves=%v", moves)
+	}
+	if as.state.RetryInReview[key] {
+		t.Error("the retry was not consumed")
+	}
+	if as.inReviewRecoveryAttempts[key] != maxInReviewRecoveryAttempts {
+		t.Errorf("the operator retry spent an automatic attempt: %d", as.inReviewRecoveryAttempts[key])
+	}
+
+	as.refreshBlockedReadyPRs(context.Background(), g)
+	if as.readyOpenPRs[key] != 70 {
+		t.Errorf("dispatch does not resume at pr-merge: readyOpenPRs=%v", as.readyOpenPRs)
+	}
+
+	g = graph()
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if len(moves) != 1 {
+		t.Errorf("one retry re-admitted the issue twice: %v", moves)
+	}
+}
+
+// #4289: a move error keeps the retry; a retry whose issue left In review is
+// dropped so it cannot re-admit a later park.
+//
+// Serial: swaps package var reconcileExecGh (via stubReconcileGh).
+func TestReconcileStuckInReview_OperatorRetryKeptOnErrorPrunedWhenStale(t *testing.T) {
+	stubReconcileGh(t, func(_ context.Context, _ ...string) ([]byte, error) {
+		return []byte(`[{"number":70,"headRefName":"feat/50-x","mergeStateStatus":"BLOCKED"}]`), nil
+	})
+	const repo = "nightgauge/acmeapp-platform"
+	key := repo + "#50"
+	as := &AutonomousScheduler{
+		state: &AutonomousState{RetryInReview: map[string]bool{key: true}},
+		repos: []depgraph.RepoConfig{{Owner: "nightgauge", Name: "acmeapp-platform", Project: 7}},
+		stuckInReviewMoveStatus: func(context.Context, string, string, int, gh.OwnerType, int, string) error {
+			return fmt.Errorf("board down")
+		},
+	}
+	node := &depgraph.Node{Repo: repo, Number: 50, State: "OPEN", BoardStatus: "In review"}
+	g := &depgraph.Graph{Nodes: map[string]*depgraph.Node{key: node}}
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if !as.state.RetryInReview[key] {
+		t.Fatal("a failed move consumed the retry")
+	}
+	node.BoardStatus = "Ready"
+	as.reconcileStuckInReviewPRs(context.Background(), g)
+	if as.state.RetryInReview[key] {
+		t.Error("a retry for an issue no longer In review was kept")
 	}
 }

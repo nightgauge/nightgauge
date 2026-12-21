@@ -14,16 +14,145 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- `nightgauge followup materialize` files a run's unmatched follow-ups as one
+  issue, up to six records each, with every further record as its own part;
+  the filing cap counts that issue once. A review finding whose parent issue
+  is still open, and not an epic, blocked or owner-action, is appended to the
+  parent instead of filed. Feature-planning now names candidate files for its
+  out-of-scope follow-ups (#3992).
+
 ### Fixed
 
-- An OpenCode stage keeps the credentials its own run config references as
-  `{env:NAME}`, such as a declared endpoint's `NIGHTGAUGE_LM_STUDIO_API_KEY`
-  or an MCP server's `SENTRY_AUTH_TOKEN`, so it can authenticate. The stage
-  credential allowlist treats those references as the dispatch's declared
-  credentials and still withholds every credential the config does not
-  reference. `nightgauge opencode config` now lists those withheld
-  credentials in `env_withhold.names` (#3416).
+- An OpenCode stage keeps the credentials the operator's part of its run config
+  references as `{env:NAME}`, such as a declared endpoint's
+  `NIGHTGAUGE_LM_STUDIO_API_KEY`, so it can authenticate. A reference in a
+  repository's MCP server keeps nothing: list that name in
+  `NIGHTGAUGE_STAGE_ENV_ALLOW` to pass it. `nightgauge opencode config` now
+  lists the withheld credentials in `env_withhold.names` (#3416, #4270).
+- A sibling workspace manifest can no longer claim a checkout through a
+  look-alike owner. The same-owner test rejects `.`, `..` (also
+  percent-encoded) and empty path segments in `origin` URLs, reads an origin
+  only from a directory that is the top level of its own git repository, and
+  parses the owner per forge: the organisation on Azure DevOps, the project
+  key (with its context path) on Bitbucket Server, and the full namespace on
+  other hosts. A refused claim's log line now says why, with any credentials
+  removed from the URL it quotes (#3525).
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
 
+## [0.8.14] - 2026-12-21
+
+### Added
+
+- `hooks.allow_branch_force_delete: true` in your machine-tier config
+  (`~/.nightgauge/config.yaml` on macOS) lets `git branch -D` and
+  `git branch --delete --force` past the PreToolUse workflow gate in every
+  repository. It is off by default, a repository's own config cannot turn it on,
+  and `reset --hard`, `clean -f`, `checkout .`, `worktree remove --force` and
+  `update-ref -d` stay blocked with it on (#4284).
+
+### Changed
+
+- Resolving a workspace root no longer runs `git config` again for a directory
+  it has already checked: each directory's origin owner is looked up once per
+  process, so repeated workspace-store lookups under a sibling manifest spawn
+  no git.
+- The Claude plugin's version is now 1.29.9, because skill files changed after
+  0.8.13 (#4281), so installed plugins receive the corrected table.
+
+- The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
+  the version-downgrade gate parses versions with a package-local parser
+  fuzz-tested against the library, cutting 40,964 stripped bytes (#4278).
+- pr-merge in this repository now waits up to 30 minutes for CI instead of
+  10, so a slow but passing `Go build & test` job no longer parks the pull
+  request In review with `ci-wait-timeout` (#4275).
+
+- **The stored provider key's default `use_for.adapters` now include the `claude`
+  CLI adapter** (`[claude, claude-sdk]`), superseding the `[claude-sdk]`-only
+  default the #4225 entry above describes before any release shipped it. The new
+  `enabled` toggle is what keeps a stored key out of runs; a scope that lists
+  adapters explicitly still withholds the key from an adapter left out (#4232).
+- **Fewer git processes per stage and per test fixture.** The post-stage size measurement
+  reuses its merge-base while HEAD and the base ref are unchanged, and test fixtures write
+  repository config without spawning `git config`. The orchestrator suite starts 20908 git
+  processes instead of 23191.
+
+- **OpenCode stage configs drop 13 redundant line-continuation denies.** A
+  continued-line deny for a verb prefix such as `*trunc\` is no longer emitted
+  when a shorter suffix (`*c\`) already denies every line it would. This frees
+  about 0.7 KiB of the `OPENCODE_CONFIG_CONTENT` budget; the set of refused
+  commands is unchanged (#4171).
+- **An aborted IPC call now stops its Go handler.** When an extension call is
+  aborted, the extension sends the backend a new `ipc.cancel` request naming
+  it. The backend cancels that handler's context and writes no response for it,
+  so an abandoned `platform.healthCheck` stops its HTTP request instead of
+  running to completion. An unknown or finished id is a no-op (#4138).
+
+### Fixed
+
+- A merge-queue code failure whose job or step is named after a conflict
+  (`job "resolve conflict"`) no longer reroutes to conflict recovery and
+  re-dispatches feature-dev against a conflict that does not exist. Conflict
+  recovery now reads each field's reason head, before any quoted PR-authored
+  name, and a non-conflict merge-queue refusal or a `failed-ci-checks` punt
+  (whose check name arrives unquoted) never matches it (#4297).
+
+- `internal/state` tests now run with an isolated HOME and machine-state root, so
+  the `LiveIssueHolder` tests no longer leave serve lease locks in the
+  operator's `<STATE>/serve` (#4302).
+- `TestResolveLocalFailuresAreReasons` in `internal/models` opens and closes its
+  closed-port listener only after its own test servers are listening, so the
+  "refused" case can no longer reach one of them on a reused port (#4300).
+- The integration-audit skill's hand-curated endpoint list no longer names the
+  retired `/v1/auth/web/github` and `/v1/auth/web/callback` routes; it names
+  `GET /v1/auth/whoami` and `POST /v1/auth/access-key` instead.
+- A merge-queue job or step named after a refusal token, such as
+  `merge-queue-base-failure`, no longer changes how pr-merge's refusal is
+  routed. Recovery, the parked-PR card, the terminal-kind table and the
+  extension now look for the token only before the first quoted job or step
+  name (#4288).
+
+- "Retry after fix" on a parked card now re-dispatches an issue left in "In review":
+  the next scan moves it back to Ready once and the run resumes at pr-merge, whatever
+  its PR's merge state. A new failure or the issue leaving "In review" drops the retry.
+
+- The release CLI no longer links `archive/tar` or `archive/zip`, which cuts
+  147,455 bytes from the stripped linux/amd64 binary. The bin-dir guard's
+  `tar -P` and `unzip -:` checks read member names with package-local listers
+  ported from the Go 1.27.5 readers and fuzz-tested against them. They report
+  the same members and links, honour the `GODEBUG` insecure-path settings, and
+  fail closed on the one construct where they differ (#4279).
+- The platform smoke canary can now pass on the user-scoped routes (analytics
+  health, trends and cost; audit reports, retention and integrity). Those
+  routes authorise a signed-in user and refuse any account key, so
+  `scripts/platform-smoke.sh` now signs in with a new optional secret,
+  `PLATFORM_SMOKE_ACCESS_KEY`, and sends the session token on them; the API key
+  stays on the account-scoped routes. Without the access key those eight rows
+  report `SKIP` with a notice instead of failing (#4290).
+- pr-merge no longer charges a merge-group failure to the PR when the same job
+  and step also failed in the last 24 hours on the base branch or in another
+  PR's merge group. It refuses with `merge-queue-base-failure` (terminal kind
+  `merge_queue_base_failed`): nothing rewinds to feature-dev, and the PR parks
+  In review with a **Retry merge** card that re-enqueues it once the base is
+  green. Without that evidence, or when the lookup fails, the failure is still
+  the PR's (#3979).
+- The acceptance-criteria judges now read "`X` is no longer defined" (and
+  `are`, `was`, `were`, `has been`, `have been` before "no longer") as a
+  removal. A removal that names several code spans ("`A` and `B` are
+  removed", "Remove `B` and `A`", "`A`, `B`, and `C` are deleted") is met
+  only when every span is gone, on both the pr-create and the merge judge
+  (#4264).
+- The skill configuration table now documents `pr.ci_check_timeout` in seconds,
+  unset by default, matching the code; it said minutes with a default of 10 (#4281).
+
+- pr-merge now reads commit statuses (such as `cla`) by their context and
+  state. Before, it saw them as unnamed checks still running, so a failing
+  status was waited on and a required status looked absent. The merge stage
+  and recovery now share one classifier for check runs and commit statuses
+  (#4272).
 - The post-merge partial-delivery comment no longer reports a criterion as
   unmet because of an unchecked copy inside a `<details>` block, such as
   issue-refine's "Original Issue (before refinement)" archive. Checkboxes in
@@ -118,20 +247,6 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   can say `Closes` instead of `Refs`. A dropped test line or a change outside tests still
   answers unmet, and `test-` prefixed scripts such as `scripts/test-vt-scan.sh` are now
   recognised as test files (#4219).
-
-### Changed
-
-- **The stored provider key's default `use_for.adapters` now include the `claude`
-  CLI adapter** (`[claude, claude-sdk]`), superseding the `[claude-sdk]`-only
-  default the #4225 entry above describes before any release shipped it. The new
-  `enabled` toggle is what keeps a stored key out of runs; a scope that lists
-  adapters explicitly still withholds the key from an adapter left out (#4232).
-- **Fewer git processes per stage and per test fixture.** The post-stage size measurement
-  reuses its merge-base while HEAD and the base ref are unchanged, and test fixtures write
-  repository config without spawning `git config`. The orchestrator suite starts 20908 git
-  processes instead of 23191.
-
-### Fixed
 
 - **The VirusTotal scan refreshes a known file by re-uploading it** (#4213). On the v0.8.13
   scan VirusTotal accepted `POST /files/{sha256}/analyse` for five unchanged VSIX text files
@@ -230,21 +345,6 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   and preview names included, are now denied when their command names the bin
   dir, at runtime and in OpenCode configs (#4164).
 
-### Changed
-
-- **OpenCode stage configs drop 13 redundant line-continuation denies.** A
-  continued-line deny for a verb prefix such as `*trunc\` is no longer emitted
-  when a shorter suffix (`*c\`) already denies every line it would. This frees
-  about 0.7 KiB of the `OPENCODE_CONFIG_CONTENT` budget; the set of refused
-  commands is unchanged (#4171).
-- **An aborted IPC call now stops its Go handler.** When an extension call is
-  aborted, the extension sends the backend a new `ipc.cancel` request naming
-  it. The backend cancels that handler's context and writes no response for it,
-  so an abandoned `platform.healthCheck` stops its HTTP request instead of
-  running to completion. An unknown or finished id is a no-op (#4138).
-
-### Fixed
-
 - **Stages run by the VS Code extension now receive the stored provider key.**
   The provider-key gate saw no adapter for extension-run stages, so a scoped,
   stored Anthropic key was never granted and nothing said so. The gate now
@@ -271,6 +371,14 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   file.** `printf 'cp x DIR/gh' | perl -n run.pl` and `perl -p run.pl < f` no
   longer pass when the script can run its input: the loop, set on the command
   line or by the script's `#!` line, is judged as an `-e` loop is (#4160).
+
+### Security
+
+- An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
+  repository's MCP server config references it as `{env:NAME}`. Only the
+  operator's part of the per-run config, such as an endpoint's API key, can
+  keep one; a repository MCP server that relied on such a reference now sees
+  it unset (#4261).
 
 ## [0.8.13] - 2026-12-16
 

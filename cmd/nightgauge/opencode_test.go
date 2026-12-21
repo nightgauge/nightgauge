@@ -705,17 +705,18 @@ func TestOpenCodeConfigVerbRefusesWhatTheAdapterRefusesBeforeSpawn(t *testing.T)
 }
 
 // The config verb's env_withhold carries the stage credential allowlist for
-// the SDK spawn: a credential the config references is kept, an unreferenced
-// one is withheld, and the adapter's own names stay (#3416).
+// the SDK spawn: a credential the operator's part of the config references is
+// kept; an unreferenced one, and one only a repository MCP server references, is
+// withheld; and the adapter's own names stay (#3416, #4270).
 func TestWithStageCredentialWithholdKeepsConfigRefs(t *testing.T) {
 	run := &adapters.OpenCodeRun{
-		ConfigContent: `{"mcp":{"sentry":{"environment":{"SENTRY_AUTH_TOKEN":"{env:SENTRY_AUTH_TOKEN}"}}}}`,
+		ConfigContent: `{"provider":{"lan":{"options":{"apiKey":"{env:LAN_API_KEY}"}}},"mcp":{"sentry":{"environment":{"SENTRY_AUTH_TOKEN":"{env:SENTRY_AUTH_TOKEN}"}}}}`,
 		EnvWithhold:   adapters.OpenCodeEnvWithhold{Names: []string{"OPENAI_API_KEY", "XAI_API_KEY"}},
 	}
 	withStageCredentialWithhold(run, []string{
-		"PATH=/usr/bin", "SENTRY_AUTH_TOKEN=x", "NPM_TOKEN=x", "OPENAI_API_KEY=x", "GH_TOKEN=x",
+		"PATH=/usr/bin", "LAN_API_KEY=x", "SENTRY_AUTH_TOKEN=x", "NPM_TOKEN=x", "OPENAI_API_KEY=x", "GH_TOKEN=x",
 	}, nil)
-	want := []string{"NPM_TOKEN", "OPENAI_API_KEY", "XAI_API_KEY"}
+	want := []string{"NPM_TOKEN", "OPENAI_API_KEY", "SENTRY_AUTH_TOKEN", "XAI_API_KEY"}
 	if !slices.Equal(run.EnvWithhold.Names, want) {
 		t.Errorf("names = %v, want %v", run.EnvWithhold.Names, want)
 	}

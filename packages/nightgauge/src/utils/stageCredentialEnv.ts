@@ -45,8 +45,8 @@ export function credentialEnvName(key: string): boolean {
 /**
  * Whether an inherited variable named `key` must not reach a stage run by
  * `adapter`. `declared` is what the adapter declares for the dispatch, treated
- * like its static names (Go: DeclaredCredentialEnv; OpenCode's config
- * {env:NAME} references, #3416); `extraAllow` is the operator's
+ * like its static names (Go: DeclaredCredentialEnv; the {env:NAME}
+ * references in the operator's part of OpenCode's config, #3416); `extraAllow` is the operator's
  * NIGHTGAUGE_STAGE_ENV_ALLOW list. The parameter order is Go's.
  */
 export function stageWithholdsCredentialEnv(

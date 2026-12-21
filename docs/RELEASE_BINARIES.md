@@ -635,7 +635,8 @@ guards in `cmd/release-dwarf-check` keep the dependencies out:
 - `TestReleaseCLIDoesNotLinkGoGitSQLiteOrGoTypes` runs `go list -deps` for the
   linux/amd64 CLI and fails, naming the importer, on any `github.com/go-git/`,
   `modernc.org/`, ProtonMail or circl package, or on an exact entry of
-  `unlinkedPackages` (`go/types`, `log/slog`, `testing/fstest`).
+  `unlinkedPackages` (`go/types`, `log/slog`, `testing/fstest`,
+  `github.com/Masterminds/semver/v3`, `archive/tar`, `archive/zip`).
 - The checker itself fails (exit `1`) a Linux amd64 binary whose stripped size —
   file size less its DWARF sections, `.symtab` and `.strtab` — exceeds 30 MiB.
   `staging.yml` and `release.yml` run it on every packaged binary, and
@@ -668,6 +669,42 @@ package-local read-only `fs.FS` (tested with `fstest.TestFS`) replaced them.
 `log/slog/internal/buffer`, `testing/fstest` and `testing/iotest`, and the CLI
 built with the release flags measures 31,383,849 bytes (29.93 MiB). Both are in
 `unlinkedPackages`; test files may still import them.
+
+#### Masterminds semver (#4278)
+
+The linux/amd64 CLI measured 31,453,480 bytes stripped at `35c07ce83`, 3,800
+bytes under the limit. `github.com/Masterminds/semver/v3` had one production
+caller: the version-downgrade gate's range parser, which only needed a
+(major, minor, patch) triple and `LessThan`. A package-local parser of the
+library's default (coerced, loose) grammar replaced it, checked against the
+library by a table and a fuzz target. `go list -deps` lost only
+`github.com/Masterminds/semver/v3`, and the CLI built with the release flags
+measures 31,412,516 bytes (29.96 MiB), 40,964 bytes smaller. The module is in
+`unlinkedPackages`; the parity test still imports it.
+
+#### archive/tar and archive/zip (#4279)
+
+The linux/amd64 CLI measured 31,449,384 bytes stripped at `168e9cfa9`, 7,896
+bytes under the limit. `archive/tar` and `archive/zip` had one production
+caller: the bin-dir guard's `tar -P` and `unzip -:` checks, which only need each
+member's name and whether it is a link. Package-local listers replaced them
+(`internal/hooks/careful_bindir_tar.go`, `careful_bindir_zip.go`). Each ports
+the Go 1.27.5 reader step for step (`tar.Reader.Next`; `zip.Reader.init` and
+`FileHeader.Mode`), and differential tests and two fuzz targets hold it to the
+library: when the library errors the lister errors, and when the library
+succeeds the lister returns the same names in the same order or errors. The
+member and byte caps are unchanged, and the tar lister reads the same bytes per
+header, so the byte cap trips at the same point. `go list -deps` lost only
+`archive/tar` and `archive/zip`, and the CLI built with the release flags
+measures 31,301,929 bytes (29.85 MiB), 147,455 bytes smaller. Both are in
+`unlinkedPackages`; the parity tests still import them.
+
+Both honour `GODEBUG` `tarinsecurepath=0` and `zipinsecurepath=0` as the
+library does, reading the variable with the runtime's last-wins rule. The one
+divergence fails closed: a tar global PAX header (`g`) with a record the
+library's `mergePAX` rejects (an unparsable `uid`, `gid`, `size` or time) is an
+error. The library ignores that error and returns a name that depends on map
+iteration order.
 
 ### Cause measurement: the four required variants
 

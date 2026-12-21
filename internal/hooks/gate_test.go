@@ -23,7 +23,7 @@ func makeGateInput(toolName string, toolInput interface{}) []byte {
 var mainProtected = &config.PushGateConfig{ProtectedBranches: []string{"main", "master"}}
 
 func evalMainProtected(input []byte, mode config.SanitizationMode) GateDecision {
-	return EvaluateGateWithPushGate(input, mode, mainProtected)
+	return EvaluateGateWithPolicy(input, mode, GatePolicy{PushGate: mainProtected})
 }
 
 // TestGateDefaultsBlockNoPush locks the #2124 default: with no hooks.push_gate
@@ -42,7 +42,7 @@ func TestGateDefaultsBlockNoPush(t *testing.T) {
 		if got := EvaluateGate(input, config.SanitizationModeBlock); got.Decision != "allow" {
 			t.Errorf("default: expected allow for %q, got block: %s", cmd, got.Reason)
 		}
-		if got := EvaluateGateWithPushGate(input, config.SanitizationModeBlock, &config.PushGateConfig{}); got.Decision != "allow" {
+		if got := EvaluateGateWithPolicy(input, config.SanitizationModeBlock, GatePolicy{PushGate: &config.PushGateConfig{}}); got.Decision != "allow" {
 			t.Errorf("empty policy: expected allow for %q, got block: %s", cmd, got.Reason)
 		}
 	}

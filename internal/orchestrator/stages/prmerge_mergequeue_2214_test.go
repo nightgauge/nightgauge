@@ -107,7 +107,7 @@ func TestRun_MergeQueueDequeued_IsClassifiedFailureNotPunt(t *testing.T) {
 	if res.Path != PathRefused {
 		t.Fatalf("Path = %s, want refused (no LLM fallback for a queue outcome)", res.Path)
 	}
-	if !strings.HasPrefix(res.Reason, ReasonMergeQueueFailed) || !strings.Contains(res.Reason, "go-test, lint") {
+	if !strings.HasPrefix(res.Reason, ReasonMergeQueueFailed) || !strings.Contains(res.Reason, `"go-test", "lint"`) {
 		t.Errorf("Reason = %q, want merge-queue-failed naming the failing checks", res.Reason)
 	}
 	if res.PRState != "OPEN" {

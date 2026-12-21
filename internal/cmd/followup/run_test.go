@@ -41,10 +41,18 @@ func factoryOf(f Filer) FilerFactory {
 }
 
 // A run stopped by the review cap (an independent-review producer record) or
-// halted mid-pipeline (a feature-dev record) files its records
-// and consumes them (#3685), and a second run of the same issue files nothing.
+// halted mid-pipeline (a feature-dev record) materializes its records and
+// consumes them (#3685), and a second run of the same issue files nothing.
+// The review record goes onto its still-open parent, which runs again; the
+// feature-dev record is filed (#3992).
 func TestRunMaterialize_UnsuccessfulRunFilesAndIsIdempotent(t *testing.T) {
-	for _, stage := range []string{"producer:independent-review", "feature-dev"} {
+	for stage, want := range map[string]struct {
+		outcome string
+		created int
+	}{
+		"producer:independent-review": {OutcomeFolded, 0},
+		"feature-dev":                 {OutcomeFiled, 1},
+	} {
 		t.Run(stage, func(t *testing.T) {
 			runDir := t.TempDir()
 			appendRecord(t, runDir, stage, "Waiter ignores the configured ceiling")
@@ -53,14 +61,14 @@ func TestRunMaterialize_UnsuccessfulRunFilesAndIsIdempotent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("RunMaterialize: %v", err)
 			}
-			if len(fake.created) != 1 || countOutcomeIn(res, OutcomeFiled) != 1 {
-				t.Fatalf("want one filed issue, got created=%d items=%+v", len(fake.created), res.Items)
+			if len(fake.created) != want.created || countOutcomeIn(res, want.outcome) != 1 {
+				t.Fatalf("want %s, got created=%d items=%+v", want.outcome, len(fake.created), res.Items)
 			}
 			if n := captureLen(t, runDir); n != 0 {
 				t.Fatalf("capture not consumed: %d records left", n)
 			}
 			res, err = RunMaterialize(context.Background(), runDir, 42, fileGate, factoryOf(fake), false)
-			if err != nil || len(fake.created) != 1 || res.Reason != EmptyCaptureReason {
+			if err != nil || len(fake.created) != want.created || res.Reason != EmptyCaptureReason {
 				t.Fatalf("second run filed again: err=%v created=%d res=%+v", err, len(fake.created), res)
 			}
 		})

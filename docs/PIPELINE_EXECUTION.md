@@ -604,7 +604,7 @@ withholds every variable whose **name** marks it as a credential (a final
 | `gemini`, `gemini-sdk` | `GEMINI_*`, `GOOGLE_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`                                                                                                      |
 | `copilot`              | `COPILOT_*`                                                                                                                                                       |
 | `grok`                 | `XAI_*`, `GROK_*`                                                                                                                                                 |
-| `opencode`             | its own per-dispatch rule (ADR-022 § 8) decides every model-service key; every name its run config references as `{env:NAME}` (#3416)                             |
+| `opencode`             | its own per-dispatch rule (ADR-022 § 8) decides every model-service key; every name the operator's part of its run config references as `{env:NAME}` (#3416)      |
 
 Every model service's key in the OpenCode catalog is also withheld from a
 harness that does not declare it, whatever its name looks like. So a Claude
@@ -617,10 +617,12 @@ Gemini key from SecretStorage into its own environment: it hands the key to
 the daemon and to a Gemini stage it spawns itself.
 
 An adapter can declare credentials for one dispatch through the optional
-`DeclaredCredentialEnv` hook. OpenCode declares every `{env:NAME}` its run
-config references, such as a declared endpoint's `NIGHTGAUGE_LM_STUDIO_API_KEY`
-or an MCP server's `SENTRY_AUTH_TOKEN`, and the rule keeps them; every
-credential the config does not reference stays withheld.
+`DeclaredCredentialEnv` hook. OpenCode declares every `{env:NAME}` the
+operator's part of its run config references, such as a declared endpoint's
+`NIGHTGAUGE_LM_STUDIO_API_KEY`, and the rule keeps them. The config's `mcp`
+block comes from the repository, so a reference there declares nothing: an MCP
+server's `SENTRY_AUTH_TOKEN` stays withheld until the operator lists it in
+`NIGHTGAUGE_STAGE_ENV_ALLOW`. Every other credential stays withheld too.
 
 The extension applies the same rule to the stages it spawns itself (headless,
 resume, interactive, and the Codex terminal), reading
@@ -632,7 +634,7 @@ rule's decision for every adapter over a corpus of names, which the extension's
 rule must match. An `opencode` stage is the exception: the extension spawns
 the SDK stage CLI before the run config exists, so it leaves the credentials
 in place, and `nightgauge opencode config` lists in `env_withhold.names` every
-credential the rule withholds with the config's references declared. The SDK
+credential the rule withholds with the operator's references declared. The SDK
 removes those from the `opencode` child. Change the Go rule, then regenerate both with
 `NIGHTGAUGE_UPDATE_GOLDEN=1 go test ./internal/execution/adapters/ -run 'TestStageEnv(GeneratedTSCurrent|DecisionsGolden)'`.
 

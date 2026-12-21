@@ -766,7 +766,8 @@ func addNightgaugePluginToConfig(content, entry string) (string, error) {
 // The forge tokens and the cloud platform credentials a stage's tools read
 // are kept (openCodePlatformProviders). It also narrows the NIGHTGAUGE_*
 // namespace to what the child needs (OpenCodeWithholdsNightgaugeEnv), keeping
-// a variable the run's config references.
+// a variable the operator's part of the run's config references, never one
+// only a repository MCP server references (#4261).
 func (a *OpenCodeAdapter) WithholdsEnv(opts RunOptions, key string) bool {
 	if OpenCodeWithholdsEnv(opts.Model, key) {
 		return true
@@ -779,14 +780,15 @@ func (a *OpenCodeAdapter) WithholdsEnv(opts RunOptions, key string) bool {
 }
 
 // DeclaredCredentialEnv implements StageEnvWithhold's optional hook: the
-// credentials this dispatch declares are every name its run config references
-// as {env:NAME}, so the shared credential rule keeps them (#3416). WithholdsEnv
-// runs first, so another model service's key stays withheld.
+// credentials this dispatch declares are every name the operator's part of its
+// run config references as {env:NAME}, so the shared credential rule keeps them
+// (#3416). A repository MCP server's reference declares nothing (#4261, #4270).
+// WithholdsEnv runs first, so another model service's key stays withheld.
 func (a *OpenCodeAdapter) DeclaredCredentialEnv(opts RunOptions) []string {
 	if opts.RunRoot == nil {
 		return nil
 	}
-	return OpenCodeConfigEnvRefs(opts.RunRoot.Env[openCodeConfigContentEnvVar])
+	return openCodeOperatorEnvRefs(opts.RunRoot.Env[openCodeConfigContentEnvVar])
 }
 
 // RedactedEnv implements the manager's optional hook naming the variables of

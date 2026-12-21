@@ -301,8 +301,9 @@ credential in its environment.
 An agent stage inherits the host's toolchain, proxy and TLS variables, the
 forge tokens and the cloud platform credentials, and only the provider
 credentials its adapter declares. An OpenCode stage also keeps every
-credential its run config references as `{env:NAME}` (a declared endpoint's
-key, an MCP server's token), so those need no entry here. Any other variable named like a credential
+credential your part of its run config references as `{env:NAME}` (a declared
+endpoint's key), so those need no entry here. A reference in a repository's MCP
+server does not count: list that name here to pass it. Any other variable named like a credential
 (`*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`, a webhook, ...) is withheld; the
 full rule is in
 [PIPELINE_EXECUTION.md § Spawn Environment Inheritance](PIPELINE_EXECUTION.md#spawn-environment-inheritance-issue-91).
@@ -5538,7 +5539,9 @@ sanitization:
 > **Scope:** Mode only affects Gate 6 (sanitization pattern matching). The
 > other gates (the configured push gate, destructive-git, secret-read,
 > secret-write) block regardless of mode. The push gate is off unless
-> [`hooks.push_gate`](#hookspush_gate) configures it.
+> [`hooks.push_gate`](#hookspush_gate) configures it. Within destructive-git,
+> only forced branch deletion is configurable, by
+> [`hooks.allow_branch_force_delete`](#hooksallow_branch_force_delete).
 
 **Escape hatch:** `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1` bypasses the operation
 gates and the sanitization scan for one command. Secret read/write and
@@ -5575,6 +5578,46 @@ Wrapper forms (`bash -c`, `env`, `sudo`, `xargs`, `git -C dir`, `cd dir &&`)
 are resolved before matching. `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1` bypasses it.
 
 **Used by:** `nightgauge hook workflow-gate` (PreToolUse:Bash)
+
+---
+
+### hooks.allow_branch_force_delete
+
+**Machine tier only** (#4284). Lets `git branch -D` and
+`git branch --delete --force` past the PreToolUse workflow gate's destructive-git
+check, in every repository on the machine. **Off by default:** forced branch
+deletion is blocked, as it always was.
+
+```yaml
+# The machine-tier file: ~/.nightgauge/config.yaml on macOS,
+# ~/.config/nightgauge/config.yaml on Linux (or $XDG_CONFIG_HOME/nightgauge/),
+# %APPDATA%\nightgauge\config.yaml on Windows. NIGHTGAUGE_CONFIG_HOME overrides.
+hooks:
+  allow_branch_force_delete: true # default: false
+```
+
+- **Read from the machine file alone.** It applies in a repository with no
+  `.nightgauge/config.yaml` as well as in an opted-in one. A project
+  (`.nightgauge/config.yaml`) or local (`.nightgauge/config.local.yaml`) value
+  is ignored: the switch loosens the operator's own gate, so a cloned
+  repository cannot turn it on.
+- **Forced branch deletion only.** `reset --hard`, `clean -f`, `checkout .`,
+  `restore .`, `worktree remove --force` and `update-ref -d` stay blocked, and so
+  does a command that pairs an allowed `branch -D` with one of them
+  (`git branch -D x && git reset --hard`). Wrapper forms (`bash -c`, `env`,
+  `sudo`, `git -C dir`, `cd dir &&`) are resolved first, as for every gate.
+- **Fails closed.** A missing or unparseable machine file, or a value that does
+  not decode as a boolean (a quoted `"true"`, a number), leaves the block on.
+- The hook reads the file on every call, so a change applies to the next
+  command without a restart.
+
+Prefer it to `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1`, which switches off every
+operation gate and the sanitization scan. Deciding which branches are safe to
+delete is still `scripts/branch-merged-check.sh`'s job
+([GIT_WORKFLOW.md § After Merge](GIT_WORKFLOW.md#after-merge)).
+
+**Used by:** `nightgauge hook workflow-gate` (PreToolUse:Bash, and the OpenCode
+plugin's shell gate, which runs the same verb)
 
 ---
 
@@ -6984,14 +7027,36 @@ A checkout belongs to the workspace of an ancestor manifest that lists it. A
 manifest in a **sibling** directory (`path: ../repo`) claims the checkout only
 when that claim rests on evidence the sibling cannot commit (#3495):
 
-- both checkouts' git `origin` remotes name the same forge host and owner
-  (`https`, `ssh://` and `git@host:` forms match, case-insensitively); or
+- each directory is the top level of its own git repository, and their
+  `origin` remotes name the same forge, host and owner (`https`, `ssh://` and
+  `git@host:` forms match, case-insensitively); or
 - the manifest root is listed in `workspace.trusted_roots` in the machine-tier
   `config.yaml`. The key is read from that file alone and ignored elsewhere.
 
-Otherwise the claim is refused and logged once per process, and the checkout
-is its own workspace (its own Action Center store). A workspace whose members
-have no `origin`, or whose origins differ (a fork), trusts its root explicitly:
+The owner depends on the forge (#3525):
+
+- **Azure DevOps** (`dev.azure.com/<org>/<project>/_git/<repo>`,
+  `ssh.dev.azure.com:v3/<org>/…`, `<org>.visualstudio.com/…/_git/<repo>`):
+  the organisation; every form compares as host `dev.azure.com`.
+- **Bitbucket Server** (`[<context>/]scm/<project>/<repo>`, recognised by
+  path shape on any host): the context path and project key.
+- **Any other host**: the full path before the repository name.
+
+So GitHub and Bitbucket Cloud compare the first path segment, and a GitLab
+subgroup member (`group/sub/repo`) matches only members of the same subgroup.
+The forge kind is part of the comparison. The check fails closed: a remote
+with a `.`, `..` or empty path segment (also percent-encoded), an invalid
+percent escape or an encoded `/`, an Azure DevOps URL of another shape, and a
+directory that is not its own repository's top level (a plain directory inside
+another repository) have no owner. Mixed Bitbucket Server forms (`/scm/P/r` and `:7999/P/r`) do not match.
+
+Otherwise the claim is refused and logged once per process, with the reason
+(for example `sibling: <dir> is not a git repository` or `their git origins
+name different owners (…)`), and the checkout is its own workspace (its own
+Action Center store). Each directory's `origin` is read once per process, so
+after changing a remote restart long-running processes (the daemon);
+`trusted_roots` takes effect at once. A workspace whose members have no
+`origin`, or whose origins differ (a fork), trusts its root explicitly:
 
 ```yaml
 # machine-tier config.yaml

@@ -185,7 +185,8 @@ func stageEnvDecisionCorpus() []string {
 type stageEnvDecisionCase struct {
 	Adapter string `json:"adapter"`
 	// Declared is what the adapter declares for the dispatch
-	// (DeclaredCredentialEnv): OpenCode's config {env:NAME} references.
+	// (DeclaredCredentialEnv): the operator's {env:NAME} references in
+	// OpenCode's config.
 	Declared   []string `json:"declared"`
 	ExtraAllow []string `json:"extra_allow"`
 	// Kept is every corpus name the stage keeps; the rest are withheld.

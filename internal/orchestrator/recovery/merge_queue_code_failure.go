@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/layout"
@@ -77,15 +76,29 @@ func (a *MergeQueueCodeFailure) Matches(failure StageFailure) bool {
 }
 
 func isQueueCodeFailure(failure StageFailure) bool {
-	return IsQueueCodeFailureText(failure.Reason + " " + failure.StageError + " " + strings.Join(failure.Evidence, " "))
+	return anyFieldHeadHas(failure, IsQueueCodeFailureText)
+}
+
+// anyFieldHeadHas applies match to each text field of failure separately
+// (#4288): the reason-head rule needs one field at a time.
+func anyFieldHeadHas(failure StageFailure, match func(string) bool) bool {
+	if match(failure.Reason) || match(failure.StageError) {
+		return true
+	}
+	for _, e := range failure.Evidence {
+		if match(e) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsQueueCodeFailureText reports whether text carries pr-merge's merge-group
 // code-failure refusal (#3198). `pr-stage recover` classifies with it (#3339).
+// Both tokens must sit in the reason head, before any quoted job or step name,
+// so a job named after the marker cannot forge the refusal (#4288).
 func IsQueueCodeFailureText(text string) bool {
-	lower := strings.ToLower(text)
-	return strings.Contains(lower, pmstages.ReasonMergeQueueFailed) &&
-		strings.Contains(lower, strings.ToLower(pmstages.MergeQueueCodeFailureMarker))
+	return pmstages.ReasonHeadHas(text, pmstages.ReasonMergeQueueFailed, pmstages.MergeQueueCodeFailureMarker)
 }
 
 // mergeQueueCodeRewinds is the on-disk bound: rewinds spent per failed
@@ -253,6 +266,28 @@ func isMergeQueueInfraExhausted(failure StageFailure) bool {
 	if failure.TerminalKind == "merge_queue_infra_failed" {
 		return true
 	}
-	combined := strings.ToLower(failure.Reason + " " + failure.StageError + " " + strings.Join(failure.Evidence, " "))
-	return strings.Contains(combined, pmstages.ReasonMergeQueueInfraExhausted)
+	return anyFieldHeadHas(failure, func(t string) bool {
+		return pmstages.ReasonHeadHas(t, pmstages.ReasonMergeQueueInfraExhausted)
+	})
+}
+
+// terminalKindMergeQueueBaseFailed mirrors
+// orchestrator.TerminalKindMergeQueueBaseFailed, which this package cannot
+// import (#3979).
+const terminalKindMergeQueueBaseFailed = "merge_queue_base_failed"
+
+// isMergeQueueBaseFailure reports whether failure is pr-merge's refusal after
+// a code removal whose job and step also failed in another run without the PR
+// (#3979). The base is red, not the PR, so no recovery runs: neither the
+// feature-dev rewind nor a generic pr-merge re-run.
+func isMergeQueueBaseFailure(failure StageFailure) bool {
+	if failure.Stage != state.StagePRMerge {
+		return false
+	}
+	if failure.TerminalKind == terminalKindMergeQueueBaseFailed {
+		return true
+	}
+	return anyFieldHeadHas(failure, func(t string) bool {
+		return pmstages.ReasonHeadHas(t, pmstages.ReasonMergeQueueBaseFailure)
+	})
 }

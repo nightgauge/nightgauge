@@ -82,6 +82,15 @@
       "rationale": "A merge group that failed before the build or test ran on every re-enqueue (#3191's DNS outage). The job and step names are free text; it must not read as a network, timeout or crash kind, or charge the circuit breaker."
     },
     {
+      "id": "synthetic-merge-queue-base-failure",
+      "input": "pr-merge refused: merge-queue-base-failure: base failure: job \"Go\" step \"Test\" also failed in https://github.com/o/r/actions/runs/42 (push); the PR needs no change",
+      "expected": "merge_queue_base_failed",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "internal/orchestrator/stages/prmerge_queue_failure.go: MergeQueueBaseFailureReason (#3979)",
+      "rationale": "A merge group that failed in the repository's own check, in a job and step that also failed on the default branch or in another PR's merge group. The base is red, not the PR: it must take the non-fault merge_queue_base_failed kind and never the code-failure marker that rewinds to feature-dev."
+    },
+    {
       "id": "synthetic-merge-queue-code-failure",
       "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"Go\" step \"Test\" failed in the repository's own check",
       "expected": "",
@@ -89,6 +98,24 @@
       "source": "synthetic",
       "producer": "internal/orchestrator/stages/prmerge_queue_failure.go: MergeQueueCodeFailureReason (#3198)",
       "rationale": "A merge group that failed in the repository's own check. It is a real failure of the PR: it must not take the non-fault merge_queue_infra_failed kind, and the recovery that sends it back to feature-dev matches it before any terminal kind is stamped."
+    },
+    {
+      "id": "synthetic-merge-queue-code-failure-job-named-base-token",
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-base-failure\" step \"Test\" failed in the repository's own check",
+      "expected": "",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "internal/orchestrator/stages/prmerge_queue_failure.go: MergeQueueCodeFailureReason (#3198)",
+      "rationale": "A genuine code failure whose PR-authored job is named `merge-queue-base-failure` (#4288). The token sits inside the quoted job name, after the reason head, so it must classify exactly as the plain code-failure row and never as the base kind."
+    },
+    {
+      "id": "synthetic-merge-queue-code-failure-job-named-infra-token",
+      "input": "pr-merge refused: merge-queue-failed: merge-group code failure: job \"merge-queue-infra-exhausted\" step \"Test\" failed in the repository's own check",
+      "expected": "",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "internal/orchestrator/stages/prmerge_queue_failure.go: MergeQueueCodeFailureReason (#3198)",
+      "rationale": "A genuine code failure whose PR-authored job is named `merge-queue-infra-exhausted` (#4288). The token sits inside the quoted job name, after the reason head, so it must classify exactly as the plain code-failure row and never as the infra kind."
     },
     {
       "id": "cloudflare-challenge-403",

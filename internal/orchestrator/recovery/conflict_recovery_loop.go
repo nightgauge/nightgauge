@@ -99,10 +99,13 @@ func (a *ConflictRecoveryLoop) Description() string {
 }
 
 // Matches implements RecoveryAction. Pure: inspects only typed fields. Fires on
-// a pr-merge KindNoOp failure whose reason/evidence names a conflict and that
-// carries a workspace (where conflict-context-{N}.json would live). The
-// existence of the context file is checked in Execute, not here, to keep Matches
-// IO-free (mirrors pipeline_heal_base.Matches).
+// a pr-merge KindNoOp failure that carries a workspace and either a merge-queue
+// conflict refusal in any field's reason head, or — when no other merge-queue
+// refusal is present — a conflict named in the reason head (text before the
+// first double quote) of Reason or an Evidence line (#4297). The workspace is
+// where conflict-context-{N}.json would live; the existence of that file is
+// checked in Execute, not here, to keep Matches IO-free (mirrors
+// pipeline_heal_base.Matches).
 //
 // Registered BEFORE branch-out-of-date in Default() so a real conflict routes to
 // dev re-dispatch ahead of the plain BEHIND/DIRTY rebase: a clean BEHIND is a
@@ -121,25 +124,70 @@ func (a *ConflictRecoveryLoop) Matches(failure StageFailure) bool {
 	if failure.IssueNumber == 0 {
 		return false
 	}
-	return mentionsConflict(failure.Reason, failure.Evidence) || isQueueConflict(failure)
+	if isQueueConflict(failure) {
+		return true
+	}
+	// A merge-queue refusal already says what it is (code failure, base
+	// failure, checks failed): stray "conflict" text elsewhere, such as a
+	// PR-authored job name in an evidence line, cannot override it (#4297).
+	if isQueueRefusal(failure) || isFailedChecksPunt(failure) {
+		return false
+	}
+	return mentionsConflict(failure)
 }
 
 // isQueueConflict reports whether the failure is pr-merge's merge-queue
 // conflict refusal (#2611). The refusal text arrives as the stage error while
-// the post-condition gate supplies Reason, so all three fields are read.
+// the post-condition gate supplies Reason, so all three fields are read, each
+// on its own reason head (#4288, #4297).
 func isQueueConflict(failure StageFailure) bool {
-	combined := strings.ToLower(failure.Reason + " " + failure.StageError + " " + strings.Join(failure.Evidence, " "))
-	return strings.Contains(combined, pmstages.ReasonMergeQueueFailed) &&
-		strings.Contains(combined, strings.ToLower(pmstages.MergeQueueConflictMarker))
+	return anyFieldHeadHas(failure, isQueueConflictText)
+}
+
+// conflictToken is the word a rebase-conflict reason or evidence line names in
+// its reason head ("conflicting" contains it).
+const conflictToken = "conflict"
+
+// isQueueConflictText reports whether text carries pr-merge's merge-queue
+// conflict refusal. Both tokens must sit in the reason head, before any quoted
+// job or step name, so a PR-authored name cannot forge the refusal (#4297).
+func isQueueConflictText(text string) bool {
+	return pmstages.ReasonHeadHas(text, pmstages.ReasonMergeQueueFailed, pmstages.MergeQueueConflictMarker)
+}
+
+// isQueueRefusal reports whether any field's reason head carries a
+// merge-queue-failed refusal of any kind.
+func isQueueRefusal(failure StageFailure) bool {
+	return anyFieldHeadHas(failure, func(text string) bool {
+		return pmstages.ReasonHeadHas(text, pmstages.ReasonMergeQueueFailed)
+	})
+}
+
+// isFailedChecksPunt reports whether any field carries pr-merge's
+// failed-ci-checks punt. That punt appends the PR-authored check name
+// unquoted ("failed-ci-checks: resolve conflict"), so a conflict word after it
+// names a check, not a conflict (#4297).
+func isFailedChecksPunt(failure StageFailure) bool {
+	return anyFieldHeadHas(failure, func(text string) bool {
+		return pmstages.ReasonHeadHas(text, pmstages.ReasonFailedChecks+":")
+	})
 }
 
 // mentionsConflict reports whether the reason or any evidence string names a
-// merge/rebase conflict. A plain BEHIND/DIRTY merge state (no conflict token) is
-// deliberately excluded — that routes to branch-out-of-date.
-func mentionsConflict(reason string, evidence []string) bool {
-	combined := strings.ToLower(reason + " " + strings.Join(evidence, " "))
-	return strings.Contains(combined, "conflict") ||
-		strings.Contains(combined, "conflicting")
+// merge/rebase conflict in its reason head. Each field is read separately and
+// only before its first double quote, so a quoted PR-authored job or step name
+// cannot name a conflict (#4297). A plain BEHIND/DIRTY merge state (no conflict
+// token) is deliberately excluded — that routes to branch-out-of-date.
+func mentionsConflict(failure StageFailure) bool {
+	if pmstages.ReasonHeadHas(failure.Reason, conflictToken) {
+		return true
+	}
+	for _, e := range failure.Evidence {
+		if pmstages.ReasonHeadHas(e, conflictToken) {
+			return true
+		}
+	}
+	return false
 }
 
 // conflictContextFile is the on-disk shape of conflict-context-{N}.json. Only

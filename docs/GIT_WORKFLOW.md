@@ -862,7 +862,11 @@ worktrees are never touched, and a branch held by a worktree is reported with th
 worktree path. `branch-merged-check.sh` is the single-branch verdict tool; the
 sweep is the routine. Do not write a per-repository cleanup script and do not
 hand-write `git branch -D`; list the existing scripts before building
-workspace-level tooling.
+workspace-level tooling. The workflow gate blocks a direct `git branch -D`
+unless the operator sets
+[`hooks.allow_branch_force_delete: true`](CONFIGURATION.md#hooksallow_branch_force_delete)
+in their machine-tier config; that switch removes the block, not the need for
+`branch-merged-check.sh` to say the branch is safe.
 
 **"Blocked" is three different diagnoses.** A harness may refuse `git branch -D`
 as a direct tool invocation while permitting a script that calls it internally.

@@ -1803,7 +1803,8 @@ type OpenCodeEnvWithhold struct {
 	Names    []string `json:"names"`
 	// Keep are the names under a prefix that are not withheld: the NIGHTGAUGE_*
 	// variables the child needs (OpenCodeNightgaugeEnvAllow) and those the
-	// run's config references as {env:NAME} (OpenCodeWithholdsNightgaugeEnv).
+	// operator part of the run's config references as {env:NAME}, outside
+	// its repository "mcp" block (OpenCodeWithholdsNightgaugeEnv, #4261).
 	Keep []string `json:"keep"`
 }
 
@@ -1823,14 +1824,25 @@ func (w OpenCodeEnvWithhold) Withholds(name string) bool {
 // openCodeConfigEnvRef matches a {env:NAME} reference in a per-run config.
 var openCodeConfigEnvRef = regexp.MustCompile(`\{env:([^}]*)\}`)
 
-// OpenCodeConfigEnvRefs is every name a per-run config references as
-// {env:NAME} with a valid variable name (openCodeEnvRefRE), sorted and unique:
-// the credentials an OpenCode dispatch declares
-// (DeclaredCredentialEnv, #3416).
-func OpenCodeConfigEnvRefs(configContent string) []string {
+// openCodeConfigMcpKey is the per-run config's top-level key holding the
+// repository's MCP servers (openCodeMcpJSON's `json:"mcp"`).
+const openCodeConfigMcpKey = "mcp"
+
+// openCodeOperatorEnvRefs returns, sorted and unique, every NAME a per-run
+// config references as {env:NAME} outside its top-level "mcp" block (#4261).
+// The MCP servers come from the repository's default branch, so a reference
+// there is repository content and must not keep a withheld variable; the rest
+// of the config is the operator's. Content that is not a JSON object yields
+// nothing, so a config the check cannot read keeps nothing (fail closed).
+func openCodeOperatorEnvRefs(configContent string) []string {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(configContent), &top); err != nil || top == nil {
+		return nil
+	}
+	delete(top, openCodeConfigMcpKey)
 	var refs []string
-	for _, m := range openCodeConfigEnvRef.FindAllStringSubmatch(configContent, -1) {
-		if openCodeEnvRefRE.MatchString(m[0]) {
+	for _, raw := range top {
+		for _, m := range openCodeConfigEnvRef.FindAllStringSubmatch(string(raw), -1) {
 			refs = append(refs, m[1])
 		}
 	}
@@ -1842,10 +1854,11 @@ func OpenCodeConfigEnvRefs(configContent string) []string {
 // opencode stage's withhold, for a caller that composes the child's
 // environment outside the manager (the opencode config verb, which the SDK
 // applies as env_withhold): the sorted names in environ that the rule withholds
-// from the opencode adapter, with the config's {env:NAME} references declared.
+// from the opencode adapter, with the {env:NAME} references of the config's
+// operator part declared (openCodeOperatorEnvRefs).
 // extra is the operator's StageEnvAllowVar list.
 func OpenCodeStageCredentialWithhold(environ []string, configContent string, extra []string) []string {
-	declared := OpenCodeConfigEnvRefs(configContent)
+	declared := openCodeOperatorEnvRefs(configContent)
 	name := (&OpenCodeAdapter{}).Name()
 	var out []string
 	for _, kv := range environ {
@@ -1863,7 +1876,8 @@ func OpenCodeStageCredentialWithhold(environ []string, configContent string, ext
 // OpenCodeAdapter.WithholdsEnv does: every OPENCODE_* variable, the provider
 // base-URL variables, every catalog variable of a model service other than
 // the dispatched one, and every NIGHTGAUGE_* variable but the ones the child
-// needs or its config references.
+// needs or the operator's part of its config references (not its repository
+// MCP servers, #4261).
 func OpenCodeEnvWithholdFor(model, configContent string) OpenCodeEnvWithhold {
 	names := slices.Clone(openCodeEndpointEnv)
 	for name := range openCodeCatalogEnvNames {
@@ -1873,9 +1887,9 @@ func OpenCodeEnvWithholdFor(model, configContent string) OpenCodeEnvWithhold {
 	}
 	slices.Sort(names)
 	keep := slices.Clone(OpenCodeNightgaugeEnvAllow)
-	for _, ref := range OpenCodeConfigEnvRefs(configContent) {
-		if strings.HasPrefix(ref, openCodeNightgaugePrefix) && !OpenCodeWithholdsNightgaugeEnv(ref, configContent) {
-			keep = append(keep, ref)
+	for _, name := range openCodeOperatorEnvRefs(configContent) {
+		if strings.HasPrefix(name, openCodeNightgaugePrefix) && !slices.Contains(OpenCodeNightgaugeEnvAllow, name) {
+			keep = append(keep, name)
 		}
 	}
 	slices.Sort(keep)

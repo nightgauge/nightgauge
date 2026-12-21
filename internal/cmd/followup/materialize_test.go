@@ -52,6 +52,18 @@ type fakeFiler struct {
 	// counts its calls (#3712).
 	untrusted  map[int]bool
 	trustCalls int
+	// appendErr, when set, fails AppendPart.
+	appendErr error
+	// labels are issue labels by number; parentCalls counts
+	// ParentAcceptsParts calls (#3992).
+	labels      map[int][]string
+	parentCalls int
+}
+
+// ParentAcceptsParts: n is open (not in closed) and has no excluded label.
+func (f *fakeFiler) ParentAcceptsParts(_ context.Context, n int) bool {
+	f.parentCalls++
+	return !f.closed[n] && !hasFoldExcludedLabel(f.labels[n])
 }
 
 func newFake() *fakeFiler {
@@ -155,6 +167,9 @@ func (f *fakeFiler) FindOpenInSubsystem(_ context.Context, parent int, files []s
 
 func (f *fakeFiler) AppendPart(_ context.Context, n int, rec discoveredwork.Record) (string, error) {
 	f.calls++
+	if f.appendErr != nil {
+		return "", f.appendErr
+	}
 	body, label, _ := AppendPartToBody(f.bodies[n], rec)
 	f.bodies[n] = body
 	return label, nil
@@ -164,13 +179,22 @@ var fileGate = filing.Gate{Mode: filing.ModeFile, Cap: 10}
 
 func capture(t *testing.T, summaries ...string) *discoveredwork.Capture {
 	t.Helper()
+	return captureWith(t, nil, summaries...)
+}
+
+// captureWith is capture with each record passed through edit first.
+func captureWith(t *testing.T, edit func(int, *discoveredwork.Record), summaries ...string) *discoveredwork.Capture {
+	t.Helper()
 	dir := t.TempDir()
 	run := "run-1"
-	for _, s := range summaries {
+	for i, s := range summaries {
 		rec := discoveredwork.Record{
 			Summary: s, Evidence: []string{"seen at x.go:1"}, SourceStage: "feature-dev",
 			IssueNumber: 42, RunID: &run, SuggestedType: "bug", SuggestedPriority: "high",
 			SuggestedSize: "S", CandidateTargetFiles: []string{"x.go"},
+		}
+		if edit != nil {
+			edit(i, &rec)
 		}
 		if _, _, err := discoveredwork.Append(dir, rec, time.Unix(0, 0)); err != nil {
 			t.Fatal(err)
@@ -181,6 +205,16 @@ func capture(t *testing.T, summaries ...string) *discoveredwork.Capture {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// captureRuns is capture with each record from its own run, so no two are
+// combined into one issue (#3992).
+func captureRuns(t *testing.T, summaries ...string) *discoveredwork.Capture {
+	t.Helper()
+	return captureWith(t, func(i int, rec *discoveredwork.Record) {
+		run := fmt.Sprintf("run-%d", i+1)
+		rec.RunID = &run
+	}, summaries...)
 }
 
 func outcomes(r *Result) []string {
@@ -290,7 +324,7 @@ func TestMaterialize_NoTitleHit_StillFiles(t *testing.T) {
 func TestMaterialize_PerRunCap_RefusesLoudly(t *testing.T) {
 	f := newFake()
 	gate := filing.Gate{Mode: filing.ModeFile, Cap: 2}
-	res, err := Materialize(context.Background(), capture(t, "one", "two", "three"), gate, true, Tracking{}, f)
+	res, err := Materialize(context.Background(), captureRuns(t, "one", "two", "three"), gate, true, Tracking{}, f)
 	var ce *filing.CapError
 	if !errors.As(err, &ce) || !strings.Contains(err.Error(), "refused: 1 of 3") {
 		t.Fatalf("err = %v", err)
@@ -365,7 +399,7 @@ func TestMaterialize_UntrustedAuthor_ReportsOnly(t *testing.T) {
 
 func TestMaterialize_Idempotent_SecondRunCreatesNothing(t *testing.T) {
 	f := newFake()
-	c := capture(t, "alpha", "beta")
+	c := captureRuns(t, "alpha", "beta")
 	if _, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f); err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +490,7 @@ func TestMaterialize_DedupAgainstOpenBacklog_SimilarTitle(t *testing.T) {
 
 func TestMaterialize_CollapsesDuplicatesInBatch(t *testing.T) {
 	f := newFake()
-	res, err := Materialize(context.Background(), capture(t, "Fix the thing in parser", "fix the thing in the parser", "Unrelated work"), fileGate, true, Tracking{}, f)
+	res, err := Materialize(context.Background(), captureRuns(t, "Fix the thing in parser", "fix the thing in the parser", "Unrelated work"), fileGate, true, Tracking{}, f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +515,7 @@ func TestMaterialize_CapRefusedOriginalRefusesBatchDuplicate(t *testing.T) {
 	f := newFake()
 	gate := fileGate
 	gate.Cap = 1
-	res, err := Materialize(context.Background(), capture(t, "Unrelated work", "Fix the thing in parser", "fix the thing in the parser"), gate, true, Tracking{}, f)
+	res, err := Materialize(context.Background(), captureRuns(t, "Unrelated work", "Fix the thing in parser", "fix the thing in the parser"), gate, true, Tracking{}, f)
 	if !IsCapRefusal(err) {
 		t.Fatalf("err = %v, want cap refusal", err)
 	}
@@ -655,5 +689,189 @@ func TestMaterialize_CollapsesNearDuplicateFolds(t *testing.T) {
 	if a, d := again.Items[0], again.Items[1]; a.Outcome != OutcomeAlreadyExists || d.Outcome != OutcomeDeduped ||
 		d.IssueNumber != 60 || d.Detail != "duplicates "+a.ID+" in this batch" {
 		t.Fatalf("re-run items = %+v", again.Items)
+	}
+}
+
+// #3992: three unmatched records of one run are filed as one issue. The first
+// is the issue, the others are Parts B and C with their own markers and
+// criteria, reported folded with the new issue's number.
+func TestMaterialize_CombinesARunsRecordsIntoOneIssue(t *testing.T) {
+	f := newFake()
+	res, err := Materialize(context.Background(), capture(t, "Alpha work", "Beta work", "Gamma work"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 1 || f.created[0].title != "Alpha work" {
+		t.Fatalf("created = %+v, want one issue titled by the first record", f.created)
+	}
+	body := f.created[0].body
+	for _, want := range []string{"## Summary", "## Part B: follow-up discovered in #42", "## Part C: follow-up discovered in #42",
+		"### Acceptance criteria (Part B)", "- [ ] Resolved: `Beta work`", "- [ ] Resolved: `Gamma work`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("combined body missing %q:\n%s", want, body)
+		}
+	}
+	num := res.Items[0].IssueNumber
+	for i, want := range []struct{ outcome, detail string }{
+		{OutcomeFiled, ""},
+		{OutcomeFolded, fmt.Sprintf("combined as Part B of #%d", num)},
+		{OutcomeFolded, fmt.Sprintf("combined as Part C of #%d", num)},
+	} {
+		it := res.Items[i]
+		if !strings.Contains(body, "<!-- discovered-work: id="+it.ID) {
+			t.Errorf("combined body missing %s's marker", it.ID)
+		}
+		if it.Outcome != want.outcome || it.Detail != want.detail || it.IssueNumber != num || it.Status != StatusFiled || !res.Consumed(it.ID) {
+			t.Errorf("item %d = %+v, want %s %q on #%d", i, it, want.outcome, want.detail, num)
+		}
+	}
+}
+
+// #3992: one issue holds at most six records; the seventh starts another,
+// which with a single record is a plain issue.
+func TestMaterialize_CombinedIssueHoldsAtMostSix(t *testing.T) {
+	f := newFake()
+	res, err := Materialize(context.Background(), capture(t, "r1 work", "r2 work", "r3 work", "r4 work", "r5 work", "r6 work", "r7 work"),
+		fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 2 {
+		t.Fatalf("created %d issues, want 2", len(f.created))
+	}
+	if first := f.created[0].body; strings.Count(first, "<!-- discovered-work: id=") != 6 || !strings.Contains(first, "## Part F") {
+		t.Errorf("first issue does not hold six records:\n%s", first)
+	}
+	if second := f.created[1]; second.title != "r7 work" || strings.Contains(second.body, "## Part") {
+		t.Errorf("second issue = %+v, want a plain issue for the seventh record", second)
+	}
+	if got := strings.Join(outcomes(res), ","); got != "filed,folded,folded,folded,folded,folded,filed" {
+		t.Fatalf("outcomes = %s", got)
+	}
+}
+
+// #3992: the cap counts a combined issue once, however many records it holds.
+func TestMaterialize_CapCountsACombinedIssueOnce(t *testing.T) {
+	f := newFake()
+	gate := fileGate
+	gate.Cap = 1
+	res, err := Materialize(context.Background(), capture(t, "Alpha work", "Beta work", "Gamma work"), gate, true, Tracking{}, f)
+	if err != nil || len(f.created) != 1 || res.Refused != 0 {
+		t.Fatalf("err=%v created=%d refused=%d", err, len(f.created), res.Refused)
+	}
+}
+
+// #3992: a unit the cap refuses refuses every record in it, and they stay in
+// the capture.
+func TestMaterialize_CapRefusesAWholeUnit(t *testing.T) {
+	f := newFake()
+	gate := fileGate
+	gate.Cap = 1
+	c := captureWith(t, func(i int, rec *discoveredwork.Record) {
+		run := fmt.Sprintf("run-%d", i/2)
+		rec.RunID = &run
+	}, "Alpha work", "Beta work", "Gamma work", "Delta work")
+	res, err := Materialize(context.Background(), c, gate, true, Tracking{}, f)
+	if !IsCapRefusal(err) {
+		t.Fatalf("err = %v, want cap refusal", err)
+	}
+	if len(f.created) != 1 || res.Refused != 2 || strings.Join(outcomes(res), ",") != "filed,folded,refused,refused" {
+		t.Fatalf("created=%d refused=%d outcomes=%v", len(f.created), res.Refused, outcomes(res))
+	}
+	if res.Consumed(res.Items[2].ID) || res.Consumed(res.Items[3].ID) {
+		t.Fatal("refused records must stay in the capture")
+	}
+}
+
+// #3992: re-running materialize on the same capture files nothing new and
+// adds no second copy of any part: each part's marker is in the issue.
+func TestMaterialize_CombinedIssueIsIdempotent(t *testing.T) {
+	f := newFake()
+	c := capture(t, "Alpha work", "Beta work", "Gamma work")
+	if _, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f); err != nil {
+		t.Fatal(err)
+	}
+	num := f.next
+	before := f.bodies[num]
+	f.titles = map[string]int{} // only the markers can stop a duplicate
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 1 || strings.Join(outcomes(res), ",") != "already-exists,already-exists,already-exists" {
+		t.Fatalf("created=%d outcomes=%v", len(f.created), outcomes(res))
+	}
+	if f.bodies[num] != before {
+		t.Fatalf("re-run changed the combined issue:\n%s", f.bodies[num])
+	}
+}
+
+// #3992: the combined issue takes its most urgent record's priority; the
+// order is stable among equals.
+func TestMaterialize_CombinedIssueLeadsWithTheMostUrgent(t *testing.T) {
+	f := newFake()
+	prio := []string{"low", "critical", "low"}
+	c := captureWith(t, func(i int, rec *discoveredwork.Record) { rec.SuggestedPriority = prio[i] },
+		"Alpha work", "Beta work", "Gamma work")
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 1 || f.created[0].title != "Beta work" || f.created[0].priority != "critical" {
+		t.Fatalf("created = %+v, want the critical record first", f.created)
+	}
+	if got := strings.Join(outcomes(res), ","); got != "folded,filed,folded" {
+		t.Fatalf("outcomes = %s", got)
+	}
+	num := res.Items[1].IssueNumber
+	if a, g := res.Items[0].Detail, res.Items[2].Detail; a != fmt.Sprintf("combined as Part B of #%d", num) ||
+		g != fmt.Sprintf("combined as Part C of #%d", num) {
+		t.Errorf("equal priorities lost their order: %q, %q", a, g)
+	}
+}
+
+// #3992: a batch duplicate of a record combined into a new issue dedupes onto
+// that issue.
+func TestMaterialize_BatchDuplicateOfACombinedRecord(t *testing.T) {
+	f := newFake()
+	res, err := Materialize(context.Background(), capture(t, "Unrelated work", "Fix the thing in parser", "fix the thing in the parser"),
+		fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	num := res.Items[0].IssueNumber
+	dup := res.Items[2]
+	if len(f.created) != 1 || res.Items[1].Outcome != OutcomeFolded || dup.Outcome != OutcomeDeduped ||
+		dup.IssueNumber != num || len(f.comments[num]) != 1 {
+		t.Fatalf("created=%d items=%+v comments=%v", len(f.created), res.Items, f.comments)
+	}
+}
+
+// #3992: records with no run id are never combined, and a run's group is
+// placed where its first record is, however its records interleave.
+func TestMaterialize_CombinesOnlyByRunID(t *testing.T) {
+	runs := []string{"", "a", "b", "a", ""}
+	c := captureWith(t, func(i int, rec *discoveredwork.Record) {
+		if runs[i] == "" {
+			rec.RunID = nil
+			return
+		}
+		run := runs[i]
+		rec.RunID = &run
+	}, "Alpha work", "Beta work", "Gamma work", "Delta work", "Epsilon work")
+	f := newFake()
+	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, cr := range f.created {
+		titles = append(titles, cr.title)
+	}
+	if got := strings.Join(titles, ","); got != "Alpha work,Beta work,Gamma work,Epsilon work" {
+		t.Fatalf("created %s, want run a's records in one issue at its first record's place", got)
+	}
+	if d := res.Items[3]; d.Outcome != OutcomeFolded || d.IssueNumber != res.Items[1].IssueNumber {
+		t.Fatalf("Delta work = %+v, want combined into Beta work's issue", d)
 	}
 }

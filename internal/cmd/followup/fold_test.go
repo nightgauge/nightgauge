@@ -2,6 +2,7 @@ package followup
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -303,5 +304,100 @@ func TestUncheckedCriteria(t *testing.T) {
 	got := UncheckedCriteria("- [ ] one\n- [x] done\n  * [ ] two  \ntext")
 	if strings.Join(got, "|") != "one|two" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// reviewCapture is one record from source stage stage, parent #42, run run-1.
+func reviewCapture(t *testing.T, stage, summary string) *discoveredwork.Capture {
+	t.Helper()
+	return captureWith(t, func(_ int, rec *discoveredwork.Record) { rec.SourceStage = stage }, summary)
+}
+
+// #3992: a review producer's finding whose parent is open and not excluded is
+// appended to the parent, before any subsystem lookup, and nothing is filed.
+func TestMaterialize_ReviewRecordAppendsToOpenParent(t *testing.T) {
+	f := newFake()
+	f.bodies[42] = "## Summary\n\nThe parent\n"
+	f.open = []SubsystemCandidate{{Number: 60, Body: "x.go"}}
+	res, err := Materialize(context.Background(), reviewCapture(t, reviewProducer, "Waiter ignores the ceiling"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := res.Items[0]
+	if len(f.created) != 0 || f.subCalls != 0 || it.Outcome != OutcomeFolded || it.IssueNumber != 42 ||
+		it.Detail != "appended as Part B of parent #42" {
+		t.Fatalf("created=%d subCalls=%d item=%+v, want appended to parent #42", len(f.created), f.subCalls, it)
+	}
+	if !strings.Contains(f.bodies[42], "<!-- discovered-work: id="+it.ID) || !res.Consumed(it.ID) {
+		t.Fatalf("parent body lacks the part:\n%s", f.bodies[42])
+	}
+	again, err := Materialize(context.Background(), reviewCapture(t, reviewProducer, "Waiter ignores the ceiling"), fileGate, true, Tracking{}, f)
+	if err != nil || again.Items[0].Outcome != OutcomeTrackedByParent || strings.Count(f.bodies[42], "## Part B") != 1 {
+		t.Fatalf("re-run: err=%v item=%+v", err, again.Items[0])
+	}
+}
+
+// #3992: a closed or excluded parent takes no parts; the review record is
+// folded into its subsystem or filed, as before.
+func TestMaterialize_ReviewRecordSkipsAClosedOrExcludedParent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		closed    bool
+		labels    []string
+		subsystem bool
+		want      string
+	}{
+		"closed, filed":                 {closed: true, want: OutcomeFiled},
+		"closed, folded into subsystem": {closed: true, subsystem: true, want: OutcomeFolded},
+		"blocked":                       {labels: []string{"blocked"}, want: OutcomeFiled},
+		"owner-action":                  {labels: []string{"Owner-Action"}, want: OutcomeFiled},
+		"epic":                          {labels: []string{"type:epic"}, want: OutcomeFiled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			f.closed = map[int]bool{42: tc.closed}
+			f.labels = map[int][]string{42: tc.labels}
+			if tc.subsystem {
+				f.open = []SubsystemCandidate{{Number: 60, Body: "x.go"}}
+			}
+			res, err := Materialize(context.Background(), reviewCapture(t, reviewProducer, "Waiter ignores the ceiling"), fileGate, true, Tracking{}, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := res.Items[0]
+			if it.Outcome != tc.want || it.IssueNumber == 42 || f.subCalls != 1 {
+				t.Fatalf("item=%+v subCalls=%d, want %s off the parent", it, f.subCalls, tc.want)
+			}
+		})
+	}
+}
+
+// #3992: a feature-planning out-of-scope entry never goes onto its own parent,
+// however open the parent is: the parent is not even asked.
+func TestMaterialize_PlanningRecordNeverAppendsToParent(t *testing.T) {
+	f := newFake()
+	f.bodies[42] = "## Summary\n\nThe parent\n"
+	res, err := Materialize(context.Background(), reviewCapture(t, "feature-planning", "Out of scope: rework the waiter"), fileGate, true, Tracking{}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := res.Items[0]; it.Outcome != OutcomeFiled || it.IssueNumber == 42 || f.parentCalls != 0 || len(f.created) != 1 {
+		t.Fatalf("item=%+v parentCalls=%d created=%d, want filed on its own", it, f.parentCalls, len(f.created))
+	}
+	if strings.Contains(f.bodies[42], "## Part") {
+		t.Fatalf("planning record appended to the parent:\n%s", f.bodies[42])
+	}
+}
+
+// #3992: a failed append to the parent stops the run with the error, and the
+// record is left undecided, so it stays in the capture.
+func TestMaterialize_ParentAppendErrorStopsTheRun(t *testing.T) {
+	f := newFake()
+	f.appendErr = errors.New("edit refused")
+	res, err := Materialize(context.Background(), reviewCapture(t, reviewProducer, "Waiter ignores the ceiling"), fileGate, true, Tracking{}, f)
+	if err == nil || !strings.Contains(err.Error(), "to #42: edit refused") {
+		t.Fatalf("err = %v, want the append error", err)
+	}
+	if len(res.Items) != 0 || len(f.created) != 0 {
+		t.Fatalf("items=%+v created=%d, want nothing decided", res.Items, len(f.created))
 	}
 }

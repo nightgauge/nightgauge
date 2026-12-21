@@ -593,6 +593,26 @@ and doctor check NGD050 surface them until the materializer files them.
 | feature-validate | A test that also fails on `main` (pre-existing failure)         | Always — the failure predates the change |
 | feature-validate | An independent-review `major` outside the `correctness` pass    | Routed by `nightgauge review record`     |
 
+`nightgauge followup materialize` files the records that survive dedupe (a
+marker already filed, open discovered work, an exact open title) and
+subsystem folding. Two rules shape what it files (#3992):
+
+- **Review findings go onto their parent.** A record from a review producer
+  (source stage `producer:*`) whose parent issue is still open and carries no
+  `type:epic`, `owner-action` or `blocked` label is appended to the parent as
+  a new part, before any subsystem lookup: the parent runs again and picks it
+  up. A closed or excluded parent falls back to folding or filing. A
+  feature-planning out-of-scope entry is never appended to its own parent.
+- **A run's records are filed together.** Two or more unmatched records from
+  one run become one issue, at most six records each; records past the sixth
+  start another. A record with no run id is filed on its own. The most urgent
+  record (first among equals) supplies the issue's title, summary, type,
+  priority and size, and each other record is a part with its own marker and
+  criteria,
+  reported `folded` with the new issue's number. The filing cap counts a
+  combined issue once, and a refused issue keeps all its records in the
+  capture. Re-running files nothing new: each part's marker is in the issue.
+
 ## When NOT to Emit Feedback Signals
 
 Feedback signals are reserved for **upstream structural problems** that require

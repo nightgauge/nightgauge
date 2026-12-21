@@ -1576,6 +1576,9 @@ func keyPrMergeParked(repo string, issue int) string {
 // is distinct from the branch-protection card: that one is raised on a punt,
 // this one when the run failed.
 func BuildPrMergeParkedBlock(repo string, issue, prNumber int, runID, reason string) attention.DecisionRequest {
+	if pmstages.ReasonHeadHas(reason, pmstages.ReasonMergeQueueBaseFailure) {
+		return buildPrMergeBaseFailureBlock(repo, issue, prNumber, runID, reason)
+	}
 	return attention.DecisionRequest{
 		IdempotencyKey: keyPrMergeParked(repo, issue),
 		Kind:           attention.KindUnblock,
@@ -1599,6 +1602,34 @@ func BuildPrMergeParkedBlock(repo string, issue, prNumber int, runID, reason str
 		DefaultAction: attention.ExpireNoop,
 		ExpiresAt:     expiryFromNow(48 * time.Hour),
 		Steer:         &attention.Steer{Enabled: true, Hint: "Tell the pipeline what to do differently on retry"},
+	}
+}
+
+// buildPrMergeBaseFailureBlock is the parked card for a merge-group base
+// failure (#3979): the failing job and step also failed without the PR, so
+// the PR needs no change. Its primary retry-merge clears the issue's failures
+// and marks the base failure for re-admission; the in-review reconcile then
+// moves the CLEAN, green PR back to Ready, and the next dispatch resumes at
+// pr-merge and re-enqueues the same PR without a feature-dev pass.
+func buildPrMergeBaseFailureBlock(repo string, issue, prNumber int, runID, reason string) attention.DecisionRequest {
+	return attention.DecisionRequest{
+		IdempotencyKey: keyPrMergeParked(repo, issue),
+		Kind:           attention.KindUnblock,
+		Severity:       attention.SeverityBlockingRun,
+		Title:          fmt.Sprintf("#%d: PR #%d parked — base failure, the PR needs no change", issue, prNumber),
+		Body: fmt.Sprintf("The merge group for PR #%d failed in a check that also failed without the PR: %s. Re-enqueue once the base is green.",
+			prNumber, attention.EscapeMarkdown(reason)),
+		Producer:    ProducerPrMergeParked,
+		Context:     attention.Context{Repo: repo, Issue: issue, PR: prNumber, RunID: runID, Stage: "pr-merge", Blocker: reason, TraceRef: runTraceRef(runID)},
+		Standing:    true,
+		Fingerprint: fmt.Sprintf("parked:pr#%d:%d", prNumber, time.Now().UnixNano()),
+		Options: []attention.Option{
+			{ID: "retry-merge", Label: "Retry merge", Verb: attention.VerbAutonomousClearIssueFailures,
+				Args: map[string]any{"key": fmt.Sprintf("%s#%d", repo, issue), "then": "autonomous.rescan"}, Style: attention.StylePrimary},
+			noopOption("wait", "Wait — base still red"),
+		},
+		DefaultAction: attention.ExpireNoop,
+		ExpiresAt:     expiryFromNow(48 * time.Hour),
 	}
 }
 

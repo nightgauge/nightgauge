@@ -107,7 +107,8 @@ func opencodeConfigCmd() *cobra.Command {
                   names before adding env, as the Go adapter does. names
                   includes every credential in this process's environment
                   the stage credential allowlist withholds; a credential the
-                  config references as {env:NAME} is kept
+                  operator's part of the config references as {env:NAME} is
+                  kept, one only a repository MCP server references is not
   plugin_dir      where OpenCode loads the run's plugins from
   run_dir         the run's private root
   binary          the absolute path of the opencode binary the version
@@ -197,7 +198,7 @@ type openCodeConfigFlags struct {
 
 // withStageCredentialWithhold adds to run's env_withhold names every credential
 // in environ the stage credential allowlist withholds from an opencode stage,
-// with the config's {env:NAME} references declared: the same decision the Go
+// with the operator's {env:NAME} references declared: the same decision the Go
 // manager makes (StageEnvWithhold), for the extension's SDK spawn, which
 // applies env_withhold to the opencode child (#3416).
 func withStageCredentialWithhold(run *adapters.OpenCodeRun, environ, extra []string) {

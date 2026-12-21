@@ -91,6 +91,13 @@ const (
 	MergeQueueInfraRetryDelay = 5 * time.Minute
 )
 
+// MergeQueueBaseFailureLookback is how far back pr-merge looks for other
+// completed runs of the same workflow when a merge-group job fails in one of
+// the repository's own checks (#3979). A run in this window that failed in the
+// same job and step, as a default-branch push or another PR's merge group,
+// makes the removal a base failure the PR did not cause.
+const MergeQueueBaseFailureLookback = 24 * time.Hour
+
 // ResolvePRMergeTimeout is the pr-merge verb's default CLI timeout. One Run
 // may spend github.MergeSettlePasses (P) CI waits and P+1 mergeability waits
 // (#3063), so the budget is
