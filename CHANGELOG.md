@@ -24,7 +24,13 @@ changelog, and the release workflow refuses a tag that does not.
   the bucket resets. The run record says `provider_key_reason: plan_exhausted`
   for those stages, and `nightgauge doctor --adapters` shows `prefer`,
   `on_plan_exhausted` and the current plan episode. Both default to today's
-  behaviour (`prefer: key`, `on_plan_exhausted: wait`).
+  behaviour (`prefer: key`, `on_plan_exhausted: wait`). A plan reading whose
+  reset time is further out than its bucket's window is ignored, so a malformed
+  reading cannot keep stages on the paid key. Autonomous mode still pauses new
+  dispatch after an account-wide plan rejection; the key then serves only runs
+  already in flight and runs started by hand. The limit is read from the
+  account's rate-limit store, which the Claude statusline hook and stages the
+  scheduler runs through the VS Code extension write.
 
 ### Changed
 

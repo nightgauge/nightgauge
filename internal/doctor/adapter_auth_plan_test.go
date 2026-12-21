@@ -27,8 +27,8 @@ func TestAdapterAuth_PlanEpisode(t *testing.T) {
 		t.Fatalf("auth during the episode = %+v, want stored_key", h.Auth)
 	}
 	b := h.Auth.Budget
-	if b == nil || b.Prefer != "subscription" || b.OnPlanExhausted != "use_key" {
-		t.Fatalf("budget = %+v", b)
+	if b == nil || h.Auth.Prefer != "subscription" || h.Auth.OnPlanExhausted != "use_key" {
+		t.Fatalf("auth = %+v, budget = %+v", h.Auth, b)
 	}
 	e := b.PlanEpisode
 	if e == nil || e.Bucket != "five_hour" || e.ResetsAt != "2026-12-03T13:30:00Z" || e.RemainingUSD != 6 {
@@ -54,7 +54,7 @@ func TestAdapterAuth_PlanEpisode(t *testing.T) {
 	sc.OnPlanExhausted = config.OnPlanExhaustedWait
 	limits = []providerkey.PlanLimit{{Bucket: "five_hour", ResetsAt: resets}}
 	if h := checkAdapter("claude-sdk", p); h.Auth.Budget == nil || h.Auth.Budget.PlanEpisode != nil ||
-		h.Auth.Budget.OnPlanExhausted != "wait" {
+		h.Auth.OnPlanExhausted != "wait" {
 		t.Fatalf("episode under wait: %+v", h.Auth.Budget)
 	}
 }
@@ -63,8 +63,24 @@ func TestAdapterAuth_PlanEpisode(t *testing.T) {
 func TestAdapterAuth_DefaultPreferModes(t *testing.T) {
 	p := authProbeFor(t, authCase{key: fakeStoredKey, scope: scope(10, "", ""), now: authNow})
 	h := checkAdapter("claude-sdk", p)
-	if b := h.Auth.Budget; b == nil || b.Prefer != "key" || b.OnPlanExhausted != "wait" || b.PlanEpisode != nil {
-		t.Fatalf("budget = %+v", b)
+	if b := h.Auth.Budget; b == nil || h.Auth.Prefer != "key" || h.Auth.OnPlanExhausted != "wait" || b.PlanEpisode != nil {
+		t.Fatalf("auth = %+v, budget = %+v", h.Auth, b)
+	}
+}
+
+// TestAdapterAuth_PreferModesWithoutAKey (#4244): the scope's modes are shown
+// when no key is stored, so the budget is absent, and only when there is a scope.
+func TestAdapterAuth_PreferModesWithoutAKey(t *testing.T) {
+	sc := scope(10, "", "")
+	sc.Prefer, sc.OnPlanExhausted = config.PreferSubscription, config.OnPlanExhaustedUseKey
+	h := checkAdapter("claude-sdk", authProbeFor(t, authCase{scope: sc, now: authNow,
+		planLimits: func(string, time.Time) []providerkey.PlanLimit { return nil }}))
+	if h.Auth.Budget != nil || h.Auth.Prefer != "subscription" || h.Auth.OnPlanExhausted != "use_key" {
+		t.Fatalf("auth without a stored key = %+v", h.Auth)
+	}
+	h = checkAdapter("claude-sdk", authProbeFor(t, authCase{now: authNow}))
+	if h.Auth.Prefer != "" || h.Auth.OnPlanExhausted != "" {
+		t.Fatalf("auth without a scope = %+v", h.Auth)
 	}
 }
 
@@ -106,7 +122,7 @@ func TestAdapterAuth_CappedStandInKeyWarns(t *testing.T) {
 	sc.Prefer, sc.OnPlanExhausted = config.PreferSubscription, config.OnPlanExhaustedUseKey
 	h := checkAdapter("claude-sdk", authProbeFor(t, authCase{key: fakeStoredKey, scope: sc, spent: 10, now: authNow,
 		planLimits: func(string, time.Time) []providerkey.PlanLimit { return nil }}))
-	if len(h.Warnings) == 0 {
-		t.Fatalf("no warning for a capped stand-in key: %+v / %+v", h.Auth, h.Auth.Budget)
+	if len(h.Warnings) != 1 || !strings.Contains(h.Warnings[0], string(providerkey.ReasonCapReached)) {
+		t.Fatalf("warnings for a capped stand-in key = %q, want one naming cap_reached", h.Warnings)
 	}
 }

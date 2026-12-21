@@ -348,7 +348,8 @@ func (r *Resolver) ResolveWith(ledger *Ledger, scope *config.ProviderAPIKeyScope
 // PlanLimitFor is the subscription plan bucket at its limit that scope's
 // prefer: subscription with on_plan_exhausted: use_key reacts to at now, or
 // nil (#4244): nil for any other mode, and when no bucket is at its limit.
-// The bucket that resets first is returned.
+// With several at their limit the one that resets last is returned: the plan
+// episode ends only then.
 func (r *Resolver) PlanLimitFor(scope *config.ProviderAPIKeyScope, provider string, now time.Time) *PlanLimit {
 	if scope.PreferMode() != config.PreferSubscription || scope.PlanExhaustedMode() != config.OnPlanExhaustedUseKey {
 		return nil
@@ -357,20 +358,24 @@ func (r *Resolver) PlanLimitFor(scope *config.ProviderAPIKeyScope, provider stri
 	if limits == nil {
 		limits = AccountPlanLimits
 	}
-	if got := limits(provider, now); len(got) > 0 {
-		l := got[0]
-		return &l
+	var last *PlanLimit
+	for _, l := range limits(provider, now) {
+		if last == nil || l.ResetsAt.After(last.ResetsAt) {
+			last = &l
+		}
 	}
-	return nil
+	return last
 }
 
 // Describe is ResolveWith for a status report rather than a run (#4251). For
 // a key the enabled toggle turns off, or one prefer: subscription leaves on the
 // shelf (#4244), it also reads the stored key's
 // fingerprint and the ledger's spend for it, so a report can show the budget
-// while the key is off. The grant itself is unchanged: still refused, no Auth,
-// no Env. A run's gate calls ResolveWith, which never touches the keychain for
-// a switched-off key (#4232). Without a ledger, a stored key, or with the key
+// while the key is off. The grant is still refused, with no Auth and no Env, and
+// keeps its reason with one exception: under on_plan_exhausted: use_key, a key
+// that could not stand in for the next plan episode carries expired, exhausted
+// or cap_reached instead of prefer_subscription. A run's gate calls ResolveWith,
+// which never touches the keychain for a switched-off key (#4232). Without a ledger, a stored key, or with the key
 // coming from the environment, Describe returns what ResolveWith does.
 func (r *Resolver) Describe(ledger *Ledger, scope *config.ProviderAPIKeyScope, providerName, repo string) Grant {
 	g := r.ResolveWith(ledger, scope, providerName, repo, 0)

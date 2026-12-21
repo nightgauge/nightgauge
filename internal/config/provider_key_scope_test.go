@@ -365,5 +365,8 @@ func TestProviderAPIKeyScopePreferModes(t *testing.T) {
 		if !errors.Is(err, ErrRepoTierCredential) {
 			t.Fatalf("LoadMerged: err = %v, want ErrRepoTierCredential", err)
 		}
+		if !strings.Contains(err.Error(), "prefer, on_plan_exhausted") {
+			t.Errorf("the refusal does not name both keys as machine-owned: %v", err)
+		}
 	})
 }

@@ -256,12 +256,19 @@ and a remedy ID; a `confirm` remedy needs `confirm: true`), `doctor.recheck` and
   `ledger_unreadable`, `adapter_not_opted_in` when the adapter is outside
   `use_for.adapters`, `disabled` when `provider.<name>.api_key.enabled` is
   off, `prefer_subscription` when `prefer: subscription` keeps stages on the
-  subscription). When a key is stored for the configured repository, including while
+  subscription). Under `on_plan_exhausted: use_key`, a stored key that could not
+  stand in for the next plan episode reports `expired`, `exhausted` or
+  `cap_reached` with a warning instead, although runs outside an episode still
+  record `prefer_subscription`. `prefer` and `on_plan_exhausted` (#4244) are the
+  scope's modes with defaults applied, present whenever the machine tier has a
+  scope for the provider, stored key or not; the human output prints them on a
+  `funding:` line. When a key is stored for the configured repository, including while
   the toggle is off (#4251), `budget` carries `scope_repos`, `spent_usd`, `cap_usd`, `remaining_usd`,
-  `expires`, `on_exhausted`, `exhausted`, `expired`, `prefer` and
-  `on_plan_exhausted` (#4244). While `prefer: subscription` with
+  `expires`, `on_exhausted`, `exhausted` and
+  `expired`. While `prefer: subscription` with
   `on_plan_exhausted: use_key` reaches for the key because a plan bucket is at
-  its limit, `budget.plan_episode` carries `bucket`, `resets_at` (RFC 3339)
+  its limit, `budget.plan_episode` carries `bucket` (the last to reset when
+  several are at their limit), `resets_at` (RFC 3339)
   and `remaining_usd`, and the human output adds a `plan:` line. Under
   `prefer: subscription` the NGD053 "key never reached a stage" warning is
   replaced by a note, since the key is used only during a plan episode. The section reads the

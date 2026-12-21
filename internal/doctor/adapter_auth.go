@@ -36,6 +36,11 @@ type AdapterAuth struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	// Reason is why a stored key is not used (providerkey.Reason).
 	Reason string `json:"reason,omitempty"`
+	// Prefer and OnPlanExhausted are the provider scope's funding-order modes
+	// with their defaults applied (#4244). Set whenever the machine tier has a
+	// scope for the provider, with or without a stored key.
+	Prefer          string `json:"prefer,omitempty"`
+	OnPlanExhausted string `json:"on_plan_exhausted,omitempty"`
 	// Budget is the stored key's scope and spend, when a key is stored for
 	// a repository its scope selects.
 	Budget *AdapterKeyBudget `json:"budget,omitempty"`
@@ -52,10 +57,6 @@ type AdapterKeyBudget struct {
 	OnExhausted string `json:"on_exhausted"`
 	Exhausted   bool   `json:"exhausted"`
 	Expired     bool   `json:"expired"`
-	// Prefer and OnPlanExhausted are the scope's funding-order modes with
-	// their defaults applied (#4244).
-	Prefer          string `json:"prefer"`
-	OnPlanExhausted string `json:"on_plan_exhausted"`
 	// PlanEpisode is set while prefer: subscription with
 	// on_plan_exhausted: use_key reaches for the key because a plan bucket
 	// is at its limit (#4244).
@@ -79,9 +80,6 @@ type AdapterPlanEpisode struct {
 type authProbe struct {
 	resolve func(provider string) (providerkey.Grant, *config.ProviderAPIKeyScope)
 	now     func() time.Time
-	// plan is the subscription plan bucket at its limit that the scope's
-	// on_plan_exhausted: use_key reacts to, or nil (#4244). nil reports none.
-	plan func(sc *config.ProviderAPIKeyScope, provider string, now time.Time) *providerkey.PlanLimit
 }
 
 // newAuthProbe builds the real probe from the loaded config: the run's
@@ -133,8 +131,7 @@ func newAuthProbe(cfg *config.Config) *authProbe {
 			answers[provider] = a
 			return a.grant, a.scope
 		},
-		now:  time.Now,
-		plan: resolver.PlanLimitFor,
+		now: time.Now,
 	}
 }
 
@@ -171,9 +168,6 @@ func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapt
 		var plan *providerkey.PlanLimit
 		if g.Granted() && g.Decision.Reason == providerkey.ReasonPlanExhausted {
 			plan = g.Decision.PlanLimit
-			if plan == nil && probe.auth.plan != nil {
-				plan = probe.auth.plan(sc, provider, now)
-			}
 		}
 		h.Auth = grantAuth(g, sc, spec, now, plan)
 		h.Warnings = append(h.Warnings, keyWarnings(g, sc, h.Auth.Budget, now)...)
@@ -200,6 +194,9 @@ func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapt
 
 func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapterSpec, now time.Time, plan *providerkey.PlanLimit) *AdapterAuth {
 	a := &AdapterAuth{Fingerprint: g.Fingerprint}
+	if sc != nil {
+		a.Prefer, a.OnPlanExhausted = sc.PreferMode(), sc.PlanExhaustedMode()
+	}
 	switch {
 	case g.Auth == providerkey.AuthEnv:
 		a.Source, a.EnvVar = AuthSourceEnv, g.EnvVar
@@ -229,9 +226,6 @@ func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapter
 			OnExhausted:  sc.Mode(),
 			Exhausted:    g.Decision.Reason == providerkey.ReasonExhausted,
 			Expired:      sc.Expired(now),
-
-			Prefer:          sc.PreferMode(),
-			OnPlanExhausted: sc.PlanExhaustedMode(),
 		}
 		if plan != nil {
 			a.Budget.PlanEpisode = &AdapterPlanEpisode{Bucket: plan.Bucket,

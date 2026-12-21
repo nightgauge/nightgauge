@@ -69,14 +69,15 @@ func TestResolveUseKeyWhilePlanIsOut(t *testing.T) {
 	keys := &fakeKeys{value: testKey}
 	r, _ := newResolver(t, keys)
 	calls := 0
-	r.PlanLimits = planLimits(&calls, fiveHour, PlanLimit{Bucket: "seven_day", ResetsAt: testNow.Add(48 * time.Hour)})
+	sevenDay := PlanLimit{Bucket: "seven_day", ResetsAt: testNow.Add(48 * time.Hour)}
+	r.PlanLimits = planLimits(&calls, fiveHour, sevenDay)
 	sc := preferScope(10, config.OnPlanExhaustedUseKey)
 	g := r.Resolve(sc, "anthropic", "acme/app", 1)
 	if !g.Granted() || g.Auth != AuthStoredKey || g.Env["ANTHROPIC_API_KEY"] != testKey {
 		t.Fatalf("plan out, use_key: %+v", g)
 	}
-	if g.Decision.Reason != ReasonPlanExhausted || g.Decision.PlanLimit == nil || *g.Decision.PlanLimit != fiveHour {
-		t.Fatalf("decision = %+v, want plan_exhausted on five_hour", g.Decision)
+	if g.Decision.Reason != ReasonPlanExhausted || g.Decision.PlanLimit == nil || *g.Decision.PlanLimit != sevenDay {
+		t.Fatalf("decision = %+v, want plan_exhausted on seven_day, the last to reset", g.Decision)
 	}
 
 	r.PlanLimits = planLimits(&calls) // the bucket reset
@@ -175,7 +176,7 @@ func TestDescribeReportsAPreferSubscriptionKey(t *testing.T) {
 }
 
 // TestDescribeReportsAnUnusableStandInKey: under prefer: subscription with
-// use_key, a key at its cap or exhausted reports that reason outside an
+// use_key, a capped, exhausted or expired key reports that reason outside an
 // episode, so the report warns before the next episode needs it (#4244).
 func TestDescribeReportsAnUnusableStandInKey(t *testing.T) {
 	keys := &fakeKeys{value: testKey}
@@ -184,12 +185,24 @@ func TestDescribeReportsAnUnusableStandInKey(t *testing.T) {
 	r.PlanLimits = planLimits(&calls)
 	_ = l.Record(keychain.Fingerprint(testKey), "run", "acme/app", "dev", 10)
 	g := r.Describe(l, preferScope(10, config.OnPlanExhaustedUseKey), "anthropic", "acme/app")
-	if g.Granted() || !g.Decision.Reason.Unusable() || g.Decision.SpentUSD != 10 {
+	if g.Granted() || g.Decision.Reason != ReasonCapReached || g.Decision.SpentUSD != 10 {
 		t.Fatalf("Describe of a capped stand-in key = %+v", g)
 	}
 	// Under wait the key never stands in, so its state is not a reason.
 	g = r.Describe(l, preferScope(10, config.OnPlanExhaustedWait), "anthropic", "acme/app")
 	if g.Decision.Reason != ReasonPreferSubscription {
 		t.Fatalf("Describe under wait = %+v", g)
+	}
+
+	expired := preferScope(20, config.OnPlanExhaustedUseKey)
+	expired.Expires = testNow.AddDate(0, 0, -2).Format("2006-01-02")
+	if g = r.Describe(l, expired, "anthropic", "acme/app"); g.Decision.Reason != ReasonExpired {
+		t.Fatalf("Describe of an expired stand-in key = %+v", g)
+	}
+	if err := l.MarkExhausted(keychain.Fingerprint(testKey), "billing"); err != nil {
+		t.Fatal(err)
+	}
+	if g = r.Describe(l, preferScope(20, config.OnPlanExhaustedUseKey), "anthropic", "acme/app"); g.Decision.Reason != ReasonExhausted {
+		t.Fatalf("Describe of an exhausted stand-in key = %+v", g)
 	}
 }

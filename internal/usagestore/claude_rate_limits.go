@@ -75,7 +75,7 @@ type Reading struct {
 	// ResetsAt is unix epoch *seconds* when the bucket refills, or 0 when the
 	// source carried none.
 	ResetsAt int64 `json:"resetsAt"`
-	// Status is "allowed" / "allowed_warning" / "limited" verbatim from the
+	// Status is "allowed" / "allowed_warning" / "limited" / "rejected" verbatim from the
 	// stream envelope. The statusLine payload carries no equivalent field, so
 	// the statusline writer records "unknown" rather than inferring one from
 	// the percentage — a threshold this code picked is not a vendor status.
@@ -255,22 +255,56 @@ func (s *Store) Readings(now time.Time) []Reading {
 	return out
 }
 
-// StatusLimited is the vendor status of a bucket at its limit.
-const StatusLimited = "limited"
+// The vendor statuses of a bucket at its limit. StatusRejected is the CLI
+// refusing the request outright (#3465); that event may carry no utilization,
+// which is stored as 0. The extension's isHardRateLimit accepts the same two.
+const (
+	StatusLimited  = "limited"
+	StatusRejected = "rejected"
+)
 
 // fullUtilizationPct is the utilization at which a bucket is spent.
 const fullUtilizationPct = 100
 
+// resetSlack is how far a reading's clock may disagree with its bucket's window
+// before AtLimit refuses it: clock skew plus a rounded reset time.
+const resetSlack = time.Hour
+
+// bucketWindow is the longest a vendor bucket can take to refill. Seven days
+// covers "seven_day" and its variants, and is the ceiling for a name this
+// package does not recognise.
+func bucketWindow(rateLimitType string) time.Duration {
+	switch rateLimitType {
+	case "five_hour":
+		return 5 * time.Hour
+	case "daily":
+		return 24 * time.Hour
+	default:
+		return 7 * 24 * time.Hour
+	}
+}
+
 // AtLimit reports whether r says its bucket is spent at now (#4244): the
-// bucket has a reset time still ahead and the vendor reported it "limited" or
-// at 100% or more. A reading with no reset time, or one whose reset has
+// bucket has a reset time still ahead and the vendor reported it "limited",
+// "rejected" or at 100% or more. A reading with no reset time, or one whose reset has
 // passed, is never at its limit, so a plan episode ends at the reset with no
 // extra state.
+//
+// A bucket cannot reset later than one window after it was observed, so a
+// reading that claims to, or that was observed in the future, is malformed and
+// is not at its limit either: it must not hold stages on a paid key. The bound
+// is on ObservedAt rather than now, because a reset set years out would
+// otherwise count once now came within a window of it.
 func AtLimit(r Reading, now time.Time) bool {
-	if r.ResetsAt <= 0 || !time.Unix(r.ResetsAt, 0).After(now) {
+	if r.ResetsAt <= 0 {
 		return false
 	}
-	return r.Status == StatusLimited || r.Utilization >= fullUtilizationPct
+	resetsAt := time.Unix(r.ResetsAt, 0)
+	if !resetsAt.After(now) || r.ObservedAt.After(now.Add(resetSlack)) ||
+		resetsAt.After(r.ObservedAt.Add(bucketWindow(r.RateLimitType)+resetSlack)) {
+		return false
+	}
+	return r.Status == StatusLimited || r.Status == StatusRejected || r.Utilization >= fullUtilizationPct
 }
 
 // LimitedBuckets returns the readings at their limit at now (AtLimit),

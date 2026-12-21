@@ -29,8 +29,7 @@ type authCase struct {
 	spent     float64
 	exhausted bool
 	now       time.Time
-	// planLimits, when set, is the resolver's PlanLimits and the probe's
-	// plan source, as newAuthProbe wires one resolver for both (#4244).
+	// planLimits, when set, is the resolver's PlanLimits (#4244).
 	planLimits func(string, time.Time) []providerkey.PlanLimit
 }
 
@@ -67,9 +66,6 @@ func authProbeFor(t *testing.T, c authCase) adapterProbe {
 			return res.Describe(ledger, c.scope, provider, authRepo), c.scope
 		},
 		now: func() time.Time { return c.now },
-	}
-	if c.planLimits != nil {
-		p.auth.plan = res.PlanLimitFor
 	}
 	return p
 }
