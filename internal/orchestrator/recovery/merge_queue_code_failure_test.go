@@ -260,7 +260,8 @@ func TestIsMergeQueueBaseFailure_OnlyPrMerge(t *testing.T) {
 }
 
 // TestIsQueueCodeFailureText_SharedCorpus runs the corpus the extension's
-// isQueueCodeFailureRefusal also asserts, so both sides classify alike (#4288).
+// isQueueCodeFailureRefusal and isQueueConflictRefusal also assert, so both
+// sides classify alike (#4288, #4296).
 func TestIsQueueCodeFailureText_SharedCorpus(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "queue-refusal-corpus.json"))
 	if err != nil {
@@ -270,7 +271,8 @@ func TestIsQueueCodeFailureText_SharedCorpus(t *testing.T) {
 		Cases []struct {
 			ID          string `json:"id"`
 			Input       string `json:"input"`
-			CodeFailure bool   `json:"code_failure"`
+			CodeFailure *bool  `json:"code_failure"`
+			Conflict    *bool  `json:"conflict"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(data, &corpus); err != nil {
@@ -280,9 +282,21 @@ func TestIsQueueCodeFailureText_SharedCorpus(t *testing.T) {
 		t.Fatal("corpus has no cases")
 	}
 	for _, c := range corpus.Cases {
-		if got := IsQueueCodeFailureText(c.Input); got != c.CodeFailure {
-			t.Errorf("%s: IsQueueCodeFailureText = %v, want %v", c.ID, got, c.CodeFailure)
+		if c.CodeFailure == nil || c.Conflict == nil {
+			t.Errorf("%s: every case must state both code_failure and conflict", c.ID)
+			continue
 		}
+		if got := IsQueueCodeFailureText(c.Input); got != *c.CodeFailure {
+			t.Errorf("%s: IsQueueCodeFailureText = %v, want %v", c.ID, got, *c.CodeFailure)
+		}
+		if got := isQueueConflictText(c.Input); got != *c.Conflict {
+			t.Errorf("%s: isQueueConflictText = %v, want %v", c.ID, got, *c.Conflict)
+		}
+	}
+	conflict := "pr-merge refused: " + pmstages.ReasonMergeQueueFailed + ": " +
+		pmstages.MergeQueueConflictReason("main", 42, "DIRTY")
+	if !isQueueConflictText(conflict) {
+		t.Errorf("conflict builder output %q is not recognised", conflict)
 	}
 	// The builder's own output must be a corpus-shaped code failure.
 	built := pmstages.MergeQueueCodeFailureReason(pmstages.MergeGroupVerdict{Job: `a "quoted" job`, Step: "Test"})

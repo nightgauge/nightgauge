@@ -14,6 +14,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
+
 ## [0.8.14] - 2026-12-21
 
 ### Added
