@@ -14,6 +14,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Changed
+
+- `nightgauge followup materialize` files a run's unmatched follow-ups as one
+  issue, up to six records each, with every further record as its own part;
+  the filing cap counts that issue once. A review finding whose parent issue
+  is still open, and not an epic, blocked or owner-action, is appended to the
+  parent instead of filed. Feature-planning now names candidate files for its
+  out-of-scope follow-ups (#3992).
+
 ### Fixed
 
 - The VS Code extension no longer sends a merge-queue removal into conflict

@@ -71,6 +71,11 @@ type Filer interface {
 	// AppendPart appends rec to issue number as a new part (AppendPartToBody)
 	// and returns the part's label.
 	AppendPart(ctx context.Context, number int, rec discoveredwork.Record) (string, error)
+	// ParentAcceptsParts reports whether issue number is open and carries no
+	// foldExcludedLabels label, so a review producer's finding is appended to
+	// it as a part (#3992). A read error is false: the record is folded or
+	// filed as before.
+	ParentAcceptsParts(ctx context.Context, number int) bool
 }
 
 // Found is an issue FindByMarker found; the zero value is none.
@@ -106,7 +111,17 @@ const (
 
 // reviewProducer is the independent review's source stage
 // (internal/review). Only its records are suppressed.
-const reviewProducer = "producer:independent-review"
+const reviewProducer = producerPrefix + "independent-review"
+
+// producerPrefix starts every review producer's source stage
+// (discoveredwork's producer:<name> form). Only such a record is appended to
+// its own open parent (#3992): a feature-planning out-of-scope entry is work
+// the parent's plan excluded, so it never loops back into the parent.
+const producerPrefix = "producer:"
+
+// maxCombinedParts bounds the records one combined issue holds: the first
+// record and up to five appended parts (#3992).
+const maxCombinedParts = 6
 
 // ACUnmetStatus is pr-create's verdict status for an unmet criterion
 // (stages.ACUnmet); a test in stages pins the two together.
@@ -492,9 +507,15 @@ func CommentBody(rec discoveredwork.Record) string {
 // title, same first file) or exactly matching any open issue's title (#3711)
 // become a provenance comment, records duplicating an
 // earlier record of the same batch become one comment on the issue it files,
-// records with an open issue in the same subsystem are appended to it as a new
-// part (folded), and at most gate.Cap issues are created: the rest
-// are refused and a *filing.CapError is returned with the result.
+// a review producer's record (source stage producer:*) whose parent is open
+// and carries no foldExcludedLabels label is appended to the parent as a new
+// part, records with an open issue in the same subsystem are appended to it
+// as a new part (folded), and the rest are filed. Records of one run are
+// filed together, one issue per unit of at most maxCombinedParts: the first
+// record is the issue and each other is a part, reported folded with the new
+// issue's number (#3992). At most gate.Cap issues are created, each combined
+// issue counting once: the rest are refused and a *filing.CapError is
+// returned with the result.
 //
 // Before any of that, in either mode, a record from any producer is not filed
 // when its marker is in the parent's current body, whatever the criterion
@@ -664,36 +685,54 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			res.Items = append(res.Items, it)
 			continue
 		}
+		// fold appends rec to open issue num as a new part. Folding creates no
+		// issue, so the cap does not count it. A near-duplicate of a record
+		// this batch already folded into the same issue adds no second part
+		// (#3713). what names num in the detail ("#N" or "parent #N").
+		fold := func(num int, url, what string) error {
+			if o, ok := batchDuplicate(rec, folded[num], recs); ok {
+				it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, num, url
+				it.Detail = batchDupDetail(res.Items[o].ID)
+				if err := commentOnce(ctx, f, num, rec); err != nil {
+					return err
+				}
+				res.Items = append(res.Items, it)
+				return nil
+			}
+			part, err := f.AppendPart(ctx, num, rec)
+			if err != nil {
+				return fmt.Errorf("append %s to #%d: %w", rec.ID, num, err)
+			}
+			it.Outcome, it.IssueNumber, it.URL = OutcomeFolded, num, url
+			it.Detail = fmt.Sprintf("appended as Part %s of %s", part, what)
+			if part == "" {
+				it.Detail = "already a part of " + what
+			}
+			res.Items = append(res.Items, it)
+			recs[len(res.Items)-1] = rec
+			folded[num] = append(folded[num], len(res.Items)-1)
+			return nil
+		}
+		// A review producer's finding on a still-open parent belongs on the
+		// parent, which runs again (#3992). A feature-planning record never
+		// takes this path: it is work the parent's plan left out.
+		if strings.HasPrefix(rec.SourceStage, producerPrefix) && rec.IssueNumber > 0 &&
+			f.ParentAcceptsParts(ctx, rec.IssueNumber) {
+			if err := fold(rec.IssueNumber, "", fmt.Sprintf("parent #%d", rec.IssueNumber)); err != nil {
+				return res, err
+			}
+			continue
+		}
 		// Fold into an open issue in the same subsystem before filing a new
-		// one (#3278). Folding creates no issue, so the cap does not count it.
+		// one (#3278).
 		num, url, err := f.FindOpenInSubsystem(ctx, rec.IssueNumber, rec.CandidateTargetFiles, rec.SuggestedPriority)
 		if err != nil {
 			return res, fmt.Errorf("subsystem lookup for %s: %w", rec.ID, err)
 		}
 		if num != 0 {
-			// A near-duplicate of a record this batch already folded into the
-			// same issue adds no second part (#3713).
-			if o, ok := batchDuplicate(rec, folded[num], recs); ok {
-				it.Outcome, it.IssueNumber, it.URL = OutcomeDeduped, num, url
-				it.Detail = batchDupDetail(res.Items[o].ID)
-				if err := commentOnce(ctx, f, num, rec); err != nil {
-					return res, err
-				}
-				res.Items = append(res.Items, it)
-				continue
+			if err := fold(num, url, fmt.Sprintf("#%d", num)); err != nil {
+				return res, err
 			}
-			part, err := f.AppendPart(ctx, num, rec)
-			if err != nil {
-				return res, fmt.Errorf("append %s to #%d: %w", rec.ID, num, err)
-			}
-			it.Outcome, it.IssueNumber, it.URL = OutcomeFolded, num, url
-			it.Detail = fmt.Sprintf("appended as Part %s of #%d", part, num)
-			if part == "" {
-				it.Detail = fmt.Sprintf("already a part of #%d", num)
-			}
-			res.Items = append(res.Items, it)
-			recs[len(res.Items)-1] = rec
-			folded[num] = append(folded[num], len(res.Items)-1)
 			continue
 		}
 		res.Items = append(res.Items, it)
@@ -708,20 +747,41 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 		toCreate = append(toCreate, idx)
 	}
 
-	accepted, capErr := filing.ApplyCap(len(toCreate), gate.Cap)
-	for n, idx := range toCreate {
-		it := &res.Items[idx]
+	// A run's unmatched records are filed together, one issue per unit of at
+	// most maxCombinedParts, and the cap counts each issue once (#3992).
+	units := combineUnits(toCreate, recs)
+	accepted, capErr := filing.ApplyCap(len(units), gate.Cap)
+	for n, unit := range units {
 		if n >= accepted {
-			it.Outcome = OutcomeRefused
-			res.Refused++
+			for _, idx := range unit {
+				res.Items[idx].Outcome = OutcomeRefused
+				res.Refused++
+			}
 			continue
 		}
-		rec := recs[idx]
-		num, url, err := f.CreateIssue(ctx, rec.Summary, Body(rec), rec.SuggestedType, rec.SuggestedPriority, rec.SuggestedSize)
-		if err != nil {
-			return res, fmt.Errorf("create issue for %s: %w", rec.ID, err)
+		first := recs[unit[0]]
+		body := Body(first)
+		// parts[i] is item i's part label, "" for the first record and for a
+		// record whose marker the body already carries.
+		parts := make([]string, len(unit))
+		for i, idx := range unit[1:] {
+			body, parts[i+1], _ = AppendPartToBody(body, recs[idx])
 		}
-		it.Outcome, it.IssueNumber, it.URL = OutcomeFiled, num, url
+		num, url, err := f.CreateIssue(ctx, first.Summary, body, first.SuggestedType, first.SuggestedPriority, first.SuggestedSize)
+		if err != nil {
+			return res, fmt.Errorf("create issue for %s: %w", first.ID, err)
+		}
+		for i, idx := range unit {
+			it := &res.Items[idx]
+			it.Outcome, it.IssueNumber, it.URL = OutcomeFiled, num, url
+			if i > 0 {
+				it.Outcome = OutcomeFolded
+				it.Detail = fmt.Sprintf("combined as Part %s of #%d", parts[i], num)
+				if parts[i] == "" {
+					it.Detail = fmt.Sprintf("already a part of #%d", num)
+				}
+			}
+		}
 	}
 	for idx := range res.Items {
 		o, ok := batchDup[idx]
@@ -729,7 +789,8 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			continue
 		}
 		it, orig := &res.Items[idx], res.Items[o]
-		if orig.Outcome != OutcomeFiled {
+		// The original was filed, or combined into an issue this run filed.
+		if orig.Outcome != OutcomeFiled && orig.Outcome != OutcomeFolded {
 			// The original was refused by the cap: the duplicate stays in the
 			// capture with it, and is not counted against the cap again.
 			it.Outcome = OutcomeRefused
@@ -800,6 +861,43 @@ func TitleSimilarity(a, b string) float64 {
 		return 0
 	}
 	return float64(inter) / float64(union)
+}
+
+// combineUnits groups the queued items idxs into filing units (#3992). Items
+// sharing a non-empty run id form one group, placed where its first item is;
+// an item with no run id is a unit of its own. A group is ordered most urgent
+// first (stable on ties), so the issue's priority is its most urgent record's,
+// and split into units of at most maxCombinedParts.
+func combineUnits(idxs []int, recs map[int]discoveredwork.Record) [][]int {
+	var groups [][]int
+	byRun := map[string]int{} // run id -> index into groups
+	for _, idx := range idxs {
+		run := runIDOf(recs[idx])
+		if run == "" {
+			groups = append(groups, []int{idx})
+			continue
+		}
+		g, ok := byRun[run]
+		if !ok {
+			g = len(groups)
+			byRun[run] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], idx)
+	}
+	var units [][]int
+	for _, g := range groups {
+		sort.SliceStable(g, func(a, b int) bool {
+			return priorityOrder[filing.PriorityToBoardOption(recs[g[a]].SuggestedPriority)] <
+				priorityOrder[filing.PriorityToBoardOption(recs[g[b]].SuggestedPriority)]
+		})
+		for len(g) > maxCombinedParts {
+			units = append(units, g[:maxCombinedParts])
+			g = g[maxCombinedParts:]
+		}
+		units = append(units, g)
+	}
+	return units
 }
 
 // batchDupDetail is the detail of an item deduped onto an earlier record of
@@ -1148,16 +1246,24 @@ func Outranks(priority, board string) bool {
 }
 
 func foldExcluded(c SubsystemCandidate) bool {
-	for _, l := range c.Labels {
+	if hasFoldExcludedLabel(c.Labels) {
+		return true
+	}
+	switch strings.ToLower(strings.Join(strings.Fields(c.BoardStatus), " ")) {
+	case "in progress", "in review", "done":
+		return true
+	}
+	return false
+}
+
+// hasFoldExcludedLabel reports whether labels carry a foldExcludedLabels label.
+func hasFoldExcludedLabel(labels []string) bool {
+	for _, l := range labels {
 		for _, x := range foldExcludedLabels {
 			if strings.EqualFold(l, x) {
 				return true
 			}
 		}
-	}
-	switch strings.ToLower(strings.Join(strings.Fields(c.BoardStatus), " ")) {
-	case "in progress", "in review", "done":
-		return true
 	}
 	return false
 }
