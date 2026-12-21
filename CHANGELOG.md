@@ -14,6 +14,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+## [0.8.14] - 2026-12-21
+
 ### Added
 
 - `hooks.allow_branch_force_delete: true` in your machine-tier config
@@ -23,13 +25,42 @@ changelog, and the release workflow refuses a tag that does not.
   and `reset --hard`, `clean -f`, `checkout .`, `worktree remove --force` and
   `update-ref -d` stay blocked with it on (#4284).
 
-### Security
+### Changed
 
-- An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
-  repository's MCP server config references it as `{env:NAME}`. Only the
-  operator's part of the per-run config, such as an endpoint's API key, can
-  keep one; a repository MCP server that relied on such a reference now sees
-  it unset (#4261).
+- Resolving a workspace root no longer runs `git config` again for a directory
+  it has already checked: each directory's origin owner is looked up once per
+  process, so repeated workspace-store lookups under a sibling manifest spawn
+  no git.
+- The Claude plugin's version is now 1.29.9, because skill files changed after
+  0.8.13 (#4281), so installed plugins receive the corrected table.
+
+- The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
+  the version-downgrade gate parses versions with a package-local parser
+  fuzz-tested against the library, cutting 40,964 stripped bytes (#4278).
+- pr-merge in this repository now waits up to 30 minutes for CI instead of
+  10, so a slow but passing `Go build & test` job no longer parks the pull
+  request In review with `ci-wait-timeout` (#4275).
+
+- **The stored provider key's default `use_for.adapters` now include the `claude`
+  CLI adapter** (`[claude, claude-sdk]`), superseding the `[claude-sdk]`-only
+  default the #4225 entry above describes before any release shipped it. The new
+  `enabled` toggle is what keeps a stored key out of runs; a scope that lists
+  adapters explicitly still withholds the key from an adapter left out (#4232).
+- **Fewer git processes per stage and per test fixture.** The post-stage size measurement
+  reuses its merge-base while HEAD and the base ref are unchanged, and test fixtures write
+  repository config without spawning `git config`. The orchestrator suite starts 20908 git
+  processes instead of 23191.
+
+- **OpenCode stage configs drop 13 redundant line-continuation denies.** A
+  continued-line deny for a verb prefix such as `*trunc\` is no longer emitted
+  when a shorter suffix (`*c\`) already denies every line it would. This frees
+  about 0.7 KiB of the `OPENCODE_CONFIG_CONTENT` budget; the set of refused
+  commands is unchanged (#4171).
+- **An aborted IPC call now stops its Go handler.** When an extension call is
+  aborted, the extension sends the backend a new `ipc.cancel` request naming
+  it. The backend cancels that handler's context and writes no response for it,
+  so an abandoned `platform.healthCheck` stops its HTTP request instead of
+  running to completion. An unknown or finished id is a no-op (#4138).
 
 ### Fixed
 
@@ -87,24 +118,6 @@ changelog, and the release workflow refuses a tag that does not.
   (#4264).
 - The skill configuration table now documents `pr.ci_check_timeout` in seconds,
   unset by default, matching the code; it said minutes with a default of 10 (#4281).
-
-### Changed
-
-- Resolving a workspace root no longer runs `git config` again for a directory
-  it has already checked: each directory's origin owner is looked up once per
-  process, so repeated workspace-store lookups under a sibling manifest spawn
-  no git.
-- The Claude plugin's version is now 1.29.9, because skill files changed after
-  0.8.13 (#4281), so installed plugins receive the corrected table.
-
-- The linux/amd64 release CLI no longer links `github.com/Masterminds/semver/v3`:
-  the version-downgrade gate parses versions with a package-local parser
-  fuzz-tested against the library, cutting 40,964 stripped bytes (#4278).
-- pr-merge in this repository now waits up to 30 minutes for CI instead of
-  10, so a slow but passing `Go build & test` job no longer parks the pull
-  request In review with `ci-wait-timeout` (#4275).
-
-### Fixed
 
 - pr-merge now reads commit statuses (such as `cla`) by their context and
   state. Before, it saw them as unnamed checks still running, so a failing
@@ -206,20 +219,6 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   answers unmet, and `test-` prefixed scripts such as `scripts/test-vt-scan.sh` are now
   recognised as test files (#4219).
 
-### Changed
-
-- **The stored provider key's default `use_for.adapters` now include the `claude`
-  CLI adapter** (`[claude, claude-sdk]`), superseding the `[claude-sdk]`-only
-  default the #4225 entry above describes before any release shipped it. The new
-  `enabled` toggle is what keeps a stored key out of runs; a scope that lists
-  adapters explicitly still withholds the key from an adapter left out (#4232).
-- **Fewer git processes per stage and per test fixture.** The post-stage size measurement
-  reuses its merge-base while HEAD and the base ref are unchanged, and test fixtures write
-  repository config without spawning `git config`. The orchestrator suite starts 20908 git
-  processes instead of 23191.
-
-### Fixed
-
 - **The VirusTotal scan refreshes a known file by re-uploading it** (#4213). On the v0.8.13
   scan VirusTotal accepted `POST /files/{sha256}/analyse` for five unchanged VSIX text files
   and never ran it, so those files could not be judged. A stale known file and a first-sight
@@ -317,21 +316,6 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   and preview names included, are now denied when their command names the bin
   dir, at runtime and in OpenCode configs (#4164).
 
-### Changed
-
-- **OpenCode stage configs drop 13 redundant line-continuation denies.** A
-  continued-line deny for a verb prefix such as `*trunc\` is no longer emitted
-  when a shorter suffix (`*c\`) already denies every line it would. This frees
-  about 0.7 KiB of the `OPENCODE_CONFIG_CONTENT` budget; the set of refused
-  commands is unchanged (#4171).
-- **An aborted IPC call now stops its Go handler.** When an extension call is
-  aborted, the extension sends the backend a new `ipc.cancel` request naming
-  it. The backend cancels that handler's context and writes no response for it,
-  so an abandoned `platform.healthCheck` stops its HTTP request instead of
-  running to completion. An unknown or finished id is a no-op (#4138).
-
-### Fixed
-
 - **Stages run by the VS Code extension now receive the stored provider key.**
   The provider-key gate saw no adapter for extension-run stages, so a scoped,
   stored Anthropic key was never granted and nothing said so. The gate now
@@ -358,6 +342,14 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   file.** `printf 'cp x DIR/gh' | perl -n run.pl` and `perl -p run.pl < f` no
   longer pass when the script can run its input: the loop, set on the command
   line or by the script's `#!` line, is judged as an `-e` loop is (#4160).
+
+### Security
+
+- An OpenCode stage no longer keeps a `NIGHTGAUGE_*` variable because a
+  repository's MCP server config references it as `{env:NAME}`. Only the
+  operator's part of the per-run config, such as an endpoint's API key, can
+  keep one; a repository MCP server that relied on such a reference now sees
+  it unset (#4261).
 
 ## [0.8.13] - 2026-12-16
 
