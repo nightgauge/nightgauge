@@ -54,8 +54,13 @@ export const SurvivalRecordSchema = z.object({
   verdict: SurvivalVerdictSchema,
   /** When finalized (RFC3339) */
   observed_at: z.string().optional(),
-  /** One of the reverts-commit / ancestry-ci-failure / window-elapsed-* evidence strings */
+  /**
+   * One of the reverts-commit / ancestry-ci-failure / window-elapsed-* /
+   * merge-commit-unresolvable evidence strings
+   */
   evidence: z.string().optional(),
+  /** Specifics behind `evidence`; names the commit for merge-commit-unresolvable (#4065) */
+  evidence_detail: z.string().optional(),
 });
 export type SurvivalRecord = z.infer<typeof SurvivalRecordSchema>;
 

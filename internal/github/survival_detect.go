@@ -3,7 +3,13 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/intelligence/survival"
@@ -36,6 +42,10 @@ func NewSurvivalDetector() *SurvivalDetector { return &SurvivalDetector{} }
 // Observe implements survival.Detector. Revert detection takes precedence over
 // breakage (it is the higher-confidence signal); both are best-effort and any
 // transport error is returned so the sweep leaves the record pending.
+//
+// When the forge says the base branch or the merge commit does not exist, no
+// retry can succeed, so the default branch decides instead (#4065): see
+// observeWithoutBase.
 func (d *SurvivalDetector) Observe(ctx context.Context, rec survival.Record) (survival.Observation, error) {
 	owner, repo, ok := splitSurvivalRepo(rec.Repo)
 	if !ok {
@@ -46,6 +56,137 @@ func (d *SurvivalDetector) Observe(ctx context.Context, rec survival.Record) (su
 		base = survival.DefaultBaseRef
 	}
 
+	obs, err := d.observeOn(ctx, owner, repo, base, rec)
+	var missing *refMissingError
+	if errors.As(err, &missing) {
+		return d.observeWithoutBase(ctx, owner, repo, base, rec, missing)
+	}
+	return obs, err
+}
+
+// refMissingError marks a 404/422 on a lookup of the record's own base branch or
+// merge commit: the forge answered, and the ref is not there. isBase says which
+// of the two was missing.
+type refMissingError struct {
+	isBase bool
+	err    error
+}
+
+func (e *refMissingError) Error() string { return e.err.Error() }
+func (e *refMissingError) Unwrap() error { return e.err }
+
+// markRefMissing wraps err in a refMissingError when it is a 404/422 answer, and
+// returns every other error (and nil) unchanged.
+func markRefMissing(err error, isBase bool) error {
+	if !ghRefNotFound(err) {
+		return err
+	}
+	return &refMissingError{isBase: isBase, err: err}
+}
+
+// ghRefNotFound reports whether the forge answered that a ref does not exist.
+// GitHub uses 404 for a missing branch and 422 for an unknown SHA.
+func ghRefNotFound(err error) bool {
+	status := ghHTTPStatus(err)
+	return status == http.StatusNotFound || status == http.StatusUnprocessableEntity
+}
+
+// fullSHARE matches a full SHA-1 or SHA-256 commit id.
+var fullSHARE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+var ghHTTPStatusRE = regexp.MustCompile(`\(HTTP (\d{3})\)`)
+
+// ghHTTPStatus extracts the HTTP status `gh api` reports on stderr, e.g.
+// "gh: Not Found (HTTP 404)". err.Error() is only "exit status 1". Returns 0
+// when err carries no status (network failure, gated call, cancelled context).
+func ghHTTPStatus(err error) int {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return 0
+	}
+	m := ghHTTPStatusRE.FindSubmatch(ee.Stderr)
+	if m == nil {
+		return 0
+	}
+	status, _ := strconv.Atoi(string(m[1]))
+	return status
+}
+
+// observeWithoutBase decides a record whose base branch or merge commit the
+// forge reports missing. A commit that did reach the default branch is observed
+// there; one that did not is reported CommitUnresolvable, which finalizes the
+// record.
+//
+// That verdict is permanent, and GitHub also answers 404 for a repository the
+// token cannot read, so the default branch's head must resolve first. Anything
+// short of a definite answer is returned as an error and retried.
+func (d *SurvivalDetector) observeWithoutBase(ctx context.Context, owner, repo, base string, rec survival.Record, missing *refMissingError) (survival.Observation, error) {
+	out, err := survivalExecGh(ctx, "api", fmt.Sprintf("repos/%s/%s", owner, repo), "--jq", ".default_branch")
+	if err != nil {
+		return survival.Observation{}, fmt.Errorf("survival detect: resolve default branch: %w", err)
+	}
+	def := strings.TrimSpace(string(out))
+	if def == "" || def == "null" {
+		return survival.Observation{}, fmt.Errorf("survival detect: %s/%s reports no default branch", owner, repo)
+	}
+	defSHA, err := d.refSHA(ctx, owner, repo, def)
+	if err != nil {
+		return survival.Observation{}, err
+	}
+	if defSHA == "" {
+		return survival.Observation{}, fmt.Errorf("survival detect: default branch %q has no head commit", def)
+	}
+	if missing.isBase && base == def {
+		// Reported missing, then resolved: the forge contradicts itself.
+		return survival.Observation{}, missing
+	}
+
+	reachable, err := d.reachableFrom(ctx, owner, repo, def, rec.MergeCommitSHA)
+	if err != nil {
+		return survival.Observation{}, err
+	}
+	if !reachable {
+		return survival.Observation{
+			CommitUnresolvable: true,
+			UnresolvableDetail: fmt.Sprintf("merge commit %s cannot be resolved on base branch %q and is not on default branch %q",
+				rec.MergeCommitSHA, base, def),
+		}, nil
+	}
+	if base == def {
+		return survival.Observation{}, missing
+	}
+	return d.observeOn(ctx, owner, repo, def, rec)
+}
+
+// reachableFrom reports whether sha is in branch's history. A SHA the forge does
+// not know is not; any other failure or unrecognised answer is an error. So is a
+// malformed SHA: its 404 would describe the bad request, not a missing commit.
+func (d *SurvivalDetector) reachableFrom(ctx context.Context, owner, repo, branch, sha string) (bool, error) {
+	if !fullSHARE.MatchString(sha) {
+		return false, fmt.Errorf("survival detect: malformed merge commit SHA %q", sha)
+	}
+	out, err := survivalExecGh(ctx, "api",
+		fmt.Sprintf("repos/%s/%s/compare/%s...%s?per_page=1", owner, repo, url.PathEscape(branch), sha),
+		"--jq", ".status")
+	if err != nil {
+		if ghRefNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("survival detect: compare %s with %q: %w", shortSHA(sha), branch, err)
+	}
+	// The status describes sha relative to branch.
+	switch status := strings.TrimSpace(string(out)); status {
+	case "behind", "identical":
+		return true, nil
+	case "ahead", "diverged":
+		return false, nil
+	default:
+		return false, fmt.Errorf("survival detect: compare %s with %q: unexpected status %q", shortSHA(sha), branch, status)
+	}
+}
+
+// observeOn runs revert and breakage detection against one branch.
+func (d *SurvivalDetector) observeOn(ctx context.Context, owner, repo, base string, rec survival.Record) (survival.Observation, error) {
 	// --- Revert detection (primary) ------------------------------------------
 	revertSHA, err := d.findRevert(ctx, owner, repo, base, rec.MergeCommitSHA, rec.MergedAt)
 	if err != nil {
@@ -76,7 +217,7 @@ func (d *SurvivalDetector) findRevert(ctx context.Context, owner, repo, base, me
 	}
 	out, err := survivalExecGh(ctx, args...)
 	if err != nil {
-		return "", fmt.Errorf("survival detect: list commits: %w", err)
+		return "", markRefMissing(fmt.Errorf("survival detect: list commits on %q: %w", base, err), true)
 	}
 	var commits []struct {
 		SHA    string `json:"sha"`
@@ -107,7 +248,7 @@ func (d *SurvivalDetector) findRevert(ctx context.Context, owner, repo, base, me
 func (d *SurvivalDetector) findAncestryBreakage(ctx context.Context, owner, repo, base, mergeSHA string) (bool, string, error) {
 	headSHA, err := d.refSHA(ctx, owner, repo, base)
 	if err != nil {
-		return false, "", err
+		return false, "", markRefMissing(err, true)
 	}
 	// No descendant yet (HEAD is the merge itself) → cannot attribute breakage.
 	if headSHA == "" || headSHA == mergeSHA {
@@ -116,7 +257,7 @@ func (d *SurvivalDetector) findAncestryBreakage(ctx context.Context, owner, repo
 
 	baselineSuccess, err := d.successChecks(ctx, owner, repo, mergeSHA)
 	if err != nil {
-		return false, "", err
+		return false, "", markRefMissing(err, false)
 	}
 	// No green-at-merge baseline → cannot prove the merge introduced anything.
 	if len(baselineSuccess) == 0 {
