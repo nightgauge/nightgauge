@@ -33,6 +33,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- "Retry after fix" on a parked card now re-dispatches an issue left in "In review":
+  the next scan moves it back to Ready once and the run resumes at pr-merge, whatever
+  its PR's merge state. A new failure or the issue leaving "In review" drops the retry.
+
 - The release CLI no longer links `archive/tar` or `archive/zip`, which cuts
   147,455 bytes from the stripped linux/amd64 binary. The bin-dir guard's
   `tar -P` and `unzip -:` checks read member names with package-local listers
