@@ -64,6 +64,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A merge-queue code failure whose job or step is named after a conflict
+  (`job "resolve conflict"`) no longer reroutes to conflict recovery and
+  re-dispatches feature-dev against a conflict that does not exist. Conflict
+  recovery now reads each field's reason head, before any quoted PR-authored
+  name, and a non-conflict merge-queue refusal or a `failed-ci-checks` punt
+  (whose check name arrives unquoted) never matches it (#4297).
+
 - `internal/state` tests now run with an isolated HOME and machine-state root, so
   the `LiveIssueHolder` tests no longer leave serve lease locks in the
   operator's `<STATE>/serve` (#4302).

@@ -543,3 +543,88 @@ func TestAction_ConflictRecoveryLoop_NonQueueNoContext_StillEscalates(t *testing
 		t.Errorf("res = %+v, want the missing-context escalation", res)
 	}
 }
+
+// TestAction_ConflictRecoveryLoop_PRAuthoredNamesCannotForgeConflict (#4297):
+// a merge-group code failure whose PR-authored job or step names a conflict is
+// a code failure, not a conflict, and routes to merge-queue-code-failure.
+func TestAction_ConflictRecoveryLoop_PRAuthoredNamesCannotForgeConflict(t *testing.T) {
+	a := NewConflictRecoveryLoop(2)
+	refusal := "pr-merge refused: " + pmstages.MergeQueueCodeFailureReason(pmstages.MergeGroupVerdict{
+		Job: "resolve conflict", Step: "merge conflict with main",
+	})
+	quoted := StageFailure{
+		Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 99, PRNumber: 42,
+		Reason:     "PR #42 is not MERGED (state=OPEN, mergeStateStatus=UNKNOWN)",
+		Evidence:   []string{"pr=42", `job "resolve conflict"`},
+		StageError: refusal,
+	}
+	if a.Matches(quoted) {
+		t.Error("a quoted job/step name must not make a code failure a conflict")
+	}
+	var first string
+	for _, act := range Default("", nil, nil).Actions() {
+		if act.Matches(quoted) {
+			first = act.Name()
+			break
+		}
+	}
+	if first != "merge-queue-code-failure" {
+		t.Errorf("merge-group code failure must route to merge-queue-code-failure, got %q", first)
+	}
+
+	unquoted := quoted
+	unquoted.Evidence = []string{"pr=42", "failed job: resolve conflict"}
+	if a.Matches(unquoted) {
+		t.Error("a non-conflict merge-queue refusal is authoritative over unquoted conflict text")
+	}
+	for _, act := range Default("", nil, nil).Actions() {
+		if act.Matches(unquoted) {
+			if act.Name() != "merge-queue-code-failure" {
+				t.Errorf("unquoted case must route to merge-queue-code-failure, got %q", act.Name())
+			}
+			break
+		}
+	}
+	asEvidence := queueConflictFailure("/x")
+	asEvidence.Evidence, asEvidence.StageError = []string{asEvidence.StageError}, ""
+	if !a.Matches(asEvidence) {
+		t.Error("queue conflict refusal must match when carried in Evidence")
+	}
+
+	nonQueue := StageFailure{
+		Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 99,
+		Reason:   `check "resolve conflict" failed`,
+		Evidence: []string{`step "conflict scan" failed`},
+	}
+	if a.Matches(nonQueue) {
+		t.Error("a conflict token only inside a quoted name must not match")
+	}
+
+	failedCheck := StageFailure{
+		Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 99,
+		Reason: pmstages.ReasonFailedChecks + ": resolve conflict",
+	}
+	if a.Matches(failedCheck) {
+		t.Error("a failed-ci-checks punt whose check name says conflict must not match")
+	}
+	failedCheck.Reason, failedCheck.StageError = "PR #42 is not MERGED", "pr-merge refused: "+pmstages.ReasonFailedChecks+": merge conflict check"
+	if a.Matches(failedCheck) {
+		t.Error("a failed-ci-checks punt in StageError must not match")
+	}
+
+	for _, reason := range []string{
+		"PR #100 still not mergeable after conflict resolution (status: CONFLICTING)",
+		"conflict in a.go",
+	} {
+		f := StageFailure{Stage: state.StagePRMerge, GateKind: gates.KindNoOp, Workspace: "/ws", IssueNumber: 99, Reason: reason}
+		if !a.Matches(f) {
+			t.Errorf("rebase conflict reason %q must still match", reason)
+		}
+	}
+	if !isQueueConflictText(queueConflictFailure("/x").StageError) {
+		t.Error("isQueueConflictText must accept the genuine queue conflict refusal")
+	}
+	if isQueueConflictText(refusal) {
+		t.Error("isQueueConflictText must reject a code failure naming a conflict in quotes")
+	}
+}
