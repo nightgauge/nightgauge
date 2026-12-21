@@ -9,16 +9,7 @@ and this project adheres to
 
 ## [Unreleased]
 
-### Fixed
-
-- **A merge-queue job named after a refusal token no longer changes how the
-  refusal is routed.** The extension decides whether to run `pr-stage recover`
-  from the refusal's text before the first quoted job or step name (#4288).
-
-- **A resumed run no longer stops on work an earlier run left uncommitted.**
-  When the branch has no commits of its own, the base refresh stashes the
-  overlapping uncommitted work (find it with `git stash list`), logs the stash
-  and the paths, and the run continues (#3669).
+## [0.8.14] - 2026-12-21
 
 ### Changed
 
@@ -30,6 +21,17 @@ and this project adheres to
 - **A timed-out IPC call now stops its Go handler too.** When an extension call
   times out, the extension sends the same `ipc.cancel`, so the backend stops the
   handler instead of running it to completion (#4167).
+
+### Fixed
+
+- **A merge-queue job named after a refusal token no longer changes how the
+  refusal is routed.** The extension decides whether to run `pr-stage recover`
+  from the refusal's text before the first quoted job or step name (#4288).
+
+- **A resumed run no longer stops on work an earlier run left uncommitted.**
+  When the branch has no commits of its own, the base refresh stashes the
+  overlapping uncommitted work (find it with `git stash list`), logs the stash
+  and the paths, and the run continues (#3669).
 
 ## [0.8.13] - 2026-12-16
 
