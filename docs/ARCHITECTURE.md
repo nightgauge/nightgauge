@@ -2373,6 +2373,20 @@ The Go binary reads `platform.*` configuration from
 | `platform.enabled`               | Master kill switch — disables all platform IPC |
 | `platform.connection_timeout_ms` | Timeout for each platform API call             |
 
+Every request the binary's platform client (`internal/platform`) sends names the
+client that sent it, including the calls it proxies for the extension:
+
+| Header                        | Value                                                              |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `X-Nightgauge-Client-Version` | The version `nightgauge --version` prints; `dev` if it is unusable |
+| `X-Nightgauge-Client-Kind`    | `cli`                                                              |
+
+`setClientHeaders` in `internal/platform/request.go` sets both, for hand-written
+requests and for the generated OpenAPI client, after any headers the caller set,
+so a caller cannot replace them. The root command supplies the version once at
+startup. A development build sends the module version Go stamped into it, or
+`dev+<revision>` or `dev` when Go stamped none.
+
 Most platform calls are proxied through the Go binary via IPC, but the extension
 sends some requests itself. Its stream and heartbeat requests, and any health
 check it sends directly, carry two headers from
@@ -2384,8 +2398,8 @@ check it sends directly, carry two headers from
 | `X-Nightgauge-Client-Kind`    | `vscode`                                                                                                    |
 
 Only requests to the configured platform API use the helper. The online check
-normally goes through the Go binary, so it does not carry the extension's
-headers. See
+normally goes through the Go binary, so it carries the binary's values instead.
+See
 [CONFIGURATION.md](./CONFIGURATION.md#platform-configuration) for the full
 schema and [GO_ARCHITECTURE.md](./GO_ARCHITECTURE.md) for the Go module design.
 

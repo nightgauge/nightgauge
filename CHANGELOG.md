@@ -16,11 +16,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- The Go binary names itself on every request its platform client sends:
+  `X-Nightgauge-Client-Version` carries the version `nightgauge --version`
+  prints and `X-Nightgauge-Client-Kind` is `cli` (#4318).
 - The VS Code extension names itself on its platform stream and heartbeat
   requests, and on any health check it sends directly:
   `X-Nightgauge-Client-Version` carries the extension's version and
   `X-Nightgauge-Client-Kind` is `vscode`. The online check normally goes
-  through the Go binary, which does not send them yet (#4329).
+  through the Go binary, which sends its own (#4329).
 
 ## [0.8.14] - 2026-12-21
 
