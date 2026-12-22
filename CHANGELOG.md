@@ -27,6 +27,11 @@ changelog, and the release workflow refuses a tag that does not.
   with each batch. They cannot replace `Authorization` or `Content-Type`
   (#4330).
 
+### Changed
+
+- The VS Code host smoke tier now runs VS Code 1.151.1, up from 1.151.0, the
+  latest stable release the weekly pin-drift check reported.
+
 ### Fixed
 
 - The OpenCode installer pin matches what `https://opencode.ai/v2/install`
