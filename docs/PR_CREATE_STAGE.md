@@ -362,6 +362,18 @@ A missing token is `unmet` only when the clause names a diffed file. With no
 diffed file named, the clause is skipped, because it may be about something
 the diff does not hold.
 
+A span made of one command word and one or more flags (`unzip -d`) is also
+matched with arguments in between (#3901): `unzip -o /tmp/a.zip -d dir` holds
+it, because the command word and, later on the same line, each flag appear as
+separate words, in any flag order. A flag written with a value counts
+(`--depth=1` holds `git --depth`). A `|`, `;` or `&&` ends the command, so
+`unzip a.zip && tar -d x` does not hold it. The rule reads words, not shell
+syntax: a comment that holds the words counts, and a separator inside a quoted
+argument also ends the command. It is tried only after the literal match fails,
+and never for a removal, a kept-text check or a clause with a negative (such
+as "no", "not", "never", "without", "stops", "instead of"). A span with two command words
+(`git grep -l`) is always matched literally.
+
 A `name: value` span on a Go file is also matched as a composite-literal
 field (#3424): it is met when an added line sets field `name` to `value`,
 keyed (`name: value`) or positional, the position taken from the struct
