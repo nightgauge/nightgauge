@@ -39,7 +39,7 @@ import (
 const SkillOverlaysSchemaVersion = 1
 
 // OverlayBudgetBytes is the per-fragment size budget (ADR-001 of #80): the
-// largest vetted fragment (claude-fable-5-1, 4183 B) plus ~10% headroom.
+// largest vetted fragment (claude-fable-5-2, 4183 B) plus ~10% headroom.
 const OverlayBudgetBytes = 4608
 
 // purityBlocking makes base-skill-purity findings fail the gate. False until

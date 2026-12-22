@@ -38,17 +38,17 @@ describe("frontier mode resolves the fable ceiling to the CURRENT band leader (#
   // one generation behind and nothing failed, because a stale id is still a
   // valid string. Asserting the band alone would reproduce that blindness.
   it.each(["feature-planning", "feature-dev"] as const)(
-    "%s escalates to fable, and fable is claude-fable-5-1",
+    "%s escalates to fable, and fable is claude-fable-5-2",
     (stage) => {
       expect(getRoutedTierEnvelope("frontier", stage).ceiling).toBe("fable");
-      expect(getModelDescriptor("fable", "anthropic")?.id).toBe("claude-fable-5-1");
+      expect(getModelDescriptor("fable", "anthropic")?.id).toBe("claude-fable-5-2");
     }
   );
 
   it("claude-fable-5 is deprecated behind it, not deleted", () => {
     const superseded = getModelDescriptor("claude-fable-5");
     expect(superseded?.deprecated).toBe(true);
-    expect(superseded?.replacement).toBe("claude-fable-5-1");
+    expect(superseded?.replacement).toBe("claude-fable-5-2");
   });
 
   it("non-reasoning stages still cap at opus — frontier does not pay fable rates for plumbing", () => {

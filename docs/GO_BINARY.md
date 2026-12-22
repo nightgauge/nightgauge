@@ -5791,13 +5791,20 @@ Each due record (window elapsed) is finalized deterministically:
 | `reverted`   | a `This reverts commit <sha>` commit on the base branch                                     | negative (proven)           |
 | `broke`      | an ancestry-correlated main-CI failure (descendant of the merge **and** green at the merge) | negative (proven)           |
 | `survived`   | window elapsed, no revert/breakage observed                                                 | weak-positive               |
-| `unobserved` | never re-observed by `2 × window` (e.g. low-traffic repo)                                   | **none** — never `survived` |
+| `unobserved` | never re-observed by `2 × window` (e.g. low-traffic repo), or merge commit unresolvable     | **none** — never `survived` |
 
 Negative evidence (`reverted`/`broke`) is acted on immediately, regardless of the
 window; the positive path is window-gated and ages out to `unobserved` past
 `2 × window` so unexercised code is never miscounted as survived. Detection never
 treats "main is red" as proof on its own. Window default: 7 days
 (`pipeline.survival.window_days`).
+
+When the forge reports the base branch or the merge commit missing (404/422), the
+sweep checks the default branch instead (#4065). A commit that reached it is
+observed there. One that did not, such as a PR merged into a since-deleted epic
+branch, finalizes `unobserved` at once with `evidence: merge-commit-unresolvable`,
+and `evidence_detail` names the commit. Any other failure, including a repository
+the token cannot read, counts as an error and leaves the record pending.
 
 ### Intelligence Subcommands
 
@@ -9180,7 +9187,7 @@ adapter's warning and notices go to stderr.
 | `schema_version` | Output version (`1.3`); a caller refuses an unknown major version                                         |
 | `config_content` | `OPENCODE_CONFIG_CONTENT`, the per-run OpenCode config                                                    |
 | `env`            | Every variable the spawn sets from the run, the config included; no secret                                |
-| `env_withhold`   | The inherited variables the spawn must not get: every one in `names`, and every one starting with one of `prefixes` that is not in `keep`; remove them before adding `env` |
+| `env_withhold`   | The inherited variables the spawn must not get: every one in `names`, and every one starting with one of `prefixes` that is not in `keep`; remove them before adding `env`. `names` includes every credential in the verb's environment the stage credential allowlist withholds, less those the operator's part of the config (not a repository MCP server) references as `{env:NAME}` and those in `NIGHTGAUGE_STAGE_ENV_ALLOW` |
 | `plugin_dir`     | Where OpenCode loads the run's plugins from                                                               |
 | `run_dir`        | The run's private root                                                                                    |
 | `non_loopback`   | `false` only for a declared model server on this machine; `true` elsewhere and for any hosted provider    |

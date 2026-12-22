@@ -14,8 +14,43 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- A stored provider key can stand in for the subscription instead of replacing
+  it (#4244). With `provider.<name>.api_key.prefer: subscription`, stages run on
+  the adapter's login; with `on_plan_exhausted: use_key` they get the stored
+  key while a subscription plan bucket is at its usage limit, under the key's
+  usual scope, toggle, expiry and budget, and return to the subscription when
+  the bucket resets. The run record says `provider_key_reason: plan_exhausted`
+  for those stages, and `nightgauge doctor --adapters` shows `prefer`,
+  `on_plan_exhausted` and the current plan episode. Both default to today's
+  behaviour (`prefer: key`, `on_plan_exhausted: wait`). A plan reading whose
+  reset time is further out than its bucket's window is ignored, so a malformed
+  reading cannot keep stages on the paid key. Autonomous mode still pauses new
+  dispatch after an account-wide plan rejection; the key then serves only runs
+  already in flight and runs started by hand. The limit is read from the
+  account's rate-limit store, which the Claude statusline hook and stages the
+  scheduler runs through the VS Code extension write.
+- **The four Claude bands are priced and adapted for the current models.**
+  The Claude CLI already runs its newest model for `opus`, `sonnet`, `haiku`
+  and `fable`; the registry now matches it with Claude Opus 5.6 ($4/$20 per
+  MTok), Sonnet 5.6 ($2/$10), Haiku 5.5 ($0.10/$0.50) and Fable 5.2 ($8/$40).
+  The models they replace stay registered, so past runs keep their prices.
+  - Opus 5.6 and Sonnet 5.6 declare the vendor's effort default, `medium`. The
+    built-in stage efforts are unchanged.
+  - Haiku now has an effort axis, so an effort you configure reaches its
+    stages. A Haiku 5.5 request over 100,000 prompt tokens bills 5x; a cost
+    derived from tokens does not show that, a CLI-reported one does.
+  - The skill overlays moved to the new ids, and the live judge defaults to
+    `claude-sonnet-5-6`.
+  - Through the OpenCode adapter, `opus` and `sonnet` dispatch the 5.5 models
+    until its pinned catalog lists 5.6 (#4315).
+
 ### Changed
 
+- `model_routing.excluded_models` also excludes the models that replace a
+  listed one, so `[claude-fable-5-1]` still keeps Fable out now that Fable 5.2
+  leads the band (#4315).
 - `nightgauge followup materialize` files a run's unmatched follow-ups as one
   issue, up to six records each, with every further record as its own part;
   the filing cap counts that issue once. A review finding whose parent issue
@@ -25,6 +60,25 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A stored provider key's use now ends without a report from the extension. When the VS Code extension
+  crashed or reloaded mid-stage, the daemon held the stage's share of
+  `budget_usd` until it stopped, never recorded the spend, and could leave the
+  key in a file in the temp directory. The daemon now ends such a stage after
+  its longest possible timeout plus 15 minutes, or on shutdown: it removes the
+  file and records the estimate, marked `unsettled` in the spend ledger. A cost
+  reported later to the same daemon replaces the estimate. On start the daemon
+  also removes key files left in the temp directory by one that was killed, once
+  they are older than any stage can run, except on Windows (#4240).
+- An OpenCode stage keeps the credentials the operator's part of its run config
+  references as `{env:NAME}`, such as a declared endpoint's
+  `NIGHTGAUGE_LM_STUDIO_API_KEY`, so it can authenticate. A reference in a
+  repository's MCP server keeps nothing: list that name in
+  `NIGHTGAUGE_STAGE_ENV_ALLOW` to pass it. `nightgauge opencode config` now
+  lists the withheld credentials in `env_withhold.names` (#3416, #4270).
+- `parse5` is updated past a high-severity denial-of-service advisory
+  (GHSA-wp8c-jm64-5g84).
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
 - A sibling workspace manifest can no longer claim a checkout through a
   look-alike owner. The same-owner test rejects `.`, `..` (also
   percent-encoded) and empty path segments in `origin` URLs, reads an origin
@@ -36,6 +90,11 @@ changelog, and the release workflow refuses a tag that does not.
 - The VS Code extension no longer sends a merge-queue removal into conflict
   recovery when only a quoted check, job or step name mentions a merge
   conflict. It now reads the refusal head, as the Go classifier does (#4296).
+- `nightgauge survival sweep` no longer fails forever on a record whose merge
+  commit is unreachable, such as a PR merged into a since-deleted epic branch.
+  It finalizes the record as `unobserved`, with `evidence_detail` naming the
+  commit, or observes the commit on the default branch if it landed there.
+  Network and rate-limit failures still leave the record pending (#4065).
 
 ## [0.8.14] - 2026-12-21
 

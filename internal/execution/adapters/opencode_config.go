@@ -1850,6 +1850,27 @@ func openCodeOperatorEnvRefs(configContent string) []string {
 	return slices.Compact(refs)
 }
 
+// OpenCodeStageCredentialWithhold is the shared credential rule's half of an
+// opencode stage's withhold, for a caller that composes the child's
+// environment outside the manager (the opencode config verb, which the SDK
+// applies as env_withhold): the sorted names in environ that the rule withholds
+// from the opencode adapter, with the {env:NAME} references of the config's
+// operator part declared (openCodeOperatorEnvRefs).
+// extra is the operator's StageEnvAllowVar list.
+func OpenCodeStageCredentialWithhold(environ []string, configContent string, extra []string) []string {
+	declared := openCodeOperatorEnvRefs(configContent)
+	name := (&OpenCodeAdapter{}).Name()
+	var out []string
+	for _, kv := range environ {
+		key, _, _ := strings.Cut(kv, "=")
+		if key != "" && StageWithholdsCredentialEnv(name, key, declared, extra) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // OpenCodeEnvWithholdFor is the withheld set of a dispatch to model whose
 // per-run config is configContent. It withholds exactly what
 // OpenCodeAdapter.WithholdsEnv does: every OPENCODE_* variable, the provider

@@ -113,6 +113,15 @@ func providerKeyDeliveryFindings(in providerKeyDeliveryInput) ([]Finding, string
 					"Add the adapter to "+configKey+" in the machine config",
 					"Or set pipeline.stage_adapters.<stage>: claude-sdk")))
 		}
+		if sc.PreferMode() == config.PreferSubscription {
+			// #4244: stages run on the subscription by design, and reach the
+			// key only while a plan bucket is at its limit under use_key, so a
+			// key no stage reached is the configured behavior. Checked before
+			// the fingerprint: the live resolver returns before the keychain
+			// read under prefer: subscription, so fp is empty here.
+			notes = append(notes, p+": prefer: subscription (on_plan_exhausted: "+sc.PlanExhaustedMode()+")")
+			continue
+		}
 		fp := in.fingerprint(p)
 		if fp == "" {
 			notes = append(notes, p+": no stored key")

@@ -98,6 +98,15 @@ func TestMain(m *testing.M) {
 
 	os.Setenv("NIGHTGAUGE_CONFIG_HOME", machineConfigHome)
 
+	// Run sweeps old provider-key files out of the temp directory (#4240), so
+	// keep every server this package starts out of the developer's real one.
+	testTmp, err := os.MkdirTemp("", "ng") // short: a socket path under it has 100 bytes
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "TempDir (temp isolation):", err)
+		os.Exit(1)
+	}
+	os.Setenv("TMPDIR", testTmp)
+
 	// Point every spawned `serve` subprocess's $HOME, and its machine-state
 	// root (NIGHTGAUGE_STATE_HOME, ADR-024 § 8), at a package-lifetime
 	// directory instead of the real developer/CI account's. The daemon's
@@ -159,6 +168,7 @@ func TestMain(m *testing.M) {
 	packageSeal.close()
 	restoreDoctor()
 	cleanupHome()
+	os.RemoveAll(testTmp) // not deferred: os.Exit skips defers
 	os.Exit(code)
 }
 
