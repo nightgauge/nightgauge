@@ -555,7 +555,8 @@ type ProviderKeyAcquireResult struct {
 }
 
 // ProviderKeySettleParams are parameters for providerKey.settle: Applied says
-// whether the stage ran with the granted env, CostUSD is its cost and
+// whether the attempt ran with the granted env, CostUSD is the cost of the one
+// attempt that ran under this grant (a retry settles its own) and
 // BillingRejected whether the provider refused it for billing.
 type ProviderKeySettleParams struct {
 	GrantID         string  `json:"grantId"`
