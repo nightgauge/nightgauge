@@ -17,6 +17,10 @@ and this project adheres to
 
 ### Fixed
 
+- **An OpenCode stage can authenticate with the credentials the operator's
+  config references.** The extension no longer strips them before the run
+  config exists; `nightgauge opencode config` decides which credentials the
+  `opencode` child keeps (#3416).
 - Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
   not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
 - The VS Code extension no longer sends a merge-queue removal into conflict
