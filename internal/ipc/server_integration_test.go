@@ -105,7 +105,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "TempDir (temp isolation):", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(testTmp)
 	os.Setenv("TMPDIR", testTmp)
 
 	// Point every spawned `serve` subprocess's $HOME, and its machine-state
@@ -169,6 +168,7 @@ func TestMain(m *testing.M) {
 	packageSeal.close()
 	restoreDoctor()
 	cleanupHome()
+	os.RemoveAll(testTmp) // not deferred: os.Exit skips defers
 	os.Exit(code)
 }
 
