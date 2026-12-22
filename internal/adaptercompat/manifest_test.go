@@ -465,7 +465,7 @@ func TestCacheFor_ShippedManifestsAndUnknownAdapter(t *testing.T) {
 func TestShippedInstallersCarryTheirPin(t *testing.T) {
 	want := map[string]string{
 		"grok":     "1ae5b99d9e0dd6e32d8ace4fc44508346974c281ad1a53e946b36bccee268619",
-		"opencode": "63662e2a1afe320ec3eda1a52b3ce9dad20af7fe6eb8a5779da8eb3878298f5e",
+		"opencode": "46db1938207f40fa82c49e5c3ea55e774e3fc684eda4f0567a3e8b4ee036397b",
 	}
 	ms, err := Load()
 	if err != nil {

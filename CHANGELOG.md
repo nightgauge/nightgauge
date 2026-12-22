@@ -27,6 +27,13 @@ changelog, and the release workflow refuses a tag that does not.
   with each batch. They cannot replace `Authorization` or `Content-Type`
   (#4330).
 
+### Fixed
+
+- The OpenCode installer pin matches what `https://opencode.ai/v2/install`
+  serves again. Upstream changed the script twice on 2026-12-22 (musl detection
+  and the fish config path, no new download source), so the "OpenCode
+  integration" step of "Go build & test" failed on every pull request (#4342).
+
 ## [0.8.14] - 2026-12-21
 
 ### Added
