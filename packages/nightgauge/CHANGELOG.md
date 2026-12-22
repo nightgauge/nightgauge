@@ -14,23 +14,14 @@ and this project adheres to
 - Platform stream and heartbeat requests, and any health check the extension
   sends directly, now carry its version in `X-Nightgauge-Client-Version` and
   `vscode` in `X-Nightgauge-Client-Kind` (#4329).
+
+## [0.8.14] - 2026-12-21
+
+### Added
+
 - Costs, efforts and skill guidance now match the models the Claude CLI runs:
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. `excluded_models` also covers
   the models that replace a listed one (#4315).
-
-### Fixed
-
-- **An OpenCode stage can authenticate with the credentials the operator's
-  config references.** The extension no longer strips them before the run
-  config exists; `nightgauge opencode config` decides which credentials the
-  `opencode` child keeps (#3416).
-- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
-  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
-- The VS Code extension no longer sends a merge-queue removal into conflict
-  recovery when only a quoted check, job or step name mentions a merge
-  conflict. It now reads the refusal head, as the Go classifier does (#4296).
-
-## [0.8.14] - 2026-12-21
 
 ### Changed
 
@@ -53,6 +44,15 @@ and this project adheres to
   When the branch has no commits of its own, the base refresh stashes the
   overlapping uncommitted work (find it with `git stash list`), logs the stash
   and the paths, and the run continues (#3669).
+- **An OpenCode stage can authenticate with the credentials the operator's
+  config references.** The extension no longer strips them before the run
+  config exists; `nightgauge opencode config` decides which credentials the
+  `opencode` child keeps (#3416).
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
 
 ## [0.8.13] - 2026-12-16
 
