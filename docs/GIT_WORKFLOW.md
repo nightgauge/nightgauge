@@ -244,7 +244,8 @@ checks are absent: that is `2` for five minutes after the merge, and then `1`
 once no required check is running there, because the landed tree was never
 tested and waiting will not change that. The remedy is to run the suites on
 `main` via `workflow_dispatch` (`ci.yml`, `lint.yml`, `publication-boundary.yml`,
-`agent-guidance.yml`, `credential-scan.yml` and `adapter-canary.yml` accept it)
+`agent-guidance.yml`, `credential-scan.yml`, `changelog.yml` and
+`adapter-canary.yml` accept it)
 while the merge commit is still `main`'s head. `cla` cannot be dispatched: it
 only runs for a pull request, so confirm it on the PR by hand. A commit with no
 merged pull request is judged the same way, against the default branch's
@@ -1267,7 +1268,8 @@ the root changelog still read "no release has been cut yet" under a lone
 (`#### #1450` / `- test`) as changelog entries. Neither the tag workflow nor
 the release checklist looked at the file. `scripts/check-changelog.sh` now
 does, on every PR (`lint.yml`, `ci-local.sh`) and as the first gate in
-`release.yml`.
+`release.yml`. The check also runs as its own job named `changelog`
+(`changelog.yml`), so that `main` can require it by name.
 
 **An entry is written for the reader of the release, not the author of the
 PR.** It says what changed and why it matters to someone running Nightgauge,
