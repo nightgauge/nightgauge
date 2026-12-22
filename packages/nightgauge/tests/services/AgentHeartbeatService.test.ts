@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { AgentHeartbeatService } from "../../src/services/AgentHeartbeatService";
 import { agentInstanceId } from "../../src/services/agentInstance";
 import { makeMockTokenStorage } from "../mocks/token-storage";
@@ -23,6 +24,7 @@ describe("AgentHeartbeatService", () => {
   let service: AgentHeartbeatService;
 
   beforeEach(() => {
+    setClientVersion("9.8.7");
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn());
     tokenStorage = makeMockTokenStorage();
@@ -31,6 +33,7 @@ describe("AgentHeartbeatService", () => {
   });
 
   afterEach(() => {
+    setClientVersion(undefined);
     service.dispose();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -97,6 +100,8 @@ describe("AgentHeartbeatService", () => {
           headers: expect.objectContaining({
             Authorization: "Bearer test-token",
             "Content-Type": "application/json",
+            "X-Nightgauge-Client-Version": "9.8.7",
+            "X-Nightgauge-Client-Kind": "vscode",
           }),
         })
       );
@@ -210,7 +215,11 @@ describe("AgentHeartbeatService", () => {
         2,
         `${PLATFORM_URL}/v1/agents/${AGENT_ID}/heartbeat`,
         expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: "Bearer new-token" }),
+          headers: expect.objectContaining({
+            Authorization: "Bearer new-token",
+            "X-Nightgauge-Client-Version": "9.8.7",
+            "X-Nightgauge-Client-Kind": "vscode",
+          }),
         })
       );
       // Success → no consecutive failure recorded, no warn

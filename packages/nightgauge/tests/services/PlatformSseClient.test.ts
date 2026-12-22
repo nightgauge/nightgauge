@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import * as vscode from "vscode";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { PlatformSseClient } from "../../src/services/PlatformSseClient";
 import type { PlatformSseClientOptions } from "../../src/services/PlatformSseClient";
 import type { Logger } from "../../src/utils/logger";
@@ -175,6 +176,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setClientVersion(undefined);
   vi.useRealTimers();
 });
 
@@ -184,7 +186,8 @@ afterEach(() => {
 
 describe("PlatformSseClient", () => {
   describe("normal connect", () => {
-    it("fetches SSE URL with auth and accept headers", async () => {
+    it("fetches SSE URL with auth, accept and client headers", async () => {
+      setClientVersion("9.8.7");
       mockFetch.mockResolvedValueOnce(makeOkSseResponse(makeNeverEndingStream()));
 
       const { client, onStatusChanged } = makeClient();
@@ -197,6 +200,8 @@ describe("PlatformSseClient", () => {
       const headers = opts.headers as Record<string, string>;
       expect(headers["Authorization"]).toBe(`Bearer ${TOKEN}`);
       expect(headers["Accept"]).toBe("text/event-stream");
+      expect(headers["X-Nightgauge-Client-Version"]).toBe("9.8.7");
+      expect(headers["X-Nightgauge-Client-Kind"]).toBe("vscode");
       expect(onStatusChanged).toHaveBeenCalledWith("connected", "● live");
 
       client.dispose();

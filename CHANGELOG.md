@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- The VS Code extension names itself on its platform stream and heartbeat
+  requests, and on any health check it sends directly:
+  `X-Nightgauge-Client-Version` carries the extension's version and
+  `X-Nightgauge-Client-Kind` is `vscode`. The online check normally goes
+  through the Go binary, which does not send them yet (#4329).
 - A stored provider key can stand in for the subscription instead of replacing
   it (#4244). With `provider.<name>.api_key.prefer: subscription`, stages run on
   the adapter's login; with `on_plan_exhausted: use_key` they get the stored

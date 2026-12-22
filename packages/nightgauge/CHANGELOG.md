@@ -11,6 +11,9 @@ and this project adheres to
 
 ### Added
 
+- Platform stream and heartbeat requests, and any health check the extension
+  sends directly, now carry its version in `X-Nightgauge-Client-Version` and
+  `vscode` in `X-Nightgauge-Client-Kind` (#4329).
 - Costs, efforts and skill guidance now match the models the Claude CLI runs:
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. `excluded_models` also covers
   the models that replace a listed one (#4315).
