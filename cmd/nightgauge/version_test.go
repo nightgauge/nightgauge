@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"runtime/debug"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/platform"
 )
 
 func TestEffectiveVersionPrefersLinkerValue(t *testing.T) {
@@ -35,5 +40,34 @@ func TestDevVersionFromVCS(t *testing.T) {
 	})
 	if got != "dev+57f00c5e0123-dirty" {
 		t.Fatalf("devVersionFromVCS = %q", got)
+	}
+}
+
+// TestRootCmdSetsPlatformClientVersion pins the wiring: a platform client built
+// after the root command reports the version `nightgauge --version` prints.
+func TestRootCmdSetsPlatformClientVersion(t *testing.T) {
+	original := version
+	t.Cleanup(func() {
+		version = original
+		platform.SetClientVersion(effectiveVersion())
+	})
+	version = "9.8.7-rc.1"
+	rootCmd()
+
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("X-Nightgauge-Client-Version")
+	}))
+	defer srv.Close()
+
+	c, err := platform.NewClient(platform.Config{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.API().GetHealthWithResponse(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := <-got; v != "9.8.7-rc.1" {
+		t.Errorf("client version header = %q, want %q", v, "9.8.7-rc.1")
 	}
 }

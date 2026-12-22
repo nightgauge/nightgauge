@@ -949,6 +949,9 @@ func resolveTargetFlags(cmd *cobra.Command, cfg *config.Config, workdir string) 
 }
 
 func rootCmd() *cobra.Command {
+	// Every platform client this process builds reports this version (#4318).
+	platform.SetClientVersion(effectiveVersion())
+
 	root := &cobra.Command{
 		Use:   "nightgauge",
 		Short: "Nightgauge CLI — AI-powered SDLC pipeline",

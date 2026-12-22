@@ -25,7 +25,9 @@ your subscription, opening a dashboard tab that shows your account's cloud data
 (Cost, Health, Runs, Trends, Compliance), or running
 `nightgauge pipeline backfill`. Each sends what that action needs: activating a
 license sends the key you entered with this machine's id, hostname and
-operating system; the backfill uploads the run history you point it at. There
+operating system; the backfill uploads the run history you point it at. Requests
+that go through the Go binary's platform client also carry its version
+(`X-Nightgauge-Client-Version`) and `cli` (`X-Nightgauge-Client-Kind`). There
 are no health checks, registrations or run data in the background.
 
 **Run telemetry**, everything under [What a run sends](#what-a-run-sends),
@@ -187,7 +189,8 @@ features themselves. The telemetry switches do not stop these;
   The daemon registers only with a license key. The extension's heartbeats and
   its event, command and conversation streams also carry two headers: its
   version (`X-Nightgauge-Client-Version`) and `vscode`
-  (`X-Nightgauge-Client-Kind`).
+  (`X-Nightgauge-Client-Kind`). Every request the Go binary's platform client
+  sends carries the same two headers, with the binary's version and `cli`.
 - **Remote commands.** Each agent keeps a connection open for the commands the
   dashboard or the app sends it (start a run, cancel, change the throttle), and
   reads the throttle your workspace sets. The daemon reads it when it
