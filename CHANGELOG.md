@@ -16,6 +16,21 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- A stored provider key can stand in for the subscription instead of replacing
+  it (#4244). With `provider.<name>.api_key.prefer: subscription`, stages run on
+  the adapter's login; with `on_plan_exhausted: use_key` they get the stored
+  key while a subscription plan bucket is at its usage limit, under the key's
+  usual scope, toggle, expiry and budget, and return to the subscription when
+  the bucket resets. The run record says `provider_key_reason: plan_exhausted`
+  for those stages, and `nightgauge doctor --adapters` shows `prefer`,
+  `on_plan_exhausted` and the current plan episode. Both default to today's
+  behaviour (`prefer: key`, `on_plan_exhausted: wait`). A plan reading whose
+  reset time is further out than its bucket's window is ignored, so a malformed
+  reading cannot keep stages on the paid key. Autonomous mode still pauses new
+  dispatch after an account-wide plan rejection; the key then serves only runs
+  already in flight and runs started by hand. The limit is read from the
+  account's rate-limit store, which the Claude statusline hook and stages the
+  scheduler runs through the VS Code extension write.
 - **The four Claude bands are priced and adapted for the current models.**
   The Claude CLI already runs its newest model for `opus`, `sonnet`, `haiku`
   and `fable`; the registry now matches it with Claude Opus 5.6 ($4/$20 per

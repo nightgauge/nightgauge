@@ -15374,6 +15374,9 @@ func writeAdapterAuth(w io.Writer, a *doctor.AdapterAuth) {
 		line += " · stored key " + a.Reason
 	}
 	fmt.Fprintf(w, "        auth: %s\n", line)
+	if a.Prefer != "" {
+		fmt.Fprintf(w, "        funding: prefer %s · on_plan_exhausted %s\n", a.Prefer, a.OnPlanExhausted)
+	}
 	if b := a.Budget; b != nil {
 		expires := b.Expires
 		if expires == "" {
@@ -15385,5 +15388,9 @@ func writeAdapterAuth(w io.Writer, a *doctor.AdapterAuth) {
 		}
 		fmt.Fprintf(w, "        budget: $%.2f of $%.2f spent, $%.2f left · expires %s · scope %s · on_exhausted %s\n",
 			b.SpentUSD, b.CapUSD, b.RemainingUSD, expires, scope, b.OnExhausted)
+		if e := b.PlanEpisode; e != nil {
+			fmt.Fprintf(w, "        plan: bucket %s at its limit until %s; the key has $%.2f of $%.2f left\n",
+				e.Bucket, e.ResetsAt, e.RemainingUSD, b.CapUSD)
+		}
 	}
 }
