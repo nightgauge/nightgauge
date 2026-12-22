@@ -34,6 +34,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A stalled npm registry no longer hangs the plugin install docs gate.**
+  Getting Claude Code is limited to 180 seconds per step
+  (`PLUGIN_PROVISION_TIMEOUT_SECS`), then exits 2 with `HARNESS ERROR` (#3822).
 - **The bin-dir guard closes several perl gaps.** A perl `-n`/`-p` loop
   that runs its input and reads a pipe (`cat f | perl -ne system`) is now
   refused, as a piped sed script is; a print-only loop
