@@ -31,6 +31,29 @@ const (
 	OnExhaustedHalt = "halt"
 )
 
+// Prefer modes for a provider API key scope (#4244): which funding source a
+// stage tries first.
+const (
+	// PreferKey hands an in-scope, enabled stored key to every stage the
+	// scope selects (the behaviour before #4244). The default.
+	PreferKey = "key"
+	// PreferSubscription runs stages on the adapter's default login and
+	// reaches for the stored key only as on_plan_exhausted says.
+	PreferSubscription = "subscription"
+)
+
+// On-plan-exhausted modes for a provider API key scope (#4244). They apply
+// only under prefer: subscription; under prefer: key the plan is never read.
+const (
+	// OnPlanExhaustedUseKey grants the stored key while a subscription plan
+	// bucket is at its usage limit, and returns to the subscription when it
+	// resets.
+	OnPlanExhaustedUseKey = "use_key"
+	// OnPlanExhaustedWait never grants the key: the stage runs on the
+	// subscription and waits out its limit. The default.
+	OnPlanExhaustedWait = "wait"
+)
+
 // providerKeyExpiresLayout is the only accepted `expires` form.
 const providerKeyExpiresLayout = "2006-01-02"
 
@@ -54,6 +77,11 @@ type ProviderAPIKeyScope struct {
 	Expires string `yaml:"expires,omitempty" json:"expires,omitempty"`
 	// OnExhausted is fallback (default) or halt.
 	OnExhausted string `yaml:"on_exhausted,omitempty" json:"onExhausted,omitempty"`
+	// Prefer is key (default) or subscription (#4244).
+	Prefer string `yaml:"prefer,omitempty" json:"prefer,omitempty"`
+	// OnPlanExhausted is wait (default) or use_key (#4244). Inert under
+	// prefer: key.
+	OnPlanExhausted string `yaml:"on_plan_exhausted,omitempty" json:"onPlanExhausted,omitempty"`
 }
 
 // ProviderKeyUseFor selects the runs a stored key serves.
@@ -147,7 +175,7 @@ const providerKeyNotInConfigHint = "A model-provider API key is never read from 
 	"run `nightgauge auth provider set <name>` or set the provider's environment variable"
 
 var errProviderKeyNotMapping = errors.New("provider.*.api_key must be a mapping " +
-	"(enabled, use_for, budget_usd, expires, on_exhausted) (value redacted). " + providerKeyNotInConfigHint)
+	"(enabled, use_for, budget_usd, expires, on_exhausted, prefer, on_plan_exhausted) (value redacted). " + providerKeyNotInConfigHint)
 
 // Validate reports the first problem with the scope. name is the provider,
 // used only in the message.
@@ -174,6 +202,16 @@ func (s *ProviderAPIKeyScope) Validate(name string) error {
 	case "", OnExhaustedFallback, OnExhaustedHalt:
 	default:
 		return fmt.Errorf("%s.on_exhausted must be %q or %q", path, OnExhaustedFallback, OnExhaustedHalt)
+	}
+	switch s.Prefer {
+	case "", PreferKey, PreferSubscription:
+	default:
+		return fmt.Errorf("%s.prefer must be %q or %q", path, PreferKey, PreferSubscription)
+	}
+	switch s.OnPlanExhausted {
+	case "", OnPlanExhaustedUseKey, OnPlanExhaustedWait:
+	default:
+		return fmt.Errorf("%s.on_plan_exhausted must be %q or %q", path, OnPlanExhaustedUseKey, OnPlanExhaustedWait)
 	}
 	for _, r := range s.UseFor.Repos {
 		owner, repo, ok := strings.Cut(strings.TrimSpace(r), "/")
@@ -246,6 +284,22 @@ func (s *ProviderAPIKeyScope) Mode() string {
 		return OnExhaustedFallback
 	}
 	return s.OnExhausted
+}
+
+// PreferMode is Prefer with its default applied.
+func (s *ProviderAPIKeyScope) PreferMode() string {
+	if s == nil || s.Prefer == "" {
+		return PreferKey
+	}
+	return s.Prefer
+}
+
+// PlanExhaustedMode is OnPlanExhausted with its default applied.
+func (s *ProviderAPIKeyScope) PlanExhaustedMode() string {
+	if s == nil || s.OnPlanExhausted == "" {
+		return OnPlanExhaustedWait
+	}
+	return s.OnPlanExhausted
 }
 
 // CapUSD is the spend cap, 0 when unset.

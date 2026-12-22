@@ -153,6 +153,11 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 		grant.ReservedUSD = est
 	}
 	g.reserveMu.Unlock()
+	if pl := grant.Decision.PlanLimit; grant.Granted() && pl != nil {
+		// #4244: names the bucket and its reset, never the key.
+		log.Printf("provider key: %s stored key %s used for %s in %s: plan bucket %s is at its limit until %s (prefer: subscription, on_plan_exhausted: use_key)",
+			provider, grant.Fingerprint, stage, repo, pl.Bucket, pl.ResetsAt.UTC().Format(time.RFC3339))
+	}
 	if grant.Err != nil {
 		// Never carries key material: keychain and ledger errors only.
 		log.Printf("provider key: %s stored key not used for %s (%s): %v", provider, repo, grant.Decision.Reason, grant.Err)
@@ -358,12 +363,14 @@ const haltTagProviderKey = "providerKeyExhausted"
 // the key's scope and raises the card; the caller books the stage.
 func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []string, item types.BoardItem, runtime *state.RuntimeState, stage state.PipelineStage) (halt bool, reason string) {
 	repos := providerKeyScopeRepos(scope, item.Repo)
-	// A stage withheld the key for its adapter (#4225) or because the
-	// operator turned the key off (#4232) is recorded with its reason and no
-	// auth, so the run record and doctor can name it.
+	// A stage withheld the key for its adapter (#4225), because the operator
+	// turned the key off (#4232) or because prefer: subscription kept it on
+	// the subscription (#4244) is recorded with its reason and no auth, so the
+	// run record and doctor can name it.
 	if runtime != nil && (grant.Auth != providerkey.AuthNone ||
 		grant.Decision.Reason == providerkey.ReasonAdapterNotOptedIn ||
-		grant.Decision.Reason == providerkey.ReasonDisabled) {
+		grant.Decision.Reason == providerkey.ReasonDisabled ||
+		grant.Decision.Reason == providerkey.ReasonPreferSubscription) {
 		runtime.RecordProviderAuth(stage, string(grant.Auth), grant.Fingerprint, providerKeyRecordReason(grant), grant.Provider, repos)
 	}
 	if !grant.Unusable() {
@@ -387,8 +394,13 @@ func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []strin
 	return true, reason
 }
 
-// providerKeyRecordReason is the run record's reason: empty for a grant.
+// providerKeyRecordReason is the run record's reason: empty for an ordinary
+// grant and for the environment's key, plan_exhausted for a grant the
+// subscription's plan limit called for (#4244).
 func providerKeyRecordReason(g providerkey.Grant) string {
+	if g.Granted() && g.Decision.Reason == providerkey.ReasonPlanExhausted {
+		return string(providerkey.ReasonPlanExhausted)
+	}
 	if g.Granted() || g.Auth == providerkey.AuthEnv {
 		return ""
 	}
