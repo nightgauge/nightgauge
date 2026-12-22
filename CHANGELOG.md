@@ -61,6 +61,10 @@ changelog, and the release workflow refuses a tag that does not.
 - pr-create recognises a criterion that names a nested YAML key by its dotted
   path (`pr.ci_check_timeout: 3600`), so a finished issue is closed instead of
   returned to Ready (#4340).
+- pr-create recognises a criterion that names a command and a flag
+  (`unzip -d`) when the command line has other arguments in between
+  (`unzip -o /tmp/a.zip -d dir`), so a finished issue is closed instead of
+  left open (#3901).
 
 ## [0.8.14] - 2026-12-21
 
