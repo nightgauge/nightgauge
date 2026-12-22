@@ -2804,8 +2804,9 @@ var acYAMLKeyRE = regexp.MustCompile(`^["']?([A-Za-z_][A-Za-z0-9_.\-]*)["']?\s*:
 
 // yamlKeyPath matches a `a: b` span against the YAML file p as a nested key
 // path (#3042): mapping key a, at any depth, whose value is the scalar b, a
-// mapping holding key b, or a sequence holding item b. It returns the 1-based
-// lines of each b node; ok=false when tok is no key path, p is not YAML, or
+// mapping holding key b, or a sequence holding item b. A dotted a names nested
+// keys, the first at any depth (#4340). It returns the 1-based lines of each b
+// node; ok=false when tok is no key path, p is not YAML, or
 // p does not parse (the line matcher then stands alone).
 func (d *ACDiff) yamlKeyPath(tok, p string) ([]int, bool) {
 	m := acYAMLKeyRE.FindStringSubmatch(tok)
@@ -2831,20 +2832,36 @@ func (d *ACDiff) yamlKeyPath(tok, p string) ([]int, bool) {
 	var out []int
 	var walk func(n *yaml.Node)
 	walk = func(n *yaml.Node) {
-		if n.Kind == yaml.MappingNode {
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				k, v := n.Content[i], n.Content[i+1]
-				if strings.EqualFold(k.Value, m[1]) {
-					out = append(out, acYAMLChild(v, m[2])...)
-				}
-			}
-		}
+		out = append(out, acYAMLPath(n, m[1], m[2])...)
 		for _, c := range n.Content {
 			walk(c)
 		}
 	}
 	walk(root)
 	return out, true
+}
+
+// acYAMLPath returns the lines where the mapping n holds b at the
+// dot-separated key path. Each key is matched as a prefix of the path, not
+// split off at a dot, so a key that itself contains dots matches too (#4340).
+func acYAMLPath(n *yaml.Node, path, b string) []int {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	var out []int
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i].Value, n.Content[i+1]
+		if k == "" {
+			// An empty or non-scalar key would match the rest of `a..b`.
+			continue
+		}
+		if strings.EqualFold(k, path) {
+			out = append(out, acYAMLChild(v, b)...)
+		} else if len(path) > len(k) && path[len(k)] == '.' && strings.EqualFold(path[:len(k)], k) {
+			out = append(out, acYAMLPath(v, path[len(k)+1:], b)...)
+		}
+	}
+	return out
 }
 
 // acYAMLChild returns the lines where v holds b: as its scalar value, as a
