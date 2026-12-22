@@ -1814,7 +1814,7 @@
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.85.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "hono": "^5.0.3",
