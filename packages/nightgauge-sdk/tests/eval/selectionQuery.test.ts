@@ -129,7 +129,7 @@ describe("capability discipline (spike §4.3)", () => {
 
 describe("resolveBandEnvelope — the band-input query", () => {
   it("resolves a band to its dispatch envelope for a provider", () => {
-    expect(resolveBandEnvelope("anthropic", "sonnet")?.modelId).toBe("claude-sonnet-5-5");
+    expect(resolveBandEnvelope("anthropic", "sonnet")?.modelId).toBe("claude-sonnet-5-6");
     expect(resolveBandEnvelope("xai", "sonnet")).toEqual({
       band: "sonnet",
       modelId: "grok-4.6",
@@ -188,13 +188,13 @@ describe("escalationLadder — membership from the registry, ceiling from policy
 });
 
 describe("exclusions (#2063)", () => {
-  it("drops an excluded model; the strongest remaining rung is Opus 5.5", () => {
+  it("drops an excluded model; the strongest remaining rung is Opus 5.6", () => {
     const rungs = candidateLadder("anthropic", undefined, {
-      models: ["claude-fable-5-1"],
+      models: ["claude-fable-5-2"],
       efforts: [],
     });
-    expect(rungs[0].modelId).toBe("claude-opus-5-5");
-    expect(rungs.some((r) => r.modelId === "claude-fable-5-1")).toBe(false);
+    expect(rungs[0].modelId).toBe("claude-opus-5-6");
+    expect(rungs.some((r) => r.modelId === "claude-fable-5-2")).toBe(false);
   });
 
   it("descends past excluded efforts; every effort excluded empties xai", () => {
@@ -207,7 +207,7 @@ describe("exclusions (#2063)", () => {
   });
 
   it("eligibleBand never widens and is a no-op without exclusions", () => {
-    const ex = { models: ["claude-fable-5-1"], efforts: [] };
+    const ex = { models: ["claude-fable-5-2"], efforts: [] };
     expect(eligibleBand("anthropic", "fable", ex)).toBe("opus");
     expect(eligibleBand("anthropic", "sonnet", ex)).toBe("sonnet");
     expect(eligibleBand("anthropic", "fable")).toBe("fable");
@@ -219,7 +219,7 @@ describe("exclusions (#2063)", () => {
 
   it("escalationLadder drops an excluded band", () => {
     expect(
-      escalationLadder("anthropic", { models: ["claude-opus-5-5"], efforts: [] })
+      escalationLadder("anthropic", { models: ["claude-opus-5-6"], efforts: [] })
     ).not.toContain("opus");
   });
 });

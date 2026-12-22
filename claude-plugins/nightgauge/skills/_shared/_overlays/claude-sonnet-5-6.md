@@ -1,4 +1,4 @@
-Claude Sonnet 5.5. This countermands parts of the guidance above.
+Claude Sonnet 5.6. This countermands parts of the guidance above.
 
 - The stage's own gates are the verification. Do not add an extra
   verify-your-work pass on top of them, and ignore any earlier line

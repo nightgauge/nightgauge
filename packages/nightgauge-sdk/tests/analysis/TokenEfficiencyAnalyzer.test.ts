@@ -1125,10 +1125,10 @@ describe("TokenEfficiencyAnalyzer", () => {
       const analyzer = new TokenEfficiencyAnalyzer();
       const rate = analyzer.getCostRateForModel("haiku");
 
-      expect(rate.inputPerMillion).toBe(1.0);
-      expect(rate.outputPerMillion).toBe(5.0);
-      expect(rate.cacheReadPerMillion).toBe(0.1);
-      expect(rate.cacheCreationPerMillion).toBe(1.25);
+      expect(rate.inputPerMillion).toBe(0.1);
+      expect(rate.outputPerMillion).toBe(0.5);
+      expect(rate.cacheReadPerMillion).toBe(0.01);
+      expect(rate.cacheCreationPerMillion).toBe(0.125);
     });
 
     it("returns Sonnet cost rates for sonnet model", () => {
@@ -1137,7 +1137,7 @@ describe("TokenEfficiencyAnalyzer", () => {
 
       expect(rate.inputPerMillion).toBe(2.0);
       expect(rate.outputPerMillion).toBe(10.0);
-      expect(rate.cacheReadPerMillion).toBe(0.2);
+      expect(rate.cacheReadPerMillion).toBe(0.1);
       expect(rate.cacheCreationPerMillion).toBe(2.5);
     });
 

@@ -9,12 +9,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Costs, efforts and skill guidance now match the models the Claude CLI runs:
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. `excluded_models` also covers
+  the models that replace a listed one (#4315).
+
 ### Fixed
 
 - **An OpenCode stage can authenticate with the credentials the operator's
   config references.** The extension no longer strips them before the run
   config exists; `nightgauge opencode config` decides which credentials the
   `opencode` child keeps (#3416).
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
 - The VS Code extension no longer sends a merge-queue removal into conflict
   recovery when only a quoted check, job or step name mentions a merge
   conflict. It now reads the refusal head, as the Go classifier does (#4296).
