@@ -208,6 +208,22 @@ describe("SlackService — delivery", () => {
     svc.dispose();
   });
 
+  // The client headers are for the platform API only (#4330).
+  it("sends no client version or kind to Slack", async () => {
+    const fetchMock = slackOk();
+    const svc = newService(fetchMock, logger);
+    svc.onPipelineStart({ issueNumber: 42, stage: "feature-planning" });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const call: unknown[] = fetchMock.mock.calls[0];
+    expect(methodOf(call)).toBe("chat.postMessage");
+    const sent = new Headers((call[1] as { headers: Record<string, string> }).headers);
+    expect(sent.has("Authorization")).toBe(true);
+    expect(sent.has("X-Nightgauge-Client-Version")).toBe(false);
+    expect(sent.has("X-Nightgauge-Client-Kind")).toBe(false);
+    svc.dispose();
+  });
+
   // The whole reason for a bot token: the terminal summary must EDIT the
   // original message, not append a second one.
   it("reports the successful post, so silence never means success (#1126)", async () => {

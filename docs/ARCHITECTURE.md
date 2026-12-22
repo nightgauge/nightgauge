@@ -2388,17 +2388,18 @@ startup. A development build sends the module version Go stamped into it, or
 `dev+<revision>` or `dev` when Go stamped none.
 
 Most platform calls are proxied through the Go binary via IPC, but the extension
-sends some requests itself. Its stream and heartbeat requests, and any health
-check it sends directly, carry two headers from
-`packages/nightgauge/src/platform/clientHeaders.ts`:
+sends some requests itself. Every platform request it sends itself, including
+the audit events it submits through the SDK's `AuditEventClient`, carries two
+headers from `packages/nightgauge/src/platform/clientHeaders.ts`:
 
 | Header                        | Value                                                                                                       |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `X-Nightgauge-Client-Version` | The `version` in the running extension's `package.json`, read once at activation; `0.1.0` if it is unusable |
 | `X-Nightgauge-Client-Kind`    | `vscode`                                                                                                    |
 
-Only requests to the configured platform API use the helper. The online check
-normally goes through the Go binary, so it carries the binary's values instead.
+Only requests to the platform API use the helper, never those to a notification
+service such as Slack, Discord or Mattermost. The online check normally goes
+through the Go binary, so it carries the binary's values instead.
 See
 [CONFIGURATION.md](./CONFIGURATION.md#platform-configuration) for the full
 schema and [GO_ARCHITECTURE.md](./GO_ARCHITECTURE.md) for the Go module design.

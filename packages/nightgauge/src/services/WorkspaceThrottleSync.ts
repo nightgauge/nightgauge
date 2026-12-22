@@ -34,6 +34,7 @@
  */
 
 import type * as vscode from "vscode";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { ITokenStorage } from "../platform/TokenStorage";
 import type { IOnDemandTokenRefresher } from "../platform/TokenRefreshManager";
 import type { SessionManager } from "../platform/SessionManager";
@@ -89,7 +90,11 @@ export class PlatformWorkspaceThrottleReader implements WorkspaceThrottleReader 
 
   private list(token: string): Promise<Response> {
     return fetch(`${this.getPlatformUrl()}/v1/workspaces`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      headers: {
+        ...clientHeaders(),
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
     });
   }
 }

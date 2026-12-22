@@ -3,7 +3,8 @@
  *
  * `X-Nightgauge-Client-Version` is this extension's own version and nothing
  * else; `X-Nightgauge-Client-Kind` is always `vscode`. Only requests to the
- * configured platform API carry them.
+ * platform API carry them, including the audit events sent to
+ * `audit.platform_url`.
  */
 
 /** Sent when the extension's own version cannot be read. */

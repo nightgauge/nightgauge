@@ -149,6 +149,59 @@ describe("flush", () => {
     await client.dispose();
   });
 
+  it("sends exactly its own two headers without extraHeaders", async () => {
+    const fetchMock = mockFetch(200);
+    const client = new AuditEventClient(BASE_CONFIG);
+    client.enqueue({ action: "pipeline.started" });
+    await client.flush();
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({
+      Authorization: "Bearer test-key",
+      "Content-Type": "application/json",
+    });
+    await client.dispose();
+  });
+
+  it("sends extraHeaders beside its own", async () => {
+    const fetchMock = mockFetch(200);
+    const client = new AuditEventClient({
+      ...BASE_CONFIG,
+      extraHeaders: { "X-Client-Version": "1.2.3", "X-Client-Kind": "test" },
+    });
+    client.enqueue({ action: "pipeline.started" });
+    await client.flush();
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({
+      "X-Client-Version": "1.2.3",
+      "X-Client-Kind": "test",
+      Authorization: "Bearer test-key",
+      "Content-Type": "application/json",
+    });
+    await client.dispose();
+  });
+
+  // Header names are case-insensitive, and Headers joins two spellings of one
+  // name, so the check goes through Headers as fetch itself would.
+  it.each([
+    "Authorization",
+    "authorization",
+    "AUTHORIZATION",
+    "Content-Type",
+    "content-type",
+    "CONTENT-TYPE",
+  ])("does not let extraHeaders replace %s", async (name) => {
+    const fetchMock = mockFetch(200);
+    const client = new AuditEventClient({
+      ...BASE_CONFIG,
+      extraHeaders: { [name]: "caller", "X-Client-Kind": "test" },
+    });
+    client.enqueue({ action: "pipeline.started" });
+    await client.flush();
+    const sent = new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers);
+    expect(sent.get("Authorization")).toBe("Bearer test-key");
+    expect(sent.get("Content-Type")).toBe("application/json");
+    expect(sent.get("X-Client-Kind")).toBe("test");
+    await client.dispose();
+  });
+
   it("writes to offline queue when fetch throws (network error)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
     const client = new AuditEventClient(BASE_CONFIG);

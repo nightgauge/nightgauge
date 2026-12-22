@@ -154,7 +154,9 @@ history in these streams:
 
 Gate reasons and evidence are text the pipeline writes; they can name files in
 your repository or quote command output. Turn the `trace` stream off to keep
-them on this machine.
+them on this machine. Each upload also carries the extension's version and kind
+in the two headers described under
+[What cloud features send](#what-cloud-features-send).
 
 **Why.** All of the above feeds the hosted dashboard: your run list and run
 detail, the live Pipelines view, cost and token use, the queue across your
@@ -186,11 +188,11 @@ features themselves. The telemetry switches do not stop these;
   profile (the adapter and model it runs). Each sends a heartbeat every 30
   seconds, with an instance id (below) and, as the tier allows, your adapter
   usage ([Adapter usage](#adapter-usage--tiered-and-reported-to-your-own-account)).
-  The daemon registers only with a license key. The extension's heartbeats and
-  its event, command and conversation streams also carry two headers: its
-  version (`X-Nightgauge-Client-Version`) and `vscode`
-  (`X-Nightgauge-Client-Kind`). Every request the Go binary's platform client
-  sends carries the same two headers, with the binary's version and `cli`.
+  The daemon registers only with a license key. Every platform request the
+  extension sends itself also carries two headers: its version
+  (`X-Nightgauge-Client-Version`) and `vscode` (`X-Nightgauge-Client-Kind`).
+  Every request the Go binary's platform client sends carries the same two
+  headers, with the binary's version and `cli`.
 - **Remote commands.** Each agent keeps a connection open for the commands the
   dashboard or the app sends it (start a run, cancel, change the throttle), and
   reads the throttle your workspace sets. The daemon reads it when it

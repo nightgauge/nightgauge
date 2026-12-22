@@ -1,4 +1,4 @@
-export { AuditEventClient } from "./AuditEventClient.js";
+export { AuditEventClient, type AuditEventClientOptions } from "./AuditEventClient.js";
 export {
   AuditActionSchema,
   AuditEventSchema,

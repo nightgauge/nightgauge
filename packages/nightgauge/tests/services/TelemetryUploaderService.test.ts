@@ -15,7 +15,7 @@
  * 11. Watermark isolation — health/recommendation keys don't collide with pipeline-run
  */
 
-import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import {
   TelemetryUploaderService,
   MAX_FILE_BYTES,
@@ -26,6 +26,7 @@ import {
 import type { WatermarkValue } from "../../src/services/TelemetryUploaderService";
 import type { TelemetryStream } from "../../src/services/telemetry/types";
 import * as vscode from "vscode";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { fakeCloneLayout } from "../helpers/cloneLayout";
 
 // ─── SDK mock ─────────────────────────────────────────────────────────────────
@@ -325,6 +326,40 @@ describe("TelemetryUploaderService", () => {
     // Each repo root's pipeline dir resolves under its own git dir (#2037).
     fakeCloneLayout("/workspace");
     fakeCloneLayout("/target-repo");
+  });
+
+  afterEach(() => {
+    setClientVersion(undefined);
+  });
+
+  // Run history and the other streams build their headers in two places.
+  it("names the client on run-history and health uploads (#4330)", async () => {
+    setClientVersion("9.8.7");
+    setupFs([{ name: "2026-05-10.jsonl", content: makeJsonlContent(1), sizeBytes: 100 }], {}, [
+      { filename: "trends.jsonl", content: makeJsonlContent(1), sizeBytes: 100 },
+    ]);
+    fetchMock.mockResolvedValue(okResponse());
+    const service = new TelemetryUploaderService(
+      makeLicenseKey(),
+      makeConsentService() as never,
+      () => "https://api.example.com",
+      "/workspace",
+      makeLogger() as never
+    );
+
+    await service.runUploadCycle();
+
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls.map(([url]) => url).sort()).toEqual([
+      "https://api.example.com/v1/telemetry/health-snapshot",
+      "https://api.example.com/v1/telemetry/pipeline-run",
+    ]);
+    for (const [, init] of calls) {
+      expect(init.headers).toMatchObject({
+        "X-Nightgauge-Client-Version": "9.8.7",
+        "X-Nightgauge-Client-Kind": "vscode",
+      });
+    }
   });
 
   // ── Test 1: Watermark advance ────────────────────────────────────────────
