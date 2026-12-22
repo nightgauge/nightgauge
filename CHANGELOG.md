@@ -27,6 +27,11 @@ changelog, and the release workflow refuses a tag that does not.
   with each batch. They cannot replace `Authorization` or `Content-Type`
   (#4330).
 
+### Changed
+
+- The VS Code host smoke tier now runs VS Code 1.151.1, up from 1.151.0, the
+  latest stable release the weekly pin-drift check reported.
+
 ### Fixed
 
 - The OpenCode installer pin matches what `https://opencode.ai/v2/install`
@@ -36,6 +41,9 @@ changelog, and the release workflow refuses a tag that does not.
 - A stage that the extension retries after an API error no longer counts the
   retry's cost twice against a stored provider key's budget. Each attempt now
   books only its own cost (#4239).
+- pr-create recognises a criterion that names a nested YAML key by its dotted
+  path (`pr.ci_check_timeout: 3600`), so a finished issue is closed instead of
+  returned to Ready (#4340).
 
 ## [0.8.14] - 2026-12-21
 

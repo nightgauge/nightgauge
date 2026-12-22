@@ -45,7 +45,7 @@
  * and add a CHANGELOG entry. Keep it an exact MAJOR.MINOR.PATCH, never
  * `stable` or `insiders`: the test beside this file enforces that.
  */
-export const VSCODE_VERSION = "1.151.0";
+export const VSCODE_VERSION = "1.151.1";
 
 export const ACQUIRE_ATTEMPTS = 3;
 

@@ -768,7 +768,7 @@ describe("MyModule", () => {
 
 ### Where extension tests must live
 
-`packages/nightgauge/vitest.config.ts` sets
+The `unit` project in `packages/nightgauge/vitest.config.ts` sets
 `include: ["tests/**/*.test.ts"]`. **A test placed anywhere else is silently
 never run** — it is not skipped, not reported, and not counted; it simply does
 not exist as far as CI is concerned.
@@ -827,6 +827,22 @@ reports green having run zero of its cases), and on a `*.test.ts` under
 `tests/vscode-host/` (vitest _would_ collect it and then die on
 `require("vscode")`, which only resolves inside an extension host). All three
 shapes are exercised by `packages/nightgauge/scripts/test-check-test-runner-coverage.sh`.
+
+### The `git-fixtures` project
+
+`packages/nightgauge/vitest.config.ts` has a second project, `git-fixtures`, for
+test files seen to time out under full-suite load because their fixtures start
+real `git` processes (Issue #4299). Other tests that start `git` stay in `unit`
+unless they time out for the same reason. `git-fixtures` runs after `unit`, two
+files at a time, with 60-second hook and test limits; `unit` keeps the 15-second
+test limit.
+
+The file list is explicit (`GIT_FIXTURE_TESTS`), and `unit` excludes the same
+list. To add a file, update that list and the copy in
+`packages/nightgauge/tests/scripts/vitestProjects.test.ts`, which compares what
+`vitest list` collects with the files on disk and fails if any file is not
+collected exactly once. Run the project alone with
+`npx -w packages/nightgauge vitest run --project git-fixtures`.
 
 ### Parallel tests in internal/orchestrator (#3144)
 
