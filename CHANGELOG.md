@@ -65,6 +65,9 @@ changelog, and the release workflow refuses a tag that does not.
   (`unzip -d`) when the command line has other arguments in between
   (`unzip -o /tmp/a.zip -d dir`), so a finished issue is closed instead of
   left open (#3901).
+- The local gate's `machine state untouched by the run` check no longer fails
+  when the pipeline began removing a worktree up to 300 seconds before the
+  gate started (#4327).
 
 ## [0.8.14] - 2026-12-21
 

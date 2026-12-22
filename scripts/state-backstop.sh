@@ -37,8 +37,11 @@
 #     the oldest until 32 KiB remain, so the newest survive. Never deleted
 #     (#2979). The removal
 #     is excused, and printed as information, only when that ledger holds a
-#     line naming exactly <name> with an epoch no older than the snapshot's
-#     start. The serve/ claims of the daemon that served that worktree go
+#     line naming exactly <name> with an epoch at most 300 seconds older than
+#     the snapshot's start (WORKTREE_REMOVAL_GRACE_SECONDS). The line is
+#     written before the delete, and deleting a large checkout takes seconds,
+#     so a snapshot taken in between lists a worktree already on its way out
+#     (#4327). The serve/ claims of the daemon that served that worktree go
 #     with it and are excused too (#3081). Anything else removed, ledger or
 #     not, still fails.
 #     A second exception (#3891, #3903): a terminal attention card,
@@ -322,9 +325,19 @@ compare_strict() {
   return 1
 }
 
+# How much older than the snapshot's start a worktree's ledger line may be.
+# The pipeline writes the line first and deletes the directory after it, and a
+# large checkout takes seconds to delete: a snapshot taken in between lists a
+# worktree whose removal had already begun (#4327). 300 leaves a wide margin
+# for a loaded machine. The cost: a worktree recreated under the same name
+# within that window is excused if a test then deletes it. Attention cards get
+# no such window.
+WORKTREE_REMOVAL_GRACE_SECONDS=300
+
 # pipeline_removed <state> <started> <removed-paths>: print the removed paths
-# the pipeline's cleanup recorded in its removal ledger at or after <started>
-# (see the header). An empty <started> excuses nothing.
+# the pipeline's cleanup recorded in its removal ledger no earlier than
+# WORKTREE_REMOVAL_GRACE_SECONDS before <started> (see the header). An empty
+# <started> excuses nothing.
 pipeline_removed() {
   local state="$1" started="$2" rel hash name ledger
   [ -n "$started" ] || return 0
@@ -336,8 +349,8 @@ pipeline_removed() {
     case "$name" in */* | .removed-worktrees | "") continue ;; esac
     ledger="$state/worktrees/$hash/.removed-worktrees"
     [ -f "$ledger" ] || continue
-    LC_ALL=C awk -F '\t' -v n="$name" -v s="$started" \
-      '$2 == n && $1 ~ /^[0-9]+$/ && $1 + 0 >= s + 0 { found = 1 } END { exit !found }' "$ledger" &&
+    LC_ALL=C awk -F '\t' -v n="$name" -v s="$started" -v g="$WORKTREE_REMOVAL_GRACE_SECONDS" \
+      '$2 == n && $1 ~ /^[0-9]+$/ && $1 + 0 >= s - g { found = 1 } END { exit !found }' "$ledger" &&
       printf '%s\n' "$rel"
   done <<<"$3"
   return 0
