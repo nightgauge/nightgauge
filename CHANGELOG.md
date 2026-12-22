@@ -33,6 +33,9 @@ changelog, and the release workflow refuses a tag that does not.
   serves again. Upstream changed the script twice on 2026-12-22 (musl detection
   and the fish config path, no new download source), so the "OpenCode
   integration" step of "Go build & test" failed on every pull request (#4342).
+- A stage that the extension retries after an API error no longer counts the
+  retry's cost twice against a stored provider key's budget. Each attempt now
+  books only its own cost (#4239).
 
 ## [0.8.14] - 2026-12-21
 

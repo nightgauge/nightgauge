@@ -15,6 +15,12 @@ and this project adheres to
   version in `X-Nightgauge-Client-Version` and `vscode` in
   `X-Nightgauge-Client-Kind` (#4329, #4330).
 
+### Fixed
+
+- A stage that the extension retries after an API error no longer counts the
+  retry's cost twice against a stored provider key's budget. Each attempt now
+  books only its own cost (#4239).
+
 ## [0.8.14] - 2026-12-21
 
 ### Added

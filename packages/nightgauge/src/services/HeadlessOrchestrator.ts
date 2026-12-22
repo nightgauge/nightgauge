@@ -17312,11 +17312,11 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           : { ...exitTelemetry };
         // #4227: settle the provider-key grant on EVERY exit path — clean
         // exit, budget kill, stall kill, zombie watchdog, auto-retry, throw.
-        // The cost is the stage's BOOKED total — the same figure the resolved
-        // result carries (this attempt's accumulator, plus the nested retry's
-        // when one ran). A billing-rejected stage is the one signal that
-        // marks the stored key exhausted daemon-side.
-        settleProviderGrant(mergedTelemetry.tokenUsage?.costUsd ?? 0);
+        // The cost is this attempt's OWN booked cost, never the merged total:
+        // a nested auto-retry acquired and settled its own grant, so the sum
+        // would book its cost twice (#4239). A billing-rejected stage is the
+        // one signal that marks the stored key exhausted daemon-side.
+        settleProviderGrant(exitTelemetry.tokenUsage?.costUsd ?? 0);
         resolveStage({ ...result, exitTelemetry: mergedTelemetry });
       };
 

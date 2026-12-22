@@ -12,9 +12,10 @@
  *     `applied` in place when the file's variables reach the spawn env);
  *   - a `halt` from the gate stops the stage before the spawn — no subprocess,
  *     no settle, the stage fails with `[provider-key-halt]`;
- *   - settle the grant EXACTLY ONCE on every exit path, carrying the stage's
- *     BOOKED cost (the same figure the resolved result's exit telemetry
- *     carries) and the `[provider-billing]` rejection signal;
+ *   - settle the grant EXACTLY ONCE on every exit path, carrying that
+ *     attempt's own BOOKED cost and the `[provider-billing]` rejection signal;
+ *     an auto-retry settles its own grant, so only the resolved result's exit
+ *     telemetry carries the sum (#4239);
  *   - an older daemon (no feature), an acquire error, no grant, or no run
  *     identity leaves the stage running exactly as it did before the wiring —
  *     no acquire, no settle, `providerEnv` undefined.
@@ -24,7 +25,7 @@
  * @see internal/ipc/provider_key_grant.go — the daemon side (#4226)
  * @see services/SkillRunner.ts — the Go scheduler's own providerEnvFile use
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { HeadlessOrchestrator } from "../../src/services/HeadlessOrchestrator";
 import type { PipelineStateService, PipelineState } from "../../src/services/PipelineStateService";
 import type { Logger } from "../../src/utils/logger";
@@ -268,12 +269,20 @@ function deliveredProviderEnv(): unknown {
 describe("HeadlessOrchestrator provider-key grant (#4227)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps queued once-values; a failed retry test must not
+    // hand its unused grant or spawn to the next test.
+    ipc.providerKeyAcquire.mockReset();
+    vi.mocked(runStageSkillHeadless).mockReset();
     ipc.supportsFeature.mockImplementation((feature: string) => feature === "provider_key_grant");
     ipc.providerKeyAcquire.mockResolvedValue({});
     ipc.providerKeySettle.mockResolvedValue(undefined);
     ipc.diagnosticsRecordStageExit.mockResolvedValue({ recorded: true });
     ipc.call.mockResolvedValue({});
     ipc.on.mockReturnValue({ dispose: vi.fn() });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("acquires before the spawn, delivers the env file, and settles the booked cost", async () => {
@@ -363,6 +372,62 @@ describe("HeadlessOrchestrator provider-key grant (#4227)", () => {
     expect(result.success).toBe(false);
     expect(ipc.providerKeySettle).toHaveBeenCalledTimes(1);
     expect(ipc.providerKeySettle).toHaveBeenCalledWith(GRANT_ID, RUN_ID, true, 0.75, false);
+  });
+
+  it("books each auto-retry attempt's cost once across the settled grants (#4239)", async () => {
+    vi.stubEnv("NIGHTGAUGE_RETRY_INITIAL_DELAY_MS", "1");
+    const retryGrantId = "0192f8a0-0000-7000-8000-000000004239";
+    const retryEnvFile = "/tmp/nightgauge-provider-env-4239";
+    ipc.providerKeyAcquire
+      .mockResolvedValueOnce({ grantId: GRANT_ID, providerEnvFile: ENV_FILE, halt: false })
+      .mockResolvedValueOnce({ grantId: retryGrantId, providerEnvFile: retryEnvFile, halt: false });
+
+    const usage = (costUsd: number) => ({
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      costUsd,
+    });
+    mockSpawn({
+      complete: {
+        success: false,
+        exitCode: 1,
+        error: new Error("API Error: 500"),
+        tokenUsage: usage(0.75),
+      },
+    });
+    const failingSpawn = vi.mocked(runStageSkillHeadless).getMockImplementation()!;
+    mockSpawn({ complete: { tokenUsage: usage(1.25) } });
+    vi.mocked(runStageSkillHeadless).mockImplementationOnce(failingSpawn);
+
+    const state = createMockStateService();
+    vi.mocked(state.getState).mockResolvedValue({
+      ...ALL_STAGES_STATE,
+      stages: {
+        ...ALL_STAGES_STATE.stages,
+        "feature-dev": { status: "running", auto_retry_count: 0 },
+      },
+    });
+    const orch = makeOrchestrator(state);
+
+    const result = await orch.runStage("feature-dev", ISSUE);
+
+    expect(result.success).toBe(true);
+    expect(runStageSkillHeadless).toHaveBeenCalledTimes(2);
+    expect(ipc.providerKeyAcquire).toHaveBeenCalledTimes(2);
+    const settledTotal = ipc.providerKeySettle.mock.calls.reduce(
+      (sum, [, , , costUsd]) => sum + costUsd,
+      0
+    );
+    expect(settledTotal).toBe(2);
+    // Each grant carries only its own attempt's cost; the nested one ends first.
+    expect(ipc.providerKeySettle.mock.calls).toEqual([
+      [retryGrantId, RUN_ID, true, 1.25, false],
+      [GRANT_ID, RUN_ID, true, 0.75, false],
+    ]);
+    // The stage's exit telemetry still reports both attempts (#109).
+    expect(result.exitTelemetry?.tokenUsage?.costUsd).toBe(2);
   });
 
   it("carries the billing-rejection signal into the settle", async () => {
