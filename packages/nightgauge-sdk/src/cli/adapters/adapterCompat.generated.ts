@@ -81,6 +81,6 @@ export const ADAPTER_COMPAT: Readonly<Record<AdapterCompatKey, AdapterCompatEntr
       maxTested: "2.3.2",
       floorPolicy: "fail_closed",
       installer: "https://opencode.ai/v2/install",
-      installerSha256: "63662e2a1afe320ec3eda1a52b3ce9dad20af7fe6eb8a5779da8eb3878298f5e",
+      installerSha256: "46db1938207f40fa82c49e5c3ea55e774e3fc684eda4f0567a3e8b4ee036397b",
     },
   });
