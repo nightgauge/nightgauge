@@ -395,7 +395,8 @@ Each subcommand takes `--json`, which never carries the key:
   keychain at all is not a failure.
 - `enable` / `disable` flip `provider.<name>.api_key.enabled` in the machine-tier
   file (#4232). The write touches only that leaf: `use_for`, `budget_usd`,
-  `expires` and `on_exhausted` keep their values, and a machine that never
+  `expires`, `on_exhausted`, `prefer` and `on_plan_exhausted` keep their values,
+  and a machine that never
   carried the scope gets it created around the toggle. `status` prints the
   toggle (`api-key toggle: on` or `off`) and reports it as `enabled` in JSON,
   with `scopeError` when the machine-tier scope cannot be read.
@@ -420,6 +421,8 @@ provider:
       budget_usd: 150 # required with repos; >= 0, 0 lets nothing be spent
       expires: 2026-12-15 # YYYY-MM-DD; unusable from the start of the next day (UTC)
       on_exhausted: fallback # fallback (default) | halt
+      prefer: key # key (default) | subscription
+      on_plan_exhausted: wait # wait (default) | use_key; read only under prefer: subscription
 ```
 
 `nightgauge auth provider enable anthropic` flips `enabled` on; `disable` turns
@@ -444,6 +447,43 @@ it off again.
   carries `provider_key_reason: adapter_not_opted_in`. This is not an exhausted
   key, so `on_exhausted` does not apply. `nightgauge doctor` warns (NGD053)
   when a stage resolves to an adapter outside an explicit list.
+- `prefer` picks the funding source a stage tries first (#4244). `key`, the
+  default, is everything above: an in-scope, enabled key is handed to every
+  stage. `subscription` runs stages on the adapter's default login, and the
+  keychain is not read for them; the run record's stage detail carries
+  `provider_key_reason: prefer_subscription`. This is not an unusable key, so
+  `on_exhausted` does not apply.
+- `on_plan_exhausted` says what a `prefer: subscription` stage does when the
+  subscription plan is at its usage limit. `wait`, the default, keeps it on the
+  subscription. `use_key` hands it the stored key while a plan bucket is at its
+  limit, under every other condition above (`enabled`, `use_for.repos`,
+  `use_for.adapters`, expiry, the exhausted mark and `budget_usd`); the run
+  record carries `provider_auth: stored_key` with `provider_key_reason:
+plan_exhausted`, and the scheduler logs the bucket that resets last and its reset time. A key
+  that is unusable during the episode follows `on_exhausted` as usual. Under
+  `prefer: key` the setting is accepted but inert: the plan is never read.
+  The setting funds stages; it does not change dispatch. When a stage fails on
+  an account-wide plan rejection, autonomous mode still pauses new dispatch in
+  every repository until the bucket resets, so during that pause the key serves
+  only runs already in flight and runs started by hand.
+- A plan bucket is at its limit when the account's rate-limit store
+  (`usage/claude-rate-limits.json` under the machine-state directory, written
+  by the Claude statusline hook and by stages the scheduler runs through the VS
+  Code extension) has a reading for it whose
+  reset time is still ahead and whose status is `limited` or whose
+  utilization is 100% or more. The status `rejected` counts only for the
+  account-wide buckets `five_hour`, `daily` and `seven_day`: a cap on one model
+  is reported as `rejected` under another bucket name while the plan still
+  serves the other models. The reset time must also be plausible: no later
+  than one bucket window after the reading was observed (5 hours for
+  `five_hour`, 24 hours for `daily`, 7 days for any other bucket), with one
+  hour of slack, and the reading itself observed no more than one hour in the
+  future. A missing, unreadable, expired or implausible reading means no limit,
+  so the first stage after the reset runs on the subscription again. Only
+  `anthropic` has plan state. Both the scheduler and the stages the VS Code
+  extension runs take the same decision.
+  A limit met only by a stage that does not write the store, such as one the
+  CLI ran directly, does not open a plan episode.
 - Each stage that used the key records its cost against the key's fingerprint
   in the machine-state ledger `provider-spend/ledger.json`, which survives a
   daemon restart.
@@ -485,11 +525,14 @@ it off again.
   it and records `provider_auth: fallback_subscription`.
 - Validation rejects the block in a repository tier, a scalar `api_key`, a
   negative `budget_usd`, an `expires` that is not a date, an
-  `on_exhausted` other than `fallback` or `halt`, and a `use_for.adapters`
+  `on_exhausted` other than `fallback` or `halt`, a `prefer` other than `key`
+  or `subscription`, an `on_plan_exhausted` other than `use_key` or `wait`
+  (neither error quotes the value), and a `use_for.adapters`
   entry that is not an adapter using the provider's key. The error never quotes
   an entry that is not an adapter name.
 
-`nightgauge config show` prints the scope with `on_exhausted` defaulted, and
+`nightgauge config show` prints the scope with `on_exhausted`, `prefer` and
+`on_plan_exhausted` defaulted, and
 `config show --key provider.<name>.api_key` returns it; `--tier-audit` classifies
 `provider` as machine-tier. Only the scope fields are shown: a pasted key at that
 path, or any other field under it, stays redacted (#3860).
@@ -1785,17 +1828,17 @@ When multi-project mode is active, the dashboard displays:
 
 Pull request creation and merge settings.
 
-| Option                  | Type     | Default  | Description                                                     |
-| ----------------------- | -------- | -------- | --------------------------------------------------------------- |
-| `merge_strategy`        | string   | `squash` | Merge strategy for sub-issue/feature PRs: squash, merge, rebase |
-| `epic_merge_strategy`   | string   | `merge`  | Merge strategy for epic→main PRs: merge, squash, rebase         |
-| `delete_branch`         | boolean  | `true`   | Delete feature branch after merge                               |
-| `reviewers`             | string[] | `[]`     | Auto-request these reviewers                                    |
-| `auto_merge`            | boolean  | `false`  | Enable GitHub auto-merge                                        |
-| `auto_merge_epic`       | boolean  | `false`  | Enable GitHub auto-merge on the epic→main PR (see `auto_merge`) |
-| `auto_fix_ci`           | boolean  | `true`   | Auto-fix CI failures before merge                               |
-| `auto_fix_max_attempts` | number   | `2`      | Maximum auto-fix retry attempts (lowered from 3 in #3108)       |
-| `ci_check_timeout`      | number   | `600`    | Timeout for CI checks in seconds                                |
+| Option                  | Type     | Default  | Description                                                             |
+| ----------------------- | -------- | -------- | ----------------------------------------------------------------------- |
+| `merge_strategy`        | string   | `squash` | Merge strategy for sub-issue/feature PRs: squash, merge, rebase         |
+| `epic_merge_strategy`   | string   | `merge`  | Merge strategy for epic→main PRs: merge, squash, rebase                 |
+| `delete_branch`         | boolean  | `true`   | Delete feature branch after merge                                       |
+| `reviewers`             | string[] | `[]`     | Auto-request these reviewers                                            |
+| `auto_merge`            | boolean  | `false`  | Enable GitHub auto-merge                                                |
+| `auto_merge_epic`       | boolean  | `false`  | Enable GitHub auto-merge on the epic→main PR (see `auto_merge`)         |
+| `auto_fix_ci`           | boolean  | `true`   | Auto-fix CI failures before merge                                       |
+| `auto_fix_max_attempts` | number   | `2`      | Maximum auto-fix retry attempts (lowered from 3 in #3108)               |
+| `ci_check_timeout`      | number   | unset    | CI wait in seconds; unset or `0` keeps the runner's built-in 15 minutes |
 
 **Two-tier merge strategy**: `merge_strategy` controls how sub-issue PRs are
 merged (into epic branches or main). `epic_merge_strategy` controls how epic
@@ -1844,7 +1887,7 @@ pr:
   # CI check gate settings (Issue #426)
   auto_fix_ci: true
   auto_fix_max_attempts: 2
-  ci_check_timeout: 600
+  ci_check_timeout: 600 # wait 10 minutes instead of the built-in 15
 ```
 
 **Environment overrides:**

@@ -47,7 +47,9 @@ A stored key reaches a stage only when the machine-tier scope enables it:
 ` + "`nightgauge auth provider enable <provider>`" + ` flips
 ` + "`provider.<name>.api_key.enabled`" + ` — the toggle gates every grant and
 is off by default (#4232) — and the scope's use_for block names the runs and
-adapters it serves.`,
+adapters it serves. With prefer: subscription, stages run on the
+subscription and get the key only under on_plan_exhausted: use_key while a
+plan bucket is at its limit (#4244; docs/CONFIGURATION.md).`,
 	}
 	cmd.AddCommand(authProviderSetCmd(), authProviderStatusCmd(), authProviderClearCmd(),
 		authProviderToggleCmd(true), authProviderToggleCmd(false))
@@ -307,8 +309,8 @@ func authProviderToggleCmd(enabled bool) *cobra.Command {
 		Long: fmt.Sprintf(`Flips provider.<name>.api_key.enabled to %t in the machine-tier config
 file. The toggle gates every stage grant (#4232): while it is false, no stage
 gets the stored key whatever the scope says. The write touches only the
-toggle leaf — use_for, budget_usd, expires and on_exhausted keep their
-values.`, enabled),
+toggle leaf — use_for, budget_usd, expires, on_exhausted, prefer and
+on_plan_exhausted keep their values.`, enabled),
 		Args:         providerArg,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -210,3 +210,32 @@ func TestProviderKeyDeliveryFindings_HintOnlyWhenWithheld(t *testing.T) {
 		t.Fatal("the two findings share a fingerprint")
 	}
 }
+
+// #4244: under prefer: subscription a key no stage reached is configured
+// behavior, not a delivery gap.
+func TestProviderKeyDeliveryFindings_PreferSubscriptionNotes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	cap := 50.0
+	sc := &config.ProviderAPIKeyScope{Enabled: true, UseFor: config.ProviderKeyUseFor{Repos: []string{"acme/app"}},
+		BudgetUSD: &cap, Prefer: config.PreferSubscription, OnPlanExhausted: config.OnPlanExhaustedUseKey}
+	in := providerKeyDeliveryInput{
+		scope:            func(string) *config.ProviderAPIKeyScope { return sc },
+		fingerprint:      func(string) string { return "" },
+		ledgerHasEntries: func(string) bool { return false },
+		records: []state.V2RunRecord{{Repo: "acme/app", StartedAt: now.Add(-time.Hour).Format(time.RFC3339),
+			Stages: map[string]state.V2StageDetail{"feature-dev": {}}}},
+		now:           now,
+		stageAdapters: func() map[string]string { return map[string]string{"feature-dev": "claude"} },
+		repo:          "acme/app",
+	}
+	f, summary := providerKeyDeliveryFindings(in)
+	if len(f) != 0 || !strings.Contains(summary, "prefer: subscription (on_plan_exhausted: use_key)") {
+		t.Fatalf("prefer: subscription: findings %+v summary %q", f, summary)
+	}
+	sc.Prefer = config.PreferKey
+	in.fingerprint = func(string) string { return "fp123" }
+	if f, _ = providerKeyDeliveryFindings(in); len(f) != 1 {
+		t.Fatalf("prefer: key: findings %+v, want the undelivered warning", f)
+	}
+}

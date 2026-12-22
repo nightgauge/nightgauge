@@ -118,7 +118,8 @@ func isProviderKeyScope(path []string, value *yaml.Node) bool {
 }
 
 // redactProviderKeyScope keeps the scope fields of a provider key mapping
-// (use_for.repos, budget_usd, expires, on_exhausted) and redacts every other
+// (use_for.repos, budget_usd, expires, on_exhausted, prefer,
+// on_plan_exhausted) and redacts every other
 // child, so key material nested under an unknown name is never printed. Kept
 // scalars still pass through RedactSecretString.
 func redactProviderKeyScope(node *yaml.Node) {
@@ -128,7 +129,7 @@ func redactProviderKeyScope(node *yaml.Node) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
 		switch key.Value {
-		case "budget_usd", "expires", "on_exhausted":
+		case "budget_usd", "expires", "on_exhausted", "prefer", "on_plan_exhausted":
 			if !redactScopeScalar(value) {
 				redactNodeValue(value)
 			}

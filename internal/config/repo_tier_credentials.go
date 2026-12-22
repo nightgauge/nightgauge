@@ -211,7 +211,7 @@ func repoTierCredentialError(path string, offending []string) error {
 	for _, o := range offending {
 		if strings.HasPrefix(o, "provider.") {
 			providerHint = ". " + providerKeyNotInConfigHint + ". " +
-				"Its scope (use_for, budget_usd, expires, on_exhausted) is machine-owned too: write it in " + machine
+				"Its scope (use_for, budget_usd, expires, on_exhausted, prefer, on_plan_exhausted) is machine-owned too: write it in " + machine
 			break
 		}
 	}
