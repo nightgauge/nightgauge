@@ -34,6 +34,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The bin-dir guard closes three perl loop gaps.** A perl `-n`/`-p` loop
+  that runs its input and reads a pipe (`cat f | perl -ne system`) is now
+  refused, as a piped sed script is; a print-only loop
+  (`printf x | perl -ne print`) still passes. `perl -I dir -x script` now
+  honours `-x` past an option's separate value, and `perl -wM strict script`
+  inspects the script, not `strict`. A perl script with a UTF-16 or UTF-32
+  BOM is decoded before the guard checks it for binDir, `NIGHTGAUGE_BIN` or a
+  `#!` loop; a BOM-less one has its NUL bytes dropped first (#4161).
 - The OpenCode installer pin matches what `https://opencode.ai/v2/install`
   serves again. Upstream changed the script twice on 2026-12-22 (musl detection
   and the fish config path, no new download source), so the "OpenCode

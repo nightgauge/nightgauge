@@ -160,8 +160,8 @@ func TestCarefulGateBinDirPerlLoop(t *testing.T) {
 		{"perl input inside a sed input", `sed e ` + nestedPerl, "another sed input", true},
 		{"sed input inside a perl input", `perl -ne system ` + nestedSed, "another perl input", true},
 
-		{"piped benign", `printf 'cp x /tmp/y' | perl -ne system`, "", false},
-		{"piped benign stdin operand", `printf 'cp x /tmp/y' | perl -ne system -`, "", false},
+		{"piped benign", `printf 'cp x /tmp/y' | perl -ne system`, scriptTOCTOUReason, true},
+		{"piped benign stdin operand", `printf 'cp x /tmp/y' | perl -ne system -`, scriptTOCTOUReason, true},
 		{"print-only piped", `printf x | perl -ne print`, "", false},
 		{"print-only over binDir", `perl -ne print ` + dir + `/gh`, "", false},
 		{"s/// over a file", `perl -pe s/a/b/ /tmp/f4019`, "", false},
