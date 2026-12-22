@@ -17,7 +17,8 @@ import (
 //
 // One line per removal: "<unix-epoch-seconds>\t<name>\n", where <name> is
 // the worktree directory's base name. scripts/state-backstop.sh reads it to
-// excuse a removal the pipeline made during a gate run; the extension's
+// excuse a removal the pipeline made during a gate run, or began up to 300
+// seconds before it (#4327); the extension's
 // WorktreeManager.cleanup writes the same format. The file is append-only,
 // compacted in place once an append would push it past
 // RemovalLedgerMaxBytes (#2979), and never deleted or renamed: removing it
@@ -32,8 +33,8 @@ const (
 	RemovalLedgerMaxBytes = 65536
 	// RemovalLedgerRetention is the age past which compaction drops a line.
 	// The size trim to RemovalLedgerCompactTarget can drop younger lines too,
-	// oldest first; the backstop's snapshot is the gate start, so it needs
-	// only the newest lines.
+	// oldest first; the backstop reads back only to 300 seconds before the
+	// gate start (#4327), so it needs only the newest lines.
 	RemovalLedgerRetention = 7 * 24 * time.Hour
 	// RemovalLedgerCompactTarget is the size compaction trims to, so it runs
 	// once per several hundred removals rather than on every append.
