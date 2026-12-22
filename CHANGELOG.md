@@ -60,6 +60,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A stored provider key's use now ends without a report from the extension. When the VS Code extension
+  crashed or reloaded mid-stage, the daemon held the stage's share of
+  `budget_usd` until it stopped, never recorded the spend, and could leave the
+  key in a file in the temp directory. The daemon now ends such a stage after
+  its longest possible timeout plus 15 minutes, or on shutdown: it removes the
+  file and records the estimate, marked `unsettled` in the spend ledger. A cost
+  reported later to the same daemon replaces the estimate. On start the daemon
+  also removes key files left in the temp directory by one that was killed, once
+  they are older than any stage can run, except on Windows (#4240).
 - An OpenCode stage keeps the credentials the operator's part of its run config
   references as `{env:NAME}`, such as a declared endpoint's
   `NIGHTGAUGE_LM_STUDIO_API_KEY`, so it can authenticate. A reference in a

@@ -915,3 +915,41 @@ func TestProviderKeyGate_EnvVarWinsForNonOptedInAdapter(t *testing.T) {
 		t.Fatal("keychain read although the env var is set")
 	}
 }
+
+// #4240: an unsettled grant's estimate moves from the reservation to the
+// recorded spend, and a late correction touches no reservation.
+func TestProviderKeyGate_UnsettledBooksEstimateThenCorrects(t *testing.T) {
+	t.Parallel()
+	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), &gateFakeKeys{})
+	two := func() float64 { return 2 }
+	lost, _ := g.BeforeStage("claude", "acme/app", "feature-dev", two)
+	live, _ := g.BeforeStage("claude", "acme/app", "feature-dev", two)
+	if !live.Granted() || g.reserved["anthropic"] != 4 {
+		t.Fatalf("reserved = %v, want 4 for two grants", g.reserved)
+	}
+	booked := g.RecordUnsettled(lost, "g1", "run-1", "acme/app", "feature-dev")
+	spent, _ := g.ledger.Spent(lost.Fingerprint)
+	if booked != 2 || spent != 2 || g.reserved["anthropic"] != 2 {
+		t.Fatalf("booked %v, spent %v, reserved %v; want 2, 2 and 2", booked, spent, g.reserved)
+	}
+	g.CorrectUnsettled(lost.Fingerprint, "g1", 0.5, booked)
+	rec, _, _ := g.ledger.Snapshot(lost.Fingerprint)
+	if rec.SpentUSD != 0.5 || len(rec.Recent) != 1 || g.reserved["anthropic"] != 2 {
+		t.Fatalf("after the correction: %+v, reserved %v; want $0.5 in one entry and the live $2", rec, g.reserved)
+	}
+}
+
+func TestProviderKeyGate_UnsettledFailedWriteBooksNothingAndReleases(t *testing.T) {
+	t.Parallel()
+	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), &gateFakeKeys{})
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", func() float64 { return 2 })
+	if err := os.WriteFile(g.ledger.Path(), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if booked := g.RecordUnsettled(grant, "g1", "run-1", "acme/app", "feature-dev"); booked != 0 {
+		t.Fatalf("booked %v on a failed write, want 0", booked)
+	}
+	if len(g.reserved) != 0 {
+		t.Fatalf("reserved = %v, want none", g.reserved)
+	}
+}

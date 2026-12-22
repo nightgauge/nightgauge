@@ -293,7 +293,12 @@ ciphertext is permanent in history).
 >   `provider_auth: fallback_subscription` (`not_delivered`).
 > - **Ledger.** Each granted stage's cost is recorded against the key's fingerprint in
 >   `STATE/provider-spend/ledger.json` (0600, atomic rename), so the spend survives a restart. A
->   provider billing rejection on a keyed stage marks the key exhausted at once.
+>   provider billing rejection on a keyed stage marks the key exhausted at once. A grant the
+>   extension never settles ends at a deadline fixed when it was issued, or at daemon shutdown
+>   (#4240): its key file is removed and its estimate is booked as an entry marked `unsettled`,
+>   which a late settle to the same daemon corrects. On start the daemon removes key files an
+>   earlier one left in the temp directory once they are older than any stage can run, except
+>   on Windows, where the owner cannot be checked.
 > - **Exhausted.** `fallback` (default) runs the stage on the adapter's default login and the
 >   run record says `provider_auth: fallback_subscription`; `halt` stops the run as
 >   `budget_exceeded`, pauses every repository in the scope and raises an attention card naming

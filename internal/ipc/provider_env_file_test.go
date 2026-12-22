@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -194,4 +195,63 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// writeAgedKeyFile writes a key file named like a one-shot env file, last
+// modified at mod.
+func writeAgedKeyFile(t *testing.T, dir, id string, mod time.Time) string {
+	t.Helper()
+	path := filepath.Join(dir, strings.Replace(providerEnvFilePattern, "*", id, 1))
+	if err := os.WriteFile(path, []byte(`{"ANTHROPIC_API_KEY":"`+grantTestKey+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestSweepProviderEnvFiles(t *testing.T) {
+	dir := t.TempDir()
+	const minAge = time.Hour
+	old := writeAgedKeyFile(t, dir, "old", grantTestNow.Add(-minAge-time.Second))
+	fresh := writeAgedKeyFile(t, dir, "fresh", grantTestNow.Add(-minAge))
+
+	other := filepath.Join(dir, "someone-elses.json")
+	target := filepath.Join(t.TempDir(), "target.json")
+	subdir := filepath.Join(dir, strings.Replace(providerEnvFilePattern, "*", "dir", 1))
+	if err := os.Mkdir(subdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{other, target} {
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, strings.Replace(providerEnvFilePattern, "*", "link", 1))
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	longAgo := grantTestNow.Add(-1000 * time.Hour)
+	for _, p := range []string{other, target, subdir} {
+		if err := os.Chtimes(p, longAgo, longAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The link's own age cannot be set portably, so a second pass far in the
+	// future makes it old too.
+	sweepProviderEnvFiles(dir, grantTestNow, minAge)
+	if _, err := os.Lstat(old); !os.IsNotExist(err) {
+		t.Errorf("the old key file was kept: %v", err)
+	}
+	if _, err := os.Lstat(fresh); err != nil {
+		t.Errorf("the newer key file was removed: %v", err)
+	}
+	sweepProviderEnvFiles(dir, time.Now().Add(1000*time.Hour), minAge)
+	for _, p := range []string{link, target, other, subdir} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("the sweep removed %s: %v", p, err)
+		}
+	}
+	sweepProviderEnvFiles(filepath.Join(dir, "missing"), grantTestNow, minAge) // logs only
 }
