@@ -596,13 +596,16 @@ export function shouldQuotaFastFail(params: {
 /**
  * Outcome of the Nx stall-multiple escalation check on one stall tick.
  *
- * - `"kill"`           — escalate to the runaway kill machinery.
- * - `"activity-gated"` — the multiple and the productive window are both past,
- *                        but the stage issued a novel tool call inside the
- *                        window. Working, not looping — defer (#161).
- * - `"no-op"`          — nothing to do this tick.
+ * - `"kill"`             — escalate to the runaway kill machinery.
+ * - `"activity-gated"`   — the multiple and the productive window are both past,
+ *                          but the stage issued a novel tool call inside the
+ *                          window. Working, not looping — defer (#161).
+ * - `"background-gated"` — the multiple and both clocks are past the window,
+ *                          but live background/external work is still running
+ *                          inside its ceiling, regardless of booked cost (#4332).
+ * - `"no-op"`            — nothing to do this tick.
  */
-export type NxRunawayDecision = "kill" | "activity-gated" | "no-op";
+export type NxRunawayDecision = "kill" | "activity-gated" | "background-gated" | "no-op";
 
 /**
  * Decide whether the Nx stall-multiple escalation should kill on this tick.
@@ -652,6 +655,11 @@ export function shouldNxRunawayKill(params: {
   msSinceLastActivity: number;
   /** `no_progress_window_ms`; both clocks are measured against it. */
   windowMs: number;
+  /**
+   * True when {@link ProgressMonitor.isBackgroundWorkLive} reports live
+   * background/external work inside its ceiling, regardless of booked cost (#4332).
+   */
+  backgroundWorkLive?: boolean;
 }): NxRunawayDecision {
   const {
     currentMultiplier,
@@ -663,6 +671,7 @@ export function shouldNxRunawayKill(params: {
     msSinceLastProductiveProgress,
     msSinceLastActivity,
     windowMs,
+    backgroundWorkLive = false,
   } = params;
 
   if (
@@ -676,7 +685,11 @@ export function shouldNxRunawayKill(params: {
     return "no-op";
   }
 
-  return msSinceLastActivity <= windowMs ? "activity-gated" : "kill";
+  if (msSinceLastActivity <= windowMs) {
+    return "activity-gated";
+  }
+
+  return backgroundWorkLive ? "background-gated" : "kill";
 }
 
 // ============================================================================

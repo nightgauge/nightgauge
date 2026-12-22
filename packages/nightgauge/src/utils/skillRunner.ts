@@ -6684,6 +6684,8 @@ function runStageSkillHeadlessImpl(
   let runawayActivityGateLogged = false;
   // One-shot marker for the #161 activity gate on the Nx escalation path.
   let nxActivityGateLogged = false;
+  // One-shot marker for the #4332 background-work gate on the Nx escalation path.
+  let nxBackgroundGateLogged = false;
 
   // Warn threshold (Issue #3508): historicalMedian × cost_warn_multiplier.
   // Populated by the caller (HeadlessOrchestrator) and passed in as a parameter.
@@ -7069,7 +7071,10 @@ function runStageSkillHeadlessImpl(
     // A stage waiting on a live gate is silent, not idle (#2711). The soft
     // kills measure from the last tick with live work, so the budget resumes
     // when the task ends, and the ceiling on that task bounds the exemption.
-    if (progressMonitor.isBackgroundWorkLive()) {
+    // Evaluated once per tick so log-growth state (`liveCheckLogSizes`) is
+    // shared consistently with the Nx escalation gate below (#4332).
+    const backgroundWorkLive = progressMonitor.isBackgroundWorkLive();
+    if (backgroundWorkLive) {
       lastLiveWorkAtMs = Date.now();
     }
     const softIdleMs = Math.min(idleMs, Date.now() - lastLiveWorkAtMs);
@@ -7776,6 +7781,7 @@ function runStageSkillHeadlessImpl(
           msSinceLastProductiveProgress: msSinceProductive,
           msSinceLastActivity: msSinceActivity,
           windowMs: progressRunawayWindowMs,
+          backgroundWorkLive,
         });
 
         if (nxDecision === "activity-gated") {
@@ -7788,6 +7794,17 @@ function runStageSkillHeadlessImpl(
                 `${Math.round(msSinceActivity / 1000)}s ago (activity window: ` +
                 `${progressRunawayWindowMs / 1000}s) — working, not looping. Kill deferred. ` +
                 `(Issue #161)\n`
+            );
+          }
+        } else if (nxDecision === "background-gated") {
+          if (!nxBackgroundGateLogged) {
+            nxBackgroundGateLogged = true;
+            callbacks?.onStderr?.(
+              `[runaway-nx-background-gate] Stage ${stage} reached ${currentMultiplier}× stall ` +
+                `threshold with no productive progress for ` +
+                `${Math.round(msSinceProductive / 1000)}s, but background or external work ` +
+                `is still live inside its ceiling — working, not looping. Kill deferred. ` +
+                `(Issue #4332)\n`
             );
           }
         } else if (nxDecision === "kill") {
