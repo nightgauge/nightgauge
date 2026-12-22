@@ -75,6 +75,11 @@ changelog, and the release workflow refuses a tag that does not.
 - The VS Code extension no longer sends a merge-queue removal into conflict
   recovery when only a quoted check, job or step name mentions a merge
   conflict. It now reads the refusal head, as the Go classifier does (#4296).
+- `nightgauge survival sweep` no longer fails forever on a record whose merge
+  commit is unreachable, such as a PR merged into a since-deleted epic branch.
+  It finalizes the record as `unobserved`, with `evidence_detail` naming the
+  commit, or observes the commit on the default branch if it landed there.
+  Network and rate-limit failures still leave the record pending (#4065).
 
 ## [0.8.14] - 2026-12-21
 
