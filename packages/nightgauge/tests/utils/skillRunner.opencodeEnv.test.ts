@@ -227,7 +227,7 @@ describe("opencode spawn env (#1657)", () => {
     expect(env).not.toHaveProperty("LMSTUDIO_API_KEY");
   });
 
-  it("withholds exactly the Go verb's env_withhold for the model, and keeps platform credentials", async () => {
+  it("withholds the Go verb's catalog env_withhold for the model, and keeps platform credentials", async () => {
     const verb = await goldenVerb();
     for (const name of verb.env_withhold.names) process.env[name] = `operator-${name}`;
     process.env.AWS_SECRET_ACCESS_KEY = "aws-operator";
@@ -235,7 +235,11 @@ describe("opencode spawn env (#1657)", () => {
     dispatch("feature-dev", LOCAL_MODEL);
     const env = lastSpawnEnv();
     const leaked = verb.env_withhold.names.filter((n) => n in env);
-    expect(leaked).toEqual([]);
+    // Only the repository MCP server's token reaches the stage CLI: its
+    // credentials are decided by the verb's env_withhold, which names it, so
+    // the SDK removes it from the opencode process (#3416, #4270).
+    expect(leaked).toEqual(["NIGHTGAUGE_MCP_FIXTURE_TOKEN"]);
+    expect(openCodeEnvWithholdHas(verb.env_withhold, "NIGHTGAUGE_MCP_FIXTURE_TOKEN")).toBe(true);
     expect(Object.keys(env).filter((n) => n.startsWith("OPENCODE_"))).toEqual([]);
     expect(env.AWS_SECRET_ACCESS_KEY).toBe("aws-operator");
     expect(env.LMSTUDIO_API_KEY).toBe("lm-operator");
