@@ -6,7 +6,8 @@
  * internal/execution/adapters/stage_env.go. A stage keeps the host's toolchain,
  * proxy and TLS variables; a variable whose NAME marks it as a credential
  * reaches it only when it is a forge token or cloud platform variable every
- * stage gets, the adapter's harness declares it, or the operator lists it in
+ * stage gets, the adapter's harness declares it (statically, or for one
+ * dispatch: `declared`), or the operator lists it in
  * NIGHTGAUGE_STAGE_ENV_ALLOW. Every model service key the OpenCode catalog
  * names is withheld from a harness that does not declare it.
  *
@@ -43,14 +44,18 @@ export function credentialEnvName(key: string): boolean {
 
 /**
  * Whether an inherited variable named `key` must not reach a stage run by
- * `adapter`. `extraAllow` is the operator's NIGHTGAUGE_STAGE_ENV_ALLOW list.
+ * `adapter`. `declared` is what the adapter declares for the dispatch, treated
+ * like its static names (Go: DeclaredCredentialEnv; the {env:NAME}
+ * references in the operator's part of OpenCode's config, #3416); `extraAllow` is the operator's
+ * NIGHTGAUGE_STAGE_ENV_ALLOW list. The parameter order is Go's.
  */
 export function stageWithholdsCredentialEnv(
   adapter: string,
   key: string,
+  declared: readonly string[] = [],
   extraAllow: readonly string[] = []
 ): boolean {
-  if (BASE.has(key) || extraAllow.includes(key)) return false;
+  if (BASE.has(key) || declared.includes(key) || extraAllow.includes(key)) return false;
   const decl = Object.prototype.hasOwnProperty.call(ADAPTER_CREDENTIAL_ENV, adapter)
     ? ADAPTER_CREDENTIAL_ENV[adapter]
     : undefined;
@@ -85,7 +90,7 @@ export function stageWithheldCredentialNames(
   hostEnv: NodeJS.ProcessEnv = process.env
 ): string[] {
   const extra = stageEnvAllow(hostEnv);
-  return Object.keys(env).filter((k) => stageWithholdsCredentialEnv(adapter, k, extra));
+  return Object.keys(env).filter((k) => stageWithholdsCredentialEnv(adapter, k, [], extra));
 }
 
 /**

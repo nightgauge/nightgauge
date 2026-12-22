@@ -779,6 +779,18 @@ func (a *OpenCodeAdapter) WithholdsEnv(opts RunOptions, key string) bool {
 	return OpenCodeWithholdsNightgaugeEnv(key, content)
 }
 
+// DeclaredCredentialEnv implements StageEnvWithhold's optional hook: the
+// credentials this dispatch declares are every name the operator's part of its
+// run config references as {env:NAME}, so the shared credential rule keeps them
+// (#3416). A repository MCP server's reference declares nothing (#4261, #4270).
+// WithholdsEnv runs first, so another model service's key stays withheld.
+func (a *OpenCodeAdapter) DeclaredCredentialEnv(opts RunOptions) []string {
+	if opts.RunRoot == nil {
+		return nil
+	}
+	return openCodeOperatorEnvRefs(opts.RunRoot.Env[openCodeConfigContentEnvVar])
+}
+
 // RedactedEnv implements the manager's optional hook naming the variables of
 // the child's environment whose values the manager removes from the child's
 // captured output (openCodeRedactedEnv).

@@ -442,9 +442,15 @@ describe("openCodeEnvWithholdFor is the Go verb's env_withhold (#1657)", () => {
     // The golden's mcp block references NIGHTGAUGE_MCP_FIXTURE_TOKEN, and a
     // repository MCP reference keeps nothing (#4261).
     expect(golden.verb.env_withhold.keep).not.toContain("NIGHTGAUGE_MCP_FIXTURE_TOKEN");
-    expect(openCodeEnvWithholdFor(golden.inputs.model, golden.verb.config_content)).toEqual(
-      golden.verb.env_withhold
-    );
+    // The verb adds the credentials in its own environment that the stage
+    // allowlist withholds (#3416). The golden's environment holds one, the MCP
+    // fixture token; the catalog twin, which sees no environment, lacks it.
+    const { names, ...rest } = golden.verb.env_withhold;
+    expect(names).toContain("NIGHTGAUGE_MCP_FIXTURE_TOKEN");
+    expect(openCodeEnvWithholdFor(golden.inputs.model, golden.verb.config_content)).toEqual({
+      ...rest,
+      names: names.filter((n) => n !== "NIGHTGAUGE_MCP_FIXTURE_TOKEN"),
+    });
   });
 
   it("the endpoint variables are the Go adapter's", () => {

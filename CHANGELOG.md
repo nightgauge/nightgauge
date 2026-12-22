@@ -69,6 +69,12 @@ changelog, and the release workflow refuses a tag that does not.
   reported later to the same daemon replaces the estimate. On start the daemon
   also removes key files left in the temp directory by one that was killed, once
   they are older than any stage can run, except on Windows (#4240).
+- An OpenCode stage keeps the credentials the operator's part of its run config
+  references as `{env:NAME}`, such as a declared endpoint's
+  `NIGHTGAUGE_LM_STUDIO_API_KEY`, so it can authenticate. A reference in a
+  repository's MCP server keeps nothing: list that name in
+  `NIGHTGAUGE_STAGE_ENV_ALLOW` to pass it. `nightgauge opencode config` now
+  lists the withheld credentials in `env_withhold.names` (#3416, #4270).
 - `parse5` is updated past a high-severity denial-of-service advisory
   (GHSA-wp8c-jm64-5g84).
 - Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,

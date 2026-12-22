@@ -4305,13 +4305,24 @@ export function resolveTokenForSubprocess(
  * The environment an agent stage inherits from this extension (#3406): the
  * editor's environment without the launching session's residue (#2848) and
  * without any credential `adapter`'s harness does not declare (ADR-023
- * Decision 7). Every stage, resume and interactive spawn starts from it.
+ * Decision 7). Every stage, resume and interactive spawn starts from it. An
+ * `opencode` stage keeps its credentials here: `nightgauge opencode config`'s
+ * env_withhold decides them for the `opencode` child once the run config
+ * exists (#3416).
  */
 export function stageInheritedEnv(
   adapter: string,
   hostEnv: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  return withoutWithheldStageCredentials(adapter, withoutLaunchingSessionEnv(hostEnv), hostEnv);
+  const base = withoutLaunchingSessionEnv(hostEnv);
+  // An opencode stage's harness is the SDK's `opencode` child, not the stage
+  // CLI spawned here. Its credentials are decided where its run config exists:
+  // `nightgauge opencode config` lists in env_withhold every credential the
+  // shared rule withholds, keeping the ones the operator's part of the config
+  // references as {env:NAME}, and the SDK removes them from the child (#3416). Stripping here
+  // would drop a referenced credential before the config is built.
+  if (adapter === "opencode") return base;
+  return withoutWithheldStageCredentials(adapter, base, hostEnv);
 }
 
 /**

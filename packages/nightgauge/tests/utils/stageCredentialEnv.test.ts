@@ -21,7 +21,7 @@ import { stageInheritedEnv, stageWithheldCredentialEnvNulls } from "../../src/ut
 
 interface DecisionsGolden {
   corpus: string[];
-  cases: { adapter: string; extra_allow: string[]; kept: string[] }[];
+  cases: { adapter: string; declared: string[]; extra_allow: string[]; kept: string[] }[];
 }
 
 const golden = JSON.parse(
@@ -41,10 +41,12 @@ describe("stage credential allowlist parity with the Go rule", () => {
   });
 
   for (const c of golden.cases) {
-    const label = `${c.adapter}${c.extra_allow.length ? " with opt-in" : ""}`;
+    const label =
+      `${c.adapter}${c.declared.length ? " with declared" : ""}` +
+      `${c.extra_allow.length ? " with opt-in" : ""}`;
     it(`decides every corpus name as Go does: ${label}`, () => {
       const kept = golden.corpus.filter(
-        (k) => !stageWithholdsCredentialEnv(c.adapter, k, c.extra_allow)
+        (k) => !stageWithholdsCredentialEnv(c.adapter, k, c.declared, c.extra_allow)
       );
       expect(kept).toEqual(c.kept);
     });
@@ -115,6 +117,15 @@ describe("stageInheritedEnv (stage, resume and interactive spawns)", () => {
       expect(env, n).not.toHaveProperty(n);
     }
     // The launching session's residue is still removed (#2848).
+    expect(env).not.toHaveProperty("CLAUDECODE");
+  });
+
+  it("leaves an opencode stage's credentials to the run config's env_withhold (#3416)", () => {
+    const env = stageInheritedEnv("opencode", { ...host, SENTRY_AUTH_TOKEN: "sentry" });
+    // `nightgauge opencode config` decides these once the config's {env:NAME}
+    // references are known, and the SDK removes them from the opencode child.
+    expect(env.SENTRY_AUTH_TOKEN).toBe("sentry");
+    expect(env.NPM_TOKEN).toBe("npm");
     expect(env).not.toHaveProperty("CLAUDECODE");
   });
 
