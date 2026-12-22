@@ -14,7 +14,9 @@ type Detector interface {
 	// Observe returns the revert/breakage signals for a merged record. It MUST be
 	// conservative: when ancestry or green-at-merge cannot be positively
 	// established, report no breakage (never "any main failure"). Errors are
-	// returned so the sweep can leave the record pending and retry next sweep.
+	// returned so the sweep can leave the record pending and retry next sweep, so
+	// return one only for a failure a retry can clear. A merge commit that is
+	// permanently out of reach is an observation (CommitUnresolvable), not an error.
 	Observe(ctx context.Context, rec Record) (Observation, error)
 }
 

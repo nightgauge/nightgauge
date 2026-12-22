@@ -39,7 +39,9 @@ func survivalSweepCmd() *cobra.Command {
 elapsed, run deterministic revert/breakage detection against GitHub, and finalize
 each to survived / reverted / broke / unobserved. Best-effort and non-blocking:
 records with no negative evidence inside their window are left pending; a record
-never re-observed by 2×window ages out to "unobserved" (no signal).`,
+never re-observed by 2×window ages out to "unobserved" (no signal). A record
+whose merge commit is on neither its base branch nor the default branch becomes
+"unobserved" at once, and evidence_detail names the commit.`,
 		SilenceUsage: true,
 		Example: `  nightgauge survival sweep
   nightgauge survival sweep --window-days 7 --workdir /path/to/repo`,

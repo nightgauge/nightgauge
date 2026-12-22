@@ -169,3 +169,35 @@ func TestIsDue(t *testing.T) {
 		})
 	}
 }
+
+func TestDecideVerdict_UnresolvableCommit(t *testing.T) {
+	now := mergedAtTime(t).Add(8 * 24 * time.Hour) // due, inside 2x window
+	const detail = "merge commit abc123def456 is gone"
+	unparseable := pendingRec()
+	unparseable.MergedAt = "bad"
+
+	cases := []struct {
+		name         string
+		rec          Record
+		obs          Observation
+		wantVerdict  Verdict
+		wantEvidence string
+		wantDetail   string
+	}{
+		{"finalizes without waiting for 2x window", pendingRec(), Observation{}, Unobserved, EvidenceCommitUnresolvable, detail},
+		{"does not depend on mergedAt", unparseable, Observation{}, Unobserved, EvidenceCommitUnresolvable, detail},
+		{"revert wins", pendingRec(), Observation{RevertFound: true}, Reverted, EvidenceRevertCommit, ""},
+		{"breakage wins", pendingRec(), Observation{Broke: true}, Broke, EvidenceAncestryCI, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.obs.CommitUnresolvable = true
+			tc.obs.UnresolvableDetail = detail
+			got, changed := DecideVerdict(tc.rec, now, 7, tc.obs)
+			if !changed || got.Verdict != tc.wantVerdict || got.Evidence != tc.wantEvidence || got.EvidenceDetail != tc.wantDetail {
+				t.Errorf("changed=%v verdict=%q evidence=%q detail=%q, want true/%q/%q/%q",
+					changed, got.Verdict, got.Evidence, got.EvidenceDetail, tc.wantVerdict, tc.wantEvidence, tc.wantDetail)
+			}
+		})
+	}
+}
