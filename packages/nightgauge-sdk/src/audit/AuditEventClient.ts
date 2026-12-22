@@ -22,16 +22,31 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { EventBus } from "../events/EventBus.js";
 import { checkoutPath } from "../context/cloneLayout.js";
-import {
-  AuditEventSchema,
-  type AuditConfig as AuditConfigBase,
-  type AuditEvent,
-} from "./schemas.js";
+import { AuditEventSchema, type AuditConfig, type AuditEvent } from "./schemas.js";
 
-/** AuditConfig extended to accept a URL getter for per-request resolution. */
-export type AuditConfig = Omit<AuditConfigBase, "platformUrl"> & {
+/** What the client is created with: `AuditConfig` plus what only calling code can set. */
+export type AuditEventClientOptions = Omit<AuditConfig, "platformUrl"> & {
+  /** A string, or a getter resolved on each request. */
   platformUrl?: string | (() => string);
+  /**
+   * Headers sent with every batch beside the client's own. `Authorization` and
+   * `Content-Type`, in any letter case, are ignored.
+   */
+  extraHeaders?: Record<string, string>;
 };
+
+/** Lowercased names of the headers this client sets itself. */
+const OWN_HEADERS: ReadonlySet<string> = new Set(["authorization", "content-type"]);
+
+/**
+ * Drop the client's own header names from a caller's headers. Spread order
+ * alone is not enough: `fetch` joins `authorization` and `Authorization`.
+ */
+function withoutOwnHeaders(headers: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => !OWN_HEADERS.has(name.toLowerCase()))
+  );
+}
 
 /** An event persisted in the offline queue file (includes queued timestamp). */
 interface QueuedAuditEvent extends AuditEvent {
@@ -43,7 +58,7 @@ export class AuditEventClient {
   private flushTimer?: ReturnType<typeof setInterval>;
 
   constructor(
-    private readonly config: AuditConfig,
+    private readonly config: AuditEventClientOptions,
     private readonly events?: EventBus
   ) {
     if (!config.enabled) return;
@@ -215,6 +230,7 @@ export class AuditEventClient {
       const response = await fetch(url, {
         method: "POST",
         headers: {
+          ...withoutOwnHeaders(this.config.extraHeaders),
           Authorization: `Bearer ${this.config.apiKey}`,
           "Content-Type": "application/json",
         },

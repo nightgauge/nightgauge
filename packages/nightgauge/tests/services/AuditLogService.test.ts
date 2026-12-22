@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { AuditLogService, getDefaultAuditFilters } from "../../src/services/AuditLogService";
 import type { AuditFilterState } from "../../src/views/dashboard/DashboardState";
 
@@ -84,6 +85,22 @@ describe("AuditLogService — canonical /v1/audit-log path", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    setClientVersion(undefined);
+  });
+
+  it("names the client on the request (#4330)", async () => {
+    setClientVersion("9.8.7");
+    mockRetrieve.mockResolvedValue("valid-token");
+    mockFetch.mockResolvedValue(makeOkResponse({ items: [], nextCursor: null, totalCount: 0 }));
+
+    const service = new AuditLogService(mockTokenStorage, () => PLATFORM_URL);
+    await service.fetch(DEFAULT_FILTERS, 0);
+
+    const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toMatchObject({
+      "X-Nightgauge-Client-Version": "9.8.7",
+      "X-Nightgauge-Client-Kind": "vscode",
+    });
   });
 
   it("no token → returns hasAccess: false, no fetch call", async () => {

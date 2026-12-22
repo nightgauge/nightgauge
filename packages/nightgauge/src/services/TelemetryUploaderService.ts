@@ -38,6 +38,7 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import { HealthTrendsWriter } from "@nightgauge/sdk";
 import { createHash, randomBytes } from "node:crypto";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { TelemetryConsentService } from "./TelemetryConsentService";
 import type { TelemetryStream } from "./telemetry/types";
 import type { Logger } from "../utils/logger";
@@ -909,6 +910,7 @@ export class TelemetryUploaderService implements vscode.Disposable {
         const batchBody: TelemetryBatch = batch.map((e) => e.v4);
         const url = `${this.getPlatformUrl()}/v1/telemetry/pipeline-run`;
         const headers: Record<string, string> = {
+          ...clientHeaders(),
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         };
@@ -1252,6 +1254,7 @@ export class TelemetryUploaderService implements vscode.Disposable {
       const batchBody: TelemetryBatch = batch;
       const url = `${this.getPlatformUrl()}${cfg.endpoint}`;
       const headers: Record<string, string> = {
+        ...clientHeaders(),
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       };

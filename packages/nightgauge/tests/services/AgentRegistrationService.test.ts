@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { AgentRegistrationService } from "../../src/services/AgentRegistrationService";
 import type { AgentRegistrationPayload } from "../../src/services/AgentRegistrationService";
 import { agentInstanceId } from "../../src/services/agentInstance";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { makeMockTokenStorage } from "../mocks/token-storage";
 import { makeMockLogger } from "../mocks/logger";
 
@@ -37,6 +38,29 @@ describe("AgentRegistrationService", () => {
     logger = makeMockLogger();
     service = new AgentRegistrationService(() => PLATFORM_URL, tokenStorage, logger);
     vi.mocked(fetch).mockReset();
+  });
+
+  afterEach(() => {
+    setClientVersion(undefined);
+  });
+
+  it("names the client on the register and deregister requests (#4330)", async () => {
+    setClientVersion("9.8.7");
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeResponse(200, { agentId: "agent-xyz" }))
+      .mockResolvedValueOnce(makeResponse(200, {}));
+
+    await service.register(PAYLOAD);
+    await service.deregister("agent-xyz");
+
+    const inits = vi.mocked(fetch).mock.calls.map(([, init]) => init);
+    expect(inits.map((init) => init?.method)).toEqual(["POST", "DELETE"]);
+    for (const init of inits) {
+      expect(init?.headers).toMatchObject({
+        "X-Nightgauge-Client-Version": "9.8.7",
+        "X-Nightgauge-Client-Kind": "vscode",
+      });
+    }
   });
 
   it("returns agentId on successful registration", async () => {

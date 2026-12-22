@@ -12,6 +12,7 @@
  * failure, classified so the panel can render each refusal differently.
  */
 
+import { clientHeaders } from "../../platform/clientHeaders";
 import type { ITokenStorage } from "../../platform/TokenStorage";
 import type { IOnDemandTokenRefresher } from "../../platform/TokenRefreshManager";
 import { classifyRefusal, type FailureKind } from "./conversationDisplay";
@@ -254,6 +255,7 @@ export class ConversationClient implements ConversationApi {
 
   private send(method: string, path: string, body: unknown, token: string): Promise<Response> {
     const headers: Record<string, string> = {
+      ...clientHeaders(),
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     };

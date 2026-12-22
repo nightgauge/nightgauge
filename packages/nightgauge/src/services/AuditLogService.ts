@@ -20,6 +20,7 @@ import type {
   AuditPaginationInfo,
   AuditLogEntry,
 } from "../views/dashboard/DashboardState";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { TokenStorage } from "../platform/TokenStorage";
 import type { LocalAuditFallbackService } from "./LocalAuditFallbackService";
 
@@ -136,6 +137,7 @@ export class AuditLogService {
       try {
         response = await fetch(url, {
           headers: {
+            ...clientHeaders(),
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },

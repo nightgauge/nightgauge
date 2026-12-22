@@ -58,6 +58,7 @@ import {
   consumePrMergeFixMarker,
   prMergeFixMarkerPath,
 } from "./prMergeFixMarker";
+import { clientHeaders } from "../platform/clientHeaders";
 import { moveToInReviewIfPRBacked } from "../utils/inReviewGuard";
 import { describeStageCapKill, isStageCapCeiling } from "../utils/killCeiling";
 import { IpcClient } from "./IpcClient";
@@ -12419,7 +12420,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     // ===================================================================
     const auditConfig = getAuditConfig(this.getWorkingDirectory());
     if (auditConfig.enabled) {
-      this.auditClient = new AuditEventClient(auditConfig);
+      this.auditClient = new AuditEventClient({
+        ...auditConfig,
+        extraHeaders: clientHeaders(),
+      });
     }
     this.auditCorrelationId = crypto.randomUUID();
     this.blockedTerminalState = null;

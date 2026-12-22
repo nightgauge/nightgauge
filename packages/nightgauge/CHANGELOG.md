@@ -11,9 +11,9 @@ and this project adheres to
 
 ### Added
 
-- Platform stream and heartbeat requests, and any health check the extension
-  sends directly, now carry its version in `X-Nightgauge-Client-Version` and
-  `vscode` in `X-Nightgauge-Client-Kind` (#4329).
+- Every request the extension sends directly to the platform now carries its
+  version in `X-Nightgauge-Client-Version` and `vscode` in
+  `X-Nightgauge-Client-Kind` (#4329, #4330).
 
 ## [0.8.14] - 2026-12-21
 

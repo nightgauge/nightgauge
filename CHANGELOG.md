@@ -19,11 +19,13 @@ changelog, and the release workflow refuses a tag that does not.
 - The Go binary names itself on every request its platform client sends:
   `X-Nightgauge-Client-Version` carries the version `nightgauge --version`
   prints and `X-Nightgauge-Client-Kind` is `cli` (#4318).
-- The VS Code extension names itself on its platform stream and heartbeat
-  requests, and on any health check it sends directly:
-  `X-Nightgauge-Client-Version` carries the extension's version and
-  `X-Nightgauge-Client-Kind` is `vscode`. The online check normally goes
-  through the Go binary, which sends its own (#4329).
+- The VS Code extension names itself on every platform request it sends
+  directly: `X-Nightgauge-Client-Version` carries the extension's version and
+  `X-Nightgauge-Client-Kind` is `vscode`. Calls that go through the Go binary,
+  normally including the online check, carry the binary's own (#4329, #4330).
+- The SDK's `AuditEventClient` takes an `extraHeaders` option: headers to send
+  with each batch. They cannot replace `Authorization` or `Content-Type`
+  (#4330).
 
 ## [0.8.14] - 2026-12-21
 
