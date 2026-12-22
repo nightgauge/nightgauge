@@ -72,9 +72,11 @@ MANIFEST_JSON='{"min_version":"9.9.0","max_tested":"9.9.9"}'
 write_stub() {
   cat >"$TMP/bin/claude" <<'STUB'
 #!/usr/bin/env bash
+[ "${1:-}" != "--version" ] || [ -z "${STUB_VERSION_HANG:-}" ] || exec sleep 30
 [ "${1:-}" = "--version" ] && { [ -z "${STUB_BROKEN:-}" ] || exit 1; echo "${STUB_VERSION:-9.9.9} (Claude Code)"; exit 0; }
 c="$CLAUDE_CONFIG_DIR"
 [ -z "${STUB_HANG:-}" ] || exec sleep 30
+[ -z "${STUB_VALIDATE_CRASHES:-}" ] || [ "${2:-}" != validate ] || kill -KILL $$
 case "$*" in
   "plugin marketplace add "*)
     git ls-remote --exit-code https://github.com/nightgauge/nightgauge.git stable >/dev/null ||
@@ -119,7 +121,22 @@ case "$*" in
 esac
 STUB
   chmod +x "$TMP/bin/claude"
-  printf '#!/bin/sh\nexit 1\n' >"$TMP/bin/npm"
+  # The hang is a child of npm, not an exec: a timeout must end the whole tree.
+  cat >"$TMP/bin/npm" <<'STUB'
+#!/bin/sh
+if [ -n "${STUB_NPM_INSTALLS:-}" ]; then
+  while [ "$1" != --prefix ]; do shift; done
+  mkdir -p "$2/bin"
+  # The installed copy reports the pin, whatever the PATH stub reports.
+  sed 's/{STUB_VERSION:-9.9.9}/{NO_SUCH_STUB:-9.9.9}/' "$(dirname "$0")/claude" >"$2/bin/claude"
+  chmod +x "$2/bin/claude"
+  exit 0
+fi
+[ -n "${STUB_NPM_HANG:-}" ] || exit 1
+echo "$$" >"$STUB_NPM_HANG"
+sleep 30
+exit 1
+STUB
   chmod +x "$TMP/bin/npm"
 }
 
@@ -238,6 +255,84 @@ expect "claude unavailable is a harness error" 2 "HARNESS ERROR" STUB_BROKEN=1
 fixture
 expect "a hung claude is a harness error, not a hang" 2 "did not finish in 1s" \
   STUB_HANG=1 PLUGIN_INSTALL_TIMEOUT_SECS=1
+
+# --- Provisioning is bounded (#3822) ----------------------------------------
+# The timeout text matters: an unbounded npm hang also ends in exit 2, late,
+# through the installer-failure message.
+fixture
+expect "a hung claude --version is a harness error" 2 \
+  "HARNESS ERROR.*claude --version did not finish in 1s" \
+  STUB_VERSION_HANG=1 PLUGIN_PROVISION_TIMEOUT_SECS=1
+
+# 5s, not 1s: the version probe before it must finish on a loaded machine.
+fixture
+expect "a hung npm install is a harness error" 2 \
+  "HARNESS ERROR.*installing Claude Code 9.9.9 did not finish in 5s" \
+  STUB_VERSION=1.0.0 STUB_NPM_HANG="$TMP/npm.pid" PLUGIN_PROVISION_TIMEOUT_SECS=5
+
+# expect_npm_dead NAME — the npm stub started and is gone. A killed npm is an
+# orphan until init reaps it, so allow a few seconds.
+expect_npm_dead() {
+  local pid state="never started"
+  pid="$(cat "$TMP/npm.pid" 2>/dev/null)"
+  if [ -n "$pid" ]; then
+    state="still running"
+    for _ in $(seq 1 50); do
+      kill -0 "$pid" 2>/dev/null || { state=dead; break; }
+      sleep 0.1
+    done
+  fi
+  if [ "$state" = dead ]; then
+    PASS=$((PASS + 1))
+    echo "PASS: $1"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL: $1 (npm ${pid:-?} $state)"
+  fi
+}
+expect_npm_dead "no npm outlives a timed-out install"
+
+# Signal the gate's process group, as a terminal does, during a hung install.
+# The launcher resets the signal: a suite run in the background ignores INT.
+for sig in INT TERM HUP; do
+  fixture
+  died="$(STUB_VERSION=1.0.0 STUB_NPM_HANG="$TMP/npm.pid" PATH="$TMP/bin:$PATH" perl -e '
+    my ($sig, $pidfile, @cmd) = @ARGV;
+    my $pid = fork // die "fork: $!";
+    if (!$pid) {
+      setpgrp(0, 0);
+      $SIG{$sig} = "DEFAULT";
+      open STDOUT, ">", "/dev/null"; open STDERR, ">&", \*STDOUT;
+      exec @cmd or exit 127;
+    }
+    for (1 .. 200) { last if -s $pidfile; select undef, undef, undef, 0.1 }
+    kill $sig, -$pid;
+    waitpid $pid, 0;
+    print $? & 127 ? "signal " . ($? & 127) : "exit " . ($? >> 8);
+  ' "$sig" "$TMP/npm.pid" bash "$TMP/scripts/check-plugin-install-docs.sh")"
+  if [ "$died" = "signal $(kill -l "$sig")" ]; then
+    PASS=$((PASS + 1))
+    echo "PASS: $sig stops the gate"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL: $sig stops the gate (got '$died')"
+  fi
+  expect_npm_dead "no npm outlives a gate stopped by $sig"
+done
+
+fixture
+expect "the installed Claude Code is the one that runs" 0 "Claude Code 9.9.9 via npm --prefix" \
+  STUB_VERSION=1.0.0 STUB_NPM_INSTALLS=1
+
+for bad in 0 abc -1; do
+  fixture
+  expect "a provisioning limit of '$bad' is a harness error" 2 \
+    "HARNESS ERROR.*timeout '$bad' is not a positive number" PLUGIN_PROVISION_TIMEOUT_SECS="$bad"
+done
+
+fixture
+expect "a claude killed by a signal is not a pass" 1 "validate --strict .* failed" \
+  STUB_VALIDATE_CRASHES=1
 
 fixture
 expect "strict validation refuses the plugin" 1 "hooks.json: unquoted command" \

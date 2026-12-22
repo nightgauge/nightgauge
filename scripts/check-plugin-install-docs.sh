@@ -38,6 +38,10 @@
 # claude-headless.json: PATH claude only when it reports that version, else
 # scripts/install-npm-cli.sh installs it into a temporary prefix.
 #
+# Every Claude Code and installer call is bounded, and a timeout exits 2:
+# PLUGIN_PROVISION_TIMEOUT_SECS (180) limits each of the two provisioning calls,
+# PLUGIN_INSTALL_TIMEOUT_SECS (300) each live or validate command.
+#
 # Exit codes: 0 docs hold; 1 a violation was found (each named on stderr);
 # 2 the check could not run.
 set -uo pipefail
@@ -66,9 +70,35 @@ INSTALL_RE="^claude plugin install ${PLUGIN_ID}( --scope project)?$"
 BINARY_INSTALL_RE='brew install --cask nightgauge/tap/nightgauge|go install [^ ]*cmd/nightgauge'
 PLUGIN_COMMAND_RE='claude plugin (marketplace add|install) '
 CLAUDE_TIMEOUT_SECS="${PLUGIN_INSTALL_TIMEOUT_SECS:-300}"
+# Two calls at this limit stay well inside the CI step's 10 minutes (#3822).
+PROVISION_TIMEOUT_SECS="${PLUGIN_PROVISION_TIMEOUT_SECS:-180}"
+# What bounded returns at the limit: 128 + SIGALRM.
+TIMED_OUT=142
 
 # HARNESS ERROR: ci-local.sh reports the step as INFRASTRUCTURE, not a finding.
 cannot_run() { echo "HARNESS ERROR: check-plugin-install-docs: $1" >&2; exit 2; }
+
+# bounded SECS CMD... — run CMD in its own process group; at SECS kill the whole
+# group and return TIMED_OUT. An alarm on CMD alone would orphan its children,
+# such as the installer's npm. The new group no longer gets a terminal's Ctrl-C
+# or hangup, so when INT, TERM or HUP reaches this wrapper it kills the group and
+# re-raises: on INT, bash stops only if the command it waits for died of it.
+bounded() {
+  perl -e '
+    my ($secs, $timed_out) = splice @ARGV, 0, 2;
+    my $pid = fork;
+    if (!defined $pid) { print STDERR "fork: $!\n"; exit 127 }
+    if (!$pid) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127 }
+    setpgrp($pid, $pid);
+    my $stop = sub { kill "KILL", -$pid; waitpid $pid, 0 };
+    $SIG{ALRM} = sub { $stop->(); exit $timed_out };
+    for my $name (qw(INT TERM HUP)) {
+      $SIG{$name} = sub { $stop->(); $SIG{$name} = "DEFAULT"; kill $name, $$ };
+    }
+    alarm $secs;
+    waitpid $pid, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' -- "$1" "$TIMED_OUT" "${@:2}"
+}
 
 FAIL=0
 violation() { echo "VIOLATION: $*" >&2; FAIL=1; }
@@ -205,38 +235,54 @@ doc_commands() {
 }
 
 command -v perl >/dev/null || cannot_run "perl is required"
+# alarm(0), which is also what a non-number gives, sets no limit at all.
+for secs in "$PROVISION_TIMEOUT_SECS" "$CLAUDE_TIMEOUT_SECS"; do
+  [[ "$secs" =~ ^[1-9][0-9]*$ ]] || cannot_run "timeout '$secs' is not a positive number of seconds"
+done
 CLAUDE_CODE_VERSION="$(jq -r '.max_tested // empty' "$MANIFEST" 2>/dev/null)"
 [ -n "$CLAUDE_CODE_VERSION" ] || cannot_run "cannot read max_tested from $MANIFEST"
 # It becomes an npm install spec, so only MAJOR.MINOR.PATCH may pass, as in
 # scripts/adapter-cli-pin.sh.
 [[ "$CLAUDE_CODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
   cannot_run "max_tested '$CLAUDE_CODE_VERSION' in $MANIFEST is not MAJOR.MINOR.PATCH"
+TMP="$(mktemp -d)" || cannot_run "mktemp failed"
+TMP="$(cd "$TMP" && pwd -P)"
 CLAUDE=()
 CLAUDE_SOURCE=""
 PATH_CLAUDE_VERSION=""
-command -v claude >/dev/null &&
-  PATH_CLAUDE_VERSION="$(claude --version </dev/null 2>/dev/null)"
+# Output goes to files, not $(...): cannot_run must exit this shell, and a
+# child that escaped the group would hold the pipe open.
+if command -v claude >/dev/null; then
+  bounded "$PROVISION_TIMEOUT_SECS" claude --version </dev/null >"$TMP/version" 2>/dev/null
+  [ "$?" -ne "$TIMED_OUT" ] || cannot_run "claude --version did not finish in ${PROVISION_TIMEOUT_SECS}s"
+  PATH_CLAUDE_VERSION="$(cat "$TMP/version")"
+fi
 PATH_CLAUDE_VERSION="${PATH_CLAUDE_VERSION%%[[:space:]]*}"
 if [ -n "$PATH_CLAUDE_VERSION" ] && [ "$PATH_CLAUDE_VERSION" = "$CLAUDE_CODE_VERSION" ]; then
   CLAUDE=(claude)
   CLAUDE_SOURCE="PATH claude"
-elif CLAUDE_PREFIX="$(mktemp -d)" &&
-  CLAUDE_BIN="$("$SCRIPT_DIR/install-npm-cli.sh" --global --prefix "$CLAUDE_PREFIX" \
-    "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" claude)"; then
+else
+  CLAUDE_PREFIX="$(mktemp -d)" || cannot_run "mktemp failed"
   # The installer allows the package's postinstall, which npm 11 skips by
   # default and npx cannot allow (#3093).
-  CLAUDE=("$CLAUDE_BIN")
+  bounded "$PROVISION_TIMEOUT_SECS" "$SCRIPT_DIR/install-npm-cli.sh" --global \
+    --prefix "$CLAUDE_PREFIX" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" claude \
+    </dev/null >"$TMP/claude-bin"
+  case "$?" in
+    0) ;;
+    "$TIMED_OUT")
+      cannot_run "installing Claude Code $CLAUDE_CODE_VERSION did not finish in ${PROVISION_TIMEOUT_SECS}s (PLUGIN_PROVISION_TIMEOUT_SECS)"
+      ;;
+    *) cannot_run "neither claude $CLAUDE_CODE_VERSION on PATH nor scripts/install-npm-cli.sh could provide it" ;;
+  esac
+  CLAUDE=("$(cat "$TMP/claude-bin")")
   CLAUDE_SOURCE="npm --prefix"
-else
-  cannot_run "neither claude $CLAUDE_CODE_VERSION on PATH nor scripts/install-npm-cli.sh could provide it"
 fi
 echo "check-plugin-install-docs: Claude Code $CLAUDE_CODE_VERSION via $CLAUDE_SOURCE"
 
 EXPECTED="$(git ls-tree -r --name-only HEAD claude-plugins/nightgauge/skills | grep -c '/SKILL\.md$')"
 [ "$EXPECTED" -gt 0 ] || cannot_run "no SKILL.md committed under claude-plugins/nightgauge/skills"
 
-TMP="$(mktemp -d)" || cannot_run "mktemp failed"
-TMP="$(cd "$TMP" && pwd -P)"
 # CI's checkout is shallow and detached, with no refs/heads/*. That is safe here:
 # clone also fetches the source's HEAD, so HEAD's objects arrive regardless.
 git clone -q --bare "$REPO_ROOT" "$TMP/mirror.git" || cannot_run "cannot clone this repository"
@@ -250,19 +296,18 @@ printf '[url "%s"]\n\tinsteadOf = %s\n' "$TMP/mirror.git" "$URL" >"$TMP/gitconfi
 # claude_run SCRATCH ARGS... — run Claude Code in SCRATCH's project directory. A
 # scratch config is where a first-run or trust prompt would appear, so stdin is
 # closed and the call is bounded. Output goes to a file, not a pipe: a child of
-# the CLI that outlives the alarm would otherwise hold the pipe open.
+# the CLI that escapes the process group would otherwise hold the pipe open.
 claude_run() {
   local dir="$1"
   shift
   (
     cd "$dir/project" || exit 127
     CLAUDE_CONFIG_DIR="$dir/config" GIT_CONFIG_GLOBAL="$TMP/gitconfig" \
-      GIT_CONFIG_SYSTEM=/dev/null perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or exit 127' \
-      "$CLAUDE_TIMEOUT_SECS" "${CLAUDE[@]}" "$@"
+      GIT_CONFIG_SYSTEM=/dev/null bounded "$CLAUDE_TIMEOUT_SECS" "${CLAUDE[@]}" "$@"
   ) </dev/null >"$TMP/out" 2>"$TMP/err"
   local rc=$?
-  # 142 is 128 + SIGALRM: the alarm fired, so this says nothing about the docs.
-  [ "$rc" -ne 142 ] || cannot_run "claude $* did not finish in ${CLAUDE_TIMEOUT_SECS}s"
+  # The limit was reached, so this says nothing about the docs.
+  [ "$rc" -ne "$TIMED_OUT" ] || cannot_run "claude $* did not finish in ${CLAUDE_TIMEOUT_SECS}s"
   return "$rc"
 }
 
