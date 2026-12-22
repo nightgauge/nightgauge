@@ -36,7 +36,8 @@ type providerKeyGate struct {
 	// reserveMu serialises decide-and-reserve, so concurrent stages on one
 	// key cannot each pass the cap on the same recorded spend. reserved holds
 	// the estimates of granted stages still running, per provider: they count
-	// against the cap until RecordSpend or Release books them out.
+	// against the cap until RecordSpend, RecordUnsettled or Release books them
+	// out.
 	reserveMu sync.Mutex
 	reserved  map[string]float64
 	// onDecide, when set, observes the adapter each stage was decided for.
@@ -245,7 +246,44 @@ func (g *providerKeyGate) RecordSpend(grant providerkey.Grant, runID, repo, stag
 	}
 }
 
-// Release returns a granted stage's reservation. RecordSpend calls it; a path
+// RecordUnsettled ends a grant nobody settled (#4240): it books the grant's
+// estimate to its key as unsettled, then releases the reservation. It returns
+// the amount booked, zero when nothing could be recorded, so a late settle never
+// takes back an estimate the ledger does not hold.
+func (g *providerKeyGate) RecordUnsettled(grant providerkey.Grant, grantID, runID, repo, stage string) (bookedUSD float64) {
+	if g == nil || !grant.Granted() {
+		return 0
+	}
+	defer g.Release(grant)
+	l := g.currentLedger(false)
+	if l == nil {
+		return 0
+	}
+	if err := l.RecordUnsettled(grant.Fingerprint, grantID, runID, repo, stage, grant.ReservedUSD); err != nil {
+		log.Printf("provider key %s: could not record the unsettled $%.4f estimate for %s %s: %v", grant.Fingerprint, grant.ReservedUSD, repo, stage, err)
+		return 0
+	}
+	return grant.ReservedUSD
+}
+
+// CorrectUnsettled replaces the bookedUSD RecordUnsettled returned with the
+// stage's reported cost. The reservation was released with the booking, so this
+// must not release one: that would take another stage's.
+func (g *providerKeyGate) CorrectUnsettled(fp, grantID string, costUSD, bookedUSD float64) {
+	if g == nil || fp == "" {
+		return
+	}
+	l := g.currentLedger(false)
+	if l == nil {
+		return
+	}
+	if err := l.CorrectUnsettled(fp, grantID, costUSD, bookedUSD); err != nil {
+		log.Printf("provider key %s: could not correct the unsettled $%.4f estimate to $%.4f: %v", fp, bookedUSD, costUSD, err)
+	}
+}
+
+// Release returns a granted stage's reservation. RecordSpend and
+// RecordUnsettled call it; a path
 // that ends the stage without booking its cost calls it directly.
 func (g *providerKeyGate) Release(grant providerkey.Grant) {
 	if g == nil || !grant.Granted() || grant.ReservedUSD == 0 {

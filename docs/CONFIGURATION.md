@@ -447,6 +447,17 @@ it off again.
 - Each stage that used the key records its cost against the key's fingerprint
   in the machine-state ledger `provider-spend/ledger.json`, which survives a
   daemon restart.
+- A stage the VS Code extension runs reports its cost when it ends. If that
+  report never arrives, the daemon ends the key's use itself (#4240): at the
+  longest timeout the stage can have plus 15 minutes, or when the daemon stops.
+  It removes the stage's key file and records the stage's estimate, marked
+  `unsettled` in the ledger. A report that arrives later, while the same daemon
+  runs, replaces the estimate with the real cost. A daemon killed
+  outright records nothing for the stages it was tracking and can leave their
+  key files, `nightgauge-provider-env-*.json`, in the temp directory. Each
+  daemon start, and only the start, removes the ones older than the longest
+  timeout any stage can have plus 15 minutes (4 h 15 min by default); a younger
+  file waits for a later start. On Windows, delete them by hand.
 - A provider billing rejection on a keyed stage marks the key exhausted at once,
   whatever the ledger says. The mark belongs to the key's fingerprint and stays:
   raising `budget_usd` or `expires` does not clear it. Store the key again, or a
