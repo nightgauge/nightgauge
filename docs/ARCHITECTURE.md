@@ -2294,7 +2294,9 @@ when:
 ## Platform Integration Architecture
 
 The extension communicates with the Nightgauge Platform through the Go
-binary. The unified integration path is:
+binary, apart from the requests the extension sends itself (see
+[Platform Config Consumed by Go Binary](#platform-config-consumed-by-go-binary)).
+The main integration path is:
 
 ```text
 Extension (TypeScript) → IPC (JSON-over-stdio) → Go Binary → OpenAPI Client → Platform (tRPC/Hono)
@@ -2302,8 +2304,7 @@ Extension (TypeScript) → IPC (JSON-over-stdio) → Go Binary → OpenAPI Clien
 
 **Old path (removed):** The extension previously planned to use a TypeScript
 HTTP client (`@nightgauge/shared-types` tRPC client) to call the platform
-directly. This path was replaced by routing all platform calls through the Go
-binary.
+directly. That client was replaced by routing its calls through the Go binary.
 
 ### Integration Flow
 
@@ -2372,8 +2373,19 @@ The Go binary reads `platform.*` configuration from
 | `platform.enabled`               | Master kill switch — disables all platform IPC |
 | `platform.connection_timeout_ms` | Timeout for each platform API call             |
 
-The extension does **not** hold a platform client. All platform calls are
-proxied through the Go binary via IPC. See
+Most platform calls are proxied through the Go binary via IPC, but the extension
+sends some requests itself. Its stream and heartbeat requests, and any health
+check it sends directly, carry two headers from
+`packages/nightgauge/src/platform/clientHeaders.ts`:
+
+| Header                        | Value                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `X-Nightgauge-Client-Version` | The `version` in the running extension's `package.json`, read once at activation; `0.1.0` if it is unusable |
+| `X-Nightgauge-Client-Kind`    | `vscode`                                                                                                    |
+
+Only requests to the configured platform API use the helper. The online check
+normally goes through the Go binary, so it does not carry the extension's
+headers. See
 [CONFIGURATION.md](./CONFIGURATION.md#platform-configuration) for the full
 schema and [GO_ARCHITECTURE.md](./GO_ARCHITECTURE.md) for the Go module design.
 

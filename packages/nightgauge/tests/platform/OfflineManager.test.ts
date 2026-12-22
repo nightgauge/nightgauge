@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import type { ConnectionStateEvent } from "../../src/platform/types";
 
 // ---------------------------------------------------------------------------
@@ -644,9 +645,11 @@ describe("OfflineManager credential (#4114)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     fetchMock.mockReset();
+    setClientVersion("9.8.7");
   });
 
   afterEach(() => {
+    setClientVersion(undefined);
     vi.useRealTimers();
   });
 
@@ -678,8 +681,29 @@ describe("OfflineManager credential (#4114)", () => {
     await mgr.checkNow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.headers).toEqual({ Authorization: "Bearer ng_access_123" });
+    expect(init.headers).toEqual({
+      Authorization: "Bearer ng_access_123",
+      "X-Nightgauge-Client-Version": "9.8.7",
+      "X-Nightgauge-Client-Kind": "vscode",
+    });
     expect(mgr.state).toBe("online");
+    mgr.dispose();
+  });
+
+  it("sends the client version and kind without a credential (#4329)", async () => {
+    fetchMock.mockImplementation(okResponse);
+    const mgr = new OfflineManager({
+      getBaseUrl: () => "https://api.test.com",
+      intervalMs: 60_000,
+      timeoutMs: 10_000,
+      failureThreshold: 3,
+    });
+    await mgr.checkNow();
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.headers).toEqual({
+      "X-Nightgauge-Client-Version": "9.8.7",
+      "X-Nightgauge-Client-Kind": "vscode",
+    });
     mgr.dispose();
   });
 

@@ -184,7 +184,10 @@ features themselves. The telemetry switches do not stop these;
   profile (the adapter and model it runs). Each sends a heartbeat every 30
   seconds, with an instance id (below) and, as the tier allows, your adapter
   usage ([Adapter usage](#adapter-usage--tiered-and-reported-to-your-own-account)).
-  The daemon registers only with a license key.
+  The daemon registers only with a license key. The extension's heartbeats and
+  its event, command and conversation streams also carry two headers: its
+  version (`X-Nightgauge-Client-Version`) and `vscode`
+  (`X-Nightgauge-Client-Kind`).
 - **Remote commands.** Each agent keeps a connection open for the commands the
   dashboard or the app sends it (start a run, cancel, change the throttle), and
   reads the throttle your workspace sets. The daemon reads it when it

@@ -12,6 +12,7 @@
  */
 
 import * as vscode from "vscode";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { Logger } from "../utils/logger";
 
 const BACKOFF_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
@@ -143,6 +144,7 @@ export class PlatformSseClient implements vscode.Disposable {
     signal: AbortSignal
   ): Promise<void> {
     const headers: Record<string, string> = {
+      ...clientHeaders(),
       Accept: "text/event-stream",
       Authorization: `Bearer ${token}`,
       "Cache-Control": "no-cache",

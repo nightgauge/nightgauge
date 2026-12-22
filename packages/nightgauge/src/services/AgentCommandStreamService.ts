@@ -10,6 +10,7 @@
  */
 
 import * as vscode from "vscode";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { ITokenStorage } from "../platform/TokenStorage";
 import type { Logger } from "../utils/logger";
 
@@ -151,6 +152,7 @@ export class AgentCommandStreamService implements vscode.Disposable {
   ): Promise<void> {
     const url = `${this.getPlatformUrl()}/v1/agents/${agentId}/commands`;
     const headers: Record<string, string> = {
+      ...clientHeaders(),
       Accept: "text/event-stream",
       Authorization: `Bearer ${token}`,
       "Cache-Control": "no-cache",

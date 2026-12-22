@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { ITokenStorage } from "../platform/TokenStorage";
 import type { Logger } from "../utils/logger";
 import type { IOnDemandTokenRefresher } from "../platform/TokenRefreshManager";
@@ -188,6 +189,7 @@ export class AgentHeartbeatService implements vscode.Disposable {
     return fetch(`${this.getPlatformUrl()}/v1/agents/${this.agentId!}/heartbeat`, {
       method: "PUT",
       headers: {
+        ...clientHeaders(),
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },

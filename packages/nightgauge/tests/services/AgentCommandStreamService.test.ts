@@ -60,6 +60,7 @@ import {
   type CommandHandler,
   type ReceivedCommand,
 } from "../../src/services/AgentCommandStreamService";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { makeMockTokenStorage } from "../mocks/token-storage";
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
@@ -106,10 +107,12 @@ describe("AgentCommandStreamService", () => {
   });
 
   afterEach(() => {
+    setClientVersion(undefined);
     vi.useRealTimers();
   });
 
-  it("start() opens fetch connection with correct URL and auth headers", async () => {
+  it("start() opens fetch connection with correct URL, auth and client headers", async () => {
+    setClientVersion("9.8.7");
     mockFetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
@@ -133,6 +136,10 @@ describe("AgentCommandStreamService", () => {
     expect(url).toBe("https://api.example.com/v1/agents/agent-123/commands");
     expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer test-token");
     expect((init.headers as Record<string, string>)["Accept"]).toBe("text/event-stream");
+    expect(init.headers).toMatchObject({
+      "X-Nightgauge-Client-Version": "9.8.7",
+      "X-Nightgauge-Client-Kind": "vscode",
+    });
 
     svc.dispose();
   });
