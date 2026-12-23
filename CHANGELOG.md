@@ -40,7 +40,9 @@ changelog, and the release workflow refuses a tag that does not.
   and tries again. If the lock is still held, the refresh is skipped with an
   error naming the lock file and the run continues, unless the lock left a merge
   unfinished: then the issue is parked as `environment_halt`. An abort that the
-  lock blocked also no longer loses uncommitted edits (#4345).
+  lock blocked also no longer loses uncommitted edits. With git 2.56, whose
+  message changed, a refresh that left uncommitted edits in a stash entry is no
+  longer reported as a clean merge (#4345).
 - **A green pull request that fell behind its base no longer needs a model
   session or fails the run.** `pr-merge` merges the base into it through GitHub,
   waits for CI on the new head and merges, up to three times per stage run. If

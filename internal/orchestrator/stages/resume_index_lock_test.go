@@ -718,3 +718,23 @@ func TestRefreshResumedBase_LockTakenBeforeTheAutostashReapply(t *testing.T) {
 		})
 	}
 }
+
+// git words a kept autostash differently by release, and missing the wording
+// reports a merge that lost the uncommitted edits as clean. The outputs are
+// those of git 2.53 and 2.56.1.
+func TestAutostashLeftover_KnowsEachGitWording(t *testing.T) {
+	const merged = "Created autostash: 5d70f1b\nMerge made by the 'ort' strategy.\n"
+	for name, tc := range map[string]struct {
+		out  string
+		left bool
+	}{
+		"2.53":               {merged + "Applying autostash resulted in conflicts.\nYour changes are safe in the stash.\n", true},
+		"2.56 could not run": {merged + "error: could not apply autostash; your changes are safe in the stash\n", true},
+		"2.56 conflict":      {merged + "Your local changes are stashed, however applying them\nresulted in conflicts.\n", true},
+		"reapplied":          {merged + "Applied autostash.\n", false},
+	} {
+		if got := autostashLeftover(tc.out) != ""; got != tc.left {
+			t.Errorf("%s: left = %v, want %v", name, got, tc.left)
+		}
+	}
+}

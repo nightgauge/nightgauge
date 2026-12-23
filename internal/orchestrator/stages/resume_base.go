@@ -431,10 +431,21 @@ func stopped(res BaseRefresh, why string) BaseRefresh {
 // the edits in a stash entry, which is shared with every worktree, so the run
 // must stop rather than continue on a tree missing them.
 func autostashLeftover(out string) string {
-	if strings.Contains(out, "Applying autostash resulted in conflicts") {
-		return "the uncommitted changes conflict with the merged base and were left in a stash entry"
+	for _, line := range autostashLeftoverLines {
+		if strings.Contains(out, line) {
+			return "the uncommitted changes conflict with the merged base and were left in a stash entry"
+		}
 	}
 	return ""
+}
+
+// autostashLeftoverLines are what git prints, while still exiting 0, when it
+// kept an autostash in a stash entry. git 2.56 replaced the first line with the
+// other two: one for a reapply that could not run, one for a conflict.
+var autostashLeftoverLines = []string{
+	"Applying autostash resulted in conflicts",
+	"could not apply autostash; your changes are safe in the stash",
+	"Your local changes are stashed, however applying them",
 }
 
 // dirtyOverlap lists which of paths, the uncommitted or untracked ones, remote
