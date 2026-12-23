@@ -201,10 +201,11 @@ mkdir -p "$PKG/dist/bin"
 case "${NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID:-}" in
   *[!A-Za-z0-9._-]*) die "NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID has characters outside [A-Za-z0-9._-]" ;;
 esac
-# The release's flags, from the Makefile's GOFLAGS_BUILD and RELEASE_LDFLAGS:
-# unstripped, -trimpath, uncompressed DWARF, vendor stamped, and the GitHub OAuth
+# The release's flags, from the Makefile's GOFLAGS_BUILD, RELEASE_LINUX_GCFLAGS and
+# RELEASE_LDFLAGS: unstripped, -trimpath, first-party packages not inlined (#4369),
+# uncompressed DWARF, vendor stamped, and the GitHub OAuth
 # client ID when NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID is set (#4124). A test pins them.
-CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
+CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -gcflags=github.com/nightgauge/nightgauge/...=-l \
   -ldflags "-compressdwarf=false -X main.version=$BIN_VERSION -X 'main.vendor=Edibu, LLC'${NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID:+ -X github.com/nightgauge/nightgauge/internal/platform.GitHubOAuthClientID=$NIGHTGAUGE_RELEASE_GITHUB_CLIENT_ID}" \
   -o "$PKG/dist/bin/nightgauge" ./cmd/nightgauge
 chmod +x "$PKG/dist/bin/nightgauge"

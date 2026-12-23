@@ -31,6 +31,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 - The VS Code host smoke tier now runs VS Code 1.151.1, up from 1.151.0, the
   latest stable release the weekly pin-drift check reported.
+- The Linux amd64 release CLI compiles Nightgauge's own packages without inlining,
+  which makes it about 2.4 MB smaller stripped. It had been less than 20 KB under
+  its 30 MiB limit, so an ordinary Go change could fail CI on size alone (#4369).
 
 ### Fixed
 

@@ -166,6 +166,11 @@ scan needs no change.
   Pull-request CI's `go` job builds the release-flagged CLI with
   `make build-release-linux-amd64` and runs the checker on it (#3674), so an
   oversize PR fails before merge.
+- `TestGcflagsOnlyOnLinuxReleaseBuilds` in `cmd/release-dwarf-check` fails if a
+  Linux release path loses the
+  [first-party inlining argument](#first-party-inlining-4369) or spells it any
+  other way (an `all=` pattern, no package pattern, `-N`), or if a darwin build
+  or `build-cli` gains it. `TestGcflagsGuardRejects` proves each rejection.
 - A test fails if the release CLI links go-git, `modernc.org/` packages or `go/types`. See
   [Structural fix](#structural-fix-the-release-cli-drops-go-git-and-sqlite).
 - The margin scan and the release gate are described in
@@ -556,7 +561,9 @@ is unmeasured until the first RC built on it: that RC's own scan and its three
 margin strings measure it at four version strings, and the release gate holds
 the release until they are clean. The residual is not zero, so the
 build is paired with the margin scan. Uncompressed DWARF adds about 17 MB to
-the Linux binary before compression.
+the Linux binary before compression. The Linux amd64 build alone also compiles
+first-party packages without inlining
+([First-party inlining](#first-party-inlining-4369)).
 
 **Rule.** One clean scan is not evidence. A build change, or a raise of a
 score-sensitive pin, is accepted only when it is clean at four or more version
@@ -629,8 +636,10 @@ stripped, against 36.86 MB for `main`. The release CLI no longer links either:
   `TestScoreSensitiveModulesStayPinned` still holds the pins. The binary does
   not link them.
 
-The build settings are unchanged: unstripped, with uncompressed DWARF. Two
-guards in `cmd/release-dwarf-check` keep the dependencies out:
+The binary still ships unstripped, with uncompressed DWARF. Since #4369 the
+Linux amd64 build also compiles first-party packages without inlining
+([First-party inlining](#first-party-inlining-4369)). Two guards in
+`cmd/release-dwarf-check` keep the dependencies out:
 
 - `TestReleaseCLIDoesNotLinkGoGitSQLiteOrGoTypes` runs `go list -deps` for the
   linux/amd64 CLI and fails, naming the importer, on any `github.com/go-git/`,
@@ -726,6 +735,51 @@ conversation tool registry was 20,315 bytes of code, because the compiler inline
 the schema helpers (`object`, `str`, `integer`, `oneOf`) and expanded a map build
 at every call. They are now `//go:noinline`. The CLI built with the release flags
 measures 31,449,382 bytes (29.99 MiB), 16,385 bytes smaller.
+
+#### First-party inlining (#4369)
+
+The Linux amd64 release build passes exactly this argument to `go build`:
+
+```text
+-gcflags=github.com/nightgauge/nightgauge/...=-l
+```
+
+`-l` turns inlining off for the packages the pattern matches: this module's own.
+The standard library and other modules still compile with inlining.
+
+**Scope.** Three build paths carry it: `make build-release-linux-amd64` (through
+`RELEASE_LINUX_GCFLAGS`, which only that target uses), the `linux` build in
+`.goreleaser.yml`, and the bundled build in `scripts/clean-install-e2e.sh`. The
+darwin builds and `build-cli` do not.
+
+**Size.** At `c245a306d` the CLI measured 31,441,189 bytes stripped, 16,091 bytes
+under the limit. With the argument the same commit measures 28,991,781 bytes
+(27.65 MiB), 2,449,408 bytes smaller, with no source change. Most of the saving
+is standard-library code, such as `fmt.Errorf`, that the compiler otherwise
+copies into first-party call sites.
+
+**Scan.** Measured at `c245a306d` with go1.27.5, one `--no-tags` clone per
+version string, scanned with `scripts/vt-scan.sh`. All four strings the
+**Rule** above requires were clean:
+
+| Version        | sha256                                                             | Verdict           |
+| -------------- | ------------------------------------------------------------------ | ----------------- |
+| `0.8.14`       | `75ecc2106a3efe6b6f69f54a6249308d586d236bb637315d4e7598b1e139cded` | clean, 74 engines |
+| `0.8.14-rc.19` | `c3847a3a7a90aecc88c6394553020cb3b9140b2eab28a227f5324271988d4b99` | clean, 74 engines |
+| `0.8.14-rc.20` | `e3e9c85e114bcb922f063e2f2f6e5304e00b287bd6f553d26348722031e8ed4b` | clean, 74 engines |
+| `0.8.15-rc.1`  | `b1fa122420d1caaf5e296f1e78331d621710623d628834ed2e0fd2446e3fa0a5` | clean, 74 engines |
+
+This does not replace the dispatched RC scan and its margin builds, which stay
+the release gate.
+
+**Behavior and speed.** `go test ./...` with the argument passes in all 161
+packages that have tests. Median user CPU time over five runs on darwin/arm64:
+
+| Command                                      | Without | With    |
+| -------------------------------------------- | ------- | ------- |
+| `preflight links`                            | 0.098 s | 0.100 s |
+| `preflight skill-shell-state`                | 0.072 s | 0.069 s |
+| `preflight secrets --workdir internal/hooks` | 0.144 s | 0.140 s |
 
 ### Cause measurement: the four required variants
 
