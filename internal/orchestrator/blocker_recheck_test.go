@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -314,5 +315,33 @@ func TestRecheckNamedBlockers_ExportedContract(t *testing.T) {
 		if g.Ran || g.Closed == nil || *calls != 1 {
 			t.Fatalf("%s: %+v (calls %d)", name, g, *calls)
 		}
+	}
+}
+
+// A held index lock that left the worktree half updated stops the run before
+// any stage, booked environment_halt and not merge_conflict (#4345).
+//
+// Serial: swaps package var refreshResumedBase.
+func TestRunPipeline_HalfUpdatedBaseRefreshStopsBeforeAnyStage(t *testing.T) {
+	isolateRoutingEnv(t)
+	root := gitWorkspace(t)
+	runner := &runIDCapturingRunner{}
+	s := newRunIdentityTestScheduler(t, root, runner)
+	stubRefresh(t, pmstages.BaseRefresh{Base: "main", Behind: 1},
+		fmt.Errorf("another git process holds the index lock /r/index.lock: %w", pmstages.ErrHalfUpdated))
+	var snap *state.RuntimeState
+	ok := true
+	s.OnPipelineComplete(func(_ string, _ int, rt *state.RuntimeState, success bool) { snap, ok = rt, success })
+
+	s.runPipeline(context.Background(), types.BoardItem{Number: 992899, Repo: "nightgauge/nightgauge",
+		ID: "item-992899", Title: "update CONTRIBUTING.md", Labels: []string{"type:docs"}, Size: "S"})
+
+	if n := len(runner.captured()); n != 0 || snap == nil || ok {
+		t.Fatalf("%d stages dispatched, success %v; want a stop before any", n, ok)
+	}
+	_, reason := refreshRunBase(context.Background(), 992899, root)
+	if !strings.Contains(reason, "/r/index.lock") || ClassifyTerminalKind(reason) != TerminalKindEnvironmentHalt ||
+		refreshStopKind(reason) != TerminalKindEnvironmentHalt {
+		t.Fatalf("reason = %q (%s), want an environment halt naming the lock", reason, ClassifyTerminalKind(reason))
 	}
 }

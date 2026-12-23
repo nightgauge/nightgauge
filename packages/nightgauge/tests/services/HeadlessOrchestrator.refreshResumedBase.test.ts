@@ -63,7 +63,7 @@ type Internals = {
   ): Promise<{ success: boolean; failedStage?: string; error?: Error } | null>;
 };
 
-const SKIPPED = "Base refresh skipped — continuing on the tree as found";
+const SKIPPED = "Base refresh skipped — continuing on the tree as it is";
 const CONFLICT =
   "[merge-conflict] resumed worktree conflicts with origin/main in a.txt — resolve the merge by hand";
 
@@ -152,6 +152,14 @@ describe("HeadlessOrchestrator — resumed-worktree base refresh (#2962)", () =>
     expect((orch as unknown as { isRunning: boolean }).isRunning).toBe(false);
   });
 
+  it("stops when a held index lock left the tree half updated (#4345)", async () => {
+    const halt =
+      "[environment-halt] the base refresh left the worktree half updated: /r/index.lock";
+    reply({ outcome: "", skipped: "", stop_reason: halt });
+    const result = await orch.baseRefreshStop(42, Date.now());
+    expect(result?.error?.message).toBe(halt);
+  });
+
   it("no stop when the refresh is clean", async () => {
     reply({ behind: 1, outcome: "merged" });
     await expect(orch.baseRefreshStop(42, Date.now())).resolves.toBeNull();
@@ -161,7 +169,7 @@ describe("HeadlessOrchestrator — resumed-worktree base refresh (#2962)", () =>
     reply({ skipped: "HEAD is not on a branch" });
     await expect(orch.refreshResumedBase(42)).resolves.toBeNull();
     expect(logger.warn).toHaveBeenCalledWith(
-      "Base refresh skipped — continuing on the tree as found",
+      "Base refresh skipped — continuing on the tree as it is",
       expect.objectContaining({ reason: "HEAD is not on a branch" })
     );
   });

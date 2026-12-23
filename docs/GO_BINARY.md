@@ -3383,6 +3383,9 @@ nightgauge pr-stage resume-point <issue> [--workdir W]
 # a branch on a merged PR's head is reset to the base, outcome reset_to_base (#4080);
 # a commitless branch's overlapping uncommitted work is stashed, outcome set_aside,
 # naming the entry in stash and the paths in set_aside (#3669);
+# a held index.lock is waited for up to 10 s, then skipped names it, outcome is empty,
+# and stash is set if work was already stashed; a tree the lock left half updated
+# sets stop_reason ([environment-halt]) instead of skipped (#4345);
 # exit 0 when it ran, JSON with outcome, merged_pr, stash, set_aside, skipped and stop_reason
 nightgauge pr-stage refresh-base <issue> [--workdir W]
 

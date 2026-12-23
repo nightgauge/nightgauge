@@ -34,6 +34,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A briefly held git index lock no longer halts the repository as a merge
+  conflict.** When another git process holds `index.lock` while a resumed
+  worktree is brought up to date, the refresh waits up to 10 seconds in total
+  and tries again. If the lock is still held, the refresh is skipped with an
+  error naming the lock file and the run continues, unless the lock left a merge
+  unfinished: then the issue is parked as `environment_halt`. An abort that the
+  lock blocked also no longer loses uncommitted edits (#4345).
 - **A green pull request that fell behind its base no longer needs a model
   session or fails the run.** `pr-merge` merges the base into it through GitHub,
   waits for CI on the new head and merges, up to three times per stage run. If

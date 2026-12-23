@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	gitpkg "github.com/nightgauge/nightgauge/internal/git"
 	"github.com/nightgauge/nightgauge/internal/gittest"
+	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 )
 
 func refreshGit(t *testing.T, dir string, args ...string) string {
@@ -139,5 +142,17 @@ func TestPrStageRefreshBase_SetsAsideUncommittedWork(t *testing.T) {
 	out := runRefreshBase(t, clone)
 	if out.Outcome != gitpkg.BaseMergeSetAside || out.StopReason != "" || out.Stash == "" || len(out.SetAside) == 0 {
 		t.Fatalf("got %+v, want set_aside with a stash", out)
+	}
+}
+
+// A refresh a held lock left half done stops the run; any other error skips it (#4345).
+func TestNewPrStageRefreshBaseJSON_HalfUpdatedStops(t *testing.T) {
+	out := newPrStageRefreshBaseJSON(pmstages.BaseRefresh{}, fmt.Errorf("lock /r/index.lock: %w", pmstages.ErrHalfUpdated))
+	if out.Skipped != "" || !strings.HasPrefix(out.StopReason, "[environment-halt]") || !strings.Contains(out.StopReason, "/r/index.lock") {
+		t.Fatalf("got %+v, want a stop naming the lock", out)
+	}
+	out = newPrStageRefreshBaseJSON(pmstages.BaseRefresh{}, errors.New("offline"))
+	if out.Skipped != "offline" || out.StopReason != "" {
+		t.Fatalf("got %+v, want a skip", out)
 	}
 }

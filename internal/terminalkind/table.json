@@ -302,7 +302,7 @@
       "kind": "environment_halt",
       "signal": true,
       "clauses": [["[environment-halt]"], ["environment_halt"]],
-      "why": "A project-declared preflight.environment check failed in a stage's Phase 0 (#101): the operator's local environment (a service down, emulator storage full, PATH order) is broken, not the code. `nightgauge preflight environment` and the shared PREFLIGHT.md Layer 3 stamp the bracketed marker. Next to adapter-auth-failed and above the subagent-crash fallback, whose `exit ` substring would otherwise book an environment halt as a crash and feed the cascade breaker. The marker literal is unique to this producer, so its position among the other marker rules changes no other classification. Deliberately not matched on prose such as `environment check failed`, which a test runner's own output can print."
+      "why": "A project-declared preflight.environment check failed in a stage's Phase 0 (#101): the operator's local environment (a service down, emulator storage full, PATH order) is broken, not the code. `nightgauge preflight environment` and the shared PREFLIGHT.md Layer 3 stamp the bracketed marker. Next to adapter-auth-failed and above the subagent-crash fallback, whose `exit ` substring would otherwise book an environment halt as a crash and feed the cascade breaker. The resumed-worktree base refresh stamps it too, when a held index lock left the tree half updated (#4345). No other text carries the marker literal, so its position among the other marker rules changes no other classification. Deliberately not matched on prose such as `environment check failed`, which a test runner's own output can print."
     },
     {
       "id": "gate-plugin-missing",

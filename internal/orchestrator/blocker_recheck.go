@@ -25,11 +25,15 @@ var namedRefPattern = regexp.MustCompile(`(?:\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)
 
 // refreshRunBase brings a resumed run worktree up to date with its base before
 // the first stage runs (#2897), and reports how far behind it was. It returns
-// a non-empty reason when the run must stop because the merge conflicts. A
-// refresh that could not be attempted (offline, no branch) is logged and the
-// run continues on the tree as found, which is what every run did before.
+// a non-empty reason when the run must stop: the merge conflicts, or the
+// worktree is half updated (pmstages.ErrHalfUpdated, #4345). Any other refresh
+// that could not be done (offline, no branch, a held index lock) is logged and
+// the run continues on the tree as it is, which is what every run did before.
 func refreshRunBase(ctx context.Context, issueNumber int, workdir string) (pmstages.BaseRefresh, string) {
 	res, err := refreshResumedBase(ctx, workdir, issueNumber)
+	if reason := pmstages.HalfUpdatedStopReason(err); reason != "" {
+		return res, reason
+	}
 	if err != nil {
 		log.Printf("#%d: base refresh skipped: %v", issueNumber, err)
 		return res, ""
@@ -39,6 +43,14 @@ func refreshRunBase(ctx context.Context, issueNumber int, workdir string) (pmsta
 		return res, ""
 	}
 	return res, res.ConflictReason()
+}
+
+// refreshStopKind is the terminal kind of a refreshRunBase stop reason.
+func refreshStopKind(reason string) string {
+	if strings.HasPrefix(reason, "[environment-halt]") {
+		return TerminalKindEnvironmentHalt
+	}
+	return TerminalKindMergeConflict
 }
 
 // closedNamedBlockers returns the references in a stage's blocked outcome
@@ -89,8 +101,9 @@ type BlockerRecheck struct {
 	// Note is appended to the outcome text when the verdict stands, so the
 	// record shows the re-check ran.
 	Note string `json:"note"`
-	// ConflictReason is set when the refresh conflicted; it replaces the
-	// verdict and the run books merge_conflict.
+	// ConflictReason is set when the refresh must stop the run; it replaces the
+	// verdict and the run books refreshStopKind: merge_conflict, or
+	// environment_halt when a held index lock left the tree half updated.
 	ConflictReason string `json:"stop_reason"`
 	// ConflictFiles lists the files the conflicting refresh named.
 	ConflictFiles []string `json:"conflict_files"`
