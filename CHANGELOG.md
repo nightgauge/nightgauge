@@ -34,6 +34,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Skills are told to keep scratch files out of `~/.nightgauge`.** The shared
+  gotchas now say to create them with `mktemp` under `${TMPDIR:-/tmp}` and
+  remove them after use. Scratch written there failed the local gate of other
+  runs on the same machine (#4328).
 - **A stalled npm registry no longer hangs the plugin install docs gate.**
   Getting Claude Code is limited to 180 seconds per step
   (`PLUGIN_PROVISION_TIMEOUT_SECS`), then exits 2 with `HARNESS ERROR` (#3822).
