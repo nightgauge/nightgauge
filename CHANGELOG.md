@@ -34,6 +34,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A failed ClamAV download no longer fails a build on the first error.**
+  `scripts/install-clamav-macos.sh` retries every download error up to five
+  times. One HTTP 504 from GitHub had stopped the artifact build on `main`,
+  because curl did not count it as transient.
 - **Skills are told to keep scratch files out of `~/.nightgauge`.** The shared
   gotchas now say to create them with `mktemp` under `${TMPDIR:-/tmp}` and
   remove them after use. Scratch written there failed the local gate of other

@@ -45,7 +45,13 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 PKG="$WORK/$PKG_NAME"
 
-curl -fsSL --retry 3 -o "$PKG" "$PKG_URL"
+# --retry alone is not enough: over HTTP/2 curl reported a 504 from github.com as
+# exit 56, which it does not count as transient, so nothing was retried.
+if ! curl -fsSL --retry 5 --retry-all-errors --retry-max-time 300 \
+  --connect-timeout 20 -o "$PKG" "$PKG_URL"; then
+  echo "::error::install-clamav-macos: could not download ClamAV $CLAMAV_VERSION ($PKG_URL) after retrying; the malware scan did not run" >&2
+  exit 1
+fi
 
 ACTUAL="$(shasum -a 256 "$PKG" | awk '{print $1}')"
 if [ "$ACTUAL" != "$PKG_SHA256" ]; then
