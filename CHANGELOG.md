@@ -39,6 +39,10 @@ changelog, and the release workflow refuses a tag that does not.
   it came from stops being complete in the saved run state at once, instead of
   one by one as each starts again. Their cost still counts, and a failed stage
   stays failed (#2844).
+- **A failed ClamAV download no longer fails a build on the first error.**
+  `scripts/install-clamav-macos.sh` retries every download error up to five
+  times. One HTTP 504 from GitHub had stopped the artifact build on `main`,
+  because curl did not count it as transient.
 - **Skills are told to keep scratch files out of `~/.nightgauge`.** The shared
   gotchas now say to create them with `mktemp` under `${TMPDIR:-/tmp}` and
   remove them after use. Scratch written there failed the local gate of other
@@ -77,6 +81,10 @@ changelog, and the release workflow refuses a tag that does not.
 - The local gate's `machine state untouched by the run` check no longer fails
   when the pipeline began removing a worktree up to 300 seconds before the
   gate started (#4327).
+- The repo-affinity check no longer refuses an issue for naming a file it adds
+  to its own repository when a sibling repository already has a file at that
+  path. Such a path is ignored when the issue's repository has its parent
+  directory (#4339).
 
 ## [0.8.14] - 2026-12-21
 

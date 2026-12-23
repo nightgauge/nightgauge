@@ -652,6 +652,11 @@ repository's tracked files (`git ls-files`). The body is parsed once, by the
 graph extractor `extract.References`, which emits `references` edges from the
 issue to each path with its body line.
 
+A path the filed repository does not track, but whose parent directory it has,
+is ambiguous and ignored before the rules below apply, because the issue may be
+adding that file. A top-level directory reference such as `ext/` has no parent
+directory, so it is never ignored this way.
+
 - **Misfiled**: no path resolves in the filed repository, at least two resolve
   only in one sibling, and that sibling holds a strict majority. The issue is
   refused and an Action Center card names the sibling and proposes a transfer.

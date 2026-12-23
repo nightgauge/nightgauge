@@ -88,6 +88,16 @@ check "curl retries at least twice" \
 check "curl retries on every error" 'grep -qx -- --retry-all-errors "$TMP/curl-argv"'
 check "each attempt is time-bounded" 'grep -qx -- --max-time "$TMP/curl-argv"'
 
+# The ClamAV installer downloads from the same host and needs the same retry. The
+# download fails here, so the script exits before any install step.
+env STUB_DIR="$TMP" STUB_MODE=fail PATH="$TMP/stub:$PATH" \
+  bash "$REPO_ROOT/scripts/install-clamav-macos.sh" >"$TMP/out" 2>&1
+echo $? >"$TMP/rc"
+check "clamav: download failure exits 1" '[ "$(rc)" = 1 ]'
+check "clamav: download failure is named" \
+  'grep -q "::error::install-clamav-macos: could not download ClamAV" "$TMP/out"'
+check "clamav: curl retries on every error" 'grep -qx -- --retry-all-errors "$TMP/curl-argv"'
+
 run garbage STUB_OS=Linux STUB_ARCH=aarch64
 check "digest mismatch exits 1" '[ "$(rc)" = 1 ]'
 check "digest mismatch is named" 'grep -q "does not match its pinned sha256" "$TMP/out"'

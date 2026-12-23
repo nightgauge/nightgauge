@@ -61,7 +61,16 @@ func (v affinityVerdict) Refused() bool { return v.Action != affinityDispatch }
 // workspace's per-repo file sets (slug → set of tracked paths). It is pure.
 //
 // A path counts as own whenever the filed repo tracks it, even if a sibling
-// does too — the false-positive guard. Rules:
+// does too — the false-positive guard.
+//
+// A path the filed repo does not track, but whose immediate parent directory it
+// has, is ambiguous and ignored: the issue may be adding the file, and standard
+// paths repeat across repos (#4339). The sibling that tracks the path has that
+// directory too, so it is not checked. A parent only the sibling has still
+// counts for the sibling. A root path has no parent, so the rule skips it;
+// extract.References emits those only for a top-level directory.
+//
+// "Refs" below are the ones left after that. Rules:
 //  1. fewer than two repos → dispatch;
 //  2. no own and no sibling-only refs → dispatch (ambiguous or reference-free);
 //  3. no own refs and ≥2 sibling-only refs, one repo holding a strict majority
@@ -89,6 +98,11 @@ func decideRepoAffinity(filedRepo string, refs []graph.Edge, files map[string]ma
 			own++
 			continue
 		}
+		// The trailing slash keeps a tracked file of the parent's name from
+		// counting as the directory.
+		if i := strings.LastIndex(path, "/"); i > 0 && pathResolves(files[ownSet], path[:i+1], true) {
+			continue
+		}
 		var hits []string
 		for slug, set := range files {
 			if slug != ownSet && pathResolves(set, path, dir) {
@@ -108,7 +122,7 @@ func decideRepoAffinity(filedRepo string, refs []graph.Edge, files map[string]ma
 
 	switch {
 	case own == 0 && len(sibling) == 0:
-		return affinityVerdict{Action: affinityDispatch, Reason: "no reference resolves in any workspace repo"}
+		return affinityVerdict{Action: affinityDispatch, Reason: "no reference identifies a workspace repo"}
 	case own == 0 && len(sibling) >= 2:
 		for slug, n := range perRepo {
 			if 2*n > len(sibling) {
