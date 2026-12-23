@@ -25,6 +25,10 @@ func TestOpenCodeCatalogEnvMatchesThePinnedCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A provider listed twice would silently keep only its last row.
+	if rows, keys := len(openCodeCatalogEnvRows), len(openCodeCatalogEnv); rows != keys {
+		t.Errorf("openCodeCatalogEnvRows has %d rows for %d provider keys: a key is repeated", rows, keys)
+	}
 	if maps.EqualFunc(env, openCodeCatalogEnv, slices.Equal[[]string]) {
 		return
 	}
@@ -33,7 +37,7 @@ func TestOpenCodeCatalogEnvMatchesThePinnedCatalog(t *testing.T) {
 		if got, ok := openCodeCatalogEnv[key]; !ok || !slices.Equal(got, env[key]) {
 			fmt.Fprintf(&diff, "  pinned %q = %q, snapshot = %q\n", key, env[key], got)
 		}
-		fmt.Fprintf(&entries, "\t%q: {%s},\n", key, quoteJoin(env[key]))
+		fmt.Fprintf(&entries, "\t{%q, []string{%s}},\n", key, quoteJoin(env[key]))
 	}
 	for key := range openCodeCatalogEnv {
 		if _, ok := env[key]; !ok {

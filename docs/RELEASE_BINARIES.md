@@ -706,6 +706,18 @@ library's `mergePAX` rejects (an unparsable `uid`, `gid`, `size` or time) is an
 error. The library ignores that error and returns a name that depends on map
 iteration order.
 
+#### OpenCode catalog map (#4362)
+
+The linux/amd64 CLI measured 31,465,765 bytes stripped at `6100d7478`, 8,485
+bytes over the limit, with no new package linked. The largest generated function
+in first-party code was the initializer of `openCodeCatalogEnv`, a 327-entry
+`map[string][]string` literal: 42,968 bytes of code, because Go builds a map
+literal with slice values one insert at a time. The entries are now static rows
+(`openCodeCatalogEnvRows`) that a short loop loads into the same map at start. The
+CLI built with the release flags measures 31,441,189 bytes (29.98 MiB), 24,576
+bytes smaller. `TestOpenCodeCatalogEnvMatchesThePinnedCatalog` holds the map to
+the pinned catalog and fails on a repeated row.
+
 ### Cause measurement: the four required variants
 
 Method, as the operator ran it on 2026-11-11. Every build is the following,
