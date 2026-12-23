@@ -139,7 +139,11 @@ func TestVerifyACAgainstDiff_Issue4346CommandFlagSpan(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := repo3042(t, map[string]string{"scripts/a.sh": "bsdtar x\n"})
-			writeFile(t, dir, "scripts/a.sh", "bsdtar x\n"+tc.line+"\n")
+			kept := "bsdtar x\n"
+			if strings.Contains(tc.crit, "`bsdtar`") {
+				kept = "" // the criterion replaces it, so a finished change drops it (#4357)
+			}
+			writeFile(t, dir, "scripts/a.sh", kept+tc.line+"\n")
 			got, ok := VerifyACAgainstDiff(tc.crit, nil, collect(t, dir), ACTestState{})
 			wantStatus(t, tc.name, got, ok, tc.status)
 		})
