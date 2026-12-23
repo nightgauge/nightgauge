@@ -39,7 +39,8 @@ type GateConfig struct {
 	CapacityFallbackModels []string
 	// MaxPlannedFiles is pipeline.size_gate.thresholds.max_planned_files: a
 	// plan listing more files to create and modify than this stops before
-	// feature-dev (#3684). 0 disables the file-count arm. Default: 25.
+	// feature-dev (#3684). Files git marks linguist-generated do not count
+	// (#4348). 0 disables the file-count arm. Default: 25.
 	MaxPlannedFiles int
 	// PlanCheckEnabled allows the post-planning check (EvaluatePlan) to run.
 	// False only when pipeline.size_gate.enabled is false.

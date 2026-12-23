@@ -361,7 +361,8 @@ cannot drift (#1753).
   the skill's `errorCategory: "review-cap-reached"` is the extension's signal.
   A release re-runs the pipeline with a fresh round count.
 - `needs_decomposition` (#3684): `FeaturePlanningGate` found the plan too large
-  for its issue — more files than `pipeline.size_gate.thresholds.max_planned_files`,
+  for its issue — more files, not counting
+  `linguist-generated` ones, than `pipeline.size_gate.thresholds.max_planned_files`,
   or an `L`/`XL` plan for an `XS`/`S`/`M` issue. The gate reason carries the
   `[needs-decomposition]` marker. Both terminal funnels, the Go scheduler's
   stage-failure path and the extension's `pipeline.notifyComplete`, label the
