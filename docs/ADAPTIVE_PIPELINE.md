@@ -357,6 +357,22 @@ with `git stash list` and recover it with `git stash apply`. A failed stash
 leaves the tree as found and stops; a fast-forward that fails after the stash
 stops with a reason naming the entry.
 
+A git command that fails because another git process holds `index.lock` runs
+again until the lock is released (#4345). The wait totals at most 10 seconds per
+refresh, 2 of them kept for `git merge --abort`, which needs the same lock. It
+covers the merge, the reset, the stash and its fast-forward, and staging and
+committing a resolved changelog. A lock that outlasts the wait is not a
+conflict: the refresh is skipped with an error naming the lock file, and the run
+continues on the base it had. The error also names the stash entry if work was
+already set aside. No stage may run on a half-updated tree, so the run stops
+instead, as `environment_halt`, when the lock kept a merge from being aborted or
+a blocked merge moved the uncommitted edits. The reason names the lock file and
+says where the edits are, with the `git stash apply` command when they are in
+`MERGE_AUTOSTASH`. So does a lock taken between the merge and the reapply of the
+uncommitted edits, which stay in a stash entry, and a later dispatch that finds a
+merge still open with unmerged paths or edits in `MERGE_AUTOSTASH`. The refresh never deletes the lock file. A real conflict
+is never retried.
+
 The VS Code extension's `HeadlessOrchestrator` runs the same refresh through
 `nightgauge pr-stage refresh-base` (#2962), after its preserved-resume and
 open-PR checks and only on a worktree run. A conflict stops the run before any

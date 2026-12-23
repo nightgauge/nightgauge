@@ -49,7 +49,7 @@ vi.mock("vscode", () => ({
   workspace: { workspaceFolders: [], getConfiguration: vi.fn(() => ({ get: vi.fn() })) },
 }));
 
-import { HeadlessOrchestrator } from "../../src/services/HeadlessOrchestrator";
+import { baseRefreshStopKind, HeadlessOrchestrator } from "../../src/services/HeadlessOrchestrator";
 import type { PipelineStateService } from "../../src/services/PipelineStateService";
 import type { Logger } from "../../src/utils/logger";
 
@@ -141,6 +141,17 @@ describe("HeadlessOrchestrator — closed named blocker re-check (#3618)", () =>
       action: "stop",
       reason: CONFLICT,
     });
+  });
+
+  it("a half-updated tree stops as environment_halt, a conflict as merge_conflict (#4345)", async () => {
+    const halt = "[environment-halt] resumed worktree cannot be used as it is: /r/index.lock";
+    reply({ stop_reason: halt });
+    await expect(orch.recheckClosedBlockers(42, SIGNAL)).resolves.toEqual({
+      action: "stop",
+      reason: halt,
+    });
+    expect(baseRefreshStopKind(halt)).toBe("environment_halt");
+    expect(baseRefreshStopKind(CONFLICT)).toBe("merge_conflict");
   });
 
   it("open blockers (ran:false) book unchanged and leave the re-check available", async () => {

@@ -51,7 +51,11 @@ const BASE_REFRESH_SET_ASIDE = "set_aside";
 const BASE_REFRESH_TIMEOUT_MS = 120_000;
 /** Budget for `pr-stage recheck-blocker`: up to 10 forge reads plus a base refresh (#3618). */
 const BLOCKER_RECHECK_TIMEOUT_MS = BASE_REFRESH_TIMEOUT_MS + 60_000;
-const BASE_REFRESH_SKIPPED = "Base refresh skipped — continuing on the tree as found";
+/** The terminal kind of a base-refresh stop reason; mirrors Go's refreshStopKind (#4345). */
+export function baseRefreshStopKind(reason: string): "environment_halt" | "merge_conflict" {
+  return reason.startsWith("[environment-halt]") ? "environment_halt" : "merge_conflict";
+}
+const BASE_REFRESH_SKIPPED = "Base refresh skipped — continuing on the tree as it is";
 import { BinaryResolver } from "./BinaryResolver";
 import {
   clearStalePrMergeFixMarker,
@@ -6511,9 +6515,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * Merge origin/<base> into a resumed worktree through
    * `nightgauge pr-stage refresh-base` (#2962), so a blocker that merged since
    * the worktree was made is visible. The git logic lives in Go
-   * (`stages.RefreshResumedBase`). Returns the `[merge-conflict]` stop reason,
+   * (`stages.RefreshResumedBase`). Returns the stop reason (`[merge-conflict]`,
+   * or `[environment-halt]` when the tree is half updated),
    * or null to continue: no worktree, a pr-merge resume (that stage brings the
-   * PR up to date), or a refresh that could not be attempted.
+   * PR up to date), or a refresh that could not be done.
    */
   private async refreshResumedBase(issueNumber: number): Promise<string | null> {
     if (!this.worktreeOverride || this.resumedAtPrMerge) return null;
@@ -6579,7 +6584,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * The closed-named-blocker re-check (#2897 ADR-003) for a stage-declared
    * blocked verdict, through `pr-stage recheck-blocker` (#3618). At most once
    * per run. `rerun`: the base advanced, so the stage runs again. `stop`: the
-   * refresh conflicted and the run ends merge_conflict. `book`: the verdict
+   * refresh stopped the run, which ends as `baseRefreshStopKind` says. `book`: the verdict
    * stands, with `note` appended when the re-check ran. Any failure to run the
    * CLI books the verdict unchanged.
    */
@@ -14135,7 +14140,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             error = validateVerdictError;
             // #2874: carry the verdict's kind so the halt card is not unclassified.
             gateTerminalKind =
-              blockerStop !== null ? "merge_conflict" : validateVerdict.terminalKind;
+              blockerStop !== null
+                ? baseRefreshStopKind(blockerStop)
+                : validateVerdict.terminalKind;
             break;
           }
 
@@ -14531,7 +14538,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               }
               if (recheck.action === "stop") {
                 gateBlockerStop = true;
-                gateKind = "merge_conflict";
+                gateKind = baseRefreshStopKind(recheck.reason);
                 gateError = new Error(recheck.reason);
               } else if (recheck.note) {
                 gateDisposition.signal.rationale = `${gateDisposition.signal.rationale ?? ""}${recheck.note}`;

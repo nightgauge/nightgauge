@@ -718,6 +718,15 @@ CLI built with the release flags measures 31,441,189 bytes (29.98 MiB), 24,576
 bytes smaller. `TestOpenCodeCatalogEnvMatchesThePinnedCatalog` holds the map to
 the pinned catalog and fails on a repeated row.
 
+#### Conversation tool schemas (#4345)
+
+The linux/amd64 CLI measured 31,465,767 bytes stripped at `eace3d39d`, 8,487
+bytes over the limit, with no new package linked. The initializer of the
+conversation tool registry was 20,315 bytes of code, because the compiler inlined
+the schema helpers (`object`, `str`, `integer`, `oneOf`) and expanded a map build
+at every call. They are now `//go:noinline`. The CLI built with the release flags
+measures 31,449,382 bytes (29.99 MiB), 16,385 bytes smaller.
+
 ### Cause measurement: the four required variants
 
 Method, as the operator ran it on 2026-11-11. Every build is the following,

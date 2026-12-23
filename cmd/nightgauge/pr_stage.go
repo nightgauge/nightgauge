@@ -684,8 +684,9 @@ func prStageResumePointCmd() *cobra.Command {
 }
 
 // prStageRefreshBaseJSON is the wire shape `pr-stage refresh-base` prints:
-// the refresh result, Skipped when it could not be attempted, and StopReason
-// when the run must stop on a conflict.
+// the refresh result, Skipped when it could not be done, and StopReason
+// when the run must stop: on a conflict, or on a tree a held index lock left
+// half updated.
 type prStageRefreshBaseJSON struct {
 	pmstages.BaseRefresh
 	// ConflictFiles shadows the embedded omitempty field so the key is
@@ -693,6 +694,20 @@ type prStageRefreshBaseJSON struct {
 	ConflictFiles []string `json:"conflict_files"`
 	Skipped       string   `json:"skipped"`
 	StopReason    string   `json:"stop_reason"`
+}
+
+func newPrStageRefreshBaseJSON(res pmstages.BaseRefresh, rerr error) prStageRefreshBaseJSON {
+	out := prStageRefreshBaseJSON{BaseRefresh: res, ConflictFiles: res.ConflictFiles, StopReason: res.ConflictReason()}
+	if out.ConflictFiles == nil {
+		out.ConflictFiles = []string{}
+	}
+	if rerr != nil {
+		out.StopReason = pmstages.HalfUpdatedStopReason(rerr)
+		if out.StopReason == "" {
+			out.Skipped = rerr.Error()
+		}
+	}
+	return out
 }
 
 // prStageRefreshBaseCmd runs `nightgauge pr-stage refresh-base <N>`: the
@@ -716,15 +731,7 @@ func prStageRefreshBaseCmd() *cobra.Command {
 				return err
 			}
 			res, rerr := pmstages.RefreshResumedBase(cmd.Context(), workspace, issue)
-			out := prStageRefreshBaseJSON{BaseRefresh: res, ConflictFiles: res.ConflictFiles, StopReason: res.ConflictReason()}
-			if out.ConflictFiles == nil {
-				out.ConflictFiles = []string{}
-			}
-			if rerr != nil {
-				out.Skipped = rerr.Error()
-				out.StopReason = ""
-			}
-			data, err := json.Marshal(out)
+			data, err := json.Marshal(newPrStageRefreshBaseJSON(res, rerr))
 			if err != nil {
 				return fmt.Errorf("marshal base refresh: %w", err)
 			}

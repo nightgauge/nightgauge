@@ -6863,7 +6863,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		if _, reason := refreshRunBase(ctx, item.Number, runtime.WorktreeDir); reason != "" {
 			_, workRecovered = s.refusePreDispatch(item, runtime, workspaceRoot, stages[stageIdx], tracer,
 				"base-refresh", reason)
-			terminalFailureKind = TerminalKindMergeConflict
+			terminalFailureKind = refreshStopKind(reason)
 			return
 		}
 	}
@@ -9509,8 +9509,8 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				if recheck.ConflictReason != "" {
 					runtime.SetStageError(stage, recheck.ConflictReason)
 					s.emitStateChanged(item.Repo, item.Number, runtime)
-					log.Printf("#%d: stage %s blocked, and the base refresh conflicts: %s", item.Number, stage, recheck.ConflictReason)
-					terminalFailureKind = TerminalKindMergeConflict
+					log.Printf("#%d: stage %s blocked, and the base refresh stopped the run: %s", item.Number, stage, recheck.ConflictReason)
+					terminalFailureKind = refreshStopKind(recheck.ConflictReason)
 					return
 				}
 				if recheck.Rerun {
