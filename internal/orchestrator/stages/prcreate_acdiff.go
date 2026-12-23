@@ -651,6 +651,9 @@ type acClause struct {
 	// Joined reports that another clause of the criterion is more than a
 	// command's result, so what this one keeps may continue there (#3501).
 	Joined bool
+	// NamesDoc reports that the criterion, in this clause or another, names a
+	// `.md` file, so a Markdown line may be what it keeps (#4346).
+	NamesDoc bool
 }
 
 // acBound is one "<op> value" comparison a criterion states.
@@ -865,10 +868,11 @@ func splitACClauses(text string) []string {
 // than a command's result.
 func parseACClauses(text string) []acClause {
 	var out []acClause
+	namesDoc := acNamesMarkdownRE.MatchString(text)
 	pos, afterAnd := 0, false
 	for _, raw := range splitACClauses(text) {
 		c := parseACClause(raw)
-		c.AfterAnd = afterAnd
+		c.AfterAnd, c.NamesDoc = afterAnd, namesDoc
 		out = append(out, c)
 		pos += len(raw)
 		sep := acClauseSplitRE.FindString(text[pos:])
@@ -901,7 +905,7 @@ func acRevisionCtx(raw, h string) bool {
 }
 
 func parseACClause(raw string) acClause {
-	c := acClause{Raw: raw, Prose: acStripCodeSpans(raw)}
+	c := acClause{Raw: raw, Prose: acStripCodeSpans(raw), NamesDoc: acNamesMarkdownRE.MatchString(raw)}
 	var hexes []string
 	seen := map[string]bool{}
 	add := func(dst *[]string, s string) {
@@ -2173,12 +2177,17 @@ func (d *ACDiff) findDefinitionErr(re *regexp.Regexp) (string, bool, error) {
 // acGitGrep runs `git grep -n <mode> -m 1` over the branch tree and returns
 // the first match as file:line. git grep exits 1 for no match, which is an
 // answer; any other failure is an error.
-func acGitGrep(workdir, mode, pat string) (string, bool, error) {
+// The search is limited to paths, git pathspecs, when any are given.
+func acGitGrep(workdir, mode, pat string, paths ...string) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), acDiffTimeout)
 	defer cancel()
 	// submodule.recurse=false: a user config enabling it makes git grep
 	// reject --untracked.
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "-c", "submodule.recurse=false", "grep", "-n", "-m", "1", mode, "--untracked", "-e", pat)
+	args := []string{"-c", "core.quotePath=false", "-c", "submodule.recurse=false", "grep", "-n", "-m", "1", mode, "--untracked", "-e", pat}
+	if len(paths) > 0 {
+		args = append(append(args, "--"), paths...)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = workdir
 	out, err := cmd.Output()
 	if err != nil {
@@ -2242,7 +2251,7 @@ func acSection(c acClause, diffed []string, d *ACDiff) acResult {
 			reasons = append(reasons, fmt.Sprintf("`%s` adds no line under %s", p, acHeadingList(c.Headings, true)))
 			continue
 		}
-		if missing := acMissingTokens(tokens, sec, !acNegatedRE.MatchString(c.Prose)); len(missing) > 0 {
+		if missing := acMissingTokens(tokens, sec, func(tok string) bool { return !acSpanNegated(c.Raw, tok) }); len(missing) > 0 {
 			reasons = append(reasons, fmt.Sprintf("lines `%s` adds under %s do not mention %s", p, acHeadingList(c.Headings, true), acList(missing, 5)))
 			continue
 		}
@@ -2252,7 +2261,7 @@ func acSection(c acClause, diffed []string, d *ACDiff) acResult {
 		// A prose ref the section lacks is context, not a miss: this file
 		// neither satisfies nor refutes the clause, which is left to
 		// validate when no other file satisfies it (#3233).
-		if len(acMissingTokens(c.Refs, sec, false)) > 0 {
+		if len(acMissingTokens(c.Refs, sec, func(string) bool { return false })) > 0 {
 			refMissing = true
 			continue
 		}
@@ -2364,7 +2373,6 @@ func acTokens(c acClause, named, inherited []string, d *ACDiff) acResult {
 	tokens, patterns := acLiteralSpans(c.Tokens)
 	added := 0
 	skipped := false
-	loose := !acNegatedRE.MatchString(c.Prose)
 	for _, tok := range tokens {
 		present, found, unread := "", false, false
 		if loc, ok := acAddedToken(tok, scope, d); ok {
@@ -2382,7 +2390,7 @@ func acTokens(c acClause, named, inherited []string, d *ACDiff) acResult {
 			ev = append(ev, fmt.Sprintf("adds `%s` at `%s`", tok, loc))
 			cite(loc)
 			added++
-		} else if loc, isAdded, ok := acCommandFlagPlace(tok, scope, wide, d); ok && loose {
+		} else if loc, isAdded, ok := acCommandFlagPlace(tok, scope, wide, d); ok && !acSpanNegated(c.Raw, tok) {
 			if isAdded {
 				ev = append(ev, fmt.Sprintf("adds `%s` at `%s`", tok, loc))
 				added++
@@ -2612,20 +2620,167 @@ var (
 	acCommandWordRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+/-]*$`)
 	acFlagWordRE    = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_-]*(?:=\S+)?$`)
 	// acCommandSepRE ends one command on a line and starts the next. It is not
-	// quote-aware: a separator inside an argument only loses the loose match.
+	// quote-aware: acMaskQuotedSeparators hides those inside an argument.
 	acCommandSepRE = regexp.MustCompile(`[|;]|&&`)
-	// acNegatedRE marks a clause a loose presence match could answer inverted:
-	// "no longer runs `unzip -d`".
+	// acNegatedRE finds the negative words that could make a loose presence
+	// match answer inverted: "no longer runs `unzip -d`". acSpanNegated decides
+	// which spans one governs.
 	acNegatedRE = regexp.MustCompile(`(?i)\b(?:no|not|never|none|neither|nor|cannot|without|instead of|rather than|free of|` +
 		`stop(?:s|ped|ping)?|cease[sd]?|avoid(?:s|ed|ing)?|drop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|` +
 		`forbid(?:s|den)?|prohibit(?:s|ed)?)\b|n['’]t\b`)
+	// acAbbrevRE is an abbreviation whose period ends no sentence.
+	acAbbrevRE = regexp.MustCompile(`(?i)\b(?:e\.g|i\.e|etc|vs)\.`)
+	// acNegationEndRE ends what a negative word before a span reaches.
+	acNegationEndRE = regexp.MustCompile(`(?i)[.!?]\s|\bbut\b|,\s*yet\b`)
+	// acSentenceEndRE is a sentence end inside a clause.
+	acSentenceEndRE = regexp.MustCompile(`[.!?]\s`)
+	// acOtherActionRE is the text between a span and a negative word that opens
+	// a second action of the same subject: "runs `X` and does not prompt".
+	acOtherActionRE = regexp.MustCompile(`(?i)\b(?:and|but)(?:\s+it)?(?:\s+(?:do|does|did|will|can|must|should))?\s*$`)
+	// acSpanSubjectRE marks text after a span that makes the span its subject,
+	// so a later action is the span's own: "`X` is deprecated and never runs".
+	acSpanSubjectRE = regexp.MustCompile(`(?i)\b(?:is|are|was|were|be|been|being|gets?|has|have|had)\b`)
+	// acBackRefRE marks text that may refer back to the span.
+	acBackRefRE = regexp.MustCompile(`(?i)\b(?:it|its|this|that|they|them|these|those|flags?|options?|commands?|calls?|any ?more|longer)\b`)
+	// acBeforeOtherSpanRE precedes a "not" that contrasts the next code span:
+	// "runs `X`, not `Y`".
+	acBeforeOtherSpanRE = regexp.MustCompile(`(?i)(?:^|,|\band)\s*$`)
+	acWithRE            = regexp.MustCompile(`(?i)\bwith\s+$`)
+	acLongerRE          = regexp.MustCompile(`(?i)^\s+longer\b`)
 )
+
+// acSpanNegated reports whether a negative word in raw may govern the code span
+// tok, so that a loose match would answer the clause inverted (#4346). Only the
+// forms acNegatesAfter lists, and a negative word before the span that a
+// sentence end, "but" or a closed parenthesis cuts off, are released: any other
+// wording counts as negated and keeps the literal match. One negated occurrence
+// of the span is enough.
+func acSpanNegated(raw, tok string) bool {
+	blank := func(s string) string { return strings.Repeat(" ", len(s)) }
+	spans := acCodeSpans(raw)
+	prose := []byte(raw)
+	starts := map[int]bool{}
+	for _, sp := range spans {
+		starts[sp[0]] = true
+		copy(prose[sp[0]:sp[1]], blank(raw[sp[0]:sp[1]]))
+	}
+	text := acAbbrevRE.ReplaceAllStringFunc(string(prose), blank)
+	words := acNegatedRE.FindAllStringIndex(text, -1)
+	for _, sp := range spans {
+		if strings.TrimSpace(acSpanContent(raw[sp[2]:sp[3]])) != tok {
+			continue
+		}
+		for _, w := range words {
+			if w[1] <= sp[0] {
+				gap := text[w[1]:sp[0]]
+				if !acNegationEndRE.MatchString(gap) && !acClosesParen(gap) {
+					return true
+				}
+				continue
+			}
+			// The first non-blank byte after the word. Blanking kept every
+			// offset, and raw still shows a code span there.
+			next := w[1] + len(text[w[1]:]) - len(strings.TrimLeft(raw[w[1]:], " \t"))
+			if acNegatesAfter(text[sp[1]:w[0]], strings.ToLower(text[w[0]:w[1]]), text[w[1]:], starts[next]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// acClosesParen reports whether s closes a parenthesis opened before it.
+func acClosesParen(s string) bool {
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth < 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// acNegatesAfter reports whether a negative word after a span may govern it.
+// gap is the text between them, rest the text after the word, and beforeSpan
+// whether another code span follows the word directly.
+func acNegatesAfter(gap, word, rest string, beforeSpan bool) bool {
+	switch word {
+	case "without", "instead of", "rather than", "free of":
+		return false // these take what follows them as their object
+	case "no":
+		if acWithRE.MatchString(gap) && !acLongerRE.MatchString(rest) {
+			return false
+		}
+	case "not":
+		if beforeSpan && acBeforeOtherSpanRE.MatchString(gap) {
+			return false
+		}
+	}
+	if loc := acSentenceEndRE.FindStringIndex(gap); loc != nil {
+		return acBackRefRE.MatchString(gap[loc[1]:] + word + rest)
+	}
+	switch word {
+	case "not", "never", "cannot", "n't", "n’t":
+		return !acOtherActionRE.MatchString(gap) || acSpanSubjectRE.MatchString(gap) || acBackRefRE.MatchString(rest)
+	}
+	return true
+}
+
+// acMaskQuotedSeparators replaces the content of each quoted argument that
+// holds a command separator with `_`, so the separator does not end the command
+// (#4346). A `'` after a word character is an apostrophe, a `"` argument
+// honours backslash escapes, and an unterminated quote masks nothing.
+func acMaskQuotedSeparators(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); i++ {
+		q := line[i]
+		b.WriteByte(q)
+		if q == '\\' && i+1 < len(line) {
+			i++
+			b.WriteByte(line[i])
+			continue
+		}
+		if q != '"' && (q != '\'' || i > 0 && acWordByte(line[i-1])) {
+			continue
+		}
+		end := i + 1
+		for end < len(line) && line[end] != q {
+			if q == '"' && line[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		if end >= len(line) {
+			continue
+		}
+		arg := line[i+1 : end]
+		if acCommandSepRE.MatchString(arg) {
+			arg = "_"
+		}
+		b.WriteString(arg)
+		b.WriteByte(q)
+		i = end
+	}
+	return b.String()
+}
+
+func acWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
 
 // acCommandFlagMatcher returns the test a line must pass to mention the command
 // and flags a span such as `unzip -d` names, whatever arguments sit in between:
 // the command word, then each flag as a separate word, in any order, before a
-// `|`, `;` or `&&` starts another command (#3901). It reads words, not shell
-// syntax, so a comment holding them passes too. It is nil for any other span.
+// `|`, `;` or `&&` starts another command (#3901). A line is tried as written,
+// so `sh -c "cd x && unzip a.zip -d y"` passes, then with the separators inside
+// quoted arguments masked, so `unzip "$(ls | head -1)" -d dir` does (#4346). It
+// reads words, not shell syntax, so a comment holding them passes too. It is
+// nil for any other span.
 // Callers try it only after the literal match fails, so a span found literally
 // keeps its verdict.
 func acCommandFlagMatcher(tok string) func(line string) bool {
@@ -2645,13 +2800,20 @@ func acCommandFlagMatcher(tok string) func(line string) bool {
 		flags = append(flags, regexp.MustCompile(`[^A-Za-z0-9_./=-]`+regexp.QuoteMeta(w)+
 			`(?:[^A-Za-z0-9_./-]|$)`))
 	}
-	return func(line string) bool {
+	try := func(line string) bool {
 		return slices.ContainsFunc(acCommandSepRE.Split(line, -1), func(part string) bool {
 			m := command.FindStringSubmatch(part)
 			return m != nil && !slices.ContainsFunc(flags, func(flag *regexp.Regexp) bool {
 				return !flag.MatchString(m[1])
 			})
 		})
+	}
+	return func(line string) bool {
+		if try(line) {
+			return true
+		}
+		masked := acMaskQuotedSeparators(line)
+		return masked != line && try(masked)
 	}
 }
 
@@ -2764,18 +2926,14 @@ var acUnchangedBreakRE = regexp.MustCompile(`[:();]|\.(?:\s|$)`)
 // named path or heading (#3049): the nearest code span before the word is a
 // path or heading, and no clause break or expression span lies between them.
 // "`p` is unchanged", "leaves `p` unchanged" and "with `p` untouched" are;
-// "covers: unchanged when short" and "(`a === b` is unchanged)" are not.
+// "covers: unchanged when short" and "(`a === b` is unchanged)" are not, nor is
+// a word inside double quotation marks, which is quoted text (#4346).
 func acUnchangedAboutTarget(raw string) bool {
 	spans := acCodeSpans(raw)
+	quoted := acQuotedRanges(raw, spans)
 	for _, w := range acUnchangedRE.FindAllStringIndex(raw, -1) {
-		inside := false
-		for _, sp := range spans {
-			if w[0] >= sp[0] && w[0] < sp[1] {
-				inside = true
-				break
-			}
-		}
-		if inside {
+		if slices.ContainsFunc(spans, func(sp [4]int) bool { return w[0] >= sp[0] && w[0] < sp[1] }) ||
+			slices.ContainsFunc(quoted, func(q [2]int) bool { return w[0] > q[0] && w[0] < q[1] }) {
 			continue
 		}
 		for i := len(spans) - 1; i >= 0; i-- {
@@ -2796,6 +2954,32 @@ func acUnchangedAboutTarget(raw string) bool {
 		}
 	}
 	return false
+}
+
+// acQuotedRanges returns the [open, close] offsets of each pair of double
+// quotation marks in raw, straight or curly, outside code spans. A mark with no
+// partner quotes nothing.
+func acQuotedRanges(raw string, spans [][4]int) [][2]int {
+	var out [][2]int
+	straight, curly := -1, -1
+	for i, r := range raw {
+		if slices.ContainsFunc(spans, func(sp [4]int) bool { return i >= sp[0] && i < sp[1] }) {
+			continue
+		}
+		switch {
+		case r == '"' && straight < 0:
+			straight = i
+		case r == '"':
+			out = append(out, [2]int{straight, i})
+			straight = -1
+		case r == '“':
+			curly = i
+		case r == '”' && curly >= 0:
+			out = append(out, [2]int{curly, i})
+			curly = -1
+		}
+	}
+	return out
 }
 
 // acLiteralSpans splits tokens into literal spans and pattern spans
@@ -3008,14 +3192,14 @@ func acPresentToken(tok string, scope []string, d *ACDiff) (loc string, found, u
 	return "", false, unread
 }
 
-func acMissingTokens(tokens []string, lines []acDiffLine, loose bool) []string {
+func acMissingTokens(tokens []string, lines []acDiffLine, loose func(tok string) bool) []string {
 	var missing []string
 	for _, tok := range tokens {
 		holds := func(match func(line string) bool) bool {
 			return slices.ContainsFunc(lines, func(l acDiffLine) bool { return match(l.Text) })
 		}
 		found := holds(acSpanMatcher(tok))
-		if !found && loose {
+		if !found && loose(tok) {
 			if match := acCommandFlagMatcher(tok); match != nil {
 				found = holds(match)
 			}
@@ -3379,9 +3563,9 @@ func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 		}
 	}
 	if len(scoped) == 0 {
-		return acPreservedStrict(tokens, c.Paths, d, tests.Passed)
+		return acPreservedStrict(tokens, c, d, tests.Passed)
 	}
-	strict := func() acResult { return acPreservedStrict(acPreservedTokens(c), c.Paths, d, false) }
+	strict := func() acResult { return acPreservedStrict(acPreservedTokens(c), c, d, false) }
 
 	// Every scoped span is judged before any falls back, so an edited test is
 	// named whatever the others answer.
@@ -3413,11 +3597,11 @@ func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 		}
 		testEv = append(testEv, judged[i].evidence)
 	}
-	if r := acChangedLine(mayKeep, d); r.ok {
+	if r := acChangedLine(mayKeep, acMarkdownExempt(mayKeep, c, d), d); r.ok {
 		return r
 	}
 	if len(tokens) > 0 {
-		r := acPreservedStrict(tokens, c.Paths, d, false)
+		r := acPreservedStrict(tokens, c, d, false)
 		switch {
 		case !r.ok:
 			return strict()
@@ -3436,61 +3620,146 @@ func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 // When testsPassed, a test file's added lines, and its removed lines the same
 // file re-adds the span on, are not changes to the span: a test that gains
 // assertions about a kept span under a passing gate does not break it (#4219).
-func acPreservedStrict(tokens, paths []string, d *ACDiff, testsPassed bool) acResult {
+// Nor is a Markdown line about a span acMarkdownExempt returns (#4346).
+func acPreservedStrict(tokens []string, c acClause, d *ACDiff, testsPassed bool) acResult {
 	check := acChangedLine
 	if testsPassed {
 		check = acChangedNonTestLine
 	}
-	if r := check(tokens, d); r.ok {
+	exempt := acMarkdownExempt(tokens, c, d)
+	if r := check(tokens, exempt, d); r.ok {
 		return r
+	}
+	mentioned := ""
+	if len(exempt) > 0 {
+		mentioned = "; Markdown lines that mention it do not count"
 	}
 	var ev []string
 	for _, tok := range tokens {
-		loc, found, err := acPresentAnywhere(tok, paths, d)
+		if loc := exempt[tok]; loc != "" {
+			ev = append(ev, fmt.Sprintf("`%s` at `%s`", tok, loc))
+			continue
+		}
+		loc, found, err := acPresentAnywhere(tok, c.Paths, d)
 		if err != nil {
 			return acResult{}
 		}
 		if !found {
-			return acAnswer(ACUnmet, fmt.Sprintf("`%s` is not on the branch, so nothing keeps it", tok), paths...)
+			return acAnswer(ACUnmet, fmt.Sprintf("`%s` is not on the branch, so nothing keeps it", tok), c.Paths...)
 		}
 		ev = append(ev, fmt.Sprintf("`%s` at `%s`", tok, loc))
 	}
 	if testsPassed && acTestFileTouches(tokens, d) {
 		return acAnswer(ACMet, "the diff changes no non-test line containing "+acList(tokens, 5)+
-			"; test-file lines changed under passing tests; kept: "+strings.Join(ev, ", "))
+			"; test-file lines changed under passing tests"+mentioned+"; kept: "+strings.Join(ev, ", "))
 	}
-	return acAnswer(ACMet, "the diff changes no line containing "+acList(tokens, 5)+"; kept: "+strings.Join(ev, ", "))
+	return acAnswer(ACMet, "the diff changes no line containing "+acList(tokens, 5)+mentioned+"; kept: "+strings.Join(ev, ", "))
+}
+
+// acNamesMarkdownRE matches a criterion that names a Markdown file.
+var acNamesMarkdownRE = regexp.MustCompile(`(?i)\.md\b`)
+
+// acAboutDocsRE marks prose about documentation itself, where a Markdown line
+// may be what is kept ("`X` remains as documented"). A spec may be a document.
+var acAboutDocsRE = regexp.MustCompile(`(?i)\b(?:document(?:ation|ed|s)?|docs?|change ?log|readme|markdown|specs?|specifications?)\b`)
+
+// acIsMarkdown reports a `.md` file. Other document extensions, `.mdx`
+// included, are left out on purpose: their changed lines always count.
+func acIsMarkdown(p string) bool { return strings.EqualFold(filepath.Ext(p), ".md") }
+
+// acMarkdownExempt returns the tokens that a changed `.md` line mentions
+// without changing them, each with the place outside Markdown that holds it
+// (#4346). No token is exempt when the criterion names a Markdown file, when a
+// glob in the clause matches a changed one, or when the clause is about
+// documentation. A token found only in Markdown is never exempt, nor is one
+// whose search did not run: any doubt keeps the strict check.
+func acMarkdownExempt(tokens []string, c acClause, d *ACDiff) map[string]string {
+	if c.NamesDoc || acAboutDocsRE.MatchString(c.Prose) || !slices.ContainsFunc(d.sortedPaths(), acIsMarkdown) {
+		return nil
+	}
+	for _, g := range c.Globs {
+		if slices.ContainsFunc(acGlobMatches(g, d), acIsMarkdown) {
+			return nil
+		}
+	}
+	md := &ACDiff{Files: map[string]*ACFileDiff{}}
+	for p, f := range d.Files {
+		if acIsMarkdown(p) {
+			md.Files[p] = f
+		}
+	}
+	const notMarkdown = ":(exclude,icase)*.md"
+	out := map[string]string{}
+	for _, tok := range tokens {
+		if !acChangedLine([]string{tok}, nil, md).ok {
+			continue // no line to exempt, so no search
+		}
+		var loc string
+		var found bool
+		var err error
+		switch {
+		case d.Workdir == "":
+			loc, found, _ = acPresentToken(tok, slices.DeleteFunc(d.sortedPaths(), acIsMarkdown), d)
+		case d.ToRev != "":
+			loc, found, err = acGitGrepRev(d.Workdir, d.ToRev, "-F", acSpanName(tok), []string{notMarkdown})
+		default:
+			loc, found, err = acGitGrep(d.Workdir, "-F", acSpanName(tok), notMarkdown)
+		}
+		if found && err == nil {
+			out[tok] = loc
+		}
+	}
+	return out
+}
+
+// acMarkdownLast groups the diffed paths, `.md` files last, so evidence names a
+// changed source line before a document that mentions the span.
+func acMarkdownLast(d *ACDiff) [2][]string {
+	var out [2][]string
+	for _, p := range d.sortedPaths() {
+		if acIsMarkdown(p) {
+			out[1] = append(out[1], p)
+		} else {
+			out[0] = append(out[0], p)
+		}
+	}
+	return out
 }
 
 // acChangedNonTestLine is acChangedLine with a test file's added lines exempt,
 // and its removed lines exempt only when the same file adds a line with the
 // same span, one added line per removed line: an assertion rewritten, not
-// dropped (#4219).
-func acChangedNonTestLine(tokens []string, d *ACDiff) acResult {
-	for _, tok := range tokens {
-		match := acSpanMatcher(tok)
-		for _, p := range d.sortedPaths() {
-			f := d.Files[p]
-			test, readded := acIsTestFile(p), 0
-			for _, l := range f.Added {
-				if !match(l.Text) || acCommentLine(p, l.Text) {
+// dropped (#4219). mdExempt is as for acChangedLine.
+func acChangedNonTestLine(tokens []string, mdExempt map[string]string, d *ACDiff) acResult {
+	for _, paths := range acMarkdownLast(d) {
+		for _, tok := range tokens {
+			match, exempt := acSpanMatcher(tok), mdExempt[tok] != ""
+			for _, p := range paths {
+				if exempt && acIsMarkdown(p) {
 					continue
 				}
-				if !test {
-					return acAnswer(ACUnmet, fmt.Sprintf("the diff changes a line containing `%s` at `%s:%d`", tok, p, l.N), p)
+				f := d.Files[p]
+				test, readded := acIsTestFile(p), 0
+				for _, l := range f.Added {
+					if !match(l.Text) || acCommentLine(p, l.Text) {
+						continue
+					}
+					if !test {
+						return acAnswer(ACUnmet, fmt.Sprintf("the diff changes a line containing `%s` at `%s:%d`", tok, p, l.N), p)
+					}
+					readded++
 				}
-				readded++
-			}
-			// Each re-added line answers for one removed line, so dropping two
-			// assertions and keeping one is still a drop.
-			for _, l := range f.Removed {
-				if !match(l) || acCommentLine(p, l) {
-					continue
+				// Each re-added line answers for one removed line, so dropping two
+				// assertions and keeping one is still a drop.
+				for _, l := range f.Removed {
+					if !match(l) || acCommentLine(p, l) {
+						continue
+					}
+					if !test || readded == 0 {
+						return acAnswer(ACUnmet, fmt.Sprintf("the diff removes a line containing `%s` from `%s`", tok, p), p)
+					}
+					readded--
 				}
-				if !test || readded == 0 {
-					return acAnswer(ACUnmet, fmt.Sprintf("the diff removes a line containing `%s` from `%s`", tok, p), p)
-				}
-				readded--
 			}
 		}
 	}
@@ -3505,7 +3774,7 @@ func acTestFileTouches(tokens []string, d *ACDiff) bool {
 			continue
 		}
 		dd := &ACDiff{Files: map[string]*ACFileDiff{p: d.Files[p]}}
-		if acChangedLine(tokens, dd).ok {
+		if acChangedLine(tokens, nil, dd).ok {
 			return true
 		}
 	}
@@ -3513,20 +3782,26 @@ func acTestFileTouches(tokens []string, d *ACDiff) bool {
 }
 
 // acChangedLine is unmet naming the first non-comment line the diff adds or
-// removes that contains one of tokens, and no answer when none does.
-func acChangedLine(tokens []string, d *ACDiff) acResult {
-	for _, tok := range tokens {
-		match := acSpanMatcher(tok)
-		for _, p := range d.sortedPaths() {
-			f := d.Files[p]
-			for _, l := range f.Added {
-				if match(l.Text) && !acCommentLine(p, l.Text) {
-					return acAnswer(ACUnmet, fmt.Sprintf("the diff changes a line containing `%s` at `%s:%d`", tok, p, l.N), p)
+// removes that contains one of tokens, and no answer when none does. The `.md`
+// lines of a token in mdExempt do not count (#4346).
+func acChangedLine(tokens []string, mdExempt map[string]string, d *ACDiff) acResult {
+	for _, paths := range acMarkdownLast(d) {
+		for _, tok := range tokens {
+			match, exempt := acSpanMatcher(tok), mdExempt[tok] != ""
+			for _, p := range paths {
+				if exempt && acIsMarkdown(p) {
+					continue
 				}
-			}
-			for _, l := range f.Removed {
-				if match(l) && !acCommentLine(p, l) {
-					return acAnswer(ACUnmet, fmt.Sprintf("the diff removes a line containing `%s` from `%s`", tok, p), p)
+				f := d.Files[p]
+				for _, l := range f.Added {
+					if match(l.Text) && !acCommentLine(p, l.Text) {
+						return acAnswer(ACUnmet, fmt.Sprintf("the diff changes a line containing `%s` at `%s:%d`", tok, p, l.N), p)
+					}
+				}
+				for _, l := range f.Removed {
+					if match(l) && !acCommentLine(p, l) {
+						return acAnswer(ACUnmet, fmt.Sprintf("the diff removes a line containing `%s` from `%s`", tok, p), p)
+					}
 				}
 			}
 		}
