@@ -872,6 +872,16 @@ func TestRefreshResumedBase_FailedFastForwardNamesGitsError(t *testing.T) {
 	}
 }
 
+// cancelOnceExists cancels ctx when path appears.
+func cancelOnceExists(ctx context.Context, cancel context.CancelFunc, path string) {
+	for ctx.Err() == nil {
+		if _, err := os.Stat(path); err == nil {
+			cancel()
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // Cancelling while the merge is computed is a cancellation, not a conflict.
 func TestRefreshResumedBase_CancelledWhileComputingTheMerge(t *testing.T) {
 	for _, step := range []string{"merge-tree", "cat-file"} {
@@ -881,18 +891,96 @@ func TestRefreshResumedBase_CancelledWhileComputingTheMerge(t *testing.T) {
 			stubGit(t, "if [ \"$1\" = "+step+" ]; then : > '"+started+"'; exec sleep 30; fi")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			go func() {
-				for ctx.Err() == nil {
-					if _, err := os.Stat(started); err == nil {
-						cancel()
-					}
-					time.Sleep(5 * time.Millisecond)
-				}
-			}()
+			go cancelOnceExists(ctx, cancel, started)
 			res, err := RefreshResumedBase(ctx, clone, 42)
 			if !errors.Is(err, context.Canceled) || res.Outcome != "" {
 				t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
 			}
 		})
+	}
+}
+
+// A fast-forward, or the stash before it, killed by a cancellation is a
+// cancellation, not a conflict to resolve by hand (#4375).
+func TestRefreshResumedBase_CancelledDuringTheFastForward(t *testing.T) {
+	for _, tc := range []struct {
+		name, command  string
+		commits, dirty bool
+		stashed        bool
+		// names: the error names the entry that holds, or may hold, the work.
+		names bool
+	}{
+		{name: "no commits", command: "merge --autostash"},
+		{name: "own commits", command: "merge --autostash", commits: true},
+		{name: "after setting work aside", command: "merge --ff-only", dirty: true, stashed: true, names: true},
+		{name: "while setting work aside", command: "stash push", dirty: true, names: true},
+		{name: "before setting work aside", command: "stash list", dirty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, clone := baseRefreshRepos(t)
+			if tc.commits {
+				commitFile(t, clone, "work.txt", "work\n")
+			}
+			advanceUpstream(t, upstream, "a.txt", "base\n")
+			if tc.dirty {
+				writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted\n")
+			}
+			started := filepath.Join(t.TempDir(), "started")
+			stubGit(t, "if [ \"$1 $2\" = '"+tc.command+"' ]; then : > '"+started+"'; exec sleep 30; fi")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go cancelOnceExists(ctx, cancel, started)
+			res, err := RefreshResumedBase(ctx, clone, 42)
+			if !errors.Is(err, context.Canceled) || res.Outcome != "" || res.ConflictReason() != "" {
+				t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
+			}
+			if _, statErr := os.Stat(started); statErr != nil {
+				t.Fatalf("%s never ran: %v", tc.command, statErr)
+			}
+			if (res.Stash != "") != tc.stashed {
+				t.Fatalf("Stash = %q, want one: %v", res.Stash, tc.stashed)
+			}
+			if tc.stashed && !strings.Contains(gitT(t, clone, "stash", "list"), res.Stash) {
+				t.Fatalf("no stash entry %q", res.Stash)
+			}
+			if named := strings.Contains(err.Error(), "nightgauge #42: set aside uncommitted work"); named != tc.names {
+				t.Fatalf("the error names the stash entry: %v, want %v: %v", named, tc.names, err)
+			}
+		})
+	}
+}
+
+// setAside lists the uncommitted work first; a context that has already ended
+// there is a cancellation too.
+func TestSetAside_CancelledBeforeListingWork(t *testing.T) {
+	_, clone := baseRefreshRepos(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := setAside(ctx, &indexLock{workdir: clone}, clone, 42, BaseRefresh{Base: "main"}, "origin/main", time.Now())
+	if !errors.Is(err, context.Canceled) || res.Outcome != "" {
+		t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
+	}
+}
+
+// A fast-forward killed after it took the uncommitted edits leaves them only in
+// MERGE_AUTOSTASH, so the cancellation says how to recover them (#4375).
+func TestRefreshResumedBase_CancelledFastForwardNamesTheAutostash(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	writeFileT(t, filepath.Join(clone, "mine.txt"), "uncommitted\n")
+	gitT(t, clone, "add", "mine.txt")
+	advanceUpstream(t, upstream, "a.txt", "base\n")
+	id := gitT(t, clone, "stash", "create")
+	started := filepath.Join(t.TempDir(), "started")
+	stubGit(t, "if [ \"$1 $2\" = 'merge --autostash' ]; then"+
+		" git update-ref MERGE_AUTOSTASH "+id+"; git rm -q -f mine.txt; : > '"+started+"'; exec sleep 30; fi")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cancelOnceExists(ctx, cancel, started)
+	res, err := RefreshResumedBase(ctx, clone, 42)
+	if !errors.Is(err, context.Canceled) || res.Outcome != "" {
+		t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
+	}
+	if !strings.Contains(err.Error(), "git stash apply "+id) {
+		t.Fatalf("the error does not say how to recover the edits: %v", err)
 	}
 }

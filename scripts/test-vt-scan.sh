@@ -544,7 +544,9 @@ expect "a lagging file object is polled until its date moves -> exit 0" 0 "polli
   bad "lagging file object: report $(jq -c '{requests, requests_by_class, f: .files[0]}' "$REPORT" 2>/dev/null), requests $(tr '\n' ' ' <"$STATE/requests.log")"
 printf 'bogus\n' >"$STATE/analysis-status"
 printf '5\n' >"$STATE/pending-polls"
-scan -- "$CLEAN"
+# The status is read on the second poll, which the 2s default can miss under load
+# (seen in the #4375 gate). This arm asserts no deadline.
+scan VT_ANALYSIS_TIMEOUT=30 -- "$CLEAN"
 rm -f "$STATE/analysis-status" "$STATE/pending-polls"
 expect "an analysis in an unknown status -> exit 2" 2 "answered status 'bogus'"
 expect "a harness error still prints the requests by class" 2 "vt-scan: 5 requests (quota 1, lookups 1, uploads 1, reanalyses 0, polls 2)"
