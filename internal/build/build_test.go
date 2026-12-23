@@ -45,6 +45,9 @@ func TestRunBuild_GoMod_Detected(t *testing.T) {
 	if result.Timestamp == "" {
 		t.Error("expected non-empty timestamp")
 	}
+	if _, err := os.Stat(filepath.Join(goTelemetryDir(t), "local")); !os.IsNotExist(err) {
+		t.Errorf("the go child wrote telemetry into the temporary home (stat: %v)", err)
+	}
 }
 
 func TestRunBuild_PackageJSON_WithBuildScript(t *testing.T) {
@@ -281,6 +284,25 @@ func isolatedTiers(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("NIGHTGAUGE_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
+	// With a new home, `go build` starts a detached process that writes its
+	// telemetry there and can outlive the build, so removing the temp dir failed
+	// with "directory not empty" under load. Mode off starts none.
+	dir := goTelemetryDir(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("off"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func goTelemetryDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "go", "telemetry")
 }
 
 func writeTier(t *testing.T, dir, name, contents string) {
