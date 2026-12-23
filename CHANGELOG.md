@@ -37,6 +37,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A changelog or doc line that names a code span no longer makes an "is
+  unchanged" criterion unmet.** `pr-create` then wrote `Refs` instead of
+  `Closes`, and the finished issue ran again. A `.md` line now counts only when
+  the criterion names a `.md` file or is about documentation, or when the span
+  is nowhere else on the branch. An "unchanged" inside double quotation marks is
+  read as quoted text. A command such as `unzip -d` is also found when the
+  criterion adds "without prompting", and when a quoted argument on the line
+  holds a `|`, `;` or `&&` (#4346).
 - **A briefly held git index lock no longer halts the repository as a merge
   conflict.** When another git process holds `index.lock` while a resumed
   worktree is brought up to date, the refresh waits up to 10 seconds in total
