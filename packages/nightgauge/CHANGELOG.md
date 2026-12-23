@@ -17,6 +17,9 @@ and this project adheres to
 
 ### Fixed
 
+- After a run goes back to an earlier stage, the stages it will repeat no longer
+  show as complete or running while they wait. A stage that failed still shows
+  as failed (#2844).
 - A stage that the extension retries after an API error no longer counts the
   retry's cost twice against a stored provider key's budget. Each attempt now
   books only its own cost (#4239).

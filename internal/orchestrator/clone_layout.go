@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/state"
@@ -62,6 +63,18 @@ func recordPhaseProgress(runtime *state.RuntimeState, root string, issue int, st
 	}
 	if err := persistPipelineState(runtime, root); err != nil {
 		log.Printf("#%d: failed to persist state at %s phase %d: %v", issue, stage, index, err)
+	}
+}
+
+// recordRunBacktrack records one rewind in the runtime and persists the
+// snapshot at once (#2844). RecordBacktrack un-books the stages the rewind will
+// repeat; without this save the file would claim they are complete until the
+// target stage starts, which can wait behind preflights. A persist failure is
+// logged, never fatal.
+func recordRunBacktrack(runtime *state.RuntimeState, root string, issue int, from, to state.PipelineStage, signalType, reason string) {
+	runtime.RecordBacktrack(string(from), string(to), signalType, reason, time.Now())
+	if err := persistPipelineState(runtime, root); err != nil {
+		log.Printf("#%d: failed to persist state at backtrack %s → %s: %v", issue, from, to, err)
 	}
 }
 

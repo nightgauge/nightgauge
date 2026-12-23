@@ -70,12 +70,20 @@ func (rs *RuntimeState) StageLineage(stage PipelineStage) StageLineageRecord {
 	return rs.StageLineages[string(stage)]
 }
 
-// LastCompletedStage returns a copy of the most recent completed stage result.
+// LastCompletedStage returns a copy of the completed attempt that started last.
+// It reads both lists: a backtrack moves the attempt that just ran to
+// SupersededStages, and the next dispatch still needs its warm prefix (#2844).
 func (rs *RuntimeState) LastCompletedStage() (StageResult, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if len(rs.CompletedStages) == 0 {
-		return StageResult{}, false
+	var last StageResult
+	found := false
+	for _, list := range [][]StageResult{rs.SupersededStages, rs.CompletedStages} {
+		for _, sr := range list {
+			if !found || !sr.StartedAt.Before(last.StartedAt) {
+				last, found = sr, true
+			}
+		}
 	}
-	return rs.CompletedStages[len(rs.CompletedStages)-1], true
+	return last, found
 }

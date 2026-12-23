@@ -17,6 +17,7 @@ import * as vscode from "vscode";
 import type { PipelineStage } from "@nightgauge/sdk";
 import { IpcClient } from "../../services/IpcClient";
 import { slotKey } from "../../utils/epicRef";
+import { currentAttemptWasRewound } from "../../utils/rewoundAttempt";
 import type { SlotPhaseSummary, SlotStageStatus } from "./SlotCardTypes";
 
 /**
@@ -43,6 +44,8 @@ interface RawCompletedStage {
 
 interface RawGoState {
   completedStages?: RawCompletedStage[];
+  /** Completed attempts Go un-booked: a rewind repeats them, or did (#2844). */
+  supersededStages?: RawCompletedStage[];
   skippedStages?: string[];
   stageErrors?: Record<string, string>;
   stage?: string;
@@ -507,7 +510,7 @@ export class PipelineSlotsTracker implements vscode.Disposable {
       stages[stageName] = { status: "failed" };
       if (errMsg) snap.hasIssues = true;
     }
-    if (go.stage && !stages[go.stage]) {
+    if (go.stage && !stages[go.stage] && !currentAttemptWasRewound(go)) {
       stages[go.stage] = { status: "running" };
     }
     snap.stages = stages;

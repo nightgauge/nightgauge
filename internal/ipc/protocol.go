@@ -1454,7 +1454,9 @@ type PipelineNotifyStageAliveParams struct {
 // PipelineRecordBacktrackParams are parameters for pipeline.recordBacktrack
 // (#3081). One backward stage transition the extension's orchestrator took.
 // Go appends it to the run's RuntimeState, and the run record carries it as
-// `backtracks`, so it outlives the extension's rebuilt PipelineState.
+// `backtracks`, so it outlives the extension's rebuilt PipelineState. It also
+// moves every completed stage from toStage up to and including fromStage to
+// supersededStages, because the rewind repeats them (#2844).
 type PipelineRecordBacktrackParams struct {
 	Repo        string `json:"repo"`
 	IssueNumber int    `json:"issueNumber"`

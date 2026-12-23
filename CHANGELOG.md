@@ -34,6 +34,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A backtrack no longer leaves the stages it will repeat marked complete.**
+  When a run goes back to an earlier stage, every stage from there up to the one
+  it came from stops being complete in the saved run state at once, instead of
+  one by one as each starts again. Their cost still counts, and a failed stage
+  stays failed (#2844).
 - **Skills are told to keep scratch files out of `~/.nightgauge`.** The shared
   gotchas now say to create them with `mktemp` under `${TMPDIR:-/tmp}` and
   remove them after use. Scratch written there failed the local gate of other
