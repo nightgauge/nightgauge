@@ -151,6 +151,8 @@ settings-based routes, and runs the documented commands in a scratch
 `CLAUDE_CONFIG_DIR` against a temporary mirror of `HEAD`.
 `test-check-plugin-install-docs.sh` proves each arm can go red. The same script
 runs `claude plugin validate --strict` on the plugin and the marketplace.
+Getting the pinned Claude Code is limited to 180 seconds per step; on a slow link,
+raise `PLUGIN_PROVISION_TIMEOUT_SECS`. A timeout exits 2 with `HARNESS ERROR`.
 
 ## Project Board And Pipeline State
 
