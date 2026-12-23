@@ -28,7 +28,7 @@ before:
 
 # One build per OS (#3249) so each archive below can select its own OS: only
 # the darwin archives carry nightgauge-notifier.app. The linux build reuses
-# every darwin setting through the YAML merge key.
+# the darwin settings through the YAML merge key and adds gcflags.
 builds:
   - &nightgauge-build
     id: darwin
@@ -78,6 +78,12 @@ builds:
       - linux
     goarch:
       - amd64
+    # First-party packages compile without inlining, on Linux only (#4369,
+    # docs/RELEASE_BINARIES.md). GoReleaser adds the `-gcflags=` prefix, so
+    # `go build` gets the Makefile's RELEASE_LINUX_GCFLAGS:
+    # -gcflags=github.com/nightgauge/nightgauge/...=-l
+    gcflags:
+      - github.com/nightgauge/nightgauge/...=-l
 
 archives:
   # `format` (singular) is deprecated in GoReleaser v2; `formats` is the
