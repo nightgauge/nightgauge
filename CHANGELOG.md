@@ -37,6 +37,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Generated files no longer count against `max_planned_files`.** A plan of a
+  few hand-written files and one large generator run was stopped as
+  `needs_decomposition`, although it cannot be split. A planned file whose
+  `linguist-generated` git attribute is set or `true` is now left out of the
+  count. If `git check-attr` fails, every file counts and the failure is logged.
+  The stop reason names the counted files and how many generated ones were left
+  out (#4348).
 - **A changelog or doc line that names a code span no longer makes an "is
   unchanged" criterion unmet.** `pr-create` then wrote `Refs` instead of
   `Closes`, and the finished issue ran again. A `.md` line now counts only when
