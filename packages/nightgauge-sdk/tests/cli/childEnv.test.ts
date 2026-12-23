@@ -292,7 +292,7 @@ describe("curateOpenCodeChildEnv (#1637)", () => {
   it("OpenCode's catalog, platform providers and switches are the Go adapter's", () => {
     const catalog = fs.readFileSync(path.join(GO_ADAPTERS_DIR, "opencode_catalog_env.go"), "utf-8");
     const goCatalog: Record<string, string[]> = {};
-    for (const m of catalog.matchAll(/^\t"([^"]+)":\s+\{([^}]*)\},$/gm)) {
+    for (const m of catalog.matchAll(/^\t\{"([^"]+)", \[\]string\{([^}]*)\}\},$/gm)) {
       goCatalog[m[1]] = [...m[2].matchAll(/"([^"]+)"/g)].map((v) => v[1]);
     }
     expect(Object.keys(goCatalog).length).toBeGreaterThan(100);

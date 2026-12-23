@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/ci"
 	"github.com/nightgauge/nightgauge/internal/execution/codexprovision"
 	"github.com/nightgauge/nightgauge/internal/github"
@@ -218,6 +219,9 @@ type PRMergeResult struct {
 	// taking the merged path; neither is set when the PR reads MERGED.
 	LandedOnBase   bool
 	MergeCommitOID string
+	// BranchUpdates is how many times this stage run has merged the base into
+	// the PR because it was BEHIND, earlier Runs included (#4362).
+	BranchUpdates int
 }
 
 // PartialDeliveryACUncovered is the PartialDeliveryReason when the issue has
@@ -241,6 +245,7 @@ type PRViewSnapshot struct {
 	ReviewDecision    string             // APPROVED | REVIEW_REQUIRED | CHANGES_REQUESTED | "" (no review required)
 	StatusCheckRollup []PRStatusCheckRow // CI / status checks
 	HeadRefName       string             // the PR's head branch — carried through to PRMergeResult on merge
+	HeadOID           string             // the PR's head commit; a branch update is complete once it changes (#4362)
 	// RequiredChecks is the set of required status-check contexts on the PR's
 	// base branch (rulesets and, when readable, classic protection), resolved
 	// only for an OPEN BLOCKED/UNSTABLE PR (#1891). nil means none are
@@ -395,6 +400,10 @@ type MergeDecision struct {
 	ShouldMerge bool
 	Punt        bool
 	Reason      string
+	// UpdateBranch is set on a BEHIND punt with no other blocker: merging the
+	// base into the PR is all it needs (#4362). The runner does that before it
+	// punts; a caller without an updater treats the decision as the punt it is.
+	UpdateBranch bool
 }
 
 // Decide is the pure-function decision matrix. Given a snapshot, decide
@@ -411,9 +420,10 @@ type MergeDecision struct {
 //	  && CLEAN                                            → ShouldMerge=true
 //	state == OPEN && any failed check                     → Punt (failed CI)
 //	state == OPEN && REVIEW_REQUIRED|CHANGES_REQUESTED    → Punt
+//	state == OPEN && MERGEABLE && BEHIND                  → Punt with
+//	  UpdateBranch (nothing more specific applies)
 //	state == OPEN && (CONFLICTING | DIRTY | BLOCKED ...)  → Punt (catch-all,
-//	  reached only when nothing more specific applies, e.g. a genuine
-//	  BEHIND/DIRTY state)
+//	  reached only when nothing more specific applies)
 //	any other (CLOSED, unknown)                           → Punt
 //
 // "Review not blocking" means ReviewDecision is APPROVED or empty (no
@@ -442,7 +452,11 @@ func Decide(snap PRViewSnapshot) MergeDecision {
 	}
 
 	if snap.MergeStateStatus != "CLEAN" {
-		return MergeDecision{Punt: true, Reason: fmt.Sprintf("%s: %s", ReasonDirtyState, snap.MergeStateStatus)}
+		return MergeDecision{
+			Punt:         true,
+			Reason:       fmt.Sprintf("%s: %s", ReasonDirtyState, snap.MergeStateStatus),
+			UpdateBranch: snap.MergeStateStatus == "BEHIND",
+		}
 	}
 
 	return MergeDecision{ShouldMerge: true, Reason: ReasonCleanMerged}
@@ -541,6 +555,11 @@ type DeterministicRunner struct {
 	// queueBaseLookback is how far back a code removal looks for the same
 	// job and step failing in another run (#3979).
 	queueBaseLookback time.Duration
+	// branchUpdater merges the base into a BEHIND PR (#4362); nil keeps the
+	// dirty-merge-state punt. syncWorktree fast-forwards the local branch
+	// before a punt hands an updated PR to the skill; injectable for tests.
+	branchUpdater attention.PullRequestBranchUpdater
+	syncWorktree  func(ctx context.Context, workdir, headRef string) error
 }
 
 // SetReviewFiling wires the filer the enqueue gate uses for open findings.
@@ -606,6 +625,7 @@ func NewDeterministicRunner() *DeterministicRunner {
 		queueSleep:           sleepCtx,
 		stepKinds:            discoverStepKinds,
 		queueBaseLookback:    DefaultQueueBaseLookback,
+		syncWorktree:         fastForwardWorktree,
 	}
 }
 
@@ -631,9 +651,23 @@ func NewDeterministicRunnerWithClient(client ghClient) *DeterministicRunner {
 }
 
 // Run implements PRMergeRunner.
-func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, _ string, workdir string) (PRMergeResult, error) {
+func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, repo string, workdir string) (PRMergeResult, error) {
 	start := r.now()
+	ctx = WithBranchUpdateBudget(ctx, 0)
+	updates := branchUpdateBudgetFrom(ctx)
+	updatesBefore := updates.used
+	headRefName := ""
 	finish := func(res PRMergeResult, err error) (PRMergeResult, error) {
+		res.BranchUpdates = updates.used
+		// An unmerged PR can still be fixed from this worktree: a punt hands it
+		// to the skill, and a refused merge group can rewind to feature-dev.
+		// After a forge-side update the local branch is behind origin, and that
+		// fix could not be pushed (#4362).
+		if res.Path != PathMerged && updates.used > updatesBefore && r.syncWorktree != nil && ctx.Err() == nil {
+			if serr := r.syncWorktree(ctx, workdir, headRefName); serr != nil {
+				log.Printf("pr-merge: could not fast-forward the worktree to PR #%d's updated head: %v", res.PRNumber, serr)
+			}
+		}
 		res.DurationMs = r.now().Sub(start).Milliseconds()
 		return res, err
 	}
@@ -675,6 +709,8 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, _ string
 		}, nil)
 	}
 
+	headRefName = snap.HeadRefName
+
 	// The steering gate runs before any verdict that could punt: a punt hands
 	// the stage to the LLM skill, which can merge the same head, so the refusal
 	// has to come first to be a gate rather than a suggestion (issue 1675).
@@ -710,16 +746,24 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, _ string
 	}
 
 	// Settle the snapshot: the mergeability wait (#1933) and the CI wait (#297)
-	// in whichever order the PR needs them. See settleMergeState. It runs AFTER
+	// in whichever order the PR needs them, and a branch update whenever the PR
+	// is only BEHIND (#4362). See settleAndUpdate. It runs AFTER
 	// the steering gate for the reason that gate documents: a refusal must
 	// precede anything that can punt, and waiting here would otherwise delay a
 	// refusal the runner can already make.
-	settled, punt := r.settleMergeState(ctx, gh, prNumber, snap)
+	settled, punt := r.settleAndUpdate(ctx, gh, workdir, repo, issueNumber, prNumber, snap)
 	if punt != nil {
 		ph.supersedeInFlight()
 		return finish(*punt, nil)
 	}
 	snap = settled
+	// An update moved the head, and the queue's readiness check reads the merge
+	// state from this status. A failed re-read keeps the earlier one.
+	if mq != nil && updates.used > updatesBefore {
+		if again, st := r.detectMergeQueue(ctx, gh, prNumber, snap); again != nil {
+			mq, queueStatus = again, st
+		}
+	}
 	decision := Decide(snap)
 	ph.complete("ci-gate")
 
@@ -1652,7 +1696,10 @@ func (r *DeterministicRunner) fetchWithPolling(ctx context.Context, gh ghClient,
 // `not-mergeable: UNKNOWN`, costing a full LLM stage, 18 seconds after main
 // moved in the #2726 run. So every verdict passes through the mergeability wait,
 // and Decide sees UNKNOWN never: a survivor punts with the named reason.
-func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient, prNumber int, snap PRViewSnapshot) (PRViewSnapshot, *PRMergeResult) {
+//
+// ciWaits is the number of CI waits the Run may still spend; each one taken
+// here is deducted (#3063, #4362).
+func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient, prNumber int, snap PRViewSnapshot, ciWaits *int) (PRViewSnapshot, *PRMergeResult) {
 	punt := func(reason string) *PRMergeResult {
 		return &PRMergeResult{Path: PathPunt, PRNumber: prNumber, PRState: snap.State, Reason: reason}
 	}
@@ -1660,7 +1707,7 @@ func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient,
 		logPuntSnapshot(prNumber, ReasonCIWaitTimeout, snap)
 		return punt(withRequiredCheckEvidence(ReasonCIWaitTimeout, snap))
 	}
-	for pass := 0; ; pass++ {
+	for {
 		if snap.State == "OPEN" && snap.Mergeable == github.MergeableUnknown {
 			waited, err := r.waitForMergeability(ctx, gh, prNumber, snap)
 			if err != nil {
@@ -1679,9 +1726,10 @@ func (r *DeterministicRunner) settleMergeState(ctx context.Context, gh ghClient,
 		}
 		// Every CI wait this Run may spend is spent and CI is still pending:
 		// that is a CI-wait timeout, not a generic BLOCKED verdict (#3063).
-		if pass == github.MergeSettlePasses {
+		if *ciWaits <= 0 {
 			return snap, ciTimeout()
 		}
+		*ciWaits--
 
 		waited, outcome, err := r.waitForCleanMergeState(ctx, gh, prNumber, snap)
 		if err != nil {
@@ -2047,7 +2095,7 @@ func NewRepoReviewReader(workdir, ownerRepo string) ReviewReader {
 func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, error) {
 	stdout, err := github.RunGhSubprocess(ctx, c.workdir,
 		"pr", "view", fmt.Sprintf("%d", prNumber),
-		"--json", "state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefName")
+		"--json", "state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,headRefOid,baseRefName")
 	if err != nil {
 		return PRViewSnapshot{}, normalizeGhError(err)
 	}
@@ -2057,6 +2105,7 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		MergeStateStatus  string      `json:"mergeStateStatus"`
 		ReviewDecision    string      `json:"reviewDecision"`
 		HeadRefName       string      `json:"headRefName"`
+		HeadRefOid        string      `json:"headRefOid"`
 		BaseRefName       string      `json:"baseRefName"`
 		StatusCheckRollup []RollupRow `json:"statusCheckRollup"`
 	}
@@ -2069,6 +2118,7 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		MergeStateStatus: raw.MergeStateStatus,
 		ReviewDecision:   raw.ReviewDecision,
 		HeadRefName:      raw.HeadRefName,
+		HeadOID:          raw.HeadRefOid,
 	}
 	for _, row := range raw.StatusCheckRollup {
 		snap.StatusCheckRollup = append(snap.StatusCheckRollup, row.projected())

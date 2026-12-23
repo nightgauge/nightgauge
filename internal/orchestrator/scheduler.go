@@ -1975,7 +1975,32 @@ func newPRMergeRunner(client *gh.Client, cfg *config.Config, resolve followup.Cl
 	}
 	r.SetMergeQueueWaitTimeout(p.ResolveMergeQueueWaitTimeout())
 	r.SetCIWaitTimeout(pr.ResolveCICheckTimeout())
+	r.SetBranchUpdater(repoBranchUpdater{client: client, resolve: resolve})
 	return r
+}
+
+// repoBranchUpdater merges a PR's base into it with the client configured for
+// the PR's repository, or the scheduler's own when there is none (#4362).
+type repoBranchUpdater struct {
+	client  *gh.Client
+	resolve followup.ClientResolver
+}
+
+func (u repoBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
+	client := u.client
+	if u.resolve != nil {
+		scoped, err := u.resolve(ctx, owner, repo)
+		if err != nil {
+			return fmt.Errorf("resolve GitHub client for %s/%s: %w", owner, repo, err)
+		}
+		if scoped != nil {
+			client = scoped
+		}
+	}
+	if client == nil {
+		return fmt.Errorf("no GitHub client for %s/%s", owner, repo)
+	}
+	return gh.NewPRService(client).UpdatePRBranch(ctx, owner, repo, number)
 }
 
 func launchRepoSlug(cfg *config.Config) string {
@@ -8012,7 +8037,13 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// adapterResolveErr was produced by the hoisted per-stage adapter
 		// resolution above (#79) — the render needs the adapter, so the
 		// re-point runs there and only its outcome is consumed here.
-		deterministicMerged, detMergePRState, mergeRateLimited, mergeRefusal := s.tryDeterministicPRMerge(ctx, stage, runtime, item, workspaceRoot)
+		// Both pr-merge passes, before and after a fix hand-back, draw on one
+		// branch-update limit (#4362).
+		dispatchCtx := ctx
+		if stage == state.StagePRMerge {
+			dispatchCtx = pmstages.WithBranchUpdateBudget(ctx, 0)
+		}
+		deterministicMerged, detMergePRState, mergeRateLimited, mergeRefusal := s.tryDeterministicPRMerge(dispatchCtx, stage, runtime, item, workspaceRoot)
 		deterministicCreated := false
 		createRateLimited := false
 		var createRefusal error
@@ -8057,7 +8088,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			// Wrap the stage context so CancelAllForNetworkOutage can abort
 			// this LLM subprocess directly when the TS watchdog detects an
 			// extended connectivity outage (Issue #3296).
-			stageCtx, cancelStage := context.WithCancelCause(ctx)
+			stageCtx, cancelStage := context.WithCancelCause(dispatchCtx)
 			s.registerActiveStage(runtime.RunID, item.Repo, item.Number, cancelStage)
 			if stage == state.StageFeatureDev {
 				// Bounded sub-sessions when ADR-023 Q7 enables them (#1651).
@@ -9293,7 +9324,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 					failure.Reason = gateRes.Reason
 					failure.Evidence = gateRes.Evidence
 				}
-				if result, matched := s.recoveryRegistry.TryRecover(ctx, failure, recoveryAttemptsThisRun); matched {
+				// dispatchCtx: a recovery that re-runs the merge runner draws on
+				// the stage run's branch-update limit too (#4362).
+				if result, matched := s.recoveryRegistry.TryRecover(dispatchCtx, failure, recoveryAttemptsThisRun); matched {
 					// Cap-exempt actions (conflict-recovery) carry their own
 					// per-edge bound and must not draw from the global per-run
 					// pool, or an unrelated earlier recovery would silently
@@ -13045,7 +13078,10 @@ func addStageRunUsage(total, next *StageRunResult) *StageRunResult {
 // deterministic runner, which waits for CI and merges or enqueues (#2504).
 // A fresh failed-ci-checks punt re-runs the skill while fewer than
 // pr.auto_fix_max_attempts sessions have run; every other outcome ends the
-// stage. Without a marker the skill's own result stands.
+// stage. A PR that is only behind its base is updated by the runner, which is
+// not a fix attempt; if it still ends behind, the stage fails with that reason
+// and not as an exhausted auto-fix (#4362). Without a marker the skill's own
+// result stands.
 func (s *Scheduler) runPRMergeSkillWithFixHandback(
 	ctx context.Context,
 	params StageRunParams,
@@ -13105,6 +13141,9 @@ func (s *Scheduler) runPRMergeSkillWithFixHandback(
 			return fail(total, refusal)
 		}
 		reason := runtime.StagePuntReason(state.StagePRMerge)
+		if pmstages.IsBehindPunt(reason) {
+			return fail(total, errors.New(reason))
+		}
 		if !strings.HasPrefix(reason, pmstages.ReasonFailedChecks) || attempt >= maxAttempts {
 			return fail(total, fmt.Errorf("auto-fix-exhausted: %s (after %d of %d fix attempts)", reason, attempt, maxAttempts))
 		}

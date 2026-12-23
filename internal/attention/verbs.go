@@ -778,6 +778,11 @@ func ExecuteCloseRemainder(ctx context.Context, closer RemainderCloser, req *Dec
 // and the click — an implementation that reported "nothing to update" as a
 // failure would leave an un-resolvable card in front of an operator whose PR is
 // genuinely mergeable.
+//
+// The pr-merge stage runner uses it too (#4362). nil means the forge accepted
+// the update; the head may move later. An implementation wraps
+// github.ErrUpdateBranchConflict for a conflict and forge.ErrRateLimited for a
+// rate limit, because the runner treats each differently from other errors.
 type PullRequestBranchUpdater interface {
 	UpdatePRBranch(ctx context.Context, owner, repo string, number int) error
 }

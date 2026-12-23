@@ -39,7 +39,7 @@ failure (#4070). See
 The runner pre-flights the PR with:
 
 ```text
-gh pr view <N> --json state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision
+gh pr view <N> --json state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,headRefOid,baseRefName
 ```
 
 It then evaluates a pure decision function over the typed snapshot:
@@ -53,7 +53,10 @@ It then evaluates a pure decision function over the typed snapshot:
 | `OPEN`   | `MERGEABLE`   | `BLOCKED` / `UNSTABLE` | all concluded    | approved/none | punt `dirty-merge-state`                                                 |
 | `OPEN`   | `UNKNOWN`     | -                      | -                | -             | **wait for a verdict** → re-evaluate; punt `mergeability-unresolved`     |
 | `OPEN`   | `CONFLICTING` | -                      | -                | -             | punt                                                                     |
-| `OPEN`   | `MERGEABLE`   | `DIRTY` / `BEHIND`     | -                | -             | punt                                                                     |
+| `OPEN`   | `MERGEABLE`   | `BEHIND`               | none             | approved/none | **update the branch**, wait for CI → re-evaluate (below)                 |
+| `OPEN`   | `MERGEABLE`   | `BEHIND`               | any              | -             | punt `failed-ci-checks`; no update                                       |
+| `OPEN`   | `MERGEABLE`   | `BEHIND`               | none             | blocking      | punt `review-not-approved`; no update                                    |
+| `OPEN`   | `MERGEABLE`   | `DIRTY`                | -                | -             | punt                                                                     |
 | `OPEN`   | `MERGEABLE`   | `CLEAN`                | any              | -             | punt                                                                     |
 | `OPEN`   | `MERGEABLE`   | `CLEAN`                | none             | required      | punt                                                                     |
 | `CLOSED` | -             | -                      | -                | -             | punt                                                                     |
@@ -92,16 +95,18 @@ them, and the extension asks the binary rather than holding a constant:
 | Field               | Value                                                      |
 | ------------------- | ---------------------------------------------------------- |
 | `queue_wait_ms`     | The resolved queue wait                                    |
-| `cli_timeout_ms`    | `config.ResolvePRMergeTimeout`, 343m24s by default (below) |
+| `cli_timeout_ms`    | `config.ResolvePRMergeTimeout`, 407m18s by default (below) |
 | `client_timeout_ms` | `cli_timeout_ms` plus 60 seconds                           |
 
 One run may spend `github.MergeSettlePasses` (P = 3) CI waits and P + 1
-mergeability waits (#3063), so the CLI timeout is:
+mergeability waits (#3063). Each of its `github.MaxBranchUpdates` (U = 3) branch
+updates adds one CI wait and three mergeability-sized waits (#4362), so the CLI
+timeout is:
 
 ```text
-P × ciWait + (P + 1) × mergeabilityWait + queueWait
+(P + U) × ciWait + (P + 3U + 1) × mergeabilityWait + queueWait
   + MergeQueueInfraRetries × (retryDelay + queueWait) + 10m
-default = 3×15m + 4×2m06s + 90m + 2×(5m + 90m) + 10m = 343m24s
+default = 6×15m + 13×2m06s + 90m + 2×(5m + 90m) + 10m = 407m18s
 ```
 
 So the CLI's own context always ends first and returns a structured result. The
@@ -152,9 +157,38 @@ correct. See `prmerge_mergeability_1933_test.go`, which pins the losing side.
 The wait doubles from 2 s to a 16 s cap over 10 polls, about two minutes (#2730).
 It also runs after the CI wait, because a PR read just after its base moved is
 `UNKNOWN` again, and that read used to reach `Decide` and punt. The two waits
-alternate, up to `github.MergeSettlePasses` (three) CI waits per run, so `Decide`
-never sees `UNKNOWN`. A run whose CI is still pending once every CI wait is spent
-punts `ci-wait-timeout` (#3063).
+alternate, up to `github.MergeSettlePasses` (three) CI waits per run plus one per
+[branch update](#branch-update-for-a-behind-pr-4362), so `Decide` never sees
+`UNKNOWN`. A run whose CI is still pending once every CI wait is spent punts
+`ci-wait-timeout` (#3063).
+
+### Branch update for a BEHIND PR (#4362)
+
+On a base that requires pull requests to be up to date, any other merge leaves a
+waiting PR `BEHIND`. When that is the only blocker (`MERGEABLE`, no failed check,
+review not blocking), the runner updates the PR itself, with no model session:
+
+1. It calls the forge's update-branch endpoint, which merges the base into the
+   PR branch. It never rebases or force-pushes.
+2. It waits until the PR's head commit changes, within one mergeability budget,
+   because GitHub accepts the request and merges later.
+3. It waits for mergeability and CI on the new head, then decides again.
+
+One stage run updates a PR at most `github.MaxBranchUpdates` (three) times,
+counted across a [fix hand-back](#fix-hand-back-2504) and a recovery re-run. The
+extension starts a new process for each pass, so it reads `branch_updates` from the
+result and passes it back as `--branch-updates-used` to `merge` and `recover`.
+
+| Outcome of the update                    | Punt reason                      |
+| ---------------------------------------- | -------------------------------- |
+| `BEHIND` again after three updates       | `base-kept-moving: …`            |
+| The forge reports a merge conflict       | `not-mergeable: CONFLICTING`     |
+| The forge is rate-limited                | `rate-limited` (the run defers)  |
+| Any other error, or the head never moved | `branch-update-failed: <detail>` |
+
+When a run that updated the branch ends unmerged, it first fast-forwards the
+worktree to the new head, so the skill or a rewound feature-dev can push a fix on
+top of it.
 
 ### Bounded CI wait (Issue #297)
 
@@ -178,7 +212,7 @@ pending check), the runner now **polls until the merge state clears** —
 punting. On each poll it re-evaluates: a check reporting `FAILURE`/`ERROR`, a
 conflict, or a required review appearing mid-wait ends the wait and punts with
 that reason; a `CLEAN` state issues the merge; exhausting the budget punts
-`ci-wait-timeout`. A structural blocker (`DIRTY`, `BEHIND`, `DRAFT`, or
+`ci-wait-timeout`. A structural blocker (`DIRTY`, `DRAFT`, or
 `BLOCKED`/`UNSTABLE` with every listed check concluded) never triggers a wait —
 it punts immediately so the LLM path still gets its turn. The classifier and
 wait are pure/bounded and unit-tested (`prmerge_test.go`,
@@ -490,7 +524,9 @@ LLM path.
 | `unexpected-error: …`                       | Anything else from `gh`                                                                                                                                            | Punt → LLM                                            |
 | `merge-call-failed: …`                      | Pre-flight passed but `gh pr merge` returned non-zero                                                                                                              | Punt → LLM                                            |
 | `not-mergeable`                             | `mergeable != MERGEABLE`                                                                                                                                           | Punt → LLM                                            |
-| `dirty-merge-state`                         | `mergeStateStatus != CLEAN`                                                                                                                                        | Punt → LLM                                            |
+| `dirty-merge-state`                         | `mergeStateStatus != CLEAN`; `BEHIND` only when no GitHub client is available to update it                                                                         | Punt → LLM                                            |
+| `base-kept-moving: …`                       | `BEHIND` again after three branch updates in one stage run                                                                                                         | Punt → LLM                                            |
+| `branch-update-failed: …`                   | The forge refused the branch update, or the head never moved                                                                                                       | Punt → LLM                                            |
 | `failed-ci-checks: <name>`                  | At least one `FAILURE` or `ERROR` check                                                                                                                            | Punt → LLM                                            |
 | `review-not-approved: …`                    | `REVIEW_REQUIRED` or `CHANGES_REQUESTED`                                                                                                                           | Punt → LLM                                            |
 | `merge-ec-timeout: …`                       | Merge call succeeded but post-merge re-fetch errored or never observed `MERGED`                                                                                    | Punt → LLM (see #4070)                                |
@@ -552,8 +588,13 @@ in [Bounded CI wait](#bounded-ci-wait-issue-297), then merges or enqueues.
 | merged                              | success; `execution_path` stays `llm`         |
 | `failed-ci-checks`, attempts remain | skill runs again with the new failure         |
 | `failed-ci-checks`, budget spent    | fails with `auto-fix-exhausted: <reason>`     |
+| still behind its base (below)       | fails with the reason alone                   |
 | any other punt                      | fails with `auto-fix-exhausted: <reason>`     |
 | rate-limited or refused             | same handling as the first deterministic pass |
+
+A `BEHIND` PR is [updated](#branch-update-for-a-behind-pr-4362) after a hand-back
+too. An update is not a fix attempt, so `base-kept-moving`, `branch-update-failed`
+and `dirty-merge-state: BEHIND` are never reported as an exhausted auto-fix.
 
 `pr.auto_fix_max_attempts` (default 2, env
 `NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS`) caps how many skill sessions run.
@@ -977,11 +1018,12 @@ merged **one at a time per repo**: the scheduler acquires
 stage scope, so PR A merges before PR B's pr-merge stage even begins. After A
 lands, B's branch is `BEHIND` (or `DIRTY` if they touched the same lines).
 
-`Decide()` is the safety floor here: it punts on **any** non-`CLEAN`
-mergeStateStatus, so a `BEHIND`/`DIRTY` sibling is never merged blindly — the
-gate emits a `KindNoOp` with `dirty-merge-state: BEHIND` / `DIRTY` evidence
-instead. That punt is what makes the merge-train safe; it is also what triggers
-recovery.
+`Decide()` is the safety floor here: it never merges on a non-`CLEAN`
+mergeStateStatus, so a `BEHIND`/`DIRTY` sibling is never merged blindly. The
+runner [updates](#branch-update-for-a-behind-pr-4362) a sibling that is only
+`BEHIND`. When it cannot, or the sibling is `DIRTY`, it punts, and a stage that
+still ends unmerged gets a `KindNoOp` with `dirty-merge-state: BEHIND` / `DIRTY`
+evidence, which triggers recovery.
 
 The recovery half closes the loop so the stale sibling is not abandoned. The
 `branch-out-of-date` recovery action (see

@@ -110,12 +110,18 @@ func (g *flipFlopGate) Verify(_ context.Context, _ int, _ string) gates.GateResu
 type flipFlopRunner struct {
 	mu    sync.Mutex
 	calls int
+	// uncounted is how many calls came without the stage run's branch-update
+	// count on the context (#4362).
+	uncounted int
 }
 
-func (f *flipFlopRunner) Run(_ context.Context, _ int, _, _ string) (pmstages.PRMergeResult, error) {
+func (f *flipFlopRunner) Run(ctx context.Context, _ int, _, _ string) (pmstages.PRMergeResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	if pmstages.WithBranchUpdateBudget(ctx, 0) != ctx {
+		f.uncounted++
+	}
 	if f.calls == 1 {
 		return pmstages.PRMergeResult{Path: pmstages.PathPunt, PRNumber: 1234, PRState: "OPEN", Reason: pmstages.ReasonNotMergeable + ": UNKNOWN"}, nil
 	}
@@ -236,6 +242,10 @@ func TestRecoveryRegistry_PRMergeSelfHeal(t *testing.T) {
 	// flipFlopRunner: 1 punt (deterministic-first) + 1 merged (recovery) = 2 calls.
 	if prMergeRunner.calls < 2 {
 		t.Errorf("flipFlopRunner.calls = %d, want >= 2 (det-first punt + recovery merge)", prMergeRunner.calls)
+	}
+	// A recovery with a count of its own would allow three more updates (#4362).
+	if prMergeRunner.uncounted != 0 {
+		t.Errorf("%d merge pass(es) ran without the stage run's branch-update count", prMergeRunner.uncounted)
 	}
 }
 

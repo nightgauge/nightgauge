@@ -1,0 +1,196 @@
+package stages
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/nightgauge/nightgauge/internal/attention"
+	"github.com/nightgauge/nightgauge/internal/forge"
+	"github.com/nightgauge/nightgauge/internal/github"
+)
+
+// Reasons for a BEHIND pull request the runner could not bring up to date
+// (#4362). Neither shares a prefix with the branch-protection reasons, so no
+// branch-protection card is raised for them.
+const (
+	// ReasonBaseKeptMoving (PathPunt): the PR was updated
+	// github.MaxBranchUpdates times in this stage run and is BEHIND again.
+	ReasonBaseKeptMoving = "base-kept-moving"
+	// ReasonBranchUpdateFailed (PathPunt): the forge refused the update for a
+	// reason other than a conflict or a rate limit, or the head never moved.
+	ReasonBranchUpdateFailed = "branch-update-failed"
+)
+
+// IsBehindPunt reports whether a punt reason only says that the PR is behind
+// its base. Such a punt is never a failed fix, so the fix hand-back does not
+// report it as an exhausted auto-fix (#4362).
+func IsBehindPunt(reason string) bool {
+	return strings.HasPrefix(reason, ReasonBaseKeptMoving) ||
+		strings.HasPrefix(reason, ReasonBranchUpdateFailed) ||
+		strings.HasPrefix(reason, ReasonDirtyState+": BEHIND")
+}
+
+// branchUpdateBudget counts the branch updates of one stage run. It lives on
+// the context because the scheduler shares one runner between concurrent runs
+// and calls Run again after a fix hand-back.
+type branchUpdateBudget struct{ used int }
+
+type branchUpdateBudgetKey struct{}
+
+// WithBranchUpdateBudget attaches the stage run's branch-update count, starting
+// at used. A context that already carries one is returned unchanged, so every
+// Run of a stage run draws on the same github.MaxBranchUpdates.
+func WithBranchUpdateBudget(ctx context.Context, used int) context.Context {
+	if branchUpdateBudgetFrom(ctx) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, branchUpdateBudgetKey{}, &branchUpdateBudget{used: used})
+}
+
+func branchUpdateBudgetFrom(ctx context.Context) *branchUpdateBudget {
+	b, _ := ctx.Value(branchUpdateBudgetKey{}).(*branchUpdateBudget)
+	return b
+}
+
+// SetBranchUpdater wires the forge call that merges the base into a BEHIND PR.
+// Without one a BEHIND PR punts dirty-merge-state.
+func (r *DeterministicRunner) SetBranchUpdater(u attention.PullRequestBranchUpdater) {
+	r.branchUpdater = u
+}
+
+// BranchUpdater returns the wired updater, nil when BEHIND is only a punt.
+func (r *DeterministicRunner) BranchUpdater() attention.PullRequestBranchUpdater {
+	return r.branchUpdater
+}
+
+// settleAndUpdate settles the snapshot and, while the only blocker is that the
+// PR is BEHIND, merges its base into it through the forge and settles again
+// (#4362). It returns the snapshot for Decide or the punt that ended it. Each
+// update grants one more CI wait; config.ResolvePRMergeTimeout budgets them.
+func (r *DeterministicRunner) settleAndUpdate(ctx context.Context, gh ghClient, workdir, repo string, issueNumber, prNumber int, snap PRViewSnapshot) (PRViewSnapshot, *PRMergeResult) {
+	budget := branchUpdateBudgetFrom(ctx)
+	ciWaits := github.MergeSettlePasses
+	for {
+		settled, stop := r.settleMergeState(ctx, gh, prNumber, snap, &ciWaits)
+		if stop != nil {
+			return settled, stop
+		}
+		snap = settled
+		if r.branchUpdater == nil || budget == nil || !Decide(snap).UpdateBranch {
+			return snap, nil
+		}
+		punt := func(reason string) (PRViewSnapshot, *PRMergeResult) {
+			logPuntSnapshot(prNumber, reason, snap)
+			return snap, &PRMergeResult{Path: PathPunt, PRNumber: prNumber, PRState: snap.State, Reason: reason}
+		}
+		if budget.used >= github.MaxBranchUpdates {
+			return punt(fmt.Sprintf("%s: still BEHIND after %d branch updates", ReasonBaseKeptMoving, budget.used))
+		}
+		owner, name, err := prOwnerRepo(workdir, repo, issueNumber)
+		if err != nil {
+			return punt(fmt.Sprintf("%s: %v", ReasonBranchUpdateFailed, err))
+		}
+		if err := r.branchUpdater.UpdatePRBranch(ctx, owner, name, prNumber); err != nil {
+			switch {
+			case errors.Is(err, github.ErrUpdateBranchConflict):
+				return punt(ReasonNotMergeable + ": CONFLICTING")
+			case errors.Is(err, forge.ErrRateLimited), errors.Is(err, github.ErrRateLimitGated):
+				return punt(ReasonRateLimited)
+			}
+			return punt(fmt.Sprintf("%s: %s", ReasonBranchUpdateFailed, truncateErr(err, 300)))
+		}
+		budget.used++
+		ciWaits++
+		log.Printf("pr-merge: PR #%d was BEHIND; asked the forge to merge its base (update %d/%d)",
+			prNumber, budget.used, github.MaxBranchUpdates)
+
+		before := snap.HeadOID
+		moved, err := r.waitForNewHead(ctx, gh, prNumber, snap)
+		if err != nil {
+			return punt(classifyFetchError(err))
+		}
+		snap = moved
+		if snap.State == "OPEN" && snap.HeadOID == before && snap.MergeStateStatus == "BEHIND" {
+			return punt(ReasonBranchUpdateFailed + ": the head did not move after the forge accepted the update")
+		}
+	}
+}
+
+// waitForNewHead polls until the PR's head commit changes, the PR leaves OPEN,
+// or the same head reads CLEAN (it was up to date after all). GitHub accepts an
+// update and merges later, so until then the old head still reads BEHIND and
+// would be updated again for the same base move. It uses the mergeability
+// budget; when no poll could read the PR, the last read error is returned.
+func (r *DeterministicRunner) waitForNewHead(ctx context.Context, gh ghClient, prNumber int, before PRViewSnapshot) (PRViewSnapshot, error) {
+	last := before
+	var readErr error
+	read := false
+	for poll := 0; poll < r.mergeabilityPollMax; poll++ {
+		select {
+		case <-ctx.Done():
+			return last, ctx.Err()
+		case <-time.After(r.mergeabilityDelay(poll)):
+		}
+		snap, err := gh.View(ctx, prNumber)
+		if err != nil {
+			if isRateLimitErr(err) {
+				return last, err
+			}
+			readErr = err
+			continue
+		}
+		last, read = snap, true
+		if snap.State != "OPEN" || snap.HeadOID != before.HeadOID || Decide(snap).ShouldMerge {
+			return snap, nil
+		}
+	}
+	if !read {
+		return last, readErr
+	}
+	return last, nil
+}
+
+// prOwnerRepo names the repository the update writes to: pr_url in pr-{N}.json,
+// else the run's repository. When both are known they must agree, because the
+// PR the runner judged is the run's: a wrong pr_url must not update the same PR
+// number somewhere else.
+func prOwnerRepo(workdir, repo string, issueNumber int) (owner, name string, err error) {
+	slug := readPRContextRepo(workdir, issueNumber)
+	if slug == "" {
+		slug = repo
+	} else if strings.Contains(repo, "/") && !strings.EqualFold(slug, repo) {
+		return "", "", fmt.Errorf("pr_url names %s but the run is for %s", slug, repo)
+	}
+	owner, name, found := strings.Cut(slug, "/")
+	if !found || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", "", errors.New("the pull request's repository is unknown")
+	}
+	return owner, name, nil
+}
+
+// fastForwardWorktree brings the worktree's branch up to origin's head after
+// the forge moved it, so a fix the skill commits there can be pushed. It only
+// fast-forwards, and only when headRef is the branch checked out.
+func fastForwardWorktree(ctx context.Context, workdir, headRef string) error {
+	if headRef == "" {
+		return errors.New("the PR's head branch is unknown")
+	}
+	current, err := gitCombined(ctx, workdir, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return fmt.Errorf("read the checked-out branch: %w: %s", err, current)
+	}
+	if current != headRef {
+		return fmt.Errorf("worktree is on %q, not the PR branch %q", current, headRef)
+	}
+	if out, err := gitCombined(ctx, workdir, "fetch", "origin", "refs/heads/"+headRef); err != nil {
+		return fmt.Errorf("fetch %s: %w: %s", headRef, err, out)
+	}
+	if out, err := gitCombined(ctx, workdir, "merge", "--ff-only", "FETCH_HEAD"); err != nil {
+		return fmt.Errorf("fast-forward %s: %w: %s", headRef, err, out)
+	}
+	return nil
+}
