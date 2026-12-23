@@ -34,6 +34,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Skills are told to keep scratch files out of `~/.nightgauge`.** The shared
+  gotchas now say to create them with `mktemp` under `${TMPDIR:-/tmp}` and
+  remove them after use. Scratch written there failed the local gate of other
+  runs on the same machine (#4328).
 - **A stalled npm registry no longer hangs the plugin install docs gate.**
   Getting Claude Code is limited to 180 seconds per step
   (`PLUGIN_PROVISION_TIMEOUT_SECS`), then exits 2 with `HARNESS ERROR` (#3822).
@@ -61,6 +65,13 @@ changelog, and the release workflow refuses a tag that does not.
 - pr-create recognises a criterion that names a nested YAML key by its dotted
   path (`pr.ci_check_timeout: 3600`), so a finished issue is closed instead of
   returned to Ready (#4340).
+- pr-create recognises a criterion that names a command and a flag
+  (`unzip -d`) when the command line has other arguments in between
+  (`unzip -o /tmp/a.zip -d dir`), so a finished issue is closed instead of
+  left open (#3901).
+- The local gate's `machine state untouched by the run` check no longer fails
+  when the pipeline began removing a worktree up to 300 seconds before the
+  gate started (#4327).
 
 ## [0.8.14] - 2026-12-21
 

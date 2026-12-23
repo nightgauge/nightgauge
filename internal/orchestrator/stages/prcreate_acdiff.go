@@ -2242,7 +2242,7 @@ func acSection(c acClause, diffed []string, d *ACDiff) acResult {
 			reasons = append(reasons, fmt.Sprintf("`%s` adds no line under %s", p, acHeadingList(c.Headings, true)))
 			continue
 		}
-		if missing := acMissingTokens(tokens, sec); len(missing) > 0 {
+		if missing := acMissingTokens(tokens, sec, !acNegatedRE.MatchString(c.Prose)); len(missing) > 0 {
 			reasons = append(reasons, fmt.Sprintf("lines `%s` adds under %s do not mention %s", p, acHeadingList(c.Headings, true), acList(missing, 5)))
 			continue
 		}
@@ -2252,7 +2252,7 @@ func acSection(c acClause, diffed []string, d *ACDiff) acResult {
 		// A prose ref the section lacks is context, not a miss: this file
 		// neither satisfies nor refutes the clause, which is left to
 		// validate when no other file satisfies it (#3233).
-		if len(acMissingTokens(c.Refs, sec)) > 0 {
+		if len(acMissingTokens(c.Refs, sec, false)) > 0 {
 			refMissing = true
 			continue
 		}
@@ -2311,7 +2311,9 @@ func acTokenScope(c acClause, d *ACDiff) []string {
 // applies, not the only file that may hold the tokens (#2941): a token the
 // named files lack is looked for in the rest of the diff (changelogs aside)
 // before it counts as missing, and a package-qualified symbol is found where
-// its package's diff changes it. Only a token the whole diff lacks is unmet.
+// its package's diff changes it. A command-and-flag span found nowhere
+// literally is then looked for with arguments in between, unless the clause is
+// negated (#3901). Only a token the whole diff lacks is unmet.
 //
 // A clause naming no diffed file never draws met from an arbitrary changed
 // file (#2669): for a clause about the changelog its scope is acTokenScope,
@@ -2362,6 +2364,7 @@ func acTokens(c acClause, named, inherited []string, d *ACDiff) acResult {
 	tokens, patterns := acLiteralSpans(c.Tokens)
 	added := 0
 	skipped := false
+	loose := !acNegatedRE.MatchString(c.Prose)
 	for _, tok := range tokens {
 		present, found, unread := "", false, false
 		if loc, ok := acAddedToken(tok, scope, d); ok {
@@ -2379,6 +2382,14 @@ func acTokens(c acClause, named, inherited []string, d *ACDiff) acResult {
 			ev = append(ev, fmt.Sprintf("adds `%s` at `%s`", tok, loc))
 			cite(loc)
 			added++
+		} else if loc, isAdded, ok := acCommandFlagPlace(tok, scope, wide, d); ok && loose {
+			if isAdded {
+				ev = append(ev, fmt.Sprintf("adds `%s` at `%s`", tok, loc))
+				added++
+			} else {
+				ev = append(ev, fmt.Sprintf("keeps `%s` already at `%s`", tok, loc))
+			}
+			cite(loc)
 		} else {
 			missing = append(missing, tok)
 			skipped = skipped || unread ||
@@ -2593,6 +2604,92 @@ func acSpanMatcher(tok string) func(line string) bool {
 	re := regexp.MustCompile(`(?:^|[^A-Za-z0-9_])["']?(?i:` + regexp.QuoteMeta(m[1]) +
 		`)["']?\s*[:=]\s*["']?` + regexp.QuoteMeta(m[2]) + `(?:["']|[^A-Za-z0-9_]|$)`)
 	return re.MatchString
+}
+
+var (
+	// acCommandWordRE is the one command word a command-and-flag span starts
+	// with, acFlagWordRE each flag after it, with or without a value.
+	acCommandWordRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+/-]*$`)
+	acFlagWordRE    = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_-]*(?:=\S+)?$`)
+	// acCommandSepRE ends one command on a line and starts the next. It is not
+	// quote-aware: a separator inside an argument only loses the loose match.
+	acCommandSepRE = regexp.MustCompile(`[|;]|&&`)
+	// acNegatedRE marks a clause a loose presence match could answer inverted:
+	// "no longer runs `unzip -d`".
+	acNegatedRE = regexp.MustCompile(`(?i)\b(?:no|not|never|none|neither|nor|cannot|without|instead of|rather than|free of|` +
+		`stop(?:s|ped|ping)?|cease[sd]?|avoid(?:s|ed|ing)?|drop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|` +
+		`forbid(?:s|den)?|prohibit(?:s|ed)?)\b|n['’]t\b`)
+)
+
+// acCommandFlagMatcher returns the test a line must pass to mention the command
+// and flags a span such as `unzip -d` names, whatever arguments sit in between:
+// the command word, then each flag as a separate word, in any order, before a
+// `|`, `;` or `&&` starts another command (#3901). It reads words, not shell
+// syntax, so a comment holding them passes too. It is nil for any other span.
+// Callers try it only after the literal match fails, so a span found literally
+// keeps its verdict.
+func acCommandFlagMatcher(tok string) func(line string) bool {
+	words := strings.Fields(tok)
+	if len(words) < 2 || !acCommandWordRE.MatchString(words[0]) {
+		return nil
+	}
+	// `/` may precede the command (`/usr/bin/unzip`) but not follow it.
+	command := regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])` + regexp.QuoteMeta(words[0]) +
+		`([^A-Za-z0-9_./-].*)$`)
+	var flags []*regexp.Regexp
+	for _, w := range words[1:] {
+		if !acFlagWordRE.MatchString(w) {
+			return nil
+		}
+		// `=` may follow a flag (`--depth=1`) but not precede it (`--opt=-d`).
+		flags = append(flags, regexp.MustCompile(`[^A-Za-z0-9_./=-]`+regexp.QuoteMeta(w)+
+			`(?:[^A-Za-z0-9_./-]|$)`))
+	}
+	return func(line string) bool {
+		return slices.ContainsFunc(acCommandSepRE.Split(line, -1), func(part string) bool {
+			m := command.FindStringSubmatch(part)
+			return m != nil && !slices.ContainsFunc(flags, func(flag *regexp.Regexp) bool {
+				return !flag.MatchString(m[1])
+			})
+		})
+	}
+}
+
+// acCommandFlagPlace finds a command-and-flag span in the order acTokens looks
+// for a literal one: the lines the diff adds to the scope, the scope's
+// post-change content, then the lines the diff adds elsewhere. added is false
+// for a line the branch already had. An unreadable scope file is passed over:
+// acTokens has already recorded it from acPresentToken (#3037).
+func acCommandFlagPlace(tok string, scope, wide []string, d *ACDiff) (loc string, added, found bool) {
+	match := acCommandFlagMatcher(tok)
+	if match == nil {
+		return "", false, false
+	}
+	inAdded := func(paths []string) (string, bool) {
+		for _, p := range paths {
+			f := d.Files[p]
+			if f == nil {
+				continue
+			}
+			for _, l := range f.Added {
+				if match(l.Text) {
+					return fmt.Sprintf("%s:%d", p, l.N), true
+				}
+			}
+		}
+		return "", false
+	}
+	if loc, ok := inAdded(scope); ok {
+		return loc, true, true
+	}
+	for _, p := range scope {
+		lines, _ := d.lines(p)
+		if i := slices.IndexFunc(lines, match); i >= 0 {
+			return fmt.Sprintf("%s:%d", p, i+1), false, true
+		}
+	}
+	loc, found = inAdded(wide)
+	return loc, found, found
 }
 
 // acBracePlaceholderRE finds a `{ident}` placeholder joined to the text
@@ -2911,15 +3008,16 @@ func acPresentToken(tok string, scope []string, d *ACDiff) (loc string, found, u
 	return "", false, unread
 }
 
-func acMissingTokens(tokens []string, lines []acDiffLine) []string {
+func acMissingTokens(tokens []string, lines []acDiffLine, loose bool) []string {
 	var missing []string
 	for _, tok := range tokens {
-		found := false
-		match := acSpanMatcher(tok)
-		for _, l := range lines {
-			if match(l.Text) {
-				found = true
-				break
+		holds := func(match func(line string) bool) bool {
+			return slices.ContainsFunc(lines, func(l acDiffLine) bool { return match(l.Text) })
+		}
+		found := holds(acSpanMatcher(tok))
+		if !found && loose {
+			if match := acCommandFlagMatcher(tok); match != nil {
+				found = holds(match)
 			}
 		}
 		if !found {
