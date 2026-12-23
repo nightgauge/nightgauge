@@ -79,7 +79,7 @@ func (e *indexLockError) Error() string {
 }
 
 // HalfUpdatedStopReason is the stop reason for an ErrHalfUpdated refresh error, or
-// "" for any other, after which the run may go on.
+// "" for any other, after which the run may go on unless its context has ended.
 // It carries [environment-halt], not [merge-conflict]: nothing conflicts, and
 // an operator has to finish or undo the merge, or restore the edits.
 func HalfUpdatedStopReason(err error) string {
@@ -193,6 +193,13 @@ func (l *indexLock) blocked(ctx context.Context, out string) (blocked, certain b
 	return strings.Contains(out, cannotAutostash) || strings.Contains(out, cannotWriteIndex), false
 }
 
+// treeCheckContext is for reading where the uncommitted work is after git was
+// stopped. It outlives a cancellation of ctx: a killed check would report a
+// half-updated tree or a conflict that nobody saw (#4375).
+func treeCheckContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
+
 // checkEdits confirms a blocked merge left the uncommitted work where it was.
 // Otherwise a repeat could succeed without that work, so the returned error
 // says where it is.
@@ -200,6 +207,8 @@ func (l *indexLock) checkEdits(ctx context.Context, before []string, out string)
 	if autostashLeftover(out) != "" {
 		return l.heldChanged("the uncommitted changes were left in a stash entry")
 	}
+	ctx, cancel := treeCheckContext(ctx)
+	defer cancel()
 	after, err := dirtyPaths(ctx, l.workdir)
 	if err != nil {
 		return l.heldChanged(fmt.Sprintf("cannot tell whether the uncommitted changes are intact: %v", err))
@@ -222,6 +231,24 @@ func autostashID(ctx context.Context, workdir string) string {
 	return id
 }
 
+// cancelledMergeError is ctx's error after a cancellation killed an autostash
+// merge that started with the uncommitted paths in before. A merge killed after
+// it took those edits leaves them only in MERGE_AUTOSTASH, which `git stash list`
+// does not show, so the error says how to recover them.
+func cancelledMergeError(ctx context.Context, workdir string, before []string) error {
+	if len(before) == 0 {
+		return ctx.Err()
+	}
+	check, cancel := treeCheckContext(ctx)
+	defer cancel()
+	id := autostashID(check, workdir)
+	if id == "" {
+		return ctx.Err()
+	}
+	return fmt.Errorf("the uncommitted changes are in %s; recover them with `git stash apply %s`: %w",
+		mergeAutostashRef, id, ctx.Err())
+}
+
 // checkReapplied looks at a merge that succeeded. git still
 // succeeds, without naming the lock, when the lock kept it from reapplying the
 // autostash. The base changed none of those files, and a reapply that really
@@ -230,6 +257,8 @@ func (l *indexLock) checkReapplied(ctx context.Context, out string) error {
 	if autostashLeftover(out) == "" {
 		return nil
 	}
+	ctx, cancel := treeCheckContext(ctx)
+	defer cancel()
 	if conflicts, err := unmergedPaths(ctx, l.workdir); err != nil || len(conflicts) > 0 {
 		return nil
 	}

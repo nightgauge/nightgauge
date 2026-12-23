@@ -362,6 +362,12 @@ with `git stash list` and recover it with `git stash apply`. A failed stash
 leaves the tree as found and stops; a fast-forward that fails after the stash
 stops with a reason naming the entry.
 
+A refresh whose run is cancelled is not a conflict (#4375). It returns the
+cancellation with no outcome, and the error names the stash entry that holds, or
+may hold, work being set aside. If the killed fast-forward had already taken the
+uncommitted edits, the error names `MERGE_AUTOSTASH` and the `git stash apply`
+command that recovers them.
+
 A git command that fails because another git process holds `index.lock` runs
 again until the lock is released (#4345). The wait totals at most 10 seconds per
 refresh. It covers the fast-forward onto the merge, the reset, and the stash and

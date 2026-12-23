@@ -38,8 +38,10 @@ type BaseRefresh struct {
 	MergedPR int `json:"merged_pr,omitempty"`
 	// Stash is the message of the stash entry holding uncommitted work the
 	// refresh set aside (git.BaseMergeSetAside, #3669). It is also set, with no
-	// Outcome, when a held index lock stopped the refresh after the stash, and
-	// may be set with a conflict when the fast-forward after it failed.
+	// Outcome, when a held index lock or an ended context stopped the refresh
+	// after the stash, and may be set with a conflict when the fast-forward after
+	// it failed. A cancelled stash push leaves it empty; only the error then names
+	// the entry that may exist.
 	Stash string `json:"stash,omitempty"`
 	// SetAside lists every uncommitted or untracked path that was stashed.
 	SetAside []string `json:"set_aside,omitempty"`
@@ -106,12 +108,15 @@ func (r BaseRefresh) ConflictReason() string {
 // lock file, never a conflict.
 //
 // An error means the refresh could not be done (no branch, another issue's
-// branch, a failed fetch, a merge git could not compute, a held index lock) and
-// Outcome is empty. The tree is then as it was found, or clean with its work in
-// the stash entry Stash names, unless the error matches ErrHalfUpdated: a held
-// lock kept uncommitted work from being fully set aside or put back, or an
-// earlier run left a merge open with unmerged paths or autostashed edits. Callers must stop the run when
-// HalfUpdatedStopReason(err) is not empty: no stage may run on such a tree.
+// branch, a failed fetch, a merge git could not compute, a held index lock, an
+// ended context) and Outcome is empty. The tree is then as it was found, or clean
+// with its work in the stash entry Stash names, unless git was killed while it
+// was writing the tree (the error then matches the context's, and the run is
+// over), or the error matches ErrHalfUpdated: a held lock kept
+// uncommitted work from being fully set aside or put back, or an earlier run left
+// a merge open with unmerged paths or autostashed edits. Callers must stop the
+// run when HalfUpdatedStopReason(err) is not empty: no stage may run on such a
+// tree.
 func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (BaseRefresh, error) {
 	res := BaseRefresh{Base: recordedBaseBranch(workdir, issueNumber)}
 	branch, err := gitOutput(ctx, workdir, "symbolic-ref", "--short", "HEAD")
@@ -196,6 +201,9 @@ func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (B
 		return res, err
 	}
 	if err != nil {
+		if ctx.Err() != nil { // git was killed, not refused (#4375)
+			return res, cancelledMergeError(ctx, workdir, before)
+		}
 		return stopped(res, failureLine(out)), nil
 	}
 	if err := lock.checkReapplied(ctx, out); err != nil {
@@ -320,7 +328,8 @@ func resetMergedHead(ctx context.Context, lock *indexLock, workdir, branch, remo
 // popped; its message names the issue and the date so `git stash list` finds
 // it. A failed stash leaves the tree as found; a failed fast-forward after the
 // stash stops the run with a reason naming the entry. An index lock that
-// outlasts the wait is an error instead, naming the entry if one was made.
+// outlasts the wait, or a context that ends, is an error instead, naming the
+// entry if one was made or may have been.
 //
 // The lock can also stop `git stash push -u` halfway: it stores the entry and
 // deletes the untracked files before its own `git reset --hard` needs the lock.
@@ -328,19 +337,27 @@ func resetMergedHead(ctx context.Context, lock *indexLock, workdir, branch, remo
 func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber int, res BaseRefresh, remote string, now time.Time) (BaseRefresh, error) {
 	paths, err := dirtyPaths(ctx, workdir)
 	if err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
 		return stopped(res, "cannot list uncommitted work to set aside: "+err.Error()), nil
 	}
 	msg := fmt.Sprintf("nightgauge #%d: set aside uncommitted work before refreshing onto %s (%s UTC)",
 		issueNumber, remote, now.UTC().Format("2006-01-02"))
 	before, err := stashEntries(ctx, workdir, msg)
 	if err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
 		return stopped(res, "cannot list stash entries before setting work aside: "+err.Error()), nil
 	}
 	// The stash list is shared by every worktree and the message carries only
 	// the date, so a new commit ID, not the text, shows this stash was made.
 	var made []string
 	out, err := lock.run(ctx, func(string) error {
-		after, err := stashEntries(ctx, workdir, msg)
+		check, cancel := treeCheckContext(ctx)
+		defer cancel()
+		after, err := stashEntries(check, workdir, msg)
 		if err != nil {
 			return lock.heldChanged(fmt.Sprintf("uncommitted work may already be stashed as %q: cannot list stash entries: %v", msg, err))
 		}
@@ -365,6 +382,10 @@ func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber 
 		return res, err
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			// Stash stays empty: the entry is not known to exist.
+			return res, fmt.Errorf("uncommitted work may already be stashed as %q: %w", msg, ctx.Err())
+		}
 		return stopped(res, "could not stash uncommitted work: "+firstLine(out)), nil
 	}
 	out, err = lock.run(ctx, nil, "merge", "--ff-only", remote)
@@ -373,6 +394,10 @@ func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber 
 		return res, fmt.Errorf("uncommitted work was stashed as %q but the fast-forward did not run: %w", msg, err)
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			res.Stash = msg
+			return res, fmt.Errorf("uncommitted work was stashed as %q but the fast-forward did not finish: %w", msg, ctx.Err())
+		}
 		return stopped(res, fmt.Sprintf("uncommitted work was stashed as %q but the fast-forward failed: %s",
 			msg, failureLine(out))), nil
 	}
@@ -394,8 +419,10 @@ var errStashStored = errors.New("the stash entry is already stored")
 // because the tree is then only partly set aside.
 func finishStash(ctx context.Context, lock *indexLock, workdir, msg string, made []string) error {
 	id := ""
+	check, cancel := treeCheckContext(ctx)
+	defer cancel()
 	for _, candidate := range made {
-		holds, err := stashHoldsTree(ctx, workdir, candidate)
+		holds, err := stashHoldsTree(check, workdir, candidate)
 		if err != nil {
 			return fmt.Errorf("%w: the index lock %s interrupted a stash and its entry %q could not be checked: %w; "+
 				"compare it with `git stash show -p %s`", ErrHalfUpdated, lock.path, msg, err, candidate)
