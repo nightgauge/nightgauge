@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	gitpkg "github.com/nightgauge/nightgauge/internal/git"
 )
@@ -147,6 +149,7 @@ func TestRefreshResumedBase_FastForwardsABranchWithNoCommits(t *testing.T) {
 func TestRefreshResumedBase_MergesIntoABranchWithItsOwnCommits(t *testing.T) {
 	upstream, clone := baseRefreshRepos(t)
 	commitFile(t, clone, "work.txt", "work\n")
+	work := gitT(t, clone, "rev-parse", "HEAD")
 	blocker := advanceUpstream(t, upstream, "blocker.txt", "landed\n")
 
 	res, err := RefreshResumedBase(context.Background(), clone, 42)
@@ -157,8 +160,11 @@ func TestRefreshResumedBase_MergesIntoABranchWithItsOwnCommits(t *testing.T) {
 		t.Fatalf("got %+v, want a merge", res)
 	}
 	gitT(t, clone, "merge-base", "--is-ancestor", blocker, "HEAD")
-	if parents := strings.Fields(gitT(t, clone, "log", "-1", "--format=%P")); len(parents) != 2 {
-		t.Fatalf("HEAD has parents %v, want a merge commit", parents)
+	if parents := strings.Fields(gitT(t, clone, "log", "-1", "--format=%P")); len(parents) != 2 || parents[0] != work || parents[1] != blocker {
+		t.Fatalf("HEAD has parents %v, want %s then %s", parents, work, blocker)
+	}
+	if msg := gitT(t, clone, "log", "-1", "--format=%B"); msg != "Merge origin/main into feat/42-thing" {
+		t.Fatalf("message = %q", msg)
 	}
 }
 
@@ -210,7 +216,7 @@ func TestRefreshResumedBase_ResolvesAChangelogOnlyConflict(t *testing.T) {
 	assertNoMergeInProgress(t, clone)
 }
 
-func TestRefreshResumedBase_RealConflictAbortsAndLeavesTheTreeAsFound(t *testing.T) {
+func TestRefreshResumedBase_RealConflictLeavesTheTreeAsFound(t *testing.T) {
 	upstream, clone := baseRefreshRepos(t)
 	commitFile(t, clone, "a.txt", "branch side\n")
 	writeFileT(t, filepath.Join(clone, "dirty.txt"), "uncommitted\n")
@@ -617,4 +623,276 @@ func TestRefreshResumedBase_ChangelogUnionKeepsUnrelatedUncommittedWork(t *testi
 		t.Fatalf("uncommitted work lost: %q", b)
 	}
 	assertNoMergeInProgress(t, clone)
+}
+
+// The resolved changelogs keep their mode, their final newline and any path,
+// and the rest of the merge is in the same commit.
+func TestRefreshResumedBase_ChangelogUnionWritesOnlyTheContent(t *testing.T) {
+	const head = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n"
+	upstream, clone := baseRefreshRepos(t)
+	nested := "my, pkg/CHANGELOG.md"
+	if err := os.MkdirAll(filepath.Join(upstream, filepath.Dir(nested)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	advanceUpstream(t, upstream, nested, head)
+	gitT(t, upstream, "update-index", "--chmod=+x", nested)
+	gitT(t, upstream, "commit", "-q", "-m", "executable")
+	gitT(t, upstream, "checkout", "-q", "-f", "main")
+	gitT(t, clone, "pull", "-q", "origin", "main")
+	for _, p := range []string{"CHANGELOG.md", nested} {
+		commitFile(t, clone, p, head+"- branch entry\n")
+	}
+	writeFileT(t, filepath.Join(upstream, "CHANGELOG.md"), head+"- blocker entry\n")
+	writeFileT(t, filepath.Join(upstream, "blocker.txt"), "landed\n")
+	advanceUpstream(t, upstream, nested, head+"- blocker entry\n")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil || res.Outcome != gitpkg.BaseMergeChangelogResolved || len(res.ConflictFiles) != 2 {
+		t.Fatalf("got %+v, %v; want two changelogs resolved", res, err)
+	}
+	for p, mode := range map[string]string{"CHANGELOG.md": "100644", nested: "100755"} {
+		if b, _ := os.ReadFile(filepath.Join(clone, p)); string(b) != head+"- blocker entry\n- branch entry\n" {
+			t.Fatalf("%s = %q", p, b)
+		}
+		if entry := gitT(t, clone, "ls-tree", "HEAD", "--", p); !strings.HasPrefix(entry, mode+" ") {
+			t.Fatalf("%s is %q, want mode %s", p, entry, mode)
+		}
+	}
+	if st := gitT(t, clone, "status", "--porcelain"); st != "" {
+		t.Fatalf("status = %q, want clean", st)
+	}
+	if _, err := os.Stat(filepath.Join(clone, "blocker.txt")); err != nil {
+		t.Fatalf("base change not merged: %v", err)
+	}
+}
+
+// A merge git cannot compute, as before git 2.38, skips the refresh: it is an
+// error, not a conflict that stops the run.
+func TestRefreshResumedBase_UncomputableMergeIsAnError(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	commitFile(t, clone, "work.txt", "work\n")
+	advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+	before := gitT(t, clone, "rev-parse", "HEAD")
+
+	stubGit(t, "if [ \"$1\" = merge-tree ]; then echo 'usage: git merge-tree' >&2; exit 129; fi")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err == nil || !strings.Contains(err.Error(), "git 2.38") || !strings.Contains(err.Error(), "usage: git merge-tree") {
+		t.Fatalf("err = %v, want git's own message and the version needed", err)
+	}
+	if res.Outcome != "" || HalfUpdatedStopReason(err) != "" {
+		t.Fatalf("got %+v, %v; want a skipped refresh", res, err)
+	}
+	if after := gitT(t, clone, "rev-parse", "HEAD"); after != before {
+		t.Fatalf("HEAD moved %s -> %s", before, after)
+	}
+}
+
+// stubGit puts a git on PATH that runs script before the real one.
+func stubGit(t *testing.T, script string) {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	writeExecutable(t, filepath.Join(bin, "git"), "#!/bin/sh\n"+script+"\nexec '"+realGit+"' \"$@\"\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func writeExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	writeFileT(t, path, body)
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// changelogConflictRepos has CHANGELOG.md conflicting between issue 42's branch
+// and the base.
+func changelogConflictRepos(t *testing.T, branchExtra string) (upstream, clone string) {
+	t.Helper()
+	const head = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n"
+	upstream, clone = baseRefreshRepos(t)
+	commitFile(t, clone, "CHANGELOG.md", branchExtra+head+"- branch entry\n")
+	advanceUpstream(t, upstream, "CHANGELOG.md", head+"- blocker entry\n")
+	return upstream, clone
+}
+
+// A CHANGELOG conflict is resolved only when nothing else conflicts and its
+// markers can be read; otherwise the run stops with the tree as found.
+func TestRefreshResumedBase_ChangelogConflictThatStillStops(t *testing.T) {
+	for _, tc := range []struct {
+		name, extra, files, reason string
+		other                      bool
+	}{
+		{"another file conflicts too", "", "CHANGELOG.md,a.txt", "", true},
+		{"unreadable markers", ">>>>>>> stray\n", "CHANGELOG.md", "CHANGELOG.md: line 1: unexpected conflict end marker", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, clone := changelogConflictRepos(t, tc.extra)
+			if tc.other {
+				commitFile(t, clone, "a.txt", "branch side\n")
+				advanceUpstream(t, upstream, "a.txt", "base side\n")
+			}
+			before := gitT(t, clone, "rev-parse", "HEAD")
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil || res.Outcome != gitpkg.BaseMergeConflict ||
+				strings.Join(res.ConflictFiles, ",") != tc.files || res.Reason != tc.reason {
+				t.Fatalf("got %+v, %v; want a conflict in %s, reason %q", res, err, tc.files, tc.reason)
+			}
+			if after := gitT(t, clone, "rev-parse", "HEAD"); after != before {
+				t.Fatalf("HEAD moved %s -> %s", before, after)
+			}
+			if st := gitT(t, clone, "status", "--porcelain"); st != "" {
+				t.Fatalf("status = %q, want clean", st)
+			}
+			assertNoMergeInProgress(t, clone)
+		})
+	}
+}
+
+// A directory the branch split in two leaves git no single place for the base's
+// new file there: a conflict that names no path, not a merge that failed to run.
+func TestRefreshResumedBase_ConflictWithoutAPathStops(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	writeFileT(t, filepath.Join(upstream, "z", "a"), "first file\nof the directory\n")
+	advanceUpstream(t, upstream, filepath.Join("z", "b"), "second file\nquite different\n")
+	gitT(t, clone, "pull", "-q", "--ff-only", "origin", "main")
+	for from, to := range map[string]string{"a": "x", "b": "y"} {
+		if err := os.Mkdir(filepath.Join(clone, to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, clone, "mv", "z/"+from, to+"/"+from)
+	}
+	gitT(t, clone, "commit", "-q", "-m", "split z")
+	head := gitT(t, clone, "rev-parse", "HEAD")
+	advanceUpstream(t, upstream, filepath.Join("z", "new"), "landed\n")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil || res.Outcome != gitpkg.BaseMergeConflict || !strings.Contains(res.Reason, "no particular file") {
+		t.Fatalf("got %+v, %v; want a stop with a reason", res, err)
+	}
+	if got := gitT(t, clone, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved to %s", got)
+	}
+	assertNoMergeInProgress(t, clone)
+}
+
+// commit-tree ignores commit.gpgsign and the fast-forward checks only the new
+// commit, so both signature settings of `git merge` are applied by hand.
+func TestRefreshResumedBase_HonoursTheSignatureSettings(t *testing.T) {
+	setup := func(t *testing.T) string {
+		upstream, clone := baseRefreshRepos(t)
+		commitFile(t, clone, "work.txt", "work\n")
+		advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+		gpg := filepath.Join(t.TempDir(), "gpg")
+		writeExecutable(t, gpg, "#!/bin/sh\ncat >/dev/null\necho '[GNUPG:] SIG_CREATED ' >&2\n"+
+			"echo '-----BEGIN PGP SIGNATURE-----'\necho x\necho '-----END PGP SIGNATURE-----'\n")
+		// Pinned: a developer's global config may sign with SSH instead.
+		gitT(t, clone, "config", "gpg.format", "openpgp")
+		gitT(t, clone, "config", "gpg.program", gpg)
+		gitT(t, clone, "config", "commit.gpgsign", "true")
+		return clone
+	}
+	t.Run("commit.gpgsign", func(t *testing.T) {
+		clone := setup(t)
+		// The local gate turns signing off through these variables, which
+		// outrank the clone's config.
+		t.Setenv("GIT_CONFIG_COUNT", "1")
+		t.Setenv("GIT_CONFIG_KEY_0", "commit.gpgsign")
+		t.Setenv("GIT_CONFIG_VALUE_0", "true")
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		if err != nil || res.Outcome != gitpkg.BaseMergeMerged {
+			t.Fatalf("got %+v, %v; want merged", res, err)
+		}
+		if c := gitT(t, clone, "cat-file", "commit", "HEAD"); !strings.Contains(c, "\ngpgsig ") {
+			t.Fatalf("the merge commit is not signed:\n%s", c)
+		}
+	})
+	t.Run("merge.verifySignatures", func(t *testing.T) {
+		clone := setup(t)
+		gitT(t, clone, "config", "merge.verifySignatures", "true")
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		if err != nil || res.Outcome != gitpkg.BaseMergeConflict || !strings.Contains(res.Reason, "origin/main has no valid signature") {
+			t.Fatalf("got %+v, %v; want a stop on the unsigned base", res, err)
+		}
+	})
+	// The refresh's own merge commit is unsigned here; only the base counts.
+	for _, tc := range []struct{ trust, minTrust, outcome string }{
+		{"FULLY", "", gitpkg.BaseMergeMerged},
+		{"UNDEFINED", "", gitpkg.BaseMergeConflict},
+		{"UNDEFINED", "undefined", gitpkg.BaseMergeMerged},
+	} {
+		t.Run("signed base, trust "+tc.trust+", minimum "+tc.minTrust, func(t *testing.T) {
+			upstream, clone := baseRefreshRepos(t)
+			commitFile(t, clone, "work.txt", "work\n")
+			gpg := filepath.Join(t.TempDir(), "gpg")
+			writeExecutable(t, gpg, "#!/bin/sh\ncat >/dev/null\ncase \"$*\" in\n"+
+				"*--verify*) printf '[GNUPG:] NEWSIG\\n[GNUPG:] GOODSIG 0123456789ABCDEF Test\\n[GNUPG:] TRUST_"+tc.trust+" 0 pgp\\n'; exit 0;;\nesac\n"+
+				"echo '[GNUPG:] SIG_CREATED ' >&2\n"+
+				"echo '-----BEGIN PGP SIGNATURE-----'\necho x\necho '-----END PGP SIGNATURE-----'\n")
+			gitT(t, upstream, "config", "gpg.format", "openpgp")
+			gitT(t, upstream, "config", "gpg.program", gpg)
+			gitT(t, upstream, "config", "commit.gpgsign", "true")
+			advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+			gitT(t, clone, "config", "gpg.program", gpg)
+			gitT(t, clone, "config", "commit.gpgsign", "false")
+			gitT(t, clone, "config", "merge.verifySignatures", "true")
+			if tc.minTrust != "" {
+				gitT(t, clone, "config", "gpg.minTrustLevel", tc.minTrust)
+			}
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil || res.Outcome != tc.outcome {
+				t.Fatalf("got %+v, %v; want %s", res, err, tc.outcome)
+			}
+		})
+	}
+}
+
+// git prints its progress before the error of a failed fast-forward; the stop
+// reason must be the error.
+func TestRefreshResumedBase_FailedFastForwardNamesGitsError(t *testing.T) {
+	for _, commits := range []bool{false, true} {
+		t.Run(fmt.Sprintf("commits=%v", commits), func(t *testing.T) {
+			upstream, clone := baseRefreshRepos(t)
+			if commits {
+				commitFile(t, clone, "work.txt", "work\n")
+			}
+			if err := os.Mkdir(filepath.Join(clone, "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFileT(t, filepath.Join(clone, "x", "foo"), "untracked\n")
+			advanceUpstream(t, upstream, "x", "a file now\n")
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil || res.Outcome != gitpkg.BaseMergeConflict || !strings.HasPrefix(res.Reason, "error: ") {
+				t.Fatalf("got %+v, %v; want a stop with git's error", res, err)
+			}
+		})
+	}
+}
+
+// Cancelling while the merge is computed is a cancellation, not a conflict.
+func TestRefreshResumedBase_CancelledWhileComputingTheMerge(t *testing.T) {
+	for _, step := range []string{"merge-tree", "cat-file"} {
+		t.Run(step, func(t *testing.T) {
+			_, clone := changelogConflictRepos(t, "")
+			started := filepath.Join(t.TempDir(), "started")
+			stubGit(t, "if [ \"$1\" = "+step+" ]; then : > '"+started+"'; exec sleep 30; fi")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(started); err == nil {
+						cancel()
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+			res, err := RefreshResumedBase(ctx, clone, 42)
+			if !errors.Is(err, context.Canceled) || res.Outcome != "" {
+				t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
+			}
+		})
+	}
 }

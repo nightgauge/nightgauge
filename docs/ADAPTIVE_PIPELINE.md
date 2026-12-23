@@ -326,15 +326,20 @@ the work.
 
 A re-dispatch in the Go scheduler reuses the surviving run worktree. Before the
 first stage runs, the scheduler fetches `origin/<base>`, logs how many commits
-the branch is behind, and merges the base in place with `--autostash`, so
-uncommitted work is kept. The merge fast-forwards a branch with no commits of
-its own, so the next preserved-resume decision does not count a merge commit as
-dev work. It never rebases or pushes the branch. Conflicts only in
-`CHANGELOG.md` files are resolved as a union. Any other conflict, or (on a
-branch with commits of its own) an uncommitted file the base also changed,
-aborts the merge and ends the run `merge_conflict`, naming the files. A failed fetch is logged and the run
-continues. A pr-merge resume is skipped, because that stage brings an open PR
-up to date itself.
+the branch is behind, and merges the base. The merge commit is computed outside
+the worktree with `git merge-tree --write-tree`, then the worktree fast-forwards
+onto it with `--autostash`, so uncommitted work is kept and no merge is ever left
+in progress. This needs git 2.38 or later; with an older git the refresh of a
+branch with commits is skipped with a logged error. Commit hooks such as
+`pre-merge-commit` do not run for this merge; `post-merge` does. A branch with no
+commits of its own fast-forwards to the base itself, so the next preserved-resume
+decision does not count a merge commit as dev work. The refresh never rebases or
+pushes the branch. Conflicts only in `CHANGELOG.md` files are resolved as a
+union. Any other conflict, or (on a branch with commits of its own) an
+uncommitted file the base also changed, ends the run `merge_conflict`, naming
+the files, with the worktree untouched. A failed fetch is logged and the run
+continues. A pr-merge resume is skipped, because that stage brings an open PR up
+to date itself.
 
 A partial delivery's re-run is the exception (#4080). When the worktree is
 clean, the forge reports a merged PR whose head is exactly `HEAD`, and
@@ -359,19 +364,28 @@ stops with a reason naming the entry.
 
 A git command that fails because another git process holds `index.lock` runs
 again until the lock is released (#4345). The wait totals at most 10 seconds per
-refresh, 2 of them kept for `git merge --abort`, which needs the same lock. It
-covers the merge, the reset, the stash and its fast-forward, and staging and
-committing a resolved changelog. A lock that outlasts the wait is not a
-conflict: the refresh is skipped with an error naming the lock file, and the run
-continues on the base it had. The error also names the stash entry if work was
-already set aside. No stage may run on a half-updated tree, so the run stops
-instead, as `environment_halt`, when the lock kept a merge from being aborted or
-a blocked merge moved the uncommitted edits. The reason names the lock file and
-says where the edits are, with the `git stash apply` command when they are in
-`MERGE_AUTOSTASH`. So does a lock taken between the merge and the reapply of the
-uncommitted edits, which stay in a stash entry, and a later dispatch that finds a
-merge still open with unmerged paths or edits in `MERGE_AUTOSTASH`. The refresh never deletes the lock file. A real conflict
-is never retried.
+refresh. It covers the fast-forward onto the merge, the reset, and the stash and
+its fast-forward. A lock that outlasts the wait is not a conflict: the refresh is
+skipped with an error naming the lock file, and the run continues on the base it
+had. The error also names the stash entry if work was already set aside. The
+refresh never deletes the lock file, and a real conflict is never retried.
+
+A lock can stop `git stash push -u` after it stored the entry and deleted the
+untracked files, but before it reset the tracked edits. The refresh then finishes
+the job with `git reset --hard`, within the same wait and only when the entry was
+made on `HEAD` and holds those edits.
+
+No stage may run on a half-updated tree, so the run stops as `environment_halt`,
+with a reason that says where the edits are when that is known, when:
+
+- the lock outlasts the wait before that reset, or the entry does not match;
+- a blocked merge moved the uncommitted edits, for example into `MERGE_AUTOSTASH`,
+  which `git stash list` does not show (the reason gives the `git stash apply`
+  command);
+- the lock was taken before the edits were reapplied, which leaves them in a stash
+  entry;
+- a merge from an earlier run is still open with unmerged paths or edits in
+  `MERGE_AUTOSTASH`.
 
 The VS Code extension's `HeadlessOrchestrator` runs the same refresh through
 `nightgauge pr-stage refresh-base` (#2962), after its preserved-resume and

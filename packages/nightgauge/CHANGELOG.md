@@ -19,8 +19,11 @@ and this project adheres to
 
 - Resuming a run while another git process briefly holds the worktree's index
   lock no longer stops it with a merge conflict. The base refresh waits up to 10
-  seconds, then is skipped with a message naming the lock file. If the lock left a merge
-  unfinished, the issue is parked instead (#4345).
+  seconds, then is skipped with a message naming the lock file. It no longer leaves a
+  merge in progress. If the lock kept uncommitted edits from being fully set aside
+  or put back, or an earlier run left a merge unresolved, the issue is parked
+  instead. Refreshing a branch with commits now needs git 2.38 or later, and commit
+  hooks no longer run for that merge (#4345).
 - A green pull request that only fell behind its base is now updated and merged
   without a model session, up to three updates per run. When the base keeps
   moving, the stage says that instead of `auto-fix-exhausted` (#4362).
