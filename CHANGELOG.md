@@ -37,6 +37,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A run cancelled while its resumed worktree is fast-forwarded onto the base, or
+  while its uncommitted work is set aside first, is no longer reported as a merge
+  conflict to resolve by hand. The base refresh returns the cancellation, naming
+  the stash entry, or `MERGE_AUTOSTASH`, that holds uncommitted work (#4375).
 - **A "no longer runs `unzip -d`" criterion is no longer met while
   `unzip -o a.zip -d dir` is still in the file.** `pr-create` now looks for a
   command and its flags with arguments in between when a criterion asks for them

@@ -699,6 +699,59 @@ func TestRefreshResumedBase_CancelledDuringTheWait(t *testing.T) {
 	assertNoMergeInProgress(t, clone)
 }
 
+// A run cancelled while the tree is checked after a blocked command is a
+// cancellation, not a half-updated worktree (#4375).
+func TestRefreshResumedBase_CancelledDuringTheCheckAfterABlockedCommand(t *testing.T) {
+	for _, tc := range []struct{ command, dirtyFile string }{
+		{"merge --autostash", "mine.txt"},
+		{"stash push", "a.txt"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			upstream, clone := baseRefreshRepos(t)
+			advanceUpstream(t, upstream, "a.txt", "base\n")
+			edited := filepath.Join(clone, tc.dirtyFile)
+			writeFileT(t, edited, "uncommitted\n")
+			rigIndexLock(t, clone, "", 0)
+			lockPath := gitT(t, clone, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			indexLockGit = func(_ context.Context, _ string, args ...string) (string, error) {
+				if !strings.HasPrefix(strings.Join(args, " "), tc.command) {
+					t.Errorf("ran git %v, want only %s", args, tc.command)
+				}
+				cancel() // the check that follows starts with an ended context
+				return "fatal: Unable to create '" + lockPath + "': File exists.", errors.New("exit status 128")
+			}
+			indexLockSleep = func(c context.Context, _ time.Duration) error { return c.Err() }
+			res, err := RefreshResumedBase(ctx, clone, 42)
+			if !errors.Is(err, context.Canceled) || res.Outcome != "" {
+				t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
+			}
+			if stop := HalfUpdatedStopReason(err); stop != "" {
+				t.Fatalf("stop = %q, want none: nothing in the tree changed", stop)
+			}
+			if b, readErr := os.ReadFile(edited); readErr != nil || string(b) != "uncommitted\n" {
+				t.Fatalf("%s = %q (%v), want the edit in place", tc.dirtyFile, b, readErr)
+			}
+		})
+	}
+}
+
+// Edits left in a stash entry by a merge are reported as such even when the run
+// is cancelled before the check, not booked as a conflict (#4375).
+func TestCheckReapplied_CancelledStillNamesTheStash(t *testing.T) {
+	_, clone := baseRefreshRepos(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	out := "Applying autostash resulted in conflicts.\nYour changes are safe in the stash."
+	if autostashLeftover(out) == "" {
+		t.Fatal("the output does not read as a leftover autostash")
+	}
+	if err := (&indexLock{workdir: clone}).checkReapplied(ctx, out); !errors.Is(err, ErrHalfUpdated) {
+		t.Fatalf("err = %v, want ErrHalfUpdated", err)
+	}
+}
+
 // A cancelled refresh stops waiting at once.
 func TestIndexLockSleep_StopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
