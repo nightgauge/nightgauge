@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"regexp"
 	"slices"
@@ -13,13 +12,10 @@ import (
 )
 
 // The index lock wait (#4345): indexLockWait is shared by every command of one
-// refresh, and indexLockAbortWait is kept for `git merge --abort`, which needs
-// the same lock. Together they are the 10 s bound. Variables so tests can
-// shorten them.
+// refresh. Variables so tests can shorten them.
 var (
-	indexLockWait      = 8 * time.Second
-	indexLockAbortWait = 2 * time.Second
-	indexLockPoll      = 200 * time.Millisecond
+	indexLockWait = 10 * time.Second
+	indexLockPoll = 200 * time.Millisecond
 )
 
 // indexLockHeldLine is the line git prints when the index lock exists. Anchored
@@ -52,8 +48,9 @@ var indexLockSleep = func(ctx context.Context, d time.Duration) error {
 // indexLockGit runs the index-writing git commands. A seam for tests.
 var indexLockGit = gitCombined
 
-// ErrHalfUpdated matches a refresh error that left the worktree half updated: a
-// merge still in progress, or uncommitted edits not known to be in place.
+// ErrHalfUpdated matches a refresh error about a half-updated worktree: a merge
+// an earlier run left open with unmerged paths or autostashed edits, or
+// uncommitted edits not known to be in place.
 var ErrHalfUpdated = errors.New("the worktree is half updated onto its base")
 
 // indexLockError reports an index.lock another git process kept past the wait.
@@ -104,8 +101,8 @@ type indexLock struct {
 	// path is the absolute lock path. A linked worktree's is not under its
 	// own .git, which is a file.
 	path string
-	// left is the wait the commands still share, abortLeft the abort's reserve.
-	left, abortLeft time.Duration
+	// left is the wait the commands still share.
+	left time.Duration
 }
 
 func newIndexLock(ctx context.Context, workdir string) (*indexLock, error) {
@@ -113,7 +110,7 @@ func newIndexLock(ctx context.Context, workdir string) (*indexLock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("locate the index lock: %w", err)
 	}
-	return &indexLock{workdir: workdir, path: path, left: indexLockWait, abortLeft: indexLockAbortWait}, nil
+	return &indexLock{workdir: workdir, path: path, left: indexLockWait}, nil
 }
 
 func (l *indexLock) held(detail string, cause error) error {
@@ -130,16 +127,12 @@ func (l *indexLock) exists() bool {
 	return err == nil
 }
 
-// run runs git, again after each wait while the index lock blocks it. undo,
-// when set, runs after every blocked attempt: it clears what the attempt left
-// behind, or returns the error to stop with when a repeat is not safe. A lock
+// run runs git, again after each wait while the index lock blocks it. check,
+// when set, runs after every blocked attempt and returns the error to stop with
+// when a repeat is not safe. A lock
 // that outlasts the wait is an indexLockError; any other failure is returned as
 // git reported it, at the first attempt.
-func (l *indexLock) run(ctx context.Context, undo func(out string) error, args ...string) (string, error) {
-	return l.runWithin(ctx, []*time.Duration{&l.left}, undo, args...)
-}
-
-func (l *indexLock) runWithin(ctx context.Context, budgets []*time.Duration, undo func(out string) error, args ...string) (string, error) {
+func (l *indexLock) run(ctx context.Context, check func(out string) error, args ...string) (string, error) {
 	for {
 		out, err := indexLockGit(ctx, l.workdir, args...)
 		if err == nil {
@@ -149,12 +142,12 @@ func (l *indexLock) runWithin(ctx context.Context, budgets []*time.Duration, und
 		if !blocked {
 			return out, err
 		}
-		if undo != nil {
-			if undoErr := undo(out); undoErr != nil {
-				return out, undoErr
+		if check != nil {
+			if checkErr := check(out); checkErr != nil {
+				return out, checkErr
 			}
 		}
-		waited, waitErr := l.wait(ctx, budgets)
+		waited, waitErr := l.wait(ctx)
 		if waited {
 			continue
 		}
@@ -166,18 +159,16 @@ func (l *indexLock) runWithin(ctx context.Context, budgets []*time.Duration, und
 }
 
 // wait polls until the lock file is gone, for at least one interval, and
-// reports whether to try again. It returns false once the budgets are spent, or
-// with the context's error when ctx ends first.
-func (l *indexLock) wait(ctx context.Context, budgets []*time.Duration) (bool, error) {
-	for _, b := range budgets {
-		for *b >= indexLockPoll {
-			*b -= indexLockPoll
-			if err := indexLockSleep(ctx, indexLockPoll); err != nil {
-				return false, err
-			}
-			if !l.exists() {
-				return true, nil
-			}
+// reports whether to try again. It returns false once the shared wait is spent,
+// or with the context's error when ctx ends first.
+func (l *indexLock) wait(ctx context.Context) (bool, error) {
+	for l.left >= indexLockPoll {
+		l.left -= indexLockPoll
+		if err := indexLockSleep(ctx, indexLockPoll); err != nil {
+			return false, err
+		}
+		if !l.exists() {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -231,43 +222,7 @@ func autostashID(ctx context.Context, workdir string) string {
 	return id
 }
 
-// abortMerge aborts a merge in progress, waiting for the index lock with what
-// is left of the shared wait and then the reserve. It runs even when ctx has
-// ended, so a cancelled refresh leaves no merge behind.
-//
-// git drops MERGE_AUTOSTASH before it takes the index lock, so an abort the
-// lock blocks forgets the uncommitted edits and the next one succeeds without
-// them. The ref is put back after every failed attempt.
-func (l *indexLock) abortMerge(ctx context.Context) error {
-	ctx = context.WithoutCancel(ctx)
-	if !mergeInProgress(ctx, l.workdir) {
-		return nil
-	}
-	autostash := autostashID(ctx, l.workdir)
-	restore := func(string) error {
-		if autostash == "" {
-			return nil
-		}
-		if out, err := gitCombined(ctx, l.workdir, "update-ref", mergeAutostashRef, autostash); err != nil {
-			return fmt.Errorf("could not keep the uncommitted changes for the next abort (%s); recover them with `git stash apply %s`",
-				firstLine(out), autostash)
-		}
-		return nil
-	}
-	out, err := l.runWithin(ctx, []*time.Duration{&l.left, &l.abortLeft}, restore, "merge", "--abort")
-	if err == nil {
-		return nil
-	}
-	if !isLockError(err) {
-		err = fmt.Errorf("%w: %s", err, firstLine(out))
-	}
-	if restoreErr := restore(""); restoreErr != nil {
-		err = fmt.Errorf("%w; %v", err, restoreErr)
-	}
-	return fmt.Errorf("the base merge is still in progress in %s: %w", l.workdir, err)
-}
-
-// checkReapplied looks at a merge or merge commit that succeeded. git still
+// checkReapplied looks at a merge that succeeded. git still
 // succeeds, without naming the lock, when the lock kept it from reapplying the
 // autostash. The base changed none of those files, and a reapply that really
 // conflicts leaves unmerged paths, so without them this is no conflict.
@@ -281,24 +236,4 @@ func (l *indexLock) checkReapplied(ctx context.Context, out string) error {
 	return fmt.Errorf("%w: the base was merged but git could not reapply the uncommitted changes, "+
 		"probably because another git process held the index lock %s; "+
 		"they are the newest \"autostash\" entry in `git stash list`", ErrHalfUpdated, l.path)
-}
-
-// abortMergeOrLog aborts for a caller that stops the run whatever happens.
-func (l *indexLock) abortMergeOrLog(ctx context.Context) {
-	if err := l.abortMerge(ctx); err != nil {
-		log.Printf("resume: could not abort the base merge: %v", err)
-	}
-}
-
-// abortAfter aborts the merge a lock error interrupted. The returned error also
-// says when the lock kept the merge from being aborted.
-func (l *indexLock) abortAfter(ctx context.Context, lockErr error) error {
-	if err := l.abortMerge(ctx); err != nil {
-		var held *indexLockError
-		if errors.As(lockErr, &held) {
-			held.treeChanged = true
-		}
-		return fmt.Errorf("%w; %v", lockErr, err)
-	}
-	return lockErr
 }

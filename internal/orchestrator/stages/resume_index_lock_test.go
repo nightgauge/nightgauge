@@ -177,12 +177,12 @@ func TestRefreshResumedBase_IndexLockDuringTheMerge(t *testing.T) {
 // The real sleep, shortened, against a lock in a linked worktree, whose lock
 // file is not under the worktree's own .git.
 func TestRefreshResumedBase_IndexLockInALinkedWorktree(t *testing.T) {
-	origWait, origAbort, origPoll := indexLockWait, indexLockAbortWait, indexLockPoll
-	t.Cleanup(func() { indexLockWait, indexLockAbortWait, indexLockPoll = origWait, origAbort, origPoll })
-	if total := indexLockWait + indexLockAbortWait; total > 10*time.Second {
-		t.Fatalf("total wait %s, want at most 10s", total)
+	origWait, origPoll := indexLockWait, indexLockPoll
+	t.Cleanup(func() { indexLockWait, indexLockPoll = origWait, origPoll })
+	if indexLockWait > 10*time.Second {
+		t.Fatalf("total wait %s, want at most 10s", indexLockWait)
 	}
-	indexLockWait, indexLockAbortWait, indexLockPoll = 20*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond
+	indexLockWait, indexLockPoll = 20*time.Millisecond, 5*time.Millisecond
 
 	upstream, clone := baseRefreshRepos(t)
 	linked := filepath.Join(t.TempDir(), "linked")
@@ -201,8 +201,8 @@ func TestRefreshResumedBase_IndexLockInALinkedWorktree(t *testing.T) {
 	}
 }
 
-// A real conflict is not retried, even when an unrelated failure text or the
-// file name mentions a lock.
+// A real conflict is reported without touching the worktree or waiting,
+// whatever the file is called.
 func TestRefreshResumedBase_RealConflictIsNotRetried(t *testing.T) {
 	for _, path := range []string{"a.txt", "index.lock", "index.lock': File exists"} {
 		t.Run(path, func(t *testing.T) {
@@ -219,29 +219,12 @@ func TestRefreshResumedBase_RealConflictIsNotRetried(t *testing.T) {
 			if got := res.ConflictReason(); got != want {
 				t.Fatalf("reason = %q, want %q", got, want)
 			}
-			if n := rig.count("merge --autostash"); n != 1 || rig.waits != 0 {
-				t.Fatalf("%d merge attempts and %d waits, want 1 and 0", n, rig.waits)
+			if len(rig.calls) != 0 || rig.waits != 0 {
+				t.Fatalf("calls %q and %d waits, want the worktree left alone", rig.calls, rig.waits)
 			}
 			assertNoMergeInProgress(t, clone)
 		})
 	}
-}
-
-// git drops MERGE_AUTOSTASH before an abort takes the index lock, so an abort
-// repeated after a blocked one would lose the uncommitted edits.
-func TestRefreshResumedBase_BlockedAbortKeepsUncommittedWork(t *testing.T) {
-	upstream, clone := baseRefreshRepos(t)
-	commitFile(t, clone, "c.txt", "branch side\n")
-	writeFileT(t, filepath.Join(clone, "a.txt"), uncommittedEdit)
-	advanceUpstream(t, upstream, "c.txt", "base side\n")
-	rig := rigIndexLock(t, clone, "merge --abort", 2)
-
-	res, err := RefreshResumedBase(context.Background(), clone, 42)
-	rig.assertReleased(t, res, err, gitpkg.BaseMergeConflict)
-	if b, _ := os.ReadFile(filepath.Join(clone, "a.txt")); string(b) != uncommittedEdit {
-		t.Fatalf("a.txt = %q, want the uncommitted edit kept", b)
-	}
-	assertNoMergeInProgress(t, clone)
 }
 
 // assertStops checks that an error which left the tree half updated stops the
@@ -253,22 +236,6 @@ func assertStops(t *testing.T, r *lockRig, err error) {
 		strings.Contains(stop, "[merge-conflict]") {
 		t.Fatalf("stop = %q, want an environment halt naming %s", stop, r.path)
 	}
-}
-
-// A blocked merge whose abort is blocked for the whole wait stops the run too.
-func TestRefreshResumedBase_BlockedMergeThatCannotBeAbortedStops(t *testing.T) {
-	upstream, clone := baseRefreshRepos(t)
-	commitFile(t, clone, "work.txt", "work\n")
-	advanceUpstream(t, upstream, "blocker.txt", "landed\n")
-	rig := rigIndexLock(t, clone, "", 0)
-	failFirst("merge --autostash", func(context.Context, string, []string) (string, error) {
-		gitT(t, clone, "merge", "--no-commit", "--no-ff", "origin/main")
-		writeFileT(t, rig.path, "held")
-		return rig.lockText(), errors.New("exit status 128")
-	})
-	res, err := RefreshResumedBase(context.Background(), clone, 42)
-	rig.assertHeld(t, res, err)
-	assertStops(t, rig, err)
 }
 
 // lockText is git's output for a command the lock blocked.
@@ -332,24 +299,6 @@ func failFirst(prefix string, fake func(ctx context.Context, dir string, args []
 	}
 }
 
-// A blocked attempt that got as far as MERGE_HEAD is aborted before the repeat.
-func TestRefreshResumedBase_BlockedMergeLeftInProgressIsAborted(t *testing.T) {
-	upstream, clone := baseRefreshRepos(t)
-	commitFile(t, clone, "work.txt", "work\n")
-	advanceUpstream(t, upstream, "blocker.txt", "landed\n")
-	rig := rigIndexLock(t, clone, "", 0)
-	failFirst("merge --autostash", func(context.Context, string, []string) (string, error) {
-		gitT(t, clone, "merge", "--no-commit", "--no-ff", "origin/main")
-		return rig.lockText(), errors.New("exit status 128")
-	})
-
-	res, err := RefreshResumedBase(context.Background(), clone, 42)
-	if err != nil || res.Outcome != gitpkg.BaseMergeMerged || rig.count("merge --abort") != 1 {
-		t.Fatalf("got %+v, %v with calls %q; want merged after one abort", res, err, rig.calls)
-	}
-	assertNoMergeInProgress(t, clone)
-}
-
 // An older git's message with the lock already released is worth one more try.
 func TestRefreshResumedBase_RetriesWhenTheLockIsAlreadyGone(t *testing.T) {
 	for _, msg := range []string{"fatal: Cannot autostash", "error: could not write index"} {
@@ -368,57 +317,63 @@ func TestRefreshResumedBase_RetriesWhenTheLockIsAlreadyGone(t *testing.T) {
 	}
 }
 
-// Another process taking the lock right after a real conflict does not make the
-// conflict look like a blocked merge. When it also blocks the abort for the
-// whole wait, the conflict still stops the run and the edits stay recoverable.
-func TestRefreshResumedBase_LockTakenAfterARealConflict(t *testing.T) {
+// Command output can carry file names, and a file can be called anything: only
+// git's own line names the lock. Unmerged paths are not a blocked command.
+func TestIndexLockBlocked(t *testing.T) {
+	_, clone := baseRefreshRepos(t)
+	ctx := context.Background()
+	lock, err := newIndexLock(ctx, clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig := &lockRig{path: lock.path}
+	check := func(name, out string, blocked, certain bool) {
+		t.Helper()
+		if b, c := lock.blocked(ctx, out); b != blocked || c != certain {
+			t.Errorf("%s: blocked = %v, %v; want %v, %v", name, b, c, blocked, certain)
+		}
+	}
+	check("git names the lock", "Updating a..b\n"+rig.lockText(), true, true)
+	check("a file named like the message", "CONFLICT (content): Merge conflict in index.lock': File exists\n"+
+		"\terror: Unable to create 'x/index.lock': File exists", false, false)
+
+	writeFileT(t, rig.path, "held")
+	check("the lock exists", "error: something", true, true)
+	if err := os.Remove(rig.path); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, clone, "a.txt", "one\n")
+	gitT(t, clone, "checkout", "-q", "-b", "other", "HEAD~1")
+	commitFile(t, clone, "a.txt", "two\n")
+	if out, err := gitCombined(ctx, clone, "merge", "feat/42-thing"); err == nil {
+		t.Fatalf("merge did not conflict: %s", out)
+	}
+	writeFileT(t, rig.path, "held")
+	check("unmerged paths", "error: something", false, false)
+}
+
+// A real conflict under a lock held for the whole refresh is still that
+// conflict, found without the lock and with no merge left in progress.
+func TestRefreshResumedBase_RealConflictUnderAHeldLock(t *testing.T) {
 	upstream, clone := baseRefreshRepos(t)
 	commitFile(t, clone, "c.txt", "branch side\n")
 	writeFileT(t, filepath.Join(clone, "a.txt"), uncommittedEdit)
 	advanceUpstream(t, upstream, "c.txt", "base side\n")
 	rig := rigIndexLock(t, clone, "", 0)
-	merges := 0
-	failFirst("merge --autostash", func(ctx context.Context, dir string, args []string) (string, error) {
-		merges++
-		out, err := gitCombined(ctx, dir, args...)
-		writeFileT(t, rig.path, "held")
-		return out, err
-	})
+	writeFileT(t, rig.path, "held")
 
 	res, err := RefreshResumedBase(context.Background(), clone, 42)
-	if err != nil || res.Outcome != gitpkg.BaseMergeConflict || len(res.ConflictFiles) != 1 || res.Reason != "" {
-		t.Fatalf("got %+v, %v; want the conflict on c.txt", res, err)
+	if err != nil || rig.waits != 0 {
+		t.Fatalf("got %+v, %v after %d waits; want the conflict at once", res, err, rig.waits)
 	}
-	if merges += rig.count("merge --autostash"); merges != 1 {
-		t.Fatalf("%d merge attempts, want 1", merges)
+	const want = "[merge-conflict] resumed worktree conflicts with origin/main in c.txt — resolve the merge by hand"
+	if got := res.ConflictReason(); got != want {
+		t.Fatalf("reason = %q, want %q", got, want)
 	}
-	if err := os.Remove(rig.path); err != nil {
-		t.Fatalf("lock file: %v", err)
-	}
-	gitT(t, clone, "merge", "--abort")
 	if b, _ := os.ReadFile(filepath.Join(clone, "a.txt")); string(b) != uncommittedEdit {
 		t.Fatalf("a.txt = %q, want the uncommitted edit kept", b)
 	}
-}
-
-// An abort that fails for another reason must not forget the edits either.
-func TestRefreshResumedBase_FailedAbortKeepsTheAutostash(t *testing.T) {
-	upstream, clone := baseRefreshRepos(t)
-	commitFile(t, clone, "c.txt", "branch side\n")
-	writeFileT(t, filepath.Join(clone, "a.txt"), uncommittedEdit)
-	advanceUpstream(t, upstream, "c.txt", "base side\n")
-	rigIndexLock(t, clone, "", 0)
-	failFirst("merge --abort", func(context.Context, string, []string) (string, error) {
-		gitT(t, clone, "update-ref", "-d", "MERGE_AUTOSTASH")
-		return "fatal: something else", errors.New("exit status 128")
-	})
-	if res, err := RefreshResumedBase(context.Background(), clone, 42); err != nil || res.Outcome != gitpkg.BaseMergeConflict {
-		t.Fatalf("got %+v, %v; want the conflict", res, err)
-	}
-	gitT(t, clone, "merge", "--abort")
-	if b, _ := os.ReadFile(filepath.Join(clone, "a.txt")); string(b) != uncommittedEdit {
-		t.Fatalf("a.txt = %q, want the uncommitted edit kept", b)
-	}
+	assertNoMergeInProgress(t, clone)
 }
 
 func TestRefreshResumedBase_IndexLockDuringTheMergedHeadReset(t *testing.T) {
@@ -485,29 +440,168 @@ func TestRefreshResumedBase_IndexLockWhileSettingWorkAside(t *testing.T) {
 			})
 		}
 	}
-	// A stash push can fail after it stored its entry; an older entry with the
-	// same message must not be mistaken for it.
-	t.Run("entry already made", func(t *testing.T) {
-		clone, rig := setup(t, "", 0)
+	// git stores the entry and deletes the untracked files, then its own
+	// `reset --hard` hits the lock: the tracked edits are still in the tree.
+	halfStash := func(t *testing.T, releaseOn int) (string, *lockRig) {
+		clone, rig := setup(t, "", releaseOn)
+		writeFileT(t, filepath.Join(clone, "new.txt"), "untracked\n")
 		inner := indexLockGit
 		indexLockGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+			out, err := inner(ctx, dir, args...)
 			if args[0] != "stash" {
-				return inner(ctx, dir, args...)
+				return out, err
 			}
-			rig.calls = append(rig.calls, "stash push")
+			if err != nil {
+				t.Fatalf("stash: %v: %s", err, out)
+			}
+			writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted side\n")
+			writeFileT(t, rig.path, "held")
+			return rig.lockText(), errors.New("exit status 1")
+		}
+		return clone, rig
+	}
+	assertRecoverable := func(t *testing.T, clone string, rig *lockRig) {
+		t.Helper()
+		if n := stashes(t, clone); n != 1 || rig.count("stash push") != 1 {
+			t.Fatalf("%d entries after %d pushes, want 1 and 1", n, rig.count("stash push"))
+		}
+		if a, u := gitT(t, clone, "show", "stash@{0}:a.txt"), gitT(t, clone, "show", "stash@{0}^3:new.txt"); a != "uncommitted side" || u != "untracked" {
+			t.Fatalf("stashed a.txt = %q, new.txt = %q", a, u)
+		}
+	}
+	t.Run("interrupted after storing the entry/released", func(t *testing.T) {
+		clone, rig := halfStash(t, 2)
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		rig.assertReleased(t, res, err, gitpkg.BaseMergeSetAside)
+		if head, base := gitT(t, clone, "rev-parse", "HEAD"), gitT(t, clone, "rev-parse", "origin/main"); head != base {
+			t.Fatalf("HEAD = %s, want the base %s", head, base)
+		}
+		if st := gitT(t, clone, "status", "--porcelain"); st != "" {
+			t.Fatalf("status = %q, want clean", st)
+		}
+		assertRecoverable(t, clone, rig)
+	})
+	t.Run("interrupted after storing the entry/held", func(t *testing.T) {
+		clone, rig := halfStash(t, 0)
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		rig.assertHeld(t, res, err)
+		assertStops(t, rig, err)
+		id := gitT(t, clone, "rev-parse", "stash@{0}")
+		if res.Stash == "" || !strings.Contains(err.Error(), res.Stash) || !strings.Contains(err.Error(), "git stash apply "+id) {
+			t.Fatalf("stash %q, err %v; want the error to name the entry and %s", res.Stash, err, id)
+		}
+		assertRecoverable(t, clone, rig)
+	})
+	t.Run("interrupted after storing the entry/already reset", func(t *testing.T) {
+		clone, rig := setup(t, "", 0)
+		failFirst("stash push", func(ctx context.Context, dir string, args []string) (string, error) {
 			if out, err := gitCombined(ctx, dir, args...); err != nil {
 				t.Fatalf("stash: %v: %s", err, out)
 			}
 			return rig.lockText(), errors.New("exit status 1")
+		})
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		rig.assertReleased(t, res, err, gitpkg.BaseMergeSetAside)
+	})
+	t.Run("interrupted after storing the entry/beside another worktree's", func(t *testing.T) {
+		clone, rig := halfStash(t, 1)
+		inner := indexLockGit
+		indexLockGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+			out, err := inner(ctx, dir, args...)
+			if args[0] == "stash" { // listed first, as the newest
+				if e := os.Remove(rig.path); e != nil {
+					t.Fatal(e)
+				}
+				writeFileT(t, filepath.Join(clone, "a.txt"), "someone else's edit\n")
+				other := gitT(t, clone, "stash", "create")
+				gitT(t, clone, "stash", "store", "-m", "On feat/42-thing: "+args[len(args)-1], other)
+				writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted side\n")
+				writeFileT(t, rig.path, "held")
+			}
+			return out, err
 		}
 		res, err := RefreshResumedBase(context.Background(), clone, 42)
-		if err == nil || res.Outcome != "" || res.Stash == "" || !strings.Contains(err.Error(), res.Stash) {
-			t.Fatalf("got %+v, %v; want an error naming the entry", res, err)
-		}
-		if n := stashes(t, clone); n != 1 || rig.count("stash push") != 1 {
-			t.Fatalf("%d entries after %d pushes, want 1 and 1", n, rig.count("stash push"))
+		rig.assertReleased(t, res, err, gitpkg.BaseMergeSetAside)
+		if b := gitT(t, clone, "show", "stash@{1}:a.txt"); stashes(t, clone) != 2 || b != "uncommitted side" {
+			t.Fatalf("own entry holds %q, want this worktree's edit", b)
 		}
 	})
+	t.Run("interrupted after storing the entry/reset fails otherwise", func(t *testing.T) {
+		clone, _ := halfStash(t, 1)
+		failFirst("reset --hard", func(context.Context, string, []string) (string, error) {
+			return "fatal: disk full", errors.New("exit status 128")
+		})
+		// The lock is gone, so nothing may blame it for the failure.
+		inner := indexLockGit
+		indexLockGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+			if args[0] == "reset" {
+				_ = os.Remove(filepath.Join(clone, ".git", "index.lock"))
+			}
+			return inner(ctx, dir, args...)
+		}
+		_, err := RefreshResumedBase(context.Background(), clone, 42)
+		stop := HalfUpdatedStopReason(err)
+		if !strings.Contains(stop, "disk full") || !strings.Contains(stop, "git stash apply ") || strings.Contains(stop, "another git process") {
+			t.Fatalf("stop = %q, want git's own error and the recovery command", stop)
+		}
+	})
+	t.Run("interrupted after storing the entry/cancelled", func(t *testing.T) {
+		clone, _ := halfStash(t, 0)
+		indexLockSleep = func(context.Context, time.Duration) error { return context.Canceled }
+		_, err := RefreshResumedBase(context.Background(), clone, 42)
+		if !errors.Is(err, context.Canceled) || HalfUpdatedStopReason(err) == "" {
+			t.Fatalf("err = %v, want a stop that keeps the cancellation", err)
+		}
+	})
+	t.Run("unreadable stash list after a blocked push", func(t *testing.T) {
+		clone, rig := setup(t, "", 0)
+		failFirst("stash push", func(context.Context, string, []string) (string, error) {
+			stubGit(t, "if [ \"$1 $2\" = 'stash list' ]; then exit 128; fi")
+			return rig.lockText(), errors.New("exit status 1")
+		})
+		_, err := RefreshResumedBase(context.Background(), clone, 42)
+		assertStops(t, rig, err)
+	})
+	// Another worktree of the issue can add an entry with the same message. It
+	// does not hold these edits, so resetting would lose them.
+	for _, tc := range []struct {
+		name  string
+		store func(t *testing.T, clone string) string
+	}{
+		{"made on another commit", func(t *testing.T, clone string) string {
+			gitT(t, clone, "stash", "push", "-q")
+			gitT(t, clone, "checkout", "-q", "--detach")
+			gitT(t, clone, "commit", "-q", "--allow-empty", "-m", "same tree")
+			writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted side\n")
+			id := gitT(t, clone, "stash", "create")
+			gitT(t, clone, "checkout", "-q", "-f", "feat/42-thing")
+			gitT(t, clone, "stash", "pop", "-q")
+			return id
+		}},
+		{"with other edits", func(t *testing.T, clone string) string {
+			writeFileT(t, filepath.Join(clone, "a.txt"), "someone else's edit\n")
+			id := gitT(t, clone, "stash", "create")
+			writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted side\n")
+			return id
+		}},
+	} {
+		t.Run("same message from another worktree "+tc.name, func(t *testing.T) {
+			clone, rig := setup(t, "", 0)
+			failFirst("stash push", func(_ context.Context, _ string, args []string) (string, error) {
+				id := tc.store(t, clone)
+				gitT(t, clone, "stash", "store", "-m", "On feat/42-thing: "+args[len(args)-1], id)
+				return rig.lockText(), errors.New("exit status 1")
+			})
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if res.Outcome != "" {
+				t.Fatalf("got %+v, %v; want no outcome", res, err)
+			}
+			assertStops(t, rig, err)
+			if b, _ := os.ReadFile(filepath.Join(clone, "a.txt")); rig.count("reset") != 0 || string(b) != "uncommitted side\n" {
+				t.Fatalf("calls %q, a.txt = %q; want no reset and the edit kept", rig.calls, b)
+			}
+		})
+	}
 	// Every worktree shares the stash list: another one's entry is not ours.
 	t.Run("another worktree stashes meanwhile", func(t *testing.T) {
 		clone, rig := setup(t, "", 0)
@@ -553,70 +647,40 @@ func TestRefreshResumedBase_IndexLockDuringTheChangelogResolution(t *testing.T) 
 			t.Fatalf("a.txt = %q, want the uncommitted edit kept", b)
 		}
 	}
-	commandWaits := int(indexLockWait / indexLockPoll)
-	for _, cmd := range []string{"add", "commit"} {
-		t.Run(cmd+"/released", func(t *testing.T) {
-			clone, rig := setup(t, cmd, 1)
-			res, err := RefreshResumedBase(context.Background(), clone, 42)
-			rig.assertReleased(t, res, err, gitpkg.BaseMergeChangelogResolved)
-			assertEdit(t, clone)
-			assertNoMergeInProgress(t, clone)
-		})
-		// The lock outlasts the commands' wait but not the abort's reserve.
-		t.Run(cmd+"/released for the abort", func(t *testing.T) {
-			clone, rig := setup(t, cmd, commandWaits+2)
-			before := gitT(t, clone, "rev-parse", "HEAD")
-			res, err := RefreshResumedBase(context.Background(), clone, 42)
-			if err == nil || !strings.Contains(err.Error(), rig.path) || res.Outcome != "" {
-				t.Fatalf("got %+v, %v; want an error naming the lock", res, err)
-			}
-			if strings.Contains(err.Error(), "still in progress") {
-				t.Fatalf("err = %v, want no claim of a merge in progress", err)
-			}
-			if stop := HalfUpdatedStopReason(err); stop != "" {
-				t.Fatalf("stop = %q, want none: the tree is as found", stop)
-			}
-			if after := gitT(t, clone, "rev-parse", "HEAD"); after != before {
-				t.Fatalf("HEAD moved %s -> %s", before, after)
-			}
-			if b, _ := os.ReadFile(filepath.Join(clone, "CHANGELOG.md")); string(b) != branchSide {
-				t.Fatalf("CHANGELOG.md = %q, want the branch side restored", b)
-			}
-			assertEdit(t, clone)
-			assertNoMergeInProgress(t, clone)
-		})
-		t.Run(cmd+"/held", func(t *testing.T) {
-			clone, rig := setup(t, cmd, 0)
-			res, err := RefreshResumedBase(context.Background(), clone, 42)
-			rig.assertHeld(t, res, err)
-			if !strings.Contains(err.Error(), "the base merge is still in progress") {
-				t.Fatalf("err = %v, want it to say the merge is still in progress", err)
-			}
-			assertStops(t, rig, err)
-			// The edits survive for whoever finishes or aborts the merge.
-			if err := os.Remove(rig.path); err != nil {
-				t.Fatal(err)
-			}
-			// The next dispatch must not run on that tree either.
-			res, err = RefreshResumedBase(context.Background(), clone, 42)
-			if stop := HalfUpdatedStopReason(err); res.Outcome != "" || !strings.HasPrefix(stop, "[environment-halt] ") ||
-				!strings.Contains(stop, "MERGE_AUTOSTASH") {
-				t.Fatalf("got %+v, stop %q; want an environment halt naming MERGE_AUTOSTASH", res, stop)
-			}
-			gitT(t, clone, "merge", "--abort")
-			assertEdit(t, clone)
-		})
-	}
+	t.Run("released", func(t *testing.T) {
+		clone, rig := setup(t, "merge --autostash", 1)
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		rig.assertReleased(t, res, err, gitpkg.BaseMergeChangelogResolved)
+		assertEdit(t, clone)
+		assertNoMergeInProgress(t, clone)
+	})
+	t.Run("held", func(t *testing.T) {
+		clone, rig := setup(t, "merge --autostash", 0)
+		before := gitT(t, clone, "rev-parse", "HEAD")
+		res, err := RefreshResumedBase(context.Background(), clone, 42)
+		rig.assertHeld(t, res, err)
+		if stop := HalfUpdatedStopReason(err); stop != "" {
+			t.Fatalf("stop = %q, want none: the tree is as found", stop)
+		}
+		if after := gitT(t, clone, "rev-parse", "HEAD"); after != before {
+			t.Fatalf("HEAD moved %s -> %s", before, after)
+		}
+		if b, _ := os.ReadFile(filepath.Join(clone, "CHANGELOG.md")); string(b) != branchSide {
+			t.Fatalf("CHANGELOG.md = %q, want the branch side", b)
+		}
+		assertEdit(t, clone)
+		assertNoMergeInProgress(t, clone)
+	})
 }
 
 // Cancelling during the wait stops the refresh with a lock error that keeps the
-// cancellation, and still aborts the merge.
+// cancellation, and leaves no merge in progress.
 func TestRefreshResumedBase_CancelledDuringTheWait(t *testing.T) {
 	upstream, clone := baseRefreshRepos(t)
 	commitFile(t, clone, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n- branch entry\n")
 	advanceUpstream(t, upstream, "CHANGELOG.md",
 		"# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n- blocker entry\n")
-	rig := rigIndexLock(t, clone, "add", 1)
+	rig := rigIndexLock(t, clone, "merge --autostash", 1)
 	release := indexLockSleep
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -664,16 +728,23 @@ func TestRefreshResumedBase_OpenMergeFromAnEarlierRun(t *testing.T) {
 	upstream, clone := baseRefreshRepos(t)
 	commitFile(t, clone, "a.txt", "branch side\n")
 	advanceUpstream(t, upstream, "a.txt", "base side\n")
+	writeFileT(t, filepath.Join(clone, "CHANGELOG.md"), "uncommitted\n")
 	gitT(t, clone, "fetch", "-q", "origin")
-	if out, err := gitCombined(context.Background(), clone, "merge", "origin/main"); err == nil {
+	if out, err := gitCombined(context.Background(), clone, "merge", "--autostash", "origin/main"); err == nil {
 		t.Fatalf("merge did not conflict: %s", out)
 	}
 	_, err := RefreshResumedBase(context.Background(), clone, 42)
-	if !strings.HasPrefix(HalfUpdatedStopReason(err), "[environment-halt] ") {
-		t.Fatalf("err = %v, want a stop on the unmerged path", err)
+	stop := HalfUpdatedStopReason(err)
+	if !strings.HasPrefix(stop, "[environment-halt] ") || !strings.Contains(stop, "MERGE_AUTOSTASH") {
+		t.Fatalf("stop = %q, want a stop on the unmerged path naming MERGE_AUTOSTASH", stop)
 	}
 	writeFileT(t, filepath.Join(clone, "a.txt"), "resolved\n")
 	gitT(t, clone, "add", "a.txt")
+	_, err = RefreshResumedBase(context.Background(), clone, 42)
+	if stop := HalfUpdatedStopReason(err); !strings.Contains(stop, "MERGE_AUTOSTASH") {
+		t.Fatalf("stop = %q, want a stop while MERGE_AUTOSTASH holds edits", stop)
+	}
+	gitT(t, clone, "update-ref", "-d", "MERGE_AUTOSTASH")
 	if _, err = RefreshResumedBase(context.Background(), clone, 42); err == nil || HalfUpdatedStopReason(err) != "" {
 		t.Fatalf("err = %v, want a skip once every path is staged", err)
 	}
@@ -683,13 +754,10 @@ func TestRefreshResumedBase_OpenMergeFromAnEarlierRun(t *testing.T) {
 // the autostash reapply. Nothing conflicts, so that is not a conflict.
 func TestRefreshResumedBase_LockTakenBeforeTheAutostashReapply(t *testing.T) {
 	const changelog = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n"
-	for _, tc := range []struct{ name, hook string }{
-		{"merge", "post-merge"},
-		{"changelog commit", "post-commit"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, name := range []string{"merge", "changelog resolution"} {
+		t.Run(name, func(t *testing.T) {
 			upstream, clone := baseRefreshRepos(t)
-			if tc.hook == "post-commit" {
+			if name == "changelog resolution" {
 				commitFile(t, clone, "CHANGELOG.md", changelog+"- branch entry\n")
 				advanceUpstream(t, upstream, "CHANGELOG.md", changelog+"- blocker entry\n")
 			} else {
@@ -698,7 +766,7 @@ func TestRefreshResumedBase_LockTakenBeforeTheAutostashReapply(t *testing.T) {
 			}
 			writeFileT(t, filepath.Join(clone, "a.txt"), uncommittedEdit)
 			lock := gitT(t, clone, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
-			hook := filepath.Join(clone, ".git", "hooks", tc.hook)
+			hook := filepath.Join(clone, ".git", "hooks", "post-merge")
 			writeFileT(t, hook, "#!/bin/sh\necho held > '"+lock+"'\n")
 			if err := os.Chmod(hook, 0o755); err != nil {
 				t.Fatal(err)

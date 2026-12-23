@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,7 +38,8 @@ type BaseRefresh struct {
 	MergedPR int `json:"merged_pr,omitempty"`
 	// Stash is the message of the stash entry holding uncommitted work the
 	// refresh set aside (git.BaseMergeSetAside, #3669). It is also set, with no
-	// Outcome, when a held index lock stopped the refresh after the stash.
+	// Outcome, when a held index lock stopped the refresh after the stash, and
+	// may be set with a conflict when the fast-forward after it failed.
 	Stash string `json:"stash,omitempty"`
 	// SetAside lists every uncommitted or untracked path that was stashed.
 	SetAside []string `json:"set_aside,omitempty"`
@@ -77,8 +77,10 @@ func (r BaseRefresh) ConflictReason() string {
 // stays invisible and the run re-blocks on work that already landed.
 //
 // It fetches origin/<base>, counts how far HEAD is behind and ahead, and when
-// behind merges in place with --autostash, so uncommitted work survives
-// without touching the stash list every worktree shares. A branch with no
+// behind computes the merge outside the worktree (mergeDetached, git 2.38 or
+// later), then fast-forwards onto it with --autostash, so uncommitted work
+// survives without touching the stash list every worktree shares. No merge is
+// ever in progress in the worktree, so none can be left there. A branch with no
 // commits of its own fast-forwards: a merge commit there would read as one
 // commit of work to ResolvePreservedResume and skip planning and dev on the
 // next dispatch. It never rebases and never pushes the branch (#2699).
@@ -95,25 +97,21 @@ func (r BaseRefresh) ConflictReason() string {
 // setAside. A branch with commits still stops on such an overlap.
 //
 // Conflicts confined to CHANGELOG.md files are resolved as a union
-// (git.ResolveChangelogUnion, #2560). Any other conflict aborts the merge,
-// which restores HEAD and the autostashed edits, and returns
-// git.BaseMergeConflict naming the files.
+// (git.ResolveChangelogUnion, #2560). Any other conflict returns
+// git.BaseMergeConflict naming the files, with the worktree untouched.
 //
 // A command that fails because another git process holds the index lock runs
 // again until the lock is released, for at most 10 s over the whole refresh
 // (#4345); see indexLock. A lock that outlasts the wait is an error naming the
-// lock file, never a conflict. If it blocks only the abort of a real conflict,
-// that conflict is still what is returned, with the merge left in progress and
-// logged.
+// lock file, never a conflict.
 //
 // An error means the refresh could not be done (no branch, another issue's
-// branch, a failed fetch, a held index lock) and Outcome is empty. The tree is
-// then as it was found, except where the text of a lock error says otherwise:
-// uncommitted work in a stash entry or in MERGE_AUTOSTASH, which stops the
-// refresh without a further wait, or a merge the lock kept from being aborted.
-// A merge such a refresh left open is an error of the same kind next time.
-// Callers must stop the run when HalfUpdatedStopReason(err) is not empty: no stage may
-// run on such a tree.
+// branch, a failed fetch, a merge git could not compute, a held index lock) and
+// Outcome is empty. The tree is then as it was found, or clean with its work in
+// the stash entry Stash names, unless the error matches ErrHalfUpdated: a held
+// lock kept uncommitted work from being fully set aside or put back, or an
+// earlier run left a merge open with unmerged paths or autostashed edits. Callers must stop the run when
+// HalfUpdatedStopReason(err) is not empty: no stage may run on such a tree.
 func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (BaseRefresh, error) {
 	res := BaseRefresh{Base: recordedBaseBranch(workdir, issueNumber)}
 	branch, err := gitOutput(ctx, workdir, "symbolic-ref", "--short", "HEAD")
@@ -173,77 +171,44 @@ func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (B
 		return stopped(res, "uncommitted changes touch files the base also changed"), nil
 	}
 
-	msg := fmt.Sprintf("Merge %s into %s", remote, branch)
-	args := []string{"merge", "--autostash", "--no-edit", "-m", msg, remote}
-	if res.Ahead == 0 {
-		args = []string{"merge", "--autostash", "--ff-only", remote}
-	}
-	out, mergeErr := lock.run(ctx, func(out string) error {
-		if err := lock.abortMerge(ctx); err != nil {
-			return lock.heldChanged(err.Error())
-		}
-		return lock.checkEdits(ctx, before, out)
-	}, args...)
-	if isLockError(mergeErr) {
-		return res, mergeErr
-	}
-	if mergeErr == nil {
-		if err := lock.checkReapplied(ctx, out); err != nil {
-			return res, err
-		}
-		if why := autostashLeftover(out); why != "" {
-			return stopped(res, why), nil
-		}
-		res.Outcome = gitpkg.BaseMergeMerged
-		return res, nil
-	}
-
-	conflicts, err := unmergedPaths(ctx, workdir)
-	if err != nil || len(conflicts) == 0 {
-		lock.abortMergeOrLog(ctx)
+	// A branch with no commits fast-forwards to the base itself.
+	ffArgs := []string{"merge", "--autostash", "--ff-only"}
+	target := remote
+	var resolved []string
+	if res.Ahead > 0 {
+		merge, err := mergeDetached(ctx, workdir, remote, fmt.Sprintf("Merge %s into %s", remote, branch))
 		if err != nil {
-			return res, fmt.Errorf("list conflicts: %w", err)
-		}
-		return stopped(res, firstLine(out)), nil
-	}
-	for _, p := range conflicts {
-		if filepath.Base(p) != "CHANGELOG.md" {
-			lock.abortMergeOrLog(ctx)
-			res.ConflictFiles = conflicts
-			res.Outcome = gitpkg.BaseMergeConflict
-			return res, nil
-		}
-	}
-	for _, p := range conflicts {
-		if err := resolveChangelog(ctx, lock, workdir, p); err != nil {
-			if isLockError(err) {
-				return res, lock.abortAfter(ctx, err)
-			}
-			lock.abortMergeOrLog(ctx)
-			res.ConflictFiles = conflicts
-			res.Outcome = gitpkg.BaseMergeConflict
-			res.Reason = err.Error()
-			return res, nil
-		}
-	}
-	out, err = lock.run(ctx, nil, "commit", "--no-edit", "-m", msg)
-	if isLockError(err) {
-		return res, lock.abortAfter(ctx, err)
-	}
-	if err == nil {
-		if err := lock.checkReapplied(ctx, out); err != nil {
 			return res, err
 		}
+		if merge.commit == "" {
+			res.ConflictFiles = merge.conflicts
+			return stopped(res, merge.reason), nil
+		}
+		target, resolved = merge.commit, merge.conflicts
+		// mergeDetached checked the base's signature. The merge commit is the
+		// refresh's own, and unsigned unless commit.gpgsign is set.
+		ffArgs = append(ffArgs, "--no-verify-signatures")
 	}
-	res.ConflictFiles = conflicts
+	out, err := lock.run(ctx, func(out string) error {
+		return lock.checkEdits(ctx, before, out)
+	}, append(ffArgs, target)...)
+	if isLockError(err) {
+		return res, err
+	}
 	if err != nil {
-		lock.abortMergeOrLog(ctx)
-		return stopped(res, firstLine(out)), nil
+		return stopped(res, failureLine(out)), nil
 	}
+	if err := lock.checkReapplied(ctx, out); err != nil {
+		return res, err
+	}
+	res.ConflictFiles = resolved
 	if why := autostashLeftover(out); why != "" {
 		return stopped(res, why), nil
 	}
-	res.Outcome = gitpkg.BaseMergeChangelogResolved
+	res.Outcome = gitpkg.BaseMergeMerged
+	if len(resolved) > 0 {
+		res.Outcome = gitpkg.BaseMergeChangelogResolved
+	}
 	return res, nil
 }
 
@@ -356,6 +321,10 @@ func resetMergedHead(ctx context.Context, lock *indexLock, workdir, branch, remo
 // it. A failed stash leaves the tree as found; a failed fast-forward after the
 // stash stops the run with a reason naming the entry. An index lock that
 // outlasts the wait is an error instead, naming the entry if one was made.
+//
+// The lock can also stop `git stash push -u` halfway: it stores the entry and
+// deletes the untracked files before its own `git reset --hard` needs the lock.
+// finishStash then does that reset (#4345).
 func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber int, res BaseRefresh, remote string, now time.Time) (BaseRefresh, error) {
 	paths, err := dirtyPaths(ctx, workdir)
 	if err != nil {
@@ -369,19 +338,29 @@ func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber 
 	}
 	// The stash list is shared by every worktree and the message carries only
 	// the date, so a new commit ID, not the text, shows this stash was made.
+	var made []string
 	out, err := lock.run(ctx, func(string) error {
 		after, err := stashEntries(ctx, workdir, msg)
 		if err != nil {
-			return lock.held(fmt.Sprintf("uncommitted work may already be stashed as %q: cannot list stash entries: %v", msg, err), nil)
+			return lock.heldChanged(fmt.Sprintf("uncommitted work may already be stashed as %q: cannot list stash entries: %v", msg, err))
 		}
 		for _, id := range after {
 			if !slices.Contains(before, id) {
-				res.Stash = msg
-				return lock.held(fmt.Sprintf("uncommitted work was already stashed as %q", msg), nil)
+				made = append(made, id)
 			}
+		}
+		if len(made) > 0 {
+			return errStashStored
 		}
 		return nil
 	}, "stash", "push", "-u", "-m", msg)
+	if errors.Is(err, errStashStored) {
+		res.Stash = msg
+		if err := finishStash(ctx, lock, workdir, msg, made); err != nil {
+			return res, err
+		}
+		err = nil
+	}
 	if isLockError(err) {
 		return res, err
 	}
@@ -395,7 +374,7 @@ func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber 
 	}
 	if err != nil {
 		return stopped(res, fmt.Sprintf("uncommitted work was stashed as %q but the fast-forward failed: %s",
-			msg, firstLine(out))), nil
+			msg, failureLine(out))), nil
 	}
 	res.Outcome = gitpkg.BaseMergeSetAside
 	res.Stash = msg
@@ -403,6 +382,69 @@ func setAside(ctx context.Context, lock *indexLock, workdir string, issueNumber 
 	log.Printf("#%d: set aside uncommitted work in stash %q before refreshing onto %s: %s",
 		issueNumber, msg, remote, strings.Join(paths, ", "))
 	return res, nil
+}
+
+// errStashStored ends the stash push retries once the entry exists: a repeat
+// would stash again.
+var errStashStored = errors.New("the stash entry is already stored")
+
+// finishStash completes a stash push the index lock stopped after it stored one
+// of the new entries made. The reset discards tracked edits, so it runs only
+// when an entry is known to hold them. Every error matches ErrHalfUpdated,
+// because the tree is then only partly set aside.
+func finishStash(ctx context.Context, lock *indexLock, workdir, msg string, made []string) error {
+	id := ""
+	for _, candidate := range made {
+		holds, err := stashHoldsTree(ctx, workdir, candidate)
+		if err != nil {
+			return fmt.Errorf("%w: the index lock %s interrupted a stash and its entry %q could not be checked: %w; "+
+				"compare it with `git stash show -p %s`", ErrHalfUpdated, lock.path, msg, err, candidate)
+		}
+		if holds {
+			id = candidate
+			break
+		}
+	}
+	if id == "" {
+		return lock.heldChanged(fmt.Sprintf("a new stash entry %q does not match this worktree, "+
+			"so its uncommitted work may be only partly stashed; compare it with `git stash show -p %s`", msg, made[0]))
+	}
+	out, err := lock.run(ctx, nil, "reset", "--hard", "HEAD")
+	if err == nil {
+		return nil
+	}
+	advice := fmt.Sprintf("uncommitted work was stashed as %q but the tracked edits could not be reset; "+
+		"run `git reset --hard`, then recover the work with `git stash apply %s`", msg, id)
+	var held *indexLockError
+	if errors.As(err, &held) {
+		held.detail, held.treeChanged = advice, true
+		return held
+	}
+	return fmt.Errorf("%w: %s: %w: %s", ErrHalfUpdated, advice, err, failureLine(out))
+}
+
+// stashHoldsTree reports whether stash entry id was made on HEAD and resetting
+// the tracked files loses nothing: they are either still what the entry holds,
+// or already reset. Another worktree can add an entry with the same message.
+func stashHoldsTree(ctx context.Context, workdir, id string) (bool, error) {
+	head, err := gitOutput(ctx, workdir, "rev-parse", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	parent, err := gitOutput(ctx, workdir, "rev-parse", id+"^1")
+	if err != nil || parent != head {
+		return false, err
+	}
+	for _, commit := range []string{id, "HEAD"} {
+		_, err := gitOutput(ctx, workdir, "diff", "--quiet", "--ignore-submodules", commit, "--")
+		if err == nil {
+			return true, nil
+		}
+		if !exitedWith(err, 1) { // 1 means the trees differ
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // stashEntries lists the commit IDs of the stash entries carrying msg.
@@ -420,7 +462,7 @@ func stashEntries(ctx context.Context, workdir, msg string) ([]string, error) {
 	return ids, nil
 }
 
-// stopped books a merge git refused without naming a conflicted path.
+// stopped books a refresh that has to stop the run, with git's reason if any.
 func stopped(res BaseRefresh, why string) BaseRefresh {
 	res.Outcome = gitpkg.BaseMergeConflict
 	res.Reason = why
@@ -545,27 +587,6 @@ func unmergedPaths(ctx context.Context, workdir string) ([]string, error) {
 	return paths, nil
 }
 
-func resolveChangelog(ctx context.Context, lock *indexLock, workdir, rel string) error {
-	path := filepath.Join(workdir, rel)
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", rel, err)
-	}
-	merged, err := gitpkg.ResolveChangelogUnion(content)
-	if err != nil {
-		return fmt.Errorf("%s: %w", rel, err)
-	}
-	if err := os.WriteFile(path, merged, 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", rel, err)
-	}
-	if out, err := lock.run(ctx, nil, "add", "--", rel); isLockError(err) {
-		return fmt.Errorf("stage %s: %w", rel, err)
-	} else if err != nil {
-		return fmt.Errorf("stage %s: %v: %s", rel, err, firstLine(out))
-	}
-	return nil
-}
-
 func revCount(ctx context.Context, workdir, rng string) (int, error) {
 	out, err := gitOutput(ctx, workdir, "rev-list", "--count", rng)
 	if err != nil {
@@ -583,6 +604,17 @@ func gitCombined(ctx context.Context, workdir string, args ...string) (string, e
 	cmd.Dir = workdir
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+// failureLine is git's first error line. A failed fast-forward prints its
+// progress ("Updating a..b") before the error.
+func failureLine(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "error: ") || strings.HasPrefix(line, "fatal: ") {
+			return line
+		}
+	}
+	return firstLine(out)
 }
 
 func firstLine(s string) string {

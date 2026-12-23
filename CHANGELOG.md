@@ -41,9 +41,13 @@ changelog, and the release workflow refuses a tag that does not.
   conflict.** When another git process holds `index.lock` while a resumed
   worktree is brought up to date, the refresh waits up to 10 seconds in total
   and tries again. If the lock is still held, the refresh is skipped with an
-  error naming the lock file and the run continues, unless the lock left a merge
-  unfinished: then the issue is parked as `environment_halt`. An abort that the
-  lock blocked also no longer loses uncommitted edits. With git 2.56, whose
+  error naming the lock file and the run continues. The base merge is now
+  computed outside the worktree, so a lock can no longer leave a merge in
+  progress; this needs git 2.38 or later, and commit hooks do not run for it. A
+  stash that the lock interrupted halfway is completed, and the issue is parked
+  as `environment_halt` only when uncommitted edits could not be fully set aside
+  or put back, or an earlier run left a merge open with unmerged paths or
+  autostashed edits. With git 2.56, whose
   message changed, a refresh that left uncommitted edits in a stash entry is no
   longer reported as a clean merge (#4345).
 - **A green pull request that fell behind its base no longer needs a model

@@ -795,8 +795,10 @@ stage, and the rule table classifies the marker as `environment_halt`, above
 the `subagent_crash` fallback.
 
 The resumed-worktree base refresh stamps the same marker when a held git index
-lock leaves the worktree half updated (#4345). Finish or abort the merge named in
-the reason once the lock is gone.
+lock leaves uncommitted edits only partly set aside or put back, or when it finds
+a merge an earlier run left open with unmerged paths or autostashed edits (#4345).
+Once the lock is gone, follow the recovery command in the reason. If it gives
+none, look for the edits in `git stash list` and `git show MERGE_AUTOSTASH`.
 
 The kind parks (`TerminalKindParks`). There is no model escalation and no
 retry. The issue is not charged a lifetime failure, the cascade breaker gets
