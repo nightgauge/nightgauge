@@ -52,7 +52,7 @@ func TestSkillOverlays_KeyValidity(t *testing.T) {
 		{"deprecated", "_shared/_overlays/claude-opus-4-7.md", "deprecated", true},
 		{"typo", "_shared/_overlays/anthropc.md", "typo", true},
 		{"provider", "_shared/_overlays/xai.md", "", false},
-		{"live id", "_shared/_overlays/claude-opus-5-5.md", "", false},
+		{"live id", "_shared/_overlays/claude-opus-5-6.md", "", false},
 		{"host ok", "_shared/_overlays/hosts/opencode.md", "", false},
 		{"host bad", "_shared/_overlays/hosts/vscodium.md", "not a known adapter", true},
 	}
@@ -213,9 +213,9 @@ func TestSkillOverlays_WorkingTreeIsClean(t *testing.T) {
 
 func TestSkillOverlays_MoreFactAndPurityPatterns(t *testing.T) {
 	root := t.TempDir()
-	// claude-opus-5-5: effort_default low, thinking cannot be disabled.
-	writeOverlayFile(t, root, "_shared/_overlays/claude-opus-5-5.md",
-		"The default effort is low.\nThinking cannot be disabled.\nUse low effort for lookups.\n")
+	// claude-opus-5-6: effort_default medium, thinking cannot be disabled.
+	writeOverlayFile(t, root, "_shared/_overlays/claude-opus-5-6.md",
+		"The default effort is medium.\nThinking cannot be disabled.\nUse low effort for lookups.\n")
 	// Provider key covers its live models: grok-4.6 effort_default high.
 	writeOverlayFile(t, root, "_shared/_overlays/xai.md", "Effort defaults to high.\n")
 	writeOverlayFile(t, root, "nightgauge-pr-merge/SKILL.md",

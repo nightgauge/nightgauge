@@ -3,6 +3,8 @@ package routing
 import (
 	"fmt"
 	"strings"
+
+	"github.com/nightgauge/nightgauge/internal/models"
 )
 
 // exclusions.go — `model_routing.excluded_models` / `excluded_efforts` (#2063).
@@ -53,10 +55,11 @@ func (e Exclusions) allowedEfforts(supported []string) []string {
 // ResolveExclusions reads the workspace's exclusion lists. Every read failure
 // is "nothing excluded", the same fail-open rule as resolveMaxModel: config
 // load validates the lists, so a value that reaches here unreadable has
-// already been rejected where an operator sees it.
+// already been rejected where an operator sees it. An excluded model's
+// successors are excluded with it (models.WithSuccessors).
 func ResolveExclusions(workspaceRoot string) Exclusions {
 	mr := readModelRouting(workspaceRoot)
-	return Exclusions{Models: trimAll(mr.ExcludedModels), Efforts: trimAll(mr.ExcludedEfforts)}
+	return Exclusions{Models: models.WithSuccessors(trimAll(mr.ExcludedModels)), Efforts: trimAll(mr.ExcludedEfforts)}
 }
 
 func trimAll(in []string) []string {

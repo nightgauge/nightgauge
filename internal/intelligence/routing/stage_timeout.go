@@ -60,6 +60,14 @@ const (
 // change is a strict relaxation for the long stages and a no-op elsewhere.
 const defaultStageTimeout = 30 * time.Minute
 
+// The model scales stageTimeoutModelScale returns. MaxStageTimeout bounds every
+// model with maxModelTimeoutScale, so a new, larger scale must raise it.
+const (
+	fableTimeoutScale    = 2.0
+	opusTimeoutScale     = 1.5
+	maxModelTimeoutScale = fableTimeoutScale
+)
+
 // stageTimeoutModelScale returns the multiplier applied to a stage's base
 // ceiling for the resolved model tier. The pricier, longer-horizon reasoning
 // tiers get proportionally more head-room so the deadline never truncates the
@@ -86,9 +94,9 @@ func stageTimeoutModelScale(model string) float64 {
 	m := strings.ToLower(model)
 	switch {
 	case strings.Contains(m, "fable"):
-		return 2.0
+		return fableTimeoutScale
 	case strings.Contains(m, "opus"):
-		return 1.5
+		return opusTimeoutScale
 	default:
 		return 1.0
 	}
@@ -142,33 +150,80 @@ func ResolveStageTimeoutLocal(stage, adapter, model string, declaredLocal bool) 
 	if override, ok := stageTimeoutEnvOverride(stage); ok {
 		return override
 	}
-	base, ok := stageTimeoutBase[stage]
-	if !ok {
-		base = defaultStageTimeout
-	}
+	base := stageBaseTimeout(stage)
 	if adapter == openCodeAdapterName {
 		if provider, _, _ := models.ParseOpenCodeModel(model); declaredLocal || models.IsLocalProvider(provider) {
-			d := time.Duration(float64(base) * openCodeLocalTimeoutFactor)
-			if d > openCodeLocalTimeoutCap {
-				d = openCodeLocalTimeoutCap
-			}
-			return d
+			return openCodeLocalTimeout(base)
 		}
 	}
 	return time.Duration(float64(base) * stageTimeoutModelScale(model))
 }
 
+// MaxStageTimeout is the largest deadline ResolveStageTimeoutLocal can return
+// for stage, whatever the adapter and model: the operator's override when one is
+// set, otherwise the wider of the largest model scale and the OpenCode local
+// head-room. A provider-key grant's expiry is built on it (#4240).
+func MaxStageTimeout(stage string) time.Duration {
+	if override, ok := stageTimeoutEnvOverride(stage); ok {
+		return override
+	}
+	return maxUnoverriddenTimeout(stageBaseTimeout(stage))
+}
+
+// LargestStageTimeout is the largest MaxStageTimeout of any stage. Every valid
+// override in the environment counts, listed stage or not, because a stage name
+// comes from the caller. An override below a stage's own ceiling does not lower
+// it: an earlier daemon may have run without that override.
+func LargestStageTimeout() time.Duration {
+	largest := maxUnoverriddenTimeout(defaultStageTimeout)
+	for _, base := range stageTimeoutBase {
+		largest = max(largest, maxUnoverriddenTimeout(base))
+	}
+	for _, kv := range os.Environ() {
+		key, raw, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(key, stageTimeoutEnvPrefix) {
+			continue
+		}
+		if override, ok := parseStageTimeoutMinutes(raw); ok {
+			largest = max(largest, override)
+		}
+	}
+	return largest
+}
+
+func stageBaseTimeout(stage string) time.Duration {
+	if base, ok := stageTimeoutBase[stage]; ok {
+		return base
+	}
+	return defaultStageTimeout
+}
+
+func openCodeLocalTimeout(base time.Duration) time.Duration {
+	return min(time.Duration(float64(base)*openCodeLocalTimeoutFactor), openCodeLocalTimeoutCap)
+}
+
+func maxUnoverriddenTimeout(base time.Duration) time.Duration {
+	return max(time.Duration(float64(base)*maxModelTimeoutScale), openCodeLocalTimeout(base))
+}
+
+// stageTimeoutEnvPrefix precedes the stage name in an override variable.
+const stageTimeoutEnvPrefix = "NIGHTGAUGE_STAGE_TIMEOUT_"
+
+// maxStageTimeoutMinutes (one year) caps an override, so a mistyped one cannot
+// overflow time.Duration into a deadline in the past.
+const maxStageTimeoutMinutes = 365 * 24 * 60
+
 // stageTimeoutEnvOverride reads NIGHTGAUGE_STAGE_TIMEOUT_<STAGE> (in minutes)
 // and returns the parsed duration when present and valid (> 0).
 func stageTimeoutEnvOverride(stage string) (time.Duration, bool) {
-	key := "NIGHTGAUGE_STAGE_TIMEOUT_" + strings.ToUpper(strings.ReplaceAll(stage, "-", "_"))
-	raw := os.Getenv(key)
-	if raw == "" {
-		return 0, false
-	}
+	key := stageTimeoutEnvPrefix + strings.ToUpper(strings.ReplaceAll(stage, "-", "_"))
+	return parseStageTimeoutMinutes(os.Getenv(key))
+}
+
+func parseStageTimeoutMinutes(raw string) (time.Duration, bool) {
 	mins, err := strconv.Atoi(raw)
 	if err != nil || mins <= 0 {
 		return 0, false
 	}
-	return time.Duration(mins) * time.Minute, true
+	return time.Duration(min(mins, maxStageTimeoutMinutes)) * time.Minute, true
 }

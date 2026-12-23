@@ -9,16 +9,25 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Every request the extension sends directly to the platform now carries its
+  version in `X-Nightgauge-Client-Version` and `vscode` in
+  `X-Nightgauge-Client-Kind` (#4329, #4330).
+
 ### Fixed
 
-- **A merge-queue job named after a refusal token no longer changes how the
-  refusal is routed.** The extension decides whether to run `pr-stage recover`
-  from the refusal's text before the first quoted job or step name (#4288).
+- A stage that the extension retries after an API error no longer counts the
+  retry's cost twice against a stored provider key's budget. Each attempt now
+  books only its own cost (#4239).
 
-- **A resumed run no longer stops on work an earlier run left uncommitted.**
-  When the branch has no commits of its own, the base refresh stashes the
-  overlapping uncommitted work (find it with `git stash list`), logs the stash
-  and the paths, and the run continues (#3669).
+## [0.8.14] - 2026-12-21
+
+### Added
+
+- Costs, efforts and skill guidance now match the models the Claude CLI runs:
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. `excluded_models` also covers
+  the models that replace a listed one (#4315).
 
 ### Changed
 
@@ -30,6 +39,26 @@ and this project adheres to
 - **A timed-out IPC call now stops its Go handler too.** When an extension call
   times out, the extension sends the same `ipc.cancel`, so the backend stops the
   handler instead of running it to completion (#4167).
+
+### Fixed
+
+- **A merge-queue job named after a refusal token no longer changes how the
+  refusal is routed.** The extension decides whether to run `pr-stage recover`
+  from the refusal's text before the first quoted job or step name (#4288).
+
+- **A resumed run no longer stops on work an earlier run left uncommitted.**
+  When the branch has no commits of its own, the base refresh stashes the
+  overlapping uncommitted work (find it with `git stash list`), logs the stash
+  and the paths, and the run continues (#3669).
+- **An OpenCode stage can authenticate with the credentials the operator's
+  config references.** The extension no longer strips them before the run
+  config exists; `nightgauge opencode config` decides which credentials the
+  `opencode` child keeps (#3416).
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
 
 ## [0.8.13] - 2026-12-16
 

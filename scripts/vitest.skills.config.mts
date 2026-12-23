@@ -17,5 +17,9 @@ export default {
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node",
     globals: false,
+    // These specs run shipped shell blocks against real git clones, dozens of
+    // processes per test: 1 s alone, over vitest's 5 s default under the full
+    // gate's parallel load. Same bound as packages/nightgauge/vitest.config.ts.
+    testTimeout: 15_000,
   },
 };

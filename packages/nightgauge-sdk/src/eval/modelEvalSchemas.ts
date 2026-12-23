@@ -352,8 +352,8 @@ export const ModelDescriptorSchema = z
      *
      * - a **non-empty** array — the model takes an effort parameter, at
      *   exactly these levels;
-     * - **`[]`** — the model has NO effort axis. Haiku has no extended
-     *   thinking, so there is no level to request. This is a declaration, not
+     * - **`[]`** — the model has NO effort axis. Haiku 4.5 rejects the
+     *   parameter, so there is no level to request. This is a declaration, not
      *   missing data, and it is what suppresses `--effort` at the dispatch
      *   boundary.
      *
@@ -372,6 +372,12 @@ export const ModelDescriptorSchema = z
     deprecated: z.boolean().optional(),
     /** For deprecated models, the current id callers should migrate to. */
     replacement: z.string().min(1).optional(),
+    /**
+     * The id a band dispatches through the opencode adapter in this model's
+     * place, while OpenCode's pinned models catalog does not list this one
+     * (ADR-022 § 17). Absent when the catalog lists it.
+     */
+    opencode_fallback: z.string().min(1).optional(),
     /** Provider-recommended default for its strongest band (UI ordering hint). */
     recommended: z.boolean().optional(),
     /** Research-preview model — excluded from default catalog/UI listings. */

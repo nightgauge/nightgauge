@@ -30,6 +30,7 @@ import type {
   IHealthChecker,
   OfflineManagerConfig,
 } from "./types";
+import { clientHeaders } from "./clientHeaders";
 import { isRefusalStatus, isSignInRefusal } from "./signInRefusal";
 
 /** Outcome of one health check. */
@@ -250,11 +251,11 @@ export class OfflineManager implements vscode.Disposable {
     const onSuperseded = (): void => controller.abort();
     superseded.addEventListener("abort", onSuperseded, { once: true });
     try {
-      const init: RequestInit = { signal: controller.signal };
+      const headers = clientHeaders();
       if (credential) {
-        init.headers = { Authorization: `Bearer ${credential}` };
+        headers.Authorization = `Bearer ${credential}`;
       }
-      const res = await fetch(url, init);
+      const res = await fetch(url, { headers, signal: controller.signal });
       if (res.ok) return "ok";
       return isRefusalStatus(res.status) ? "refused" : "unreachable";
     } catch {

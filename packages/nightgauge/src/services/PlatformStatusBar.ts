@@ -14,6 +14,7 @@
  */
 
 import * as vscode from "vscode";
+import { clientHeaders } from "../platform/clientHeaders";
 
 /** Platform connectivity state */
 export type PlatformConnectionState = "connected" | "degraded" | "offline" | "disabled";
@@ -154,7 +155,7 @@ export class PlatformStatusBar implements vscode.Disposable {
 
       let response: Response;
       try {
-        response = await fetch(url, { signal: controller.signal });
+        response = await fetch(url, { headers: clientHeaders(), signal: controller.signal });
       } finally {
         clearTimeout(timeoutId);
       }

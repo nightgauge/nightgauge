@@ -241,6 +241,7 @@
         "NEON_AI_GATEWAY_TOKEN",
         "NEOSMITH_API_KEY",
         "NEURALWATT_API_KEY",
+        "NIGHTGAUGE_MCP_FIXTURE_TOKEN",
         "NODECODE_API_KEY",
         "NOKEEP_API_KEY",
         "NOVA_API_KEY",

@@ -955,6 +955,7 @@ export {
   assertTransportRatesCarryProvenance,
   activeModels,
   getModelDescriptor,
+  withSuccessors,
   resolveModelForAdapter,
   providerForAdapter,
   providerFor,
@@ -1173,6 +1174,7 @@ export {
 // Audit Trail (Issue #1581)
 export {
   AuditEventClient,
+  type AuditEventClientOptions,
   AuditActionSchema,
   AuditEventSchema,
   AuditConfigSchema,

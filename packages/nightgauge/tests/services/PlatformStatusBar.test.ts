@@ -24,6 +24,7 @@ vi.mock("vscode", () => ({
 }));
 
 import * as vscode from "vscode";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import { PlatformStatusBar } from "../../src/services/PlatformStatusBar";
 
 describe("PlatformStatusBar", () => {
@@ -62,6 +63,7 @@ describe("PlatformStatusBar", () => {
   });
 
   afterEach(() => {
+    setClientVersion(undefined);
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -85,6 +87,24 @@ describe("PlatformStatusBar", () => {
     const bar = new PlatformStatusBar({ enabled: false });
     bar.start();
     expect(bar.getState()).toBe("disabled");
+    bar.dispose();
+  });
+
+  it("sends the client version and kind on the health check (#4329)", async () => {
+    setClientVersion("9.8.7");
+    const bar = new PlatformStatusBar({ enabled: true, apiUrl: "https://api.example.com" });
+    bar.start();
+    await vi.advanceTimersByTimeAsync(6000);
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      "https://api.example.com/health",
+      expect.objectContaining({
+        headers: {
+          "X-Nightgauge-Client-Version": "9.8.7",
+          "X-Nightgauge-Client-Kind": "vscode",
+        },
+      })
+    );
     bar.dispose();
   });
 

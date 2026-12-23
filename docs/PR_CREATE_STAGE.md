@@ -362,6 +362,18 @@ A missing token is `unmet` only when the clause names a diffed file. With no
 diffed file named, the clause is skipped, because it may be about something
 the diff does not hold.
 
+A span made of one command word and one or more flags (`unzip -d`) is also
+matched with arguments in between (#3901): `unzip -o /tmp/a.zip -d dir` holds
+it, because the command word and, later on the same line, each flag appear as
+separate words, in any flag order. A flag written with a value counts
+(`--depth=1` holds `git --depth`). A `|`, `;` or `&&` ends the command, so
+`unzip a.zip && tar -d x` does not hold it. The rule reads words, not shell
+syntax: a comment that holds the words counts, and a separator inside a quoted
+argument also ends the command. It is tried only after the literal match fails,
+and never for a removal, a kept-text check or a clause with a negative (such
+as "no", "not", "never", "without", "stops", "instead of"). A span with two command words
+(`git grep -l`) is always matched literally.
+
 A `name: value` span on a Go file is also matched as a composite-literal
 field (#3424): it is met when an added line sets field `name` to `value`,
 keyed (`name: value`) or positional, the position taken from the struct
@@ -370,17 +382,19 @@ the elided element types of slice, array and map literals, and named types
 declared in the same file resolve. When a positional literal on an added line
 has a type declared elsewhere, or the file cannot be read or parsed, the span
 is `❔ not verifiable`, never `❌ unmet`. A resolved field set to another value
-stays unmet. A YAML file keeps its key-path rule. Any other file (Markdown,
-JSON, TypeScript) is matched as text and carries no field order, so a span
-only such files could answer is `❔ not verifiable` when the text is absent,
-never `❌ unmet`. Only the files the criterion names decide this: an
-unrelated changed Go file never turns it into `❌ unmet`, and a file the diff
-deletes counts as deciding, since it cannot set the field. A field span is a Go
-identifier, a colon, whitespace, then a value: a span containing `://` or a
-colon with no whitespace after it (`https://x.io/a`, `localhost:8080`) is no
-field span and keeps the text-match verdict, so a missing one stays unmet. A
-span the Go matcher does not read as one literal value (`On: a:b`) is judged
-in a named Go file by its text.
+stays unmet. A YAML file keeps its key-path rule: a dotted key
+(`pr.ci_check_timeout: 3600`) is resolved as nested mapping keys, the first at
+any depth and each later one directly under it, and a key that itself contains
+dots still matches (#4340). Any other file (Markdown, JSON, TypeScript) is
+matched as text and carries no field order, so a span only such files could
+answer is `❔ not verifiable` when the text is absent, never `❌ unmet`. Only the
+files the criterion names decide this: an unrelated changed Go file never turns
+it into `❌ unmet`, and a file the diff deletes counts as deciding, since it
+cannot set the field. A field span is a Go identifier, a colon, whitespace,
+then a value: a span containing `://` or a colon with no whitespace after it
+(`https://x.io/a`, `localhost:8080`) is no field span and keeps the text-match
+verdict, so a missing one stays unmet. A span the Go matcher does not read as
+one literal value (`On: a:b`) is judged in a named Go file by its text.
 
 A criterion naming a CI check (`` `integration-tests` passes ``) cannot be
 decided here, because the check runs only once the PR exists. pr-merge judges

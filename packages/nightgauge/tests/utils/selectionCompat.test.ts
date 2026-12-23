@@ -124,15 +124,15 @@ function computeGolden(): Golden {
     }
   }
   // #2063 end to end: frontier routes feature-dev at XL to Fable, and
-  // excluding claude-fable-5-1 lands it on the strongest remaining rung.
+  // excluding claude-fable-5-2 lands it on the strongest remaining rung.
   process.env.NIGHTGAUGE_PERFORMANCE_MODE = "frontier";
-  configText = "model_routing:\n  excluded_models: [claude-fable-5-1]\n";
+  configText = "model_routing:\n  excluded_models: [claude-fable-5-2]\n";
   for (const stage of ["feature-planning", "feature-dev"] as PipelineStage[]) {
     const routed = resolveModel(stage, "/test/workspace", {
       labels: ["size:XL"],
       title: `compat ${stage} XL`,
     });
-    golden[`${stage}|frontier|XL|ex=claude-fable-5-1`] =
+    golden[`${stage}|frontier|XL|ex=claude-fable-5-2`] =
       `${routed.model}|${routed.source}|${routed.effort ?? ""}`;
   }
   configText = "";
@@ -147,10 +147,10 @@ function computeGolden(): Golden {
  * computeExclusionCompat): ladder, eligible-band and frontier-envelope rows.
  */
 const EXCLUSION_SETS = [
-  "claude-fable-5-1|",
+  "claude-fable-5-2|",
   "|xhigh,max",
   "|low,medium,high,xhigh,max",
-  "claude-opus-5-5,claude-fable-5-1|max",
+  "claude-opus-5-6,claude-fable-5-2|max",
 ];
 const NO_ELIGIBLE_RUNG = "error:no-eligible-rung";
 

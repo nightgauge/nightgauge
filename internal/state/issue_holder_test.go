@@ -2,8 +2,11 @@ package state
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/nightgauge/nightgauge/internal/hometest"
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/runstate"
@@ -114,5 +117,41 @@ func TestLiveIssueHolder_UnparseableSidecarDoesNotHideLiveRunState(t *testing.T)
 	h, held, err := liveIssueHolder(root, 3937, otherSelf)
 	if err != nil || !held || h.Source != "run-state" {
 		t.Fatalf("live run-state hidden by corrupt sidecar: held=%v holder=%+v err=%v", held, h, err)
+	}
+}
+
+// The serve lease probe must lock under the test's state root, never the
+// operator's real <STATE>/serve (#4302). This test pins its own root, so it
+// does not cover the package TestMain; TestStatePackageIsolatesHome does.
+func TestLiveIssueHolder_ServeLockStaysInTestState(t *testing.T) {
+	stateDir := layouttest.StateHome(t)
+	root := layouttest.Repo(t)
+	writeSidecar(t, root, 3937, os.Getpid(), mustRunID(t))
+	if _, _, err := liveIssueHolder(root, 3937, otherSelf); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	serveDir, err := runstate.ServeSidecarDir()
+	if err != nil || filepath.Dir(serveDir) != stateDir {
+		t.Fatalf("ServeSidecarDir = %q, %v; want a child of %q", serveDir, err, stateDir)
+	}
+	base := strings.TrimSuffix(runstate.ServeSidecarName(root), ".json")
+	if _, err := os.Stat(filepath.Join(serveDir, base+".lock")); err != nil {
+		t.Fatalf("serve lease lock not under test state: %v", err)
+	}
+}
+
+// Every test in this package resolves <STATE> inside the isolated HOME, so
+// none can reach the operator's machine state (#4302).
+func TestStatePackageIsolatesHome(t *testing.T) {
+	if hometest.Home == "" {
+		t.Fatal("hometest.Isolate did not run: internal/state needs its TestMain")
+	}
+	st, err := layout.StateHome()
+	if err != nil {
+		t.Fatalf("StateHome: %v", err)
+	}
+	rel, err := filepath.Rel(hometest.Home, st)
+	if err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("StateHome %q is outside isolated HOME %q", st, hometest.Home)
 	}
 }

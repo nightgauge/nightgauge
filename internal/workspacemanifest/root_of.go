@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 )
 
 // RootOf returns the root of the workspace the checkout at mainCheckout belongs
@@ -25,14 +26,16 @@ import (
 //     manifest parses and either sits in the checkout or lists it;
 //  2. a sibling directory of the checkout, in sorted name order, whose manifest
 //     parses and lists it, and whose claim is trusted (see siblingClaimTrusted:
-//     same origin host and owner, or listed in the machine config's
-//     workspace.trusted_roots). An untrusted claim is logged once and skipped;
+//     each directory is the top level of its own repository and their origins
+//     name the same forge, host and owner, or the root is listed in the
+//     machine config's workspace.trusted_roots). An untrusted claim is logged
+//     once, with its reason, and skipped;
 //  3. the checkout itself.
 //
 // Only a sibling claim costs more than a filesystem walk: it reads the
-// machine config, runs `git config` in the checkout and each claiming
-// sibling (each memoised per directory per process, #4268), and writes a
-// refused claim to stderr once per process.
+// machine config, runs `git rev-parse` and `git config` in the checkout and
+// each claiming sibling (memoised per directory per process, #4268), and
+// writes a refused claim to stderr once per process.
 //
 // A manifest that does not parse is ignored. A repository listed by two
 // workspaces' manifests resolves deterministically by that order.
@@ -62,9 +65,9 @@ func RootOf(mainCheckout string) string {
 	}
 	slices.Sort(names)
 	var (
-		resolved      bool
-		trustedRoots  []string
-		checkoutOwner remoteOwner
+		resolved     bool
+		trustedRoots []string
+		checkout     = sync.OnceValues(func() (remoteOwner, error) { return originOwner(c) })
 	)
 	for _, name := range names {
 		s := filepath.Join(parent, name)
@@ -74,12 +77,13 @@ func RootOf(mainCheckout string) string {
 		if m := loadQuiet(s); m != nil && lists(m, c) {
 			root := canonicalPath(s)
 			if !resolved {
-				trustedRoots, checkoutOwner, resolved = machineTrustedRoots(), originOwner(c), true
+				trustedRoots, resolved = machineTrustedRoots(), true
 			}
-			if siblingClaimTrusted(root, trustedRoots, checkoutOwner) {
+			trusted, reason := siblingClaimTrusted(root, trustedRoots, checkout)
+			if trusted {
 				return root
 			}
-			logRefusedClaim(root, c)
+			logRefusedClaim(root, c, reason)
 		}
 	}
 	return c

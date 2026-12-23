@@ -2294,7 +2294,9 @@ when:
 ## Platform Integration Architecture
 
 The extension communicates with the Nightgauge Platform through the Go
-binary. The unified integration path is:
+binary, apart from the requests the extension sends itself (see
+[Platform Config Consumed by Go Binary](#platform-config-consumed-by-go-binary)).
+The main integration path is:
 
 ```text
 Extension (TypeScript) → IPC (JSON-over-stdio) → Go Binary → OpenAPI Client → Platform (tRPC/Hono)
@@ -2302,8 +2304,7 @@ Extension (TypeScript) → IPC (JSON-over-stdio) → Go Binary → OpenAPI Clien
 
 **Old path (removed):** The extension previously planned to use a TypeScript
 HTTP client (`@nightgauge/shared-types` tRPC client) to call the platform
-directly. This path was replaced by routing all platform calls through the Go
-binary.
+directly. That client was replaced by routing its calls through the Go binary.
 
 ### Integration Flow
 
@@ -2372,8 +2373,34 @@ The Go binary reads `platform.*` configuration from
 | `platform.enabled`               | Master kill switch — disables all platform IPC |
 | `platform.connection_timeout_ms` | Timeout for each platform API call             |
 
-The extension does **not** hold a platform client. All platform calls are
-proxied through the Go binary via IPC. See
+Every request the binary's platform client (`internal/platform`) sends names the
+client that sent it, including the calls it proxies for the extension:
+
+| Header                        | Value                                                              |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `X-Nightgauge-Client-Version` | The version `nightgauge --version` prints; `dev` if it is unusable |
+| `X-Nightgauge-Client-Kind`    | `cli`                                                              |
+
+`setClientHeaders` in `internal/platform/request.go` sets both, for hand-written
+requests and for the generated OpenAPI client, after any headers the caller set,
+so a caller cannot replace them. The root command supplies the version once at
+startup. A development build sends the module version Go stamped into it, or
+`dev+<revision>` or `dev` when Go stamped none.
+
+Most platform calls are proxied through the Go binary via IPC, but the extension
+sends some requests itself. Every platform request it sends itself, including
+the audit events it submits through the SDK's `AuditEventClient`, carries two
+headers from `packages/nightgauge/src/platform/clientHeaders.ts`:
+
+| Header                        | Value                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `X-Nightgauge-Client-Version` | The `version` in the running extension's `package.json`, read once at activation; `0.1.0` if it is unusable |
+| `X-Nightgauge-Client-Kind`    | `vscode`                                                                                                    |
+
+Only requests to the platform API use the helper, never those to a notification
+service such as Slack, Discord or Mattermost. The online check normally goes
+through the Go binary, so it carries the binary's values instead.
+See
 [CONFIGURATION.md](./CONFIGURATION.md#platform-configuration) for the full
 schema and [GO_ARCHITECTURE.md](./GO_ARCHITECTURE.md) for the Go module design.
 

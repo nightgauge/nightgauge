@@ -172,7 +172,6 @@ import {
   getCopilotModel,
   getStageModelsMatrix,
   getTypeOverrides,
-  modelSupportsEffort,
   supportedEffortsFor,
   assertEffortSupported,
   getStageMcpTools,
@@ -4306,13 +4305,24 @@ export function resolveTokenForSubprocess(
  * The environment an agent stage inherits from this extension (#3406): the
  * editor's environment without the launching session's residue (#2848) and
  * without any credential `adapter`'s harness does not declare (ADR-023
- * Decision 7). Every stage, resume and interactive spawn starts from it.
+ * Decision 7). Every stage, resume and interactive spawn starts from it. An
+ * `opencode` stage keeps its credentials here: `nightgauge opencode config`'s
+ * env_withhold decides them for the `opencode` child once the run config
+ * exists (#3416).
  */
 export function stageInheritedEnv(
   adapter: string,
   hostEnv: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  return withoutWithheldStageCredentials(adapter, withoutLaunchingSessionEnv(hostEnv), hostEnv);
+  const base = withoutLaunchingSessionEnv(hostEnv);
+  // An opencode stage's harness is the SDK's `opencode` child, not the stage
+  // CLI spawned here. Its credentials are decided where its run config exists:
+  // `nightgauge opencode config` lists in env_withhold every credential the
+  // shared rule withholds, keeping the ones the operator's part of the config
+  // references as {env:NAME}, and the SDK removes them from the child (#3416). Stripping here
+  // would drop a referenced credential before the config is built.
+  if (adapter === "opencode") return base;
+  return withoutWithheldStageCredentials(adapter, base, hostEnv);
 }
 
 /**
@@ -5360,7 +5370,7 @@ function runStageSkillHeadlessImpl(
     // Priority: env var > config > AutoModelSelector > default > 'sonnet'
     // Always pass --model explicitly — CLI default may differ from expected 'sonnet'
     args.push("--model", modelDecision.model);
-    // Silently skip --effort for models that do not support extended thinking (e.g. Haiku).
+    // Silently skip --effort for a model with no effort axis (e.g. Haiku 4.5).
     // Issue #1235 - Per-model effort level configuration
     // Fable (#73): the resolved effort is conformed to Fable's published
     // guidance before it reaches the CLI — explicit config floors at `high`
@@ -5369,7 +5379,8 @@ function runStageSkillHeadlessImpl(
     // server default applies. Sonnet/Opus values pass through untouched.
     //
     // The EMISSION question — does this model have an effort axis at all — is
-    // asked of the model's registry BAND, not of the raw string (#340). The
+    // asked of the dispatched model, or of its registry BAND when the registry
+    // does not know the raw string (#340). The
     // band is what `model_routing.stage_efforts` and Maximum mode's
     // `effort: high` are keyed on, so a concrete id — the Go scheduler's wire
     // value before it normalized, an operator's `--model claude-sonnet-4-6`, a
@@ -5399,7 +5410,7 @@ function runStageSkillHeadlessImpl(
       effort = conformed.effort;
     }
     const finalEffort = effort;
-    // `modelSupportsEffort` takes a bare `string`. The `adapter === "claude"`
+    // `supportedEffortsFor` takes a bare `string`. The `adapter === "claude"`
     // conjunct that used to sit here restated the enclosing branch condition
     // (this whole block is Claude-only); it is gone because the effort gate is
     // no longer Claude-only — every adapter's dispatch site now consults the
@@ -5412,7 +5423,12 @@ function runStageSkillHeadlessImpl(
     // never asked for one is the EMISSION site itself: the
     // `args.push("--effort", …)` below lives inside this Claude-only branch,
     // so no other adapter's argv can grow the flag from here.
-    const supportsEffort = !!finalEffort && modelSupportsEffort(modelBand);
+    // Asked of the DISPATCHED model, falling back to its band: the band's leader
+    // can have an axis its deprecated sibling lacks (Haiku 5.5 takes an effort,
+    // Haiku 4.5 rejects one).
+    const dispatchedEfforts =
+      supportedEffortsFor(modelDecision.model) ?? supportedEffortsFor(modelBand);
+    const supportsEffort = !!finalEffort && !!dispatchedEfforts && dispatchedEfforts.length > 0;
     if (supportsEffort && finalEffort) {
       // The gate above only says the model HAS an effort axis; this says the
       // requested level is on it (#75) — and it asks the ladder of the model
@@ -5421,10 +5437,6 @@ function runStageSkillHeadlessImpl(
       // `claude-opus-4-8` sits in band `opus`, but `max` arrived with
       // `claude-opus-5`. Validating the band's ladder read the wrong registry
       // row and let `--effort max` ship next to `--model claude-opus-4-8`.
-      // The band is the FALLBACK, for the bare-band spelling (`"opus"`), whose
-      // own descriptor lookup already resolves to the leader.
-      const dispatchedEfforts =
-        supportedEffortsFor(modelDecision.model) ?? supportedEffortsFor(modelBand);
       // Reported through the failure envelope, not thrown. #75's semantics are
       // unchanged — the stage FAILS, never downgrades, so an operator who
       // configured `max` never silently receives `xhigh` — but this function

@@ -38,6 +38,7 @@ import { runLegacyKeysMigration } from "./utils/legacyKeysMigration";
 import { WorkspaceRegistrationPayloadBuilder } from "./services/WorkspaceRegistrationPayloadBuilder";
 import { WorkspaceSyncStatusItem } from "./views/WorkspaceSyncStatusItem";
 import { EventStreamStatusBarItem } from "./views/EventStreamStatusBarItem";
+import { FALLBACK_CLIENT_VERSION, setClientVersion } from "./platform/clientHeaders";
 import { PlatformEnvironmentStatusBarItem } from "./platform/PlatformEnvironmentStatusBarItem";
 import { refusedWorkspaceWritesSummary } from "./platform/refusedWorkspaceWrites";
 import {
@@ -46,6 +47,7 @@ import {
 } from "./views/workspaceSyncState";
 import type { WorkspaceSyncSidebarState } from "./views/items/WorkspaceSyncSidebarItem";
 import { beginAgentInstance } from "./services/agentInstance";
+import { extensionVersion } from "./services/bundledSkills";
 
 /**
  * Extension services — initialized in activate(), used in deactivate().
@@ -70,6 +72,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // A new activation is a new platform agent instance (#2395): its
   // registration, heartbeats and deregistration carry a fresh instance id.
   beginAgentInstance();
+  // Platform requests name this version (#4329).
+  setClientVersion(extensionVersion(context));
   // Inject per-repo GH_TOKEN/GITHUB_TOKEN into the integrated-terminal env so
   // every `gh` call authenticates as this workspace's configured user instead of
   // the machine-global `gh auth` active account. This is what lets concurrent
@@ -677,7 +681,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         const machineFingerprint = services!.machineFingerprint;
         const machineId = machineFingerprint?.getMachineId() ?? "";
         const agentVersion =
-          vscode.extensions.getExtension("nightgauge.nightgauge")?.packageJSON?.version ?? "0.1.0";
+          vscode.extensions.getExtension("nightgauge.nightgauge")?.packageJSON?.version ??
+          FALLBACK_CLIENT_VERSION;
         const vsCodeVersion = vscode.version;
 
         // Priority 1: workspace config repos (#3546)
@@ -904,7 +909,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             }
             const agentVersion =
               vscode.extensions.getExtension("nightgauge.nightgauge")?.packageJSON?.version ??
-              "0.1.0";
+              FALLBACK_CLIENT_VERSION;
             const workspaceMeta = WorkspaceRegistrationPayloadBuilder.build(
               workspaceManager.getWorkspaceConfig()
             );

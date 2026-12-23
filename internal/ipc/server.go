@@ -87,7 +87,7 @@ type Server struct {
 	execMgr   *execution.Manager
 	scheduler *orchestrator.Scheduler
 	// providerGrants holds the provider-key grants providerKey.acquire handed
-	// out and providerKey.settle has not ended (#4226).
+	// out, until providerKey.settle or an expiry ends them (#4226, #4240).
 	providerGrants providerGrants
 	// busyChecks: see AddIssueBusyCheck; guarded by busyMu.
 	busyMu     sync.Mutex
@@ -1428,6 +1428,13 @@ func (s *Server) Run(ctx context.Context) error {
 	// it.
 	s.startDeferredReconcile(ctx)
 
+	// End provider-key grants nobody settles (#4240), until Run returns.
+	grantCtx, stopGrantChecks := context.WithCancel(ctx)
+	defer stopGrantChecks()
+	grantTicker := time.NewTicker(s.providerGrants.interval())
+	defer grantTicker.Stop()
+	go s.runProviderGrantChecks(grantCtx, grantTicker.C)
+
 	// Emit ipc.ready event with protocol version so the TypeScript client
 	// can validate binary compatibility on startup.
 	s.Emit("ipc.ready", map[string]interface{}{
@@ -1482,6 +1489,10 @@ func (s *Server) Run(ctx context.Context) error {
 		// returning ctx.Err() here would make `serve` exit non-zero on every
 		// clean SIGTERM.
 	}
+
+	// End every open provider-key grant (#4240). Before the drain below, because
+	// a slow drain can end in SIGKILL and would leave key files behind.
+	guardProviderGrantPass("shutdown expiry", func() { s.expireProviderGrants(true) })
 
 	// Bounded teardown (#489). This is the last moment anything can join the
 	// autonomous scheduler's detached board-recovery goroutines: they are

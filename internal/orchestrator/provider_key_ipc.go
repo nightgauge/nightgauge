@@ -33,7 +33,8 @@ type ProviderKeyStageRequest struct {
 // is recorded on runtime, and an unusable key under on_exhausted: halt halts
 // the scope's repositories and raises the card. The returned grant carries
 // the key in Env; the caller hands it to the stage only through the one-shot
-// env file and must settle it with SettleProviderKey.
+// env file and must end it with SettleProviderKey or, when no settle arrives,
+// ExpireProviderKey.
 func (s *Scheduler) AcquireProviderKey(ctx context.Context, req ProviderKeyStageRequest, runtime *state.RuntimeState) (grant providerkey.Grant, halt bool, reason string) {
 	gate := s.providerKeyGateFor()
 	if gate == nil {
@@ -106,5 +107,27 @@ func (s *Scheduler) SettleProviderKey(grant providerkey.Grant, runtime *state.Ru
 	gate.RecordSpend(grant, runID, repo, stage, costUSD)
 	if billingRejected {
 		gate.MarkBillingRejected(grant, repo, stage)
+	}
+}
+
+// ExpireProviderKey ends a grant AcquireProviderKey returned and nobody settled
+// (#4240): the estimate is booked to the key as unsettled and the reservation is
+// released. It returns the amount booked, which SettleExpiredProviderKey needs.
+func (s *Scheduler) ExpireProviderKey(grant providerkey.Grant, grantID, runID, repo, stage string) (bookedUSD float64) {
+	return s.providerKeyGateFor().RecordUnsettled(grant, grantID, runID, repo, stage)
+}
+
+// SettleExpiredProviderKey applies a settle that arrived after
+// ExpireProviderKey: the booked estimate becomes the reported cost, or zero when
+// the stage never applied the key, and billingRejected marks the key exhausted.
+// It takes the fingerprint because an expired grant's key is not kept.
+func (s *Scheduler) SettleExpiredProviderKey(fp, grantID, repo, stage string, bookedUSD float64, applied bool, costUSD float64, billingRejected bool) {
+	gate := s.providerKeyGateFor()
+	if !applied {
+		costUSD = 0
+	}
+	gate.CorrectUnsettled(fp, grantID, costUSD, bookedUSD)
+	if applied && billingRejected {
+		gate.MarkFingerprintBillingRejected(fp, repo+" "+stage)
 	}
 }

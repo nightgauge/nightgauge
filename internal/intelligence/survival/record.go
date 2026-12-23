@@ -34,8 +34,11 @@ const (
 	// attributed to the merge (descendant of the merge AND green at the merge).
 	Broke Verdict = "broke"
 	// Unobserved — terminal, NO signal: the record was never re-observed before
-	// 2×window elapsed (e.g. a low-traffic repo with no further reconcile). It is
-	// explicitly NOT counted as survived — censored data must never read as proof.
+	// 2×window elapsed (e.g. a low-traffic repo with no further reconcile), or its
+	// merge commit can no longer be resolved (#4065: it landed on a since-deleted
+	// branch and never reached the default branch, or the forge does not know it).
+	// It is explicitly NOT counted as survived — censored data must never read as
+	// proof.
 	Unobserved Verdict = "unobserved"
 )
 
@@ -49,6 +52,9 @@ const (
 	EvidenceAncestryCI       = "ancestry-ci-failure"       // a descendant main-CI failure, green at merge
 	EvidenceWindowClean      = "window-elapsed-clean"      // window closed, no negative evidence → survived
 	EvidenceWindowUnobserved = "window-elapsed-unobserved" // aged past 2×window without observation
+	// EvidenceCommitUnresolvable: the merge commit is on neither its base branch
+	// nor the default branch. Record.EvidenceDetail names the commit.
+	EvidenceCommitUnresolvable = "merge-commit-unresolvable"
 )
 
 // Kind is the fixed discriminator written on every survival record so the
@@ -74,6 +80,9 @@ type Record struct {
 	Verdict    Verdict `json:"verdict"`
 	ObservedAt string  `json:"observed_at,omitempty"` // when finalized (RFC3339)
 	Evidence   string  `json:"evidence,omitempty"`    // one of the Evidence* constants
+	// EvidenceDetail is the free-text specifics behind Evidence, which stays a
+	// stable bucket. Set for EvidenceCommitUnresolvable, where it names the commit.
+	EvidenceDetail string `json:"evidence_detail,omitempty"`
 	// MainCheckVerdict + MainCheckFailing are the IMMEDIATE post-merge
 	// verification (#1249, #2055): whether the merge was green — its tree is
 	// the merged PR head's, the head's required checks passed, and what still

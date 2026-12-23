@@ -322,9 +322,9 @@ jobs:
       - name: Agent-skill install target regression suite
         run: bash scripts/test-install-agent-skills-targets.sh
 
-  # The live install runs npx Claude Code over the network, so its time is not
-  # this repository's to bound. In lint-core a slow install could spend most of
-  # that job's 20 minutes (#2801); here its own 10-minute cap fires first.
+  # The live install fetches Claude Code over the network. In lint-core a slow
+  # install could spend most of that job's 20 minutes (#2801). The script limits
+  # each call and exits 2 (#3822); the step's 10-minute cap is the backstop.
   plugin-install-docs:
     name: "lint suite: documented plugin install"
     runs-on: ubuntu-latest
