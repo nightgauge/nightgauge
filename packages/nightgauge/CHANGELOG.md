@@ -17,6 +17,11 @@ and this project adheres to
 
 ### Fixed
 
+- A green pull request that only fell behind its base is now updated and merged
+  without a model session, up to three updates per run. When the base keeps
+  moving, the stage says that instead of `auto-fix-exhausted` (#4362).
+- A pull request that is already behind when `pr-merge` starts is no longer
+  rebased onto `main` and force-pushed (#4362).
 - After a run goes back to an earlier stage, the stages it will repeat no longer
   show as complete or running while they wait. A stage that failed still shows
   as failed (#2844).

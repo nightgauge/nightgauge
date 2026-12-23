@@ -3355,7 +3355,9 @@ pr-merge runners. See [PR_MERGE_STAGE.md](PR_MERGE_STAGE.md).
 ```bash
 # Run a stage
 nightgauge pr-stage create <issue> --repo owner/name [--workdir W] [--json]
-nightgauge pr-stage merge <issue> [--workdir W] [--json]
+# merge updates a PR that is only BEHIND its base, three times per stage run;
+# --branch-updates-used takes the previous result's branch_updates (#4362)
+nightgauge pr-stage merge <issue> [--branch-updates-used N] [--workdir W] [--json]
 
 # The time budget derived from pipeline.merge_queue.wait_timeout
 nightgauge pr-stage budget [--workdir W] [--json]
@@ -3390,7 +3392,7 @@ nightgauge pr-stage recheck-blocker <issue> --detail TEXT [--repo owner/name] [-
 
 # Run merge-queue recovery (conflict or merge-group code failure) for a refused
 # pr-merge; read `outcome`, not the exit code
-nightgauge pr-stage recover <issue> --reason <text> [--run-id <id>] [--workdir W] [--json]
+nightgauge pr-stage recover <issue> --reason <text> [--run-id <id>] [--branch-updates-used N] [--workdir W] [--json]
 ```
 
 `pr-stage recover` reports one of four outcomes, and `action` names the recovery

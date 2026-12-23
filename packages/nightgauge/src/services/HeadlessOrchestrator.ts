@@ -212,6 +212,15 @@ import {
 const DEFAULT_PR_MERGE_AUTO_FIX_MAX_ATTEMPTS = 2;
 /** Go's `ReasonFailedChecks` punt prefix (internal/orchestrator/stages/prmerge.go). */
 const PR_MERGE_REASON_FAILED_CHECKS = "failed-ci-checks";
+/**
+ * Punt reasons that only say the PR is behind its base, never a failed fix
+ * (#4362). Go: `IsBehindPunt` in internal/orchestrator/stages.
+ */
+const PR_MERGE_REASONS_BEHIND = [
+  "base-kept-moving",
+  "branch-update-failed",
+  "dirty-merge-state: BEHIND",
+];
 
 /** A deterministic pr-stage outcome the stage loop settles without the skill result. */
 type PrStageSettledOutcome =
@@ -1572,6 +1581,11 @@ export class HeadlessOrchestrator implements vscode.Disposable {
   private backtrackCount = 0;
   /** Per-run pr-merge -> feature-dev conflict rewinds (#2841); restored on resume (#2845). */
   private conflictRedispatchCount = 0;
+  /**
+   * Branch updates the runner has made in the current pr-merge stage run
+   * (#4362). Each pass is a new process, so the count is handed back to it.
+   */
+  private prMergeBranchUpdates = 0;
   /**
    * Stages a rewind must re-run although state still reads `complete`: nothing
    * resets their status, so the resume check would skip them and the rewind
@@ -5178,6 +5192,12 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     if (repo.includes("/")) {
       args.push("--repo", repo);
     }
+    if (stage === "pr-merge") {
+      if (!opts.afterSkillSession) this.prMergeBranchUpdates = 0; // a new stage run
+      if (this.prMergeBranchUpdates > 0) {
+        args.push("--branch-updates-used", String(this.prMergeBranchUpdates));
+      }
+    }
     // pr-merge can wait out CI and then a merge queue, so the binary derives its
     // limit from pipeline.merge_queue.wait_timeout (#2730). pr-create is fast.
     let timeoutMs = 3 * 60_000;
@@ -5223,6 +5243,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       reason?: string;
       rate_limited?: boolean;
       duration_ms?: number;
+      branch_updates?: number;
       phases?: PrStagePhaseTransition[];
       // #3012: set on a no-diff-against-base punt the verb already settled.
       settled?: boolean;
@@ -5261,6 +5282,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       });
       this.stageExecutionPaths.set(stage, { path: "llm", puntReason: "runner-error" });
       return { kind: "llm" };
+    }
+
+    if (stage === "pr-merge" && typeof parsed.branch_updates === "number") {
+      this.prMergeBranchUpdates = parsed.branch_updates;
     }
 
     // The array is the durable authority and the fallback. When the stream
@@ -5506,7 +5531,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * and the PR stayed unmerged. On a marker this re-enters the deterministic
    * runner, which owns the CI wait and the merge. A runner that punts on
    * failed checks again re-runs the skill, up to `pr.auto_fix_max_attempts`
-   * sessions; any other punt, or the last one, fails the stage.
+   * sessions; any other punt, or the last one, fails the stage. The runner
+   * updates a PR that is only behind its base; that is not a fix attempt, and a
+   * PR that still ends behind is not reported as an exhausted auto-fix (#4362).
    *
    * Returns the stage result, or a deferred/refused/conflict-rewind outcome
    * for the stage loop's existing handling.
@@ -5575,9 +5602,12 @@ export class HeadlessOrchestrator implements vscode.Disposable {
 
       const reason = puntReason ?? "unknown";
       if (reason.startsWith(PR_MERGE_REASON_FAILED_CHECKS) && attempt < maxAttempts) continue;
+      const behind = PR_MERGE_REASONS_BEHIND.some((prefix) => reason.startsWith(prefix));
       const error = new Error(
-        `pr-merge failed: auto-fix-exhausted: ${reason} ` +
-          `(after ${attempt} of ${maxAttempts} fix attempts)`
+        behind
+          ? `pr-merge failed: ${reason}`
+          : `pr-merge failed: auto-fix-exhausted: ${reason} ` +
+              `(after ${attempt} of ${maxAttempts} fix attempts)`
       );
       await this.stateService?.failStage("pr-merge", error.message).catch(() => {});
       // A refusal, not a failed result: the stage loop's retry path would
@@ -5837,130 +5867,6 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       });
       return null;
     }
-  }
-
-  /**
-   * Issue #3782: Pre-merge branch-behind guard.
-   *
-   * Mirrors Go's `BranchOutOfDate` recovery action but runs PRE-STAGE so no
-   * LLM tokens are wasted on a BEHIND branch.
-   *
-   * Returns:
-   *   { status: "clean" }            — branch was already up-to-date, no-op
-   *   { status: "rebased" }          — branch was behind, successfully rebased
-   *   { status: "conflict", files }  — true merge conflict; aborted; surface to operator
-   *   { status: "error", message }   — unexpected git failure; caller falls through to skill
-   */
-  private async checkAndRebaseBehindBranch(
-    prNumber: number,
-    issueNumber: number,
-    cwd: string
-  ): Promise<
-    | { status: "clean" | "rebased" }
-    | { status: "conflict"; files: string[] }
-    | { status: "error"; message: string }
-  > {
-    let mergeStateStatus: string;
-    try {
-      const { stdout } = await execFileAsync(
-        "gh",
-        ["pr", "view", String(prNumber), "--json", "mergeStateStatus", "-q", ".mergeStateStatus"],
-        { encoding: "utf-8", cwd, timeout: 20_000 }
-      );
-      mergeStateStatus = stdout.trim().toUpperCase();
-    } catch (err) {
-      this.logger.warn("[pre-merge guard] gh pr view failed — skipping branch-behind check", {
-        issueNumber,
-        prNumber,
-        err: err instanceof Error ? err.message : String(err),
-      });
-      return { status: "error", message: err instanceof Error ? err.message : String(err) };
-    }
-
-    if (mergeStateStatus !== "BEHIND") {
-      this.logger.debug("[pre-merge guard] branch not BEHIND — no-op", {
-        issueNumber,
-        prNumber,
-        mergeStateStatus,
-      });
-      return { status: "clean" };
-    }
-
-    this.logger.info("[pre-merge guard] branch is BEHIND origin/main — rebasing", {
-      issueNumber,
-      prNumber,
-    });
-
-    try {
-      await execFileAsync("git", ["fetch", "origin", "main"], {
-        encoding: "utf-8",
-        cwd,
-        timeout: 60_000,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.warn("[pre-merge guard] git fetch failed", { issueNumber, prNumber, err: msg });
-      return { status: "error", message: `git fetch origin main: ${msg}` };
-    }
-
-    try {
-      await execFileAsync("git", ["rebase", "origin/main"], {
-        encoding: "utf-8",
-        cwd,
-        timeout: 120_000,
-      });
-    } catch {
-      let conflictFiles: string[] = [];
-      try {
-        const { stdout: statusOut } = await execFileAsync(
-          "git",
-          // -z: without it git C-quotes non-ASCII paths ("caf\303\251.txt"), and
-          // trimming would corrupt names with edge whitespace (#3393).
-          ["diff", "--name-only", "-z", "--diff-filter=U"],
-          { encoding: "utf-8", cwd, timeout: 10_000 }
-        );
-        conflictFiles = statusOut.split("\0").filter((f) => f.length > 0);
-      } catch {
-        // Best-effort — proceed with empty list
-      }
-      try {
-        await execFileAsync("git", ["rebase", "--abort"], {
-          encoding: "utf-8",
-          cwd,
-          timeout: 30_000,
-        });
-      } catch {
-        // Ignore abort errors — same as Go implementation
-      }
-      this.logger.warn("[pre-merge guard] rebase conflict detected — aborted", {
-        issueNumber,
-        prNumber,
-        conflictFiles,
-      });
-      return { status: "conflict", files: conflictFiles };
-    }
-
-    try {
-      await execFileAsync("git", ["push", "--force-with-lease"], {
-        encoding: "utf-8",
-        cwd,
-        timeout: GIT_PUSH_TIMEOUT_MS,
-      });
-    } catch (pushErr) {
-      const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
-      this.logger.warn("[pre-merge guard] push --force-with-lease failed", {
-        issueNumber,
-        prNumber,
-        err: msg,
-      });
-      return { status: "error", message: `git push --force-with-lease: ${msg}` };
-    }
-
-    this.logger.info("[pre-merge guard] rebased and pushed — pr-merge may proceed", {
-      issueNumber,
-      prNumber,
-    });
-    return { status: "rebased" };
   }
 
   /**
@@ -11656,6 +11562,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       "--reason",
       reason,
       ...(runId ? ["--run-id", runId] : []),
+      // A recovery that re-runs the merge draws on the same limit (#4362).
+      ...(this.prMergeBranchUpdates > 0
+        ? ["--branch-updates-used", String(this.prMergeBranchUpdates)]
+        : []),
       "--workdir",
       workdir,
       "--json",
@@ -13715,53 +13625,6 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             "issue-pickup: deterministic context generation failed — falling back to LLM",
             { issueNumber }
           );
-        }
-
-        // ===================================================================
-        // PRE-MERGE BRANCH-BEHIND GUARD (Issue #3782)
-        //
-        // Before spawning the pr-merge LLM skill, check if the PR branch is
-        // behind origin/main. If it is, auto-rebase (mirrors Go BranchOutOfDate
-        // recovery). On rebase conflict, surface the conflicting files immediately
-        // rather than wasting a full pr-merge skill invocation.
-        // ===================================================================
-        if (stage === "pr-merge") {
-          const prContextPath = this.getContextPath("pr", issueNumber);
-          let prNumber: number | undefined;
-          try {
-            if (fs.existsSync(prContextPath)) {
-              const raw = fs.readFileSync(prContextPath, "utf-8");
-              const parsed = JSON.parse(raw) as { pr_number?: unknown };
-              if (typeof parsed.pr_number === "number") prNumber = parsed.pr_number;
-            }
-          } catch {
-            // Fall through — no prNumber, guard is best-effort
-          }
-
-          if (prNumber !== undefined) {
-            const cwd = this.pinnedWorkspaceRoot ?? this.getWorkingDirectory();
-            const guardResult = await this.checkAndRebaseBehindBranch(prNumber, issueNumber, cwd);
-
-            if (guardResult.status === "rebased") {
-              this.eventDispatcher.onStderr(
-                "pr-merge",
-                `[pre-merge guard] Branch was behind origin/main — rebased and pushed. PR #${prNumber} is now up-to-date.\n`
-              );
-            } else if (guardResult.status === "conflict") {
-              const fileList =
-                guardResult.files.length > 0
-                  ? guardResult.files.map(escapeControlChars).join(", ")
-                  : "(could not determine conflicting files)";
-              failedStage = stage;
-              error = new Error(
-                `[pre-merge-conflict] PR #${prNumber} branch has a true merge conflict against origin/main. ` +
-                  `Rebase aborted. Conflicting files: ${fileList}. ` +
-                  `Resolve conflicts manually, push, and resume the pipeline.`
-              );
-              break;
-            }
-            // status === "clean" or "error" → fall through to normal skill execution
-          }
         }
 
         // Run the skill-based stage.

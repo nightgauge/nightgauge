@@ -88,8 +88,19 @@ const (
 // the two waits alternate; the bound stops a PR whose base keeps moving from
 // holding the path indefinitely. A Run therefore spends at most
 // MergeSettlePasses CI waits and MergeSettlePasses+1 mergeability waits, and
-// config.ResolvePRMergeTimeout budgets exactly that (#3063).
+// config.ResolvePRMergeTimeout budgets exactly that (#3063), plus the waits of
+// each branch update (MaxBranchUpdates).
 const MergeSettlePasses = 3
+
+// MaxBranchUpdates bounds how many times one pr-merge stage run merges the base
+// into a PR that is only BEHIND it (#4362). Each update adds one CI wait and
+// three mergeability-sized waits to the Run: one for the new head to appear and
+// two around the extra CI wait.
+const MaxBranchUpdates = 3
+
+// MergeabilityWaitsPerUpdate is how many mergeability-sized waits one branch
+// update can add to a Run (see MaxBranchUpdates).
+const MergeabilityWaitsPerUpdate = 3
 
 // MergeabilityWaitBudget is the longest one mergeability wait can sleep: the
 // sum of the doubling, capped delays over DefaultMergeabilityPolls polls. It

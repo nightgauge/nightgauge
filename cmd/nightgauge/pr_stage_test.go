@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 )
@@ -336,5 +337,33 @@ func TestApplyPrStageNoDiffSettlement(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(other); strings.Contains(string(raw), "settled") {
 		t.Errorf("unsettled punt JSON carries settled: %s", raw)
+	}
+}
+
+// #4362: the extension carries the branch-update count from one merge call to
+// the next, so the verb must accept it and report the running total.
+func TestPrStageMerge_CarriesBranchUpdates(t *testing.T) {
+	dir := t.TempDir()
+	writePrStageConfig(t, dir)
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+	t.Setenv("GITHUB_TOKEN", "dummy-token-for-hermetic-punt")
+
+	res, err := runPrStageCapture(t, []string{"merge", "300", "--workdir", dir, "--json", "--branch-updates-used", "2"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.BranchUpdates != 2 {
+		t.Errorf("branch_updates = %d, want the 2 already used", res.BranchUpdates)
+	}
+	if _, err := runPrStageCapture(t, []string{"merge", "300", "--workdir", dir, "--json", "--branch-updates-used", "-1"}); err == nil {
+		t.Error("a negative count was accepted")
+	}
+}
+
+// The extension reaches the update only through this runner's wiring (#4362).
+func TestNewPrStageMergeRunner_CanUpdateABranch(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "dummy-token")
+	if newPrStageMergeRunner(&config.Config{Owner: "acme"}).BranchUpdater() == nil {
+		t.Error("the pr-stage merge runner has no branch updater")
 	}
 }

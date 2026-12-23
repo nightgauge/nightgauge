@@ -44,7 +44,7 @@ func TestRunPrStageRecover_Outcomes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			out, err := runPrStageRecover(context.Background(), ws, 5, 9, "reason", "",
+			out, err := runPrStageRecover(context.Background(), ws, 5, 9, "reason", "", 0,
 				func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 					return tc.res, tc.matched
 				})
@@ -105,7 +105,7 @@ func TestRunPrStageRecover_RealRegistryRewindsARealConflict(t *testing.T) {
 	reason := fmt.Sprintf("%s: %s", pmstages.ReasonMergeQueueFailed,
 		pmstages.MergeQueueConflictReason("main", pr, "DIRTY"))
 	registry := recovery.Default(ws, unusedMergeRunner{t}, nil)
-	out, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1",
+	out, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", 0,
 		func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			return registry.TryRecover(ctx, f, 0)
 		})
@@ -168,7 +168,7 @@ func TestRunPrStageRecover_ClearsStaleConflictContext(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "r", "",
+	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "r", "", 0,
 		func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 				t.Error("stale context must be gone before recovery runs")
@@ -239,7 +239,7 @@ func TestRunPrStageRecover_CodeFailureRewindsOncePerCheck(t *testing.T) {
 				return registry.TryRecover(ctx, f, 0)
 			}
 
-			out, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", try)
+			out, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", 0, try)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -265,7 +265,7 @@ func TestRunPrStageRecover_CodeFailureRewindsOncePerCheck(t *testing.T) {
 				}
 			}
 
-			again, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", try)
+			again, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", 0, try)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,7 +279,7 @@ func TestRunPrStageRecover_CodeFailureRewindsOncePerCheck(t *testing.T) {
 func TestRunPrStageRecover_CodeFailureWithoutRunIDEscalates(t *testing.T) {
 	ws, dir := recoverWorkspace(t)
 	reason := seedCodeFailure(t, dir, 5, 7, "test", "Run go test")
-	out, err := runPrStageRecover(context.Background(), ws, 5, 7, reason, "",
+	out, err := runPrStageRecover(context.Background(), ws, 5, 7, reason, "", 0,
 		func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			t.Error("recovery must not run without a run id")
 			return recovery.RecoveryResult{}, false
@@ -301,7 +301,7 @@ func TestRunPrStageRecover_CodeFailureKeepsConflictContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason := seedCodeFailure(t, dir, 5, 7, "test", "Run go test")
-	if _, err := runPrStageRecover(context.Background(), ws, 5, 7, reason, "run-1",
+	if _, err := runPrStageRecover(context.Background(), ws, 5, 7, reason, "run-1", 0,
 		func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			return recovery.RecoveryResult{}, false
 		}); err != nil {
@@ -309,5 +309,20 @@ func TestRunPrStageRecover_CodeFailureKeepsConflictContext(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("code-failure recovery removed the conflict context: %v", err)
+	}
+}
+
+// Recovery is a new process, so the stage run's branch-update count must reach
+// the merge it re-runs, or that merge gets three more (#4362).
+func TestRunPrStageRecover_CarriesBranchUpdates(t *testing.T) {
+	ws, _ := recoverWorkspace(t)
+	var got pmstages.PRMergeResult
+	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "reason", "", 2,
+		func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
+			got, _ = pmstages.NewDeterministicRunner().Run(ctx, f.IssueNumber, "", ws)
+			return recovery.RecoveryResult{}, false
+		})
+	if err != nil || got.BranchUpdates != 2 {
+		t.Errorf("recovery's merge starts at %d updates (err %v), want the 2 already used", got.BranchUpdates, err)
 	}
 }

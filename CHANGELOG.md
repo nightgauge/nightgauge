@@ -34,6 +34,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A green pull request that fell behind its base no longer needs a model
+  session or fails the run.** `pr-merge` merges the base into it through GitHub,
+  waits for CI on the new head and merges, up to three times per stage run. If
+  the base keeps moving, the stage says so instead of reporting
+  `auto-fix-exhausted`. The default `pr-stage merge` timeout grows from 343m24s
+  to 407m18s to cover the extra waits. The extension no longer rebases such a
+  pull request onto `main` and force-pushes it (#4362).
+- **The Action Center's update-branch action no longer reports success on a
+  merge conflict.** GitHub answers a conflict and an up-to-date branch with the
+  same status code; the two are now told apart (#4362).
 - **A backtrack no longer leaves the stages it will repeat marked complete.**
   When a run goes back to an earlier stage, every stage from there up to the one
   it came from stops being complete in the saved run state at once, instead of

@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -568,6 +569,10 @@ func splitPROwnerRepo(full string) (string, string) {
 	return parts[0], parts[1]
 }
 
+// ErrUpdateBranchConflict is wrapped by UpdatePRBranch's error when GitHub
+// refuses the update because the base and the head conflict.
+var ErrUpdateBranchConflict = errors.New("merge conflict between base and head")
+
 // UpdatePRBranch merges the base branch into a pull request's head branch via
 // the REST update-branch endpoint, so a PR that is green but BEHIND its base
 // can merge (#1575).
@@ -575,26 +580,39 @@ func splitPROwnerRepo(full string) (string, string) {
 // REST rather than GraphQL: GitHub exposes no `updatePullRequestBranch`
 // mutation, and this endpoint is the same one `gh pr update-branch` calls.
 //
-// A 202 is the success case (GitHub queues the merge). A PR that is already up
-// to date answers 422, and that is reported as SUCCESS rather than an error:
-// the caller is an Action Center repair whose card is CAS-resolved only when
-// this returns nil, so failing on "nothing to do" would leave an
+// A 202 is the success case: GitHub queues the merge, so the head moves later.
+// GitHub answers 422 both for a PR that is already up to date and for one that
+// conflicts, told apart by the message (#4362). Up to date is reported as
+// SUCCESS: the caller may be an Action Center repair whose card is CAS-resolved
+// only when this returns nil, so failing on "nothing to do" would leave an
 // un-resolvable card in front of an operator whose PR is genuinely mergeable.
-// Every other non-2xx — a protected branch, a conflict that appeared since the
-// sweep, a revoked token — is a real failure and is returned.
+// A conflict wraps ErrUpdateBranchConflict and a throttled request
+// forge.ErrRateLimited. Every other non-2xx, an
+// unrecognized 422 included, is returned with GitHub's text.
 func (s *PRService) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
 	if owner == "" || repo == "" || number <= 0 {
 		return fmt.Errorf("update PR branch: owner, repo and number are required (got %q/%q#%d)", owner, repo, number)
 	}
-	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/update-branch", owner, repo, number)
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/update-branch", url.PathEscape(owner), url.PathEscape(repo), number)
 	body, status, err := s.client.restDoStatus(ctx, http.MethodPut, path, map[string]any{})
 	if err != nil {
 		return fmt.Errorf("update branch for %s/%s#%d: %w", owner, repo, number, err)
 	}
 	if status == http.StatusUnprocessableEntity {
-		// Already up to date — the base stopped moving between the sweep and
-		// the click. Nothing to do is not a failure.
-		return nil
+		var reply struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(body, &reply) // an unparseable body is an unknown 422
+		msg := strings.ToLower(reply.Message)
+		switch {
+		case strings.Contains(msg, "no new commits on the base"):
+			return nil
+		case strings.Contains(msg, "merge conflict"):
+			return fmt.Errorf("update branch for %s/%s#%d: %w: %s", owner, repo, number, ErrUpdateBranchConflict, reply.Message)
+		}
+	}
+	if status == http.StatusTooManyRequests || (status == http.StatusForbidden && restBodyLooksRateLimited(body)) {
+		return fmt.Errorf("update branch for %s/%s#%d: %w: status %d: %s", owner, repo, number, forge.ErrRateLimited, status, string(body))
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("update branch for %s/%s#%d: status %d: %s", owner, repo, number, status, string(body))
