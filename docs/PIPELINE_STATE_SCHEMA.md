@@ -206,7 +206,10 @@ local snapshot. History receives only `stageLineages` (as
 
 `backtracks` are the run's backward stage transitions (#3081), written by the
 scheduler's backtrack engine or by `pipeline.recordBacktrack`. History receives
-them as `backtracks`, beside `planned_files` from `planning-<N>.json`.
+them as `backtracks`, beside `planned_files` from `planning-<N>.json`. Recording
+one also moves every completed stage from the target up to and including the
+origin to `supersededStages`, and the snapshot is saved at once (#2844). Entries
+in `stageErrors` stay: a failed stage is failed until an attempt succeeds.
 
 `requestedAdapter` / `requestedModel` are a remote run request's pin (#1656,
 ADR-022 § 2): the adapter and model a dashboard or mobile trigger asked the run
@@ -273,14 +276,16 @@ which for a SIGTERM'd stage says nothing about why it exited.
 #### `completedStages[]` vs `supersededStages[]` — `StageResult`
 
 `completedStages` means **"stages whose most recent attempt completed"** — the
-same current-attempt contract `stageErrors` carries. `BeginStage` is the clear
-site: beginning a stage that is already booked complete un-books it, so a stage
-the retry engine re-dispatches on a backtrack renders as _running_ rather than
-staying _complete_ for the whole of its second attempt.
+same current-attempt contract `stageErrors` carries. There are two clear sites:
+
+- `RecordBacktrack` un-books every stage the rewind will repeat, so none of them
+  reads _complete_ while it waits for its turn (#2844).
+- `BeginStage` un-books the stage it starts, so a re-dispatched stage renders as
+  _running_ for the whole of its second attempt, however it was re-dispatched.
 
 The displaced entry is **moved**, never dropped: it goes to
 `supersededStages`, which is the run's ledger of work that happened and was then
-re-done. The distinction matters because two different questions used to share
+re-done, or is about to be. The distinction matters because two different questions used to share
 one answer:
 
 | Question                                 | Read                                       |
@@ -354,8 +359,11 @@ added to the Go struct without being documented here fails the build.
 ### `phaseHistory[]` vs `supersededPhaseHistory[]`
 
 `phaseHistory` carries the **current attempt** of every stage — the same
-most-recent-attempt contract `completedStages` and `stageErrors` hold, and
-`BeginStage` is the clear site for all three.
+most-recent-attempt contract `completedStages` and `stageErrors` hold.
+`BeginStage` is its only clear site. `RecordBacktrack` leaves it alone, so
+between a rewind and the stage's next start the old rows stay here while the
+stage is gone from `completedStages`. A reader must not take them for a running
+stage.
 
 It did not hold that contract until #1850. `BeginStage` un-booked a re-entered
 stage's `StageResult` and left its phase records in place, so a second attempt

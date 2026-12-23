@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -30,15 +31,24 @@ const (
 	maxBacktrackReasonRune = 1024
 )
 
-// RecordBacktrack appends one backtrack to the run. A blank from or to stage
-// records nothing: a backtrack names both ends. The signal type and reason are
-// clipped, and nothing is appended past MaxBacktracks.
+// RecordBacktrack appends one backtrack to the run and un-books the stages the
+// rewind will repeat. A blank from or to stage records nothing: a backtrack
+// names both ends. The signal type and reason are clipped, and nothing is
+// appended past MaxBacktracks.
+//
+// Every completed stage from to up to and including from moves to
+// SupersededStages (#2844), so a snapshot saved before those stages start
+// again does not claim their work is done. StageErrors is untouched: a failed
+// stage stays failed until an attempt of it succeeds (#407). PhaseHistory is
+// untouched too: BeginStage displaces it if the stage really starts again.
 func (rs *RuntimeState) RecordBacktrack(from, to, signalType, reason string, at time.Time) {
 	if from == "" || to == "" {
 		return
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	// Ahead of the cap: a full event list must not leave stages complete.
+	rs.supersedeRewoundLocked(from, to)
 	if len(rs.Backtracks) >= MaxBacktracks {
 		return
 	}
@@ -49,6 +59,20 @@ func (rs *RuntimeState) RecordBacktrack(from, to, signalType, reason string, at 
 		Reason:     clipHistoryRunes(reason, maxBacktrackReasonRune),
 		At:         at.UTC().Format(time.RFC3339),
 	})
+}
+
+// supersedeRewoundLocked un-books every completed stage in [to..from] of
+// AllPipelineStages. A target after the origin is a fast-forward, which repeats
+// nothing, and an unknown stage name has no range; both un-book nothing. The
+// caller holds rs.mu.
+func (rs *RuntimeState) supersedeRewoundLocked(from, to string) {
+	fromIdx := slices.Index(AllPipelineStages, PipelineStage(from))
+	toIdx := slices.Index(AllPipelineStages, PipelineStage(to))
+	if fromIdx < 0 || toIdx < 0 || toIdx > fromIdx {
+		return
+	}
+	rewound := AllPipelineStages[toIdx : fromIdx+1]
+	rs.supersedeCompletedLocked(func(s PipelineStage) bool { return slices.Contains(rewound, s) })
 }
 
 // IsPipelineStage reports whether s names one of AllPipelineStages.

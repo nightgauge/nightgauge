@@ -25,6 +25,7 @@ import {
 } from "./ipcNotifyParams";
 import { handleIpcRejection, type RejectionLogger } from "./ipcRejection";
 import type { PrivateConfirmation } from "./RunVisibility";
+import { currentAttemptWasRewound } from "../utils/rewoundAttempt";
 
 // ---------------------------------------------------------------------------
 // Stage label mapping for display
@@ -539,6 +540,8 @@ export interface GoRuntimeState {
     at?: string;
   }>;
   completedStages?: Array<{ stage: string; startedAt?: string; duration?: number }>;
+  /** Completed attempts Go un-booked: a rewind repeats them, or did (#2844). */
+  supersededStages?: Array<{ stage: string; startedAt?: string }>;
   skippedStages?: string[];
   stageErrors?: Record<string, string>;
   stage?: string;
@@ -875,14 +878,18 @@ export class PipelineStateService implements vscode.Disposable {
     for (const [stage, error] of Object.entries(goState.stageErrors ?? {})) {
       stages[stage] = { status: "failed", error };
     }
-    if (goState.stage && !stages[goState.stage]) {
+    if (goState.stage && !stages[goState.stage] && !currentAttemptWasRewound(goState)) {
       stages[goState.stage] = {
         status: "running",
         started_at: goState.stageStart,
         startTime: goState.stageStart ? new Date(goState.stageStart).getTime() : Date.now(),
       };
     }
+    const superseded = new Set((goState.supersededStages ?? []).map((s) => s.stage));
     for (const phase of goState.phaseHistory ?? []) {
+      // A rewound stage keeps its old phases until it starts again. They must
+      // not make it look running (#2844).
+      if (!stages[phase.stage] && superseded.has(phase.stage)) continue;
       const stage = stages[phase.stage] ?? { status: "running" as const };
       stage.phases = stage.phases ?? [];
       stage.phases.push({
@@ -2495,7 +2502,8 @@ export class PipelineStateService implements vscode.Disposable {
    * Persist one backtrack in Go's run record through `pipeline.recordBacktrack`
    * (#3081). The TS PipelineState is rebuilt from Go snapshots, so a backtrack
    * held only here was lost; Go appends it to the run and the history record
-   * carries it as `backtracks`. Best-effort: a refusal is logged and swallowed.
+   * carries it as `backtracks`. Go also un-books the stages the rewind repeats
+   * (#2844). Best-effort: a refusal is logged and swallowed.
    */
   async recordBacktrack(
     record: import("../schemas/pipelineState").BacktrackRecord,
@@ -2797,7 +2805,7 @@ export class PipelineStateService implements vscode.Disposable {
         }
 
         // Currently running stage
-        if (goState.stage && !stages[goState.stage]) {
+        if (goState.stage && !stages[goState.stage] && !currentAttemptWasRewound(goState)) {
           stages[goState.stage] = {
             status: "running",
             startTime: goState.stageStart ? new Date(goState.stageStart).getTime() : Date.now(),
@@ -2815,11 +2823,15 @@ export class PipelineStateService implements vscode.Disposable {
         // Go's runtime was deleted and recreated (IsComplete threshold hit
         // before all HeadlessOrchestrator bookend stages finished), causing
         // the new runtime to lose history of earlier completed stages.
+        // A `complete` stage Go lists as superseded was not lost: a rewind
+        // un-booked it, so restoring it would undo that (#2844).
         if (
           this._lastState &&
           this._lastState.issue_number === (goState.issueNumber ?? d.issueNumber)
         ) {
+          const superseded = new Set((goState.supersededStages ?? []).map((s) => s.stage));
           for (const [name, prev] of Object.entries(this._lastState.stages)) {
+            if (prev.status === "complete" && superseded.has(name)) continue;
             if (
               !stages[name] &&
               (prev.status === "complete" || prev.status === "skipped" || prev.status === "failed")

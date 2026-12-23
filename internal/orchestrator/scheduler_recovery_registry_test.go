@@ -403,8 +403,17 @@ func TestRecoveryRegistry_ConflictRecoveryRewindsTwice(t *testing.T) {
 	// would block the 2nd rewind and feature-dev would run only twice.
 	s.WithRecoveryRegistry(recovery.New(1, recovery.NewConflictRecoveryLoop(5)))
 
+	var recorded []state.BacktrackEvent
+	s.OnPipelineComplete(func(_ string, _ int, rt *state.RuntimeState, _ bool) {
+		recorded = rt.Snapshot().Backtracks
+	})
 	item := types.BoardItem{Number: 9002, Repo: "nightgauge/test", ID: "item-9002"}
 	s.runPipeline(context.Background(), item)
+
+	// The durable record names the rewind too (#3081, #2844).
+	if len(recorded) != 2 || recorded[0].FromStage != "pr-merge" || recorded[0].ToStage != "feature-dev" {
+		t.Errorf("recorded backtracks = %+v, want two pr-merge to feature-dev", recorded)
+	}
 
 	// feature-dev must have run the initial time PLUS once per conflict rewind
 	// (2) = 3. With the oscillation guard NOT bypassed it would be capped at 2.

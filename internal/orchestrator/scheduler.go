@@ -9156,7 +9156,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 								item.Number, btErr)
 						} else if decision.ShouldBacktrack {
 							s.retryEngine.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType)
-							runtime.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType, decision.Rationale, time.Now()) // durable (#3081)
+							recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, decision.TargetStage, decision.SignalType, decision.Rationale) // durable (#3081, #2844)
 							stallRetryCount++
 							tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 								FromStage:   string(stage),
@@ -9366,7 +9366,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 						// bounded loop.
 						targetStage := state.PipelineStage(result.BacktrackTargetStage)
 						s.retryEngine.RecordBacktrack(string(stage), result.BacktrackTargetStage, result.Action)
-						runtime.RecordBacktrack(string(stage), result.BacktrackTargetStage, result.Action, "", time.Now()) // durable (#3081)
+						recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, targetStage, result.Action, "") // durable (#3081, #2844)
 						tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 							FromStage:   string(stage),
 							TargetStage: result.BacktrackTargetStage,
@@ -9410,7 +9410,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 								item.Number, result.Action, btErr)
 						} else if decision.ShouldBacktrack {
 							s.retryEngine.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType)
-							runtime.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType, decision.Rationale, time.Now()) // durable (#3081)
+							recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, decision.TargetStage, decision.SignalType, decision.Rationale) // durable (#3081, #2844)
 							tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 								FromStage:   string(stage),
 								TargetStage: string(decision.TargetStage),
@@ -10007,7 +10007,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				log.Printf("#%d: backtracking from %s to %s — %s",
 					item.Number, stage, backtrack.TargetStage, backtrack.Rationale)
 				s.retryEngine.RecordBacktrack(string(stage), string(backtrack.TargetStage), backtrack.SignalType)
-				runtime.RecordBacktrack(string(stage), string(backtrack.TargetStage), backtrack.SignalType, backtrack.Rationale, time.Now()) // durable (#3081)
+				recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, backtrack.TargetStage, backtrack.SignalType, backtrack.Rationale) // durable (#3081, #2844)
 				tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 					FromStage:   string(stage),
 					TargetStage: string(backtrack.TargetStage),

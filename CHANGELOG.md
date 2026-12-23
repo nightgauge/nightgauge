@@ -34,6 +34,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A backtrack no longer leaves the stages it will repeat marked complete.**
+  When a run goes back to an earlier stage, every stage from there up to the one
+  it came from stops being complete in the saved run state at once, instead of
+  one by one as each starts again. Their cost still counts, and a failed stage
+  stays failed (#2844).
 - **A failed ClamAV download no longer fails a build on the first error.**
   `scripts/install-clamav-macos.sh` retries every download error up to five
   times. One HTTP 504 from GitHub had stopped the artifact build on `main`,

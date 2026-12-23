@@ -4179,8 +4179,9 @@ func (s *Server) registerMethods() {
 	// extension's orchestrator took (#3081). The extension's PipelineState is
 	// rebuilt from Go snapshots, so a backtrack recorded only there was lost;
 	// here it lands on the run's RuntimeState and reaches the run record as
-	// `backtracks`. A scheduler-owned run records its own backtracks where its
-	// engine takes them, so the verb records nothing for one.
+	// `backtracks`, and the stages it repeats stop being complete (#2844). A
+	// scheduler-owned run records its own backtracks where its engine takes
+	// them, so the verb records nothing for one.
 	//
 	//ipc:method pipelineRecordBacktrack params:PipelineRecordBacktrackParams result:void skip
 	s.methods["pipeline.recordBacktrack"] = func(_ context.Context, params json.RawMessage) (interface{}, error) {

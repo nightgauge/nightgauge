@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -67,5 +68,57 @@ func TestRecordBacktrack_RefusesMissingRunIDAndUnknownStages(t *testing.T) {
 	}
 	if len(snap.Backtracks) != 0 {
 		t.Fatalf("a refused call recorded backtracks: %+v", snap.Backtracks)
+	}
+}
+
+// The verb un-books every stage the rewind will repeat, in the saved snapshot
+// (#2844).
+func TestRecordBacktrack_ResetsReplayedStagesInTheSavedSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		from, to state.PipelineStage
+		ran      int // leading AllPipelineStages that completed
+		kept     int // leading AllPipelineStages that stay complete
+	}{
+		{state.StagePRMerge, state.StageFeaturePlanning, 6, 1},
+		{state.StageFeatureValidate, state.StageFeatureDev, 4, 2},
+	} {
+		t.Run(string(tc.from)+" to "+string(tc.to), func(t *testing.T) {
+			workspaceRoot := layouttest.Repo(t)
+			s := NewServer(nil, WithWorkspaceRoot(workspaceRoot))
+			stateDir := layouttest.PipelineDir(t, workspaceRoot)
+			runID := newTestRunID()
+			completed := func() []state.PipelineStage {
+				t.Helper()
+				snap, err := state.LoadSnapshotByIdentity(stateDir, 2844, runID)
+				if err != nil {
+					t.Fatalf("load snapshot: %v", err)
+				}
+				var names []state.PipelineStage
+				for _, sr := range snap.CompletedStages {
+					names = append(names, sr.Stage)
+				}
+				return names
+			}
+
+			for _, stage := range state.AllPipelineStages[:tc.ran] {
+				for _, status := range []string{"running", "complete"} {
+					p := fmt.Sprintf(`{"repo":"nightgauge/acmeapp","issueNumber":2844,"stage":%q,"status":%q,"runId":%q}`, stage, status, runID)
+					if _, err := s.methods["pipeline.notifyStageTransition"](t.Context(), []byte(p)); err != nil {
+						t.Fatalf("notifyStageTransition %s %s: %v", stage, status, err)
+					}
+				}
+			}
+			if got := completed(); !slices.Equal(got, state.AllPipelineStages[:tc.ran]) {
+				t.Fatalf("before the backtrack completedStages = %v", got)
+			}
+
+			bt := fmt.Sprintf(`{"repo":"nightgauge/acmeapp","issueNumber":2844,"fromStage":%q,"toStage":%q,"runId":%q}`, tc.from, tc.to, runID)
+			if _, err := s.methods["pipeline.recordBacktrack"](t.Context(), []byte(bt)); err != nil {
+				t.Fatalf("recordBacktrack: %v", err)
+			}
+			if got, want := completed(), state.AllPipelineStages[:tc.kept]; !slices.Equal(got, want) {
+				t.Errorf("after the backtrack completedStages = %v, want %v", got, want)
+			}
+		})
 	}
 }
