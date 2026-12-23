@@ -3,14 +3,17 @@ package gates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/deliverable"
 	"github.com/nightgauge/nightgauge/internal/intelligence/sizeGate"
+	"github.com/nightgauge/nightgauge/internal/terminalkind"
 )
 
 // FeaturePlanningGate verifies the post-conditions of feature-planning:
@@ -29,8 +32,9 @@ import (
 //     approach, so the issue parks for its owner instead of halting the queue.
 //  5. The plan is not oversized for its issue (#3684): sizeGate.EvaluatePlan
 //     over the planned file count, the plan's size_label and the issue's
-//     size: label. An oversized plan fails as needs_decomposition, parking
-//     the issue before feature-dev and review rounds are paid for.
+//     size: label. Paths git marks linguist-generated are not counted
+//     (#4348). An oversized plan fails as needs_decomposition, parking the
+//     issue before feature-dev and review rounds are paid for.
 type FeaturePlanningGate struct{}
 
 // Name implements StageGate.
@@ -105,8 +109,8 @@ func (FeaturePlanningGate) Verify(_ context.Context, issueNumber int, workspace 
 			}, KindFail, TerminalKindNotPipelineActionable
 		}
 		if planCtx.Approach != verifyAndCloseApproach {
-			if ok, reason, ev := checkPlanSize(workspace, issueNumber,
-				len(planCtx.FilesToCreate)+len(planCtx.FilesToModify), planCtx.Complexity.SizeLabel); !ok {
+			planned := append(append([]string{}, planCtx.FilesToCreate...), planCtx.FilesToModify...)
+			if ok, reason, ev := checkPlanSize(workspace, issueNumber, planned, planCtx.Complexity.SizeLabel); !ok {
 				return false, reason, ev, KindFail, TerminalKindNeedsDecomposition
 			}
 		}
@@ -123,6 +127,11 @@ const (
 	// emptyPlanReason is the gate reason for a plan naming no file (#3354).
 	emptyPlanReason     = "[not-pipeline-actionable] plan lists no files to create or modify"
 	maxApproachEvidence = 300
+	// maxCountedFilesText bounds the counted paths in an oversized plan's
+	// reason, in runes. The run record keeps only the last
+	// state.TerminalFailureDetailMax runes of the error, so the marker, the
+	// verdict, these paths and the appended evidence must fit in that together.
+	maxCountedFilesText = 1200
 )
 
 // NeedsDecompositionMarker opens the gate reason of an oversized plan; the
@@ -142,24 +151,113 @@ const (
 // is the workspace's .nightgauge/config.yaml, read by the same loader as
 // `nightgauge size-gate`; the issue size is the size: label in issue-{N}.json.
 // A missing issue context leaves the issue size unknown, which only disables
-// the mismatch arm; one that exists but cannot be read or parsed is logged. The evidence lines are key=value pairs the
-// autonomous needs-decomposition action parses.
-func checkPlanSize(workspace string, issueNumber, plannedFiles int, planSize string) (bool, string, []string) {
+// the mismatch arm; one that exists but cannot be read or parsed is logged.
+// Generated paths are left out of the file count (#4348); the reason names the
+// counted paths and how many were left out. The evidence lines are key=value
+// pairs the autonomous needs-decomposition action parses.
+func checkPlanSize(workspace string, issueNumber int, planned []string, planSize string) (bool, string, []string) {
+	counted, generated := splitGenerated(workspace, planned)
 	cfg := sizeGate.LoadGateConfigFromYAML(filepath.Join(workspace, ".nightgauge", "config.yaml"))
 	res := sizeGate.EvaluatePlan(cfg, sizeGate.PlanInput{
-		PlannedFiles: plannedFiles,
+		PlannedFiles: len(counted),
 		PlanSize:     planSize,
 		IssueSize:    issueSizeLabel(contextFilePath(workspace, "issue", issueNumber)),
 	})
 	if res.Allowed {
 		return true, "", nil
 	}
-	return false, NeedsDecompositionMarker + " " + res.Reason, []string{
-		fmt.Sprintf("%s=%d", EvidencePlannedFiles, plannedFiles),
+	return false, oversizedPlanReason(res.Reason, counted, generated), []string{
+		fmt.Sprintf("%s=%d", EvidencePlannedFiles, len(counted)),
 		fmt.Sprintf("%s=%d", EvidenceMaxPlannedFiles, cfg.MaxPlannedFiles),
 		EvidencePlanSize + "=" + res.PlanSize,
 		EvidenceIssueSize + "=" + res.IssueSize,
 	}
+}
+
+// oversizedPlanReason is the gate reason of a stopped plan: the verdict, the
+// number of generated files left out when not zero, and the counted paths.
+// Terminal kinds are also derived from this text by substring, so the paths
+// are dropped when one of them would make it classify as another kind.
+func oversizedPlanReason(verdict string, counted []string, generated int) string {
+	reason := NeedsDecompositionMarker + " " + verdict
+	if generated == 1 {
+		reason += "; 1 generated file not counted"
+	} else if generated > 1 {
+		reason += fmt.Sprintf("; %d generated files not counted", generated)
+	}
+	names := "none"
+	if len(counted) > 0 {
+		var omitted int
+		if names, omitted = listPaths(counted, maxCountedFilesText); omitted > 0 {
+			log.Printf("feature-planning gate: the reason leaves out %d counted files, all of them: %q", omitted, counted)
+		}
+	}
+	named := reason + "; counted files: " + names
+	if kind := terminalkind.Classify(named); kind != TerminalKindNeedsDecomposition {
+		log.Printf("feature-planning gate: counted files left out of the reason, they would classify it as %q: %s", kind, names)
+		return reason
+	}
+	return named
+}
+
+// listPaths joins planner-written paths on one line of at most limit runes,
+// plus a closing "and N more" for the omitted paths that did not fit. A first
+// path longer than the limit is clipped.
+func listPaths(paths []string, limit int) (list string, omitted int) {
+	const sep = ", "
+	list = clipLine(paths[0], limit)
+	size := len([]rune(list))
+	for i, p := range paths[1:] {
+		p = sep + clipLine(p, limit)
+		if size += len([]rune(p)); size > limit {
+			omitted = len(paths) - 1 - i
+			return fmt.Sprintf("%s and %d more", list, omitted), omitted
+		}
+		list += p
+	}
+	return list, 0
+}
+
+// splitGenerated returns the planned paths that count towards the plan's size,
+// in order, and how many were left out because their linguist-generated git
+// attribute is set or true. git check-attr judges a path that does not exist
+// yet by its pattern. When git fails or its output is not one answer per path,
+// every path counts and the failure is logged.
+func splitGenerated(workspace string, paths []string) (counted []string, generated int) {
+	const attr = "linguist-generated"
+	if len(paths) == 0 {
+		return paths, 0
+	}
+	out, err := gitOutput(workspace, append([]string{"check-attr", "-z", attr, "--"}, paths...)...)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		log.Printf("feature-planning gate: git check-attr failed, counting every planned file: %v", err)
+		return paths, 0
+	}
+	return parseGenerated(out, paths)
+}
+
+// parseGenerated splits paths by the output of git check-attr -z, which is
+// path NUL attribute NUL value NUL for each path, in order.
+func parseGenerated(out string, paths []string) (counted []string, generated int) {
+	const fieldsPerPath, valueField = 3, 2
+	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	if len(fields) != fieldsPerPath*len(paths) {
+		log.Printf("feature-planning gate: git check-attr gave %d fields for %d paths, counting every planned file",
+			len(fields), len(paths))
+		return paths, 0
+	}
+	for i, p := range paths {
+		if v := fields[fieldsPerPath*i+valueField]; v == "set" || v == "true" {
+			generated++
+			continue
+		}
+		counted = append(counted, p)
+	}
+	return counted, generated
 }
 
 // issueSizeLabel is the size: label recorded in issue-{N}.json, or "" when

@@ -37,6 +37,30 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A "no longer runs `unzip -d`" criterion is no longer met while
+  `unzip -o a.zip -d dir` is still in the file.** `pr-create` now looks for a
+  command and its flags with arguments in between when a criterion asks for them
+  to be removed or kept, and names the line it found. A complete removal is met,
+  and removing the last such line makes a "keeps" criterion unmet. Four other
+  wrong verdicts are gone: "runs `X` instead of `Y`" no longer needs `Y` in the
+  diff, a quoted sentence that says "unchanged" is not a request to keep its text,
+  "as the spec requires" and "documented behaviour" do not make a criterion about
+  documentation, and `foo()` is not found in `foobar` (#4357).
+- **Generated files no longer count against `max_planned_files`.** A plan of a
+  few hand-written files and one large generator run was stopped as
+  `needs_decomposition`, although it cannot be split. A planned file whose
+  `linguist-generated` git attribute is set or `true` is now left out of the
+  count. If `git check-attr` fails, every file counts and the failure is logged.
+  The stop reason names the counted files and how many generated ones were left
+  out (#4348).
+- **A changelog or doc line that names a code span no longer makes an "is
+  unchanged" criterion unmet.** `pr-create` then wrote `Refs` instead of
+  `Closes`, and the finished issue ran again. A `.md` line now counts only when
+  the criterion names a `.md` file or is about documentation, or when the span
+  is nowhere else on the branch. An "unchanged" inside double quotation marks is
+  read as quoted text. A command such as `unzip -d` is also found when the
+  criterion adds "without prompting", and when a quoted argument on the line
+  holds a `|`, `;` or `&&` (#4346).
 - **A briefly held git index lock no longer halts the repository as a merge
   conflict.** When another git process holds `index.lock` while a resumed
   worktree is brought up to date, the refresh waits up to 10 seconds in total

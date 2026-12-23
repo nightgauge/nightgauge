@@ -210,7 +210,7 @@
                   "type": "integer",
                   "minimum": 0,
                   "default": 25,
-                  "description": "A plan listing more files to create and modify than this stops before feature-dev as needs_decomposition (#3684). 0 disables the file-count check."
+                  "description": "A plan listing more files to create and modify than this stops before feature-dev as needs_decomposition (#3684). Files whose linguist-generated git attribute is set or true are not counted (#4348). 0 disables the file-count check."
                 }
               }
             },
