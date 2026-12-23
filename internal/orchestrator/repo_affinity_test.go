@@ -3,11 +3,14 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/forge"
 	gh "github.com/nightgauge/nightgauge/internal/github"
+	"github.com/nightgauge/nightgauge/internal/graph"
+	"github.com/nightgauge/nightgauge/internal/graph/extract"
 	"github.com/nightgauge/nightgauge/internal/trust"
 	"github.com/nightgauge/nightgauge/internal/workspacetest"
 )
@@ -85,6 +88,134 @@ func TestRepoAffinity(t *testing.T) {
 		if !found {
 			t.Errorf("#%d: owning repos %v do not name %s", c.n, v.OwningRepos, c.owner)
 		}
+	}
+}
+
+// A path the filed repo does not track is ambiguous when the filed repo has its
+// parent directory: the issue may be adding the file (#4339).
+func TestDecideRepoAffinity_ParentDirectory(t *testing.T) {
+	t.Parallel()
+
+	const issueRef = "o/r#1"
+	const ac = "## Acceptance criteria\n- [ ] "
+	cases := []struct {
+		name    string
+		own     []string
+		sibling []string
+		body    string
+		// rootFile is referenced from the acceptance criteria by a hand-built
+		// edge: extract.References never emits a path without a slash.
+		rootFile string
+		action   string
+		owners   []string
+	}{
+		{
+			name:    "new file in a directory both repos have",
+			own:     []string{".github/workflows/ci.yml", "docs/GIT_WORKFLOW.md"},
+			sibling: []string{".github/workflows/changelog.yml"},
+			body:    ac + "`.github/workflows/changelog.yml` runs, and `docs/GIT_WORKFLOW.md` says so",
+			action:  affinityDispatch,
+		},
+		{
+			name:    "every path is ambiguous",
+			own:     []string{"docs/A.md", ".github/workflows/ci.yml"},
+			sibling: []string{"docs/B.md", "docs/C.md"},
+			body:    ac + "docs/B.md and docs/C.md",
+			action:  affinityDispatch,
+		},
+		{
+			name:    "an ambiguous path is not own evidence",
+			own:     []string{"docs/A.md"},
+			sibling: []string{"docs/B.md", "src/ext/one.ts", "src/ext/two.ts"},
+			body:    ac + "docs/B.md, src/ext/one.ts and src/ext/two.ts",
+			action:  affinityMisfiled,
+			owners:  []string{"o/ext"},
+		},
+		{
+			name:    "parent only in the sibling, no own path",
+			own:     []string{"docs/A.md"},
+			sibling: []string{"src/ext/one.ts", "src/ext/two.ts"},
+			body:    ac + "src/ext/one.ts and src/ext/two.ts",
+			action:  affinityMisfiled,
+			owners:  []string{"o/ext"},
+		},
+		{
+			name:    "parent only in the sibling, one own path",
+			own:     []string{"docs/A.md"},
+			sibling: []string{"src/ext/one.ts"},
+			body:    ac + "docs/A.md and src/ext/one.ts",
+			action:  affinityCrossRepo,
+			owners:  []string{"o/r", "o/ext"},
+		},
+		{
+			name:    "only the grandparent is shared",
+			own:     []string{"src/a.ts", "docs/A.md"},
+			sibling: []string{"src/ext/one.ts"},
+			body:    ac + "docs/A.md and src/ext/one.ts",
+			action:  affinityCrossRepo,
+			owners:  []string{"o/r", "o/ext"},
+		},
+		{
+			name:    "the filed repo has a file, not a directory, at the parent",
+			own:     []string{"src/ext", "docs/A.md"},
+			sibling: []string{"src/ext/one.ts"},
+			body:    ac + "docs/A.md and src/ext/one.ts",
+			action:  affinityCrossRepo,
+			owners:  []string{"o/r", "o/ext"},
+		},
+		{
+			name:     "root file",
+			own:      []string{"docs/A.md"},
+			sibling:  []string{"tool.json"},
+			body:     ac + "docs/A.md",
+			rootFile: "tool.json",
+			action:   affinityCrossRepo,
+			owners:   []string{"o/r", "o/ext"},
+		},
+		{
+			name:    "root directory",
+			own:     []string{"docs/A.md"},
+			sibling: []string{"ext/one.ts"},
+			body:    ac + "docs/A.md and ext/",
+			action:  affinityCrossRepo,
+			owners:  []string{"o/r", "o/ext"},
+		},
+		{
+			name:    "new directory under a directory both repos have",
+			own:     []string{"src/a.ts", "docs/A.md"},
+			sibling: []string{"src/ext/one.ts"},
+			body:    ac + "docs/A.md and src/ext/",
+			action:  affinityDispatch,
+		},
+	}
+	fileSet := func(paths []string) map[string]bool {
+		set := map[string]bool{}
+		for _, p := range paths {
+			set[p] = true
+		}
+		return set
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			from := graph.MakeNodeID(graph.NodeIssue, issueRef)
+			refs := extract.References(issueRef, c.body).Graph.EdgesFrom(from)
+			if c.rootFile != "" {
+				refs = append(refs, graph.Edge{
+					Kind:  graph.EdgeReferences,
+					From:  from,
+					To:    graph.MakeNodeID(graph.NodeFile, c.rootFile),
+					Attrs: graph.Attrs{"in_acceptance_criteria": "true"},
+				})
+			}
+			v := decideRepoAffinity("o/r", refs, map[string]map[string]bool{
+				"o/r": fileSet(c.own), "o/ext": fileSet(c.sibling),
+			})
+			if v.Action != c.action || !slices.Equal(v.OwningRepos, c.owners) {
+				t.Errorf("got %s %v (%s), want %s %v", v.Action, v.OwningRepos, v.Reason, c.action, c.owners)
+			}
+		})
 	}
 }
 

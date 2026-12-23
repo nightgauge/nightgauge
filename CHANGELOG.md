@@ -76,6 +76,10 @@ changelog, and the release workflow refuses a tag that does not.
 - The local gate's `machine state untouched by the run` check no longer fails
   when the pipeline began removing a worktree up to 300 seconds before the
   gate started (#4327).
+- The repo-affinity check no longer refuses an issue for naming a file it adds
+  to its own repository when a sibling repository already has a file at that
+  path. Such a path is ignored when the issue's repository has its parent
+  directory (#4339).
 
 ## [0.8.14] - 2026-12-21
 
