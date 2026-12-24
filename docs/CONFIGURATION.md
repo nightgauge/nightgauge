@@ -3990,6 +3990,9 @@ use a different model tier to balance cost and capability.
 | **Default** | Sonnet 5.6 | $2/$10                       | Fallback for a stage with no default        |
 | **Light**   | Haiku 5.5  | $0.10/$0.50                  | Issue refine, issue pickup, PR create       |
 
+Haiku 5.5 bills a request over 100,000 prompt tokens at $0.50/$2.50. A stage cost
+that Nightgauge computes from token totals uses the table's price.
+
 **Built-in defaults (#2512).** Every routing mode a new install gets, including
 `automatic`, starts each stage from this table. Go (`stageDefaultModels`) and
 TypeScript (`DEFAULT_STAGE_MODELS`) hold the same table.

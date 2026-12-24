@@ -32,6 +32,12 @@ changelog, and the release workflow refuses a tag that does not.
   refused: the card stays open and says to run `nightgauge attention resolve` on
   that machine. The dashboard can still answer wait, use the subscription or
   halt, and the extension and the command line can give every answer (#4388).
+- The model registry can declare a second rate card for long prompts, and
+  Claude Haiku 5.5 declares one: a request over 100,000 prompt tokens is priced
+  at $0.50 input and $2.50 output per million tokens. The SDK gains
+  `computeRequestsCostUsd`, which prices each request on the card its prompt
+  selects, and `isAggregateCostFloor`, which says when a cost computed from
+  totals may be low. Stage costs do not use the second card yet (#4403).
 - The Go binary names itself on every request its platform client sends:
   `X-Nightgauge-Client-Version` carries the version `nightgauge --version`
   prints and `X-Nightgauge-Client-Kind` is `cli` (#4318).

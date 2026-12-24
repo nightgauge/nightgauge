@@ -146,6 +146,21 @@ export const TokenRatesSchema = z
   .strict();
 export type TokenRates = z.infer<typeof TokenRatesSchema>;
 
+/**
+ * A second rate card for requests with a long prompt. `rates` is the full
+ * published card, not a multiplier, and it applies to a whole request whose
+ * prompt (input + cache reads + cache writes) is strictly over
+ * `over_prompt_tokens`. The registry loaders require it to price exactly the
+ * pools the base card prices.
+ */
+export const PromptLengthTierSchema = z
+  .object({
+    over_prompt_tokens: z.number().int().positive(),
+    rates: TokenRatesSchema,
+  })
+  .strict();
+export type PromptLengthTier = z.infer<typeof PromptLengthTierSchema>;
+
 // ---------------------------------------------------------------------------
 // Transports + rate provenance (registry-axis-schema, epic #567 / #578)
 // ---------------------------------------------------------------------------
@@ -333,6 +348,8 @@ export const ModelDescriptorSchema = z
     concrete_version: z.string().min(1),
     /** USD/MTok rates — the basis for all eval cost computation. */
     rates: TokenRatesSchema,
+    /** Rate card for requests over a prompt length; absent = none recorded, so `rates` applies. */
+    prompt_length_tier: PromptLengthTierSchema.optional(),
     /**
      * Provenance of the top-level (default) rate card (#578). Optional in
      * this additive phase; populated for every current entry.
