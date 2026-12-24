@@ -114,7 +114,8 @@ func (r BaseRefresh) ConflictReason() string {
 // was writing the tree (the error then matches the context's, and the run is
 // over), or the error matches ErrHalfUpdated: a held lock kept
 // uncommitted work from being fully set aside or put back, or an earlier run left
-// a merge open with unmerged paths or autostashed edits. Callers must stop the
+// a merge open with unmerged paths or autostashed edits, or was killed in a
+// fast-forward that left the edits in MERGE_AUTOSTASH. Callers must stop the
 // run when HalfUpdatedStopReason(err) is not empty: no stage may run on such a
 // tree.
 func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (BaseRefresh, error) {
@@ -128,6 +129,9 @@ func RefreshResumedBase(ctx context.Context, workdir string, issueNumber int) (B
 	}
 	if mergeInProgress(ctx, workdir) {
 		return res, openMergeError(ctx, workdir)
+	}
+	if id := autostashID(ctx, workdir); id != "" {
+		return res, leftoverAutostashError(workdir, id)
 	}
 	if out, err := gitCombined(ctx, workdir, "fetch", "--quiet", "origin", res.Base); err != nil {
 		return res, fmt.Errorf("fetch origin %s: %v: %s", res.Base, err, firstLine(out))

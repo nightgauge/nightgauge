@@ -3386,7 +3386,8 @@ nightgauge pr-stage resume-point <issue> [--workdir W]
 # a held index.lock is waited for up to 10 s, then skipped names it, outcome is empty,
 # and stash is set if work was already stashed; edits the lock left partly set aside
 # or not reapplied, or a merge an earlier run left open with unmerged paths or
-# autostashed edits, set stop_reason ([environment-halt]) instead of skipped (#4345);
+# autostashed edits, set stop_reason ([environment-halt]) instead of skipped (#4345),
+# as do edits a killed fast-forward left in MERGE_AUTOSTASH with no merge open (#4382);
 # a branch with commits needs git 2.38 or later, and skipped says so on an older git;
 # exit 0 when it ran, JSON with outcome, merged_pr, stash, set_aside, skipped and stop_reason
 nightgauge pr-stage refresh-base <issue> [--workdir W]
