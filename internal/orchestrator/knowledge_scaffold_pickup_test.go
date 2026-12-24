@@ -1,13 +1,17 @@
 package orchestrator
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/gittest"
+	"github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/pkg/types"
 
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
@@ -303,6 +307,124 @@ func TestScaffoldKnowledgeAtPickup_WorkspaceSeedRespectsTrackedKnowledge(t *test
 			}
 			if dirs, _ := filepath.Glob(filepath.Join(root, ".nightgauge", "knowledge", "features", "1205-*")); len(dirs) != 1 {
 				t.Errorf("issue directory = %v, want it scaffolded either way", dirs)
+			}
+		})
+	}
+}
+
+// Pickup followed by the pr-create commit, in both kinds of repository (#4276).
+// Opted in, the knowledge ends up on the issue's branch and the primary checkout
+// stays clean. By default everything stays in the primary checkout, ignored.
+//
+// Serial: sets PATH.
+func TestKnowledgeReachesTheIssueBranch(t *testing.T) {
+	const branch = "feat/4276-work"
+	for _, tc := range []struct {
+		name, rules string
+		tracked     bool
+	}{
+		{"opted-in repository", "/*\n!/.gitignore\n!/config.yaml\n!/knowledge/\n", true},
+		{"default repository", "/*\n!/.gitignore\n!/config.yaml\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(base, "repo")
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gittest.InitRepo(t, root, "-q", "-b", "main")
+			gittest.SetConfig(t, root, "user.email", "test@test", "user.name", "test", "commit.gpgsign", "false")
+			writeKnowledgeConfig(t, root, true, true)
+			if err := os.WriteFile(filepath.Join(root, ".nightgauge", ".gitignore"), []byte(tc.rules), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gittest.Run(t, root, "add", "-A")
+			gittest.Run(t, root, "commit", "-q", "-m", "initial")
+			wt := filepath.Join(base, "issue-4276")
+			gittest.Run(t, root, "worktree", "add", "-q", wt, "-b", branch)
+
+			contextPath := filepath.Join(layouttest.PipelineDir(t, wt), "issue-4276.json")
+			if err := os.MkdirAll(filepath.Dir(contextPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(contextPath, []byte(`{"issue_number":4276,"title":"t","branch":"`+branch+
+				`","base_branch":"main","knowledge_path":null}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			(&Scheduler{}).scaffoldKnowledgeAtPickup(root, wt,
+				types.BoardItem{Number: 4276, Title: "t", Repo: "nightgauge"})
+
+			owner, bystander := root, wt
+			if tc.tracked {
+				owner, bystander = wt, root
+			}
+			issueDirs := func(dir string) []string {
+				found, _ := filepath.Glob(filepath.Join(dir, ".nightgauge", "knowledge", "features", "4276-*"))
+				return found
+			}
+			dirs := issueDirs(owner)
+			if len(dirs) != 1 {
+				t.Fatalf("issue directories in %s = %v, want one", owner, dirs)
+			}
+			if got := issueDirs(bystander); len(got) != 0 {
+				t.Errorf("issue directory also created in %s: %v", bystander, got)
+			}
+			raw, err := os.ReadFile(contextPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stamped struct {
+				KnowledgePath string `json:"knowledge_path"`
+			}
+			if err := json.Unmarshal(raw, &stamped); err != nil {
+				t.Fatal(err)
+			}
+			if stamped.KnowledgePath != dirs[0] {
+				t.Errorf("knowledge_path = %q, want %q", stamped.KnowledgePath, dirs[0])
+			}
+
+			if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("work\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gittest.Run(t, wt, "add", "work.txt")
+			gittest.Run(t, wt, "commit", "-q", "-m", "work")
+
+			// Only git on PATH: a gitleaks on the machine must not decide this test.
+			git, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "git"),
+				[]byte("#!/bin/sh\nexec '"+git+"' \"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+
+			// Without a PR client the runner stops after the knowledge commit.
+			if _, err := stages.NewDeterministicPRCreateRunner().WithGitClient(stages.NewExecGitClient()).
+				Run(context.Background(), 4276, "nightgauge/nightgauge", wt); err != nil {
+				t.Fatal(err)
+			}
+
+			if out := gittest.Run(t, root, "status", "--porcelain", "--untracked-files=all", "--",
+				".nightgauge/knowledge"); strings.TrimSpace(out) != "" {
+				t.Errorf("the primary checkout has uncommitted knowledge:\n%s", out)
+			}
+			tree := gittest.Run(t, root, "ls-tree", "-r", "--name-only", branch)
+			if got := strings.Contains(tree, filepath.Base(dirs[0])+"/PRD.md"); got != tc.tracked {
+				t.Errorf("PRD.md on %s = %v, want %v:\n%s", branch, got, tc.tracked, tree)
+			}
+			wantCommits := "1"
+			if tc.tracked {
+				wantCommits = "2"
+			}
+			if got := strings.TrimSpace(gittest.Run(t, root, "rev-list", "--count", "main.."+branch)); got != wantCommits {
+				t.Errorf("commits on %s = %s, want %s", branch, got, wantCommits)
 			}
 		})
 	}

@@ -573,7 +573,7 @@ func (a *OpenCodeAdapter) PrepareRunRoot(req RunRootRequest) (*RunRoot, error) {
 		ManagedConfigFiles: a.managedConfig,
 		McpForge:           OpenCodeMcpForge(req.WorkspaceRoot),
 		BinDir:             OpenCodeBinDir(),
-		KnowledgeDir:       openCodeKnowledgeDir(req.WorkspaceRoot),
+		KnowledgeDir:       openCodeKnowledgeDir(req.WorkspaceRoot, req.Run.WorktreeDir),
 	})
 	if err != nil {
 		return nil, err
@@ -944,9 +944,13 @@ func OpenCodeSessionDBDir(root string) string {
 	return filepath.Join(root, "data", "opencode")
 }
 
-// openCodeKnowledgeDir is the knowledge base of the workspace rooted at
-// workspaceRoot (#2193): its MAIN checkout's .nightgauge/knowledge, absolute
-// (config.KnowledgeBaseDir, #2194). "" for no root.
-func openCodeKnowledgeDir(workspaceRoot string) string {
-	return config.KnowledgeBaseDir(workspaceRoot)
+// openCodeKnowledgeDir is the knowledge base of a run dispatched from
+// workspaceRoot into worktreeDir (#2193, #4276), absolute. "" for no workspace
+// root, also with a worktree: `nightgauge opencode config` names no knowledge
+// base either, and the two must print the same config.
+func openCodeKnowledgeDir(workspaceRoot, worktreeDir string) string {
+	if workspaceRoot == "" {
+		return ""
+	}
+	return config.RunKnowledgeDir(workspaceRoot, worktreeDir)
 }

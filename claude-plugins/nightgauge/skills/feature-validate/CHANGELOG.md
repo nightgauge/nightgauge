@@ -10,6 +10,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The stage commit leaves the issue's knowledge files uncommitted (#4276).** In a
+  repository that tracks its knowledge base they are in the run's worktree, and
+  `pr-create` commits them after its secret scan.
 - **Runs inline instead of forking into `test-runner` (#2851).** The read-only
   agent could not run `nightgauge` or edit files, so a direct
   `/nightgauge:feature-validate` could not write `validate-{N}.json`.

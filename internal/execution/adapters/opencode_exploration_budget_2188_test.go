@@ -1,10 +1,12 @@
 package adapters
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/gittest"
 )
 
 // TestOpenCodeExplorationBudget2188 proves feature-planning on a local
@@ -56,12 +58,42 @@ func TestOpenCodeConfigCarriesExplorationBudget2188(t *testing.T) {
 }
 
 // TestOpenCodeKnowledgeDir2193 proves the plugin is handed the workspace
-// root's knowledge base, absolute, and nothing for no root.
+// root's knowledge base, absolute, nothing for no root, and the worktree's own
+// when that worktree commits it (#4276).
 func TestOpenCodeKnowledgeDir2193(t *testing.T) {
-	if got := openCodeKnowledgeDir(""); got != "" {
+	if got := openCodeKnowledgeDir("", ""); got != "" {
 		t.Errorf("no root: %q", got)
 	}
-	if got, want := openCodeKnowledgeDir("/w/repo"), filepath.Join("/w/repo", ".nightgauge", "knowledge"); got != want {
+	if got := openCodeKnowledgeDir("", t.TempDir()); got != "" {
+		t.Errorf("no root, with a worktree: %q", got)
+	}
+	if got, want := openCodeKnowledgeDir("/w/repo", ""), filepath.Join("/w/repo", ".nightgauge", "knowledge"); got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(base, "repo")
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gittest.InitRepo(t, main, "-q", "-b", "main")
+	gittest.SetConfig(t, main, "user.email", "t@t", "user.name", "t", "commit.gpgsign", "false")
+	gittest.Run(t, main, "commit", "-q", "--allow-empty", "-m", "i")
+	wt := filepath.Join(base, "issue-1")
+	gittest.Run(t, main, "worktree", "add", "-q", wt, "-b", "feat/1-x")
+	if got, want := openCodeKnowledgeDir(main, wt), filepath.Join(main, ".nightgauge", "knowledge"); got != want {
+		t.Errorf("default worktree: got %q, want %q", got, want)
+	}
+	if err := os.MkdirAll(filepath.Join(wt, ".nightgauge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".nightgauge", ".gitignore"), []byte("/*\n!/knowledge/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := openCodeKnowledgeDir(main, wt), filepath.Join(wt, ".nightgauge", "knowledge"); got != want {
+		t.Errorf("opted-in worktree: got %q, want %q", got, want)
 	}
 }

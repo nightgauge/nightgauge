@@ -21,6 +21,10 @@ and this project adheres to
 
 ### Fixed
 
+- In a repository that tracks its knowledge base (`!/knowledge/` in
+  `.nightgauge/.gitignore`), stages now read and write the knowledge base in the
+  run's worktree, so it reaches the issue's pull request. It used to stay untracked
+  in the main checkout (#4276).
 - **The Claude usage meter no longer drops to 0% when nothing was reset.** A
   `rate_limit_event` without a percentage was stored as 0% over the known one. It now
   leaves the stored percentage alone, and rate-limit messages omit a percentage that
