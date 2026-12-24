@@ -9315,6 +9315,9 @@ nightgauge knowledge graduate <issue> --auto \
   [--adr-index N] [--dry-run] [--all-candidates] \
   [--base <branch>] [--repo owner/name] [--forge github] [--json]
 nightgauge knowledge graduate <issue> --section <docs#anchor> --adr ADR-NNN [--json]
+
+# Report whether a checkout commits its knowledge base (JSON)
+nightgauge knowledge tracked [--workdir <path>]
 ```
 
 **scaffold** creates `.nightgauge/knowledge/features/{N}-{slug}/` with
@@ -9323,7 +9326,7 @@ returns `"skipped": true` when the directory already exists. `--criteria` is
 repeatable to inject acceptance criteria into `PRD.md`. The directory is
 always created in the main checkout, even when run from a pipeline worktree,
 and `--json` reports `knowledge_path`, `prd_path` and `decisions_path` as
-absolute paths (#2194). Every `knowledge` verb resolves its root the same way.
+absolute paths (#2194). Every `knowledge` verb except `tracked` resolves its root the same way.
 
 `--knowledge-enabled` defaults to `true`, matching the `knowledge.enabled`
 config default (ADR-020). When `--knowledge-enabled false` is passed, the
@@ -9408,6 +9411,15 @@ includes additional fields:
 `cross_repo_knowledge` and `workspace_kb` are only present in the output when
 the respective flag is set. Existing callers that do not pass these flags see no
 change in output.
+
+**tracked** prints `{"workdir": "<absolute path>", "tracked": true}` when the
+checkout's `.nightgauge/.gitignore` un-ignores `knowledge/`, and
+`"tracked": false` otherwise, exiting 0 for both. It asks git, so later rules
+that ignore the directory again count. A directory outside git, a repository
+without that managed file and a failed git call all answer `false`. It judges
+the checkout it is given, not the main checkout: a worktree on another branch
+can answer differently. `pr-create` uses the same check
+([PR_CREATE_STAGE.md](PR_CREATE_STAGE.md#the-knowledge-commit)).
 
 **render-pr-section** emits the Markdown `## Knowledge` block for the PR body
 of the given issue. Walks `.nightgauge/knowledge/features/{N}-*/` and

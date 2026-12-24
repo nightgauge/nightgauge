@@ -79,7 +79,8 @@ conflict is refused rather than having its conflict markers committed (the
 #301 reasoning `RecoverUncommittedWork` records).
 
 What lands in the commit is `reclaim.ClassifyStatus`'s **blocking** set —
-deliverables plus TRACKED bookkeeping changes (#237/#332). The pipeline's own
+deliverables plus TRACKED bookkeeping changes (#237/#332), less the issue's
+knowledge files where those are tracked ([The knowledge commit](#the-knowledge-commit)). The pipeline's own
 UNTRACKED exhaust is unstaged after `git add -A` (never excluded via pathspec,
 which exits 1 on gitignored paths). The message is
 `stages.CommitMessage(snapshot)`: the same conventional-commit subject
@@ -92,6 +93,40 @@ CommitSHA / CommitReason`, a scheduler log line, `commit_owner` /
 `commit_made` / `commit_sha` / `commit_reason` on `nightgauge pr-stage create
 --json`. A refusal or a git failure is recorded and non-fatal — it never turns
 an empty PR into a crashed stage.
+
+## The knowledge commit
+
+In a repository that tracks its knowledge base (`!/knowledge/` in
+`.nightgauge/.gitignore`), the issue's knowledge files belong in its PR.
+`DeterministicPRCreateRunner.commitKnowledge` runs straight after the commit
+owner and commits every uncommitted file under
+`.nightgauge/knowledge/features/<N>-*/`, and no other path, as
+`docs(#N): record knowledge for issue #N`. The directory is found by issue
+number, never by title.
+
+It makes no commit when:
+
+- the run's own worktree does not track knowledge
+  (`nightgauge knowledge tracked`), whatever the main checkout answers;
+- the worktree holds no uncommitted knowledge file for the issue. This is the
+  usual case for a pipeline run: the scaffold and the knowledge verbs write to
+  the main checkout
+  ([One knowledge base per run](KNOWLEDGE_BASE.md#overview)), and files there
+  are not picked up;
+- the branch has no commit ahead of its base, so knowledge alone never opens a
+  PR;
+- HEAD is not the issue's branch, or the files have merge conflicts;
+- gitleaks reports a finding in any of the files, or fails to run, or the
+  branch changes `.gitleaks.toml`, a file it extends by relative path, or
+  `.gitleaksignore`. One finding holds back
+  all of them. When gitleaks is not installed, the files are committed and the
+  log says they were not scanned.
+
+The work commit leaves these files out, so a tracked knowledge file is not
+committed before its scan. A new PR's push carries the commit. When the PR is
+already open, the runner pushes the branch, also on a retry after an earlier
+push failed. No refusal or failure stops the stage. When files
+are waiting in an opted-in worktree, the log says why they were left.
 
 ## When the deterministic path runs
 
@@ -118,7 +153,8 @@ When the rule says "create," the runner:
 
 1. Calls `prClient.ListOpenPRsForBranch` for idempotency. If an open PR
    already exists for the branch, the runner returns `created` with
-   `reason=pr-already-exists` (no second push, no second create call).
+   `reason=pr-already-exists` (no second create call, and no push unless there
+   is a [knowledge commit](#the-knowledge-commit) to publish).
 2. Pushes the feature branch (`git push -u origin <branch>`). Before pushing
    it removes generated Codex steering from a committed `AGENTS.md` in one
    repair commit, so the pull request's tree never carries it (issue 1675). If the push is

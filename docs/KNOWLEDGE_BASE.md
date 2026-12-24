@@ -75,9 +75,9 @@ is gone; there is one path, not two.
 root the same way, so it is safe to run from inside a worktree.
 
 **One knowledge base per run (#2194).** Every `nightgauge knowledge` verb
-(recall, scaffold, record-outcome, stamp, render, validate, …) resolves its
-root to the main checkout through `git rev-parse --git-common-dir`, so a verb
-run from a pipeline worktree (under the worktree base outside the checkout,
+(recall, scaffold, record-outcome, stamp, render, validate, …) except `tracked`,
+which judges the checkout it is given, resolves its root to the main checkout
+through `git rev-parse --git-common-dir`, so a verb run from a pipeline worktree (under the worktree base outside the checkout,
 [CONFIGURATION.md § Where Nightgauge keeps its data](CONFIGURATION.md#where-nightgauge-keeps-its-data))
 reads and writes the same tree
 the sidebar and retro read, and nothing is lost when the worktree is removed.
@@ -1496,6 +1496,13 @@ personalized and recognizable to teammates.
    Committed knowledge files provide a durable record of decisions even after
    issues are closed. The recall index lives in the cache directory, not under
    `knowledge/`, so the opt-in commits only authored files.
+
+   `nightgauge knowledge tracked` prints whether a checkout has opted in. When
+   the run's worktree has, `pr-create` commits the issue's knowledge files found
+   in it to the issue's PR, after a secret scan, or unscanned when gitleaks is
+   not installed ([PR_CREATE_STAGE.md](PR_CREATE_STAGE.md#the-knowledge-commit)).
+   The scaffold and the knowledge verbs write to the main checkout, and files
+   there are not picked up: commit those yourself.
 
 ---
 

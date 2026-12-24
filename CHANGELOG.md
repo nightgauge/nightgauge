@@ -53,6 +53,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **pr-create commits an issue's knowledge files found in the run's worktree when
+  the repository tracks its knowledge base.** With `!/knowledge/` in
+  `.nightgauge/.gitignore`, the uncommitted files under
+  `.nightgauge/knowledge/features/<N>-*/` get their own commit, which is pushed
+  also when the PR is already open. A gitleaks finding, or a scan that fails,
+  leaves all of them uncommitted and the log says why; without gitleaks installed
+  they are committed unscanned. Pipeline runs still write knowledge to the main
+  checkout, which this does not pick up. The new `nightgauge knowledge tracked`
+  prints whether a checkout tracks its knowledge base (#4400).
 - **The architecture-approval gate now reads the issue's `decisions.md`.** It looked
   for the file under the working directory even when `knowledge_path` was absolute,
   which is how the scheduler writes it, so the decision text was always empty.

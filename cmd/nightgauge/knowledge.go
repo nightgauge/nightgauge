@@ -49,7 +49,7 @@ func knowledgeCmd() *cobra.Command {
 		Short: "Knowledge base operations",
 		Long:  "Manage the .nightgauge/knowledge/ directory: scaffold entries, prune empty files, generate the index, and scaffold workspace-level entries.",
 	}
-	cmd.AddCommand(knowledgeScaffoldCmd(), knowledgePruneCmd(), knowledgeIndexCmd(), knowledgeWorkspaceCreateCmd(), knowledgeWorkspaceInitCmd(), knowledgeGraduateCmd(), knowledgeGraduateCandidatesCmd(), knowledgeStatsCmd(), knowledgeRenderCmd(), knowledgeRenderPRSectionCmd(), knowledgeNewCmd(), knowledgeValidateCmd(), knowledgeRecordOutcomeCmd(), knowledgeStampCmd(), knowledgeExportCmd(), knowledgeTelemetryCmd(), knowledgeMetricsCmd(), knowledgeRecallCmd(), knowledgeReindexCmd())
+	cmd.AddCommand(knowledgeScaffoldCmd(), knowledgePruneCmd(), knowledgeIndexCmd(), knowledgeWorkspaceCreateCmd(), knowledgeWorkspaceInitCmd(), knowledgeGraduateCmd(), knowledgeGraduateCandidatesCmd(), knowledgeStatsCmd(), knowledgeRenderCmd(), knowledgeRenderPRSectionCmd(), knowledgeNewCmd(), knowledgeValidateCmd(), knowledgeRecordOutcomeCmd(), knowledgeStampCmd(), knowledgeExportCmd(), knowledgeTelemetryCmd(), knowledgeMetricsCmd(), knowledgeRecallCmd(), knowledgeReindexCmd(), knowledgeTrackedCmd())
 	return cmd
 }
 
@@ -1770,8 +1770,8 @@ func repairConformance(root string, result *knowledge.ConformanceResult) ([]stri
 	return repaired, nil
 }
 
-// canonicalKnowledgeRoot is the root every `knowledge` verb reads and writes
-// the knowledge base under (#1205, #2194): the main checkout of dir, resolved
+// canonicalKnowledgeRoot is the root every `knowledge` verb except `tracked`
+// reads and writes the knowledge base under (#1205, #2194): the main checkout of dir, resolved
 // through git's common dir, so a verb run from a pipeline worktree (the
 // stage's cwd) reaches the one knowledge base that survives the worktree's
 // removal. A dir outside any git checkout is returned unchanged.

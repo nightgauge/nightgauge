@@ -68,7 +68,8 @@ type CommitDecision struct {
 	// ReasonCommitFailed once the commit is attempted).
 	Reason string
 	// Blocking is every path that will land in the commit: deliverables and
-	// TRACKED bookkeeping changes.
+	// TRACKED bookkeeping changes. The caller still leaves out the issue's
+	// tracked knowledge files, which get a scanned commit of their own (#4400).
 	Blocking []string
 	// Exhaust is the pipeline's own UNTRACKED bookkeeping (stage context files,
 	// knowledge scaffolds). It is deliberately kept OUT of the commit — the same
@@ -140,10 +141,18 @@ func DecideCommit(currentBranch, baseBranch, porcelain string, aheadCount int, a
 // Porcelain v1 renders a conflict as one of DD/AU/UD/UA/DU/AA/UU.
 func HasUnmergedIndex(porcelain string) bool {
 	for _, e := range reclaim.ParseStatus(porcelain) {
-		switch e.XY {
-		case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
+		if isUnmergedXY(e.XY) {
 			return true
 		}
+	}
+	return false
+}
+
+// isUnmergedXY reports a porcelain v1 merge-conflict status.
+func isUnmergedXY(xy string) bool {
+	switch xy {
+	case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
+		return true
 	}
 	return false
 }
@@ -205,7 +214,8 @@ func (r *DeterministicPRCreateRunner) ensureWorkCommitted(ctx context.Context, w
 		return commitOutcome{Reason: decision.Reason}
 	}
 
-	sha, commitErr := r.git.CommitAll(ctx, workdir, CommitMessage(snap), decision.Exhaust)
+	sha, commitErr := r.git.CommitAll(ctx, workdir, CommitMessage(snap),
+		workCommitExclusions(workdir, snap.IssueNumber, decision.Exhaust))
 	if errors.Is(commitErr, ErrNothingStaged) {
 		return commitOutcome{Reason: ReasonCommitNotNeededExhaustOnly}
 	}
