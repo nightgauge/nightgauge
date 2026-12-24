@@ -53,6 +53,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The Claude usage meter no longer drops to 0% when nothing was reset.** A
+  `rate_limit_event` without a percentage was stored as 0% over the known one. It now
+  leaves the stored percentage alone, and rate-limit messages omit a percentage that
+  the event did not carry (#4398).
 - **Unattended steps no longer rewrite the index, seed the workspace tree or prune
   in a knowledge base the repository tracks.** With
   `!/knowledge/` in `.nightgauge/.gitignore`, issue pickup does not seed the

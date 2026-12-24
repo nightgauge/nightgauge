@@ -633,7 +633,7 @@ export class PipelineBridge {
           // Hard rate limit — show pause notification
           this.outputWindow?.appendLine(
             `\u23F8 Pipeline paused \u2014 rate limited (${event.rateLimitType})\n` +
-              `   Utilization: ${event.utilization}%\n` +
+              (event.utilization === undefined ? "" : `   Utilization: ${event.utilization}%\n`) +
               `   Resuming in ${formatRateLimitCountdown(event.waitMs)}`,
             "warning",
             stage
@@ -644,7 +644,8 @@ export class PipelineBridge {
         } else {
           // Warning only — approaching limit
           this.outputWindow?.appendLine(
-            `\u26A0 Approaching rate limit (${event.rateLimitType}). Utilization: ${event.utilization}%`,
+            `\u26A0 Approaching rate limit (${event.rateLimitType}).` +
+              (event.utilization === undefined ? "" : ` Utilization: ${event.utilization}%`),
             "warning",
             stage
           );

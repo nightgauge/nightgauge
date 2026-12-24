@@ -382,6 +382,18 @@ nightgauge entirely — so an expired reading is dropped rather than aged, and a
 `0%` is never synthesised. When every bucket has expired the provider returns
 `null` and the adapter falls through to the dollar windows behind it.
 
+An event can also carry no `utilization` at all (#4398). Missing is not `0%`:
+the event leaves the stored reading alone, unless its status is `limited` or
+`rejected`. A refusal updates the status, reset time and observation time and
+keeps the newest stored percentage whose window has not reset, including one
+only the status line writer has recorded. A refusal without a reset time keeps
+the stored one, so the percentage still expires with its window.
+
+Two deliberate exceptions follow. With no percentage to keep, a refusal stores 0,
+because its status and reset time need a reading to live in; it never stores 100,
+because a refusal is not always account-wide. And the reading is `measured` until
+the run ends, although its percentage can be older than the refusal.
+
 **Stability.** The wire format is unofficial and reverse-engineered; the spike
 that recommended this rated it "reverse-engineered, unofficial; measured only
 mid-run" (`docs/spikes/662-adapter-usage-quota-signals.md` §2.2). Unknown
