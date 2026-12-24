@@ -17,6 +17,9 @@ and this project adheres to
 
 ### Fixed
 
+- Resuming a run whose earlier base refresh was killed partway no longer goes on
+  without your uncommitted edits. The issue is parked with a message that says
+  where the edits are and how to recover them (#4382).
 - Resuming a run while another git process briefly holds the worktree's index
   lock no longer stops it with a merge conflict. The base refresh waits up to 10
   seconds, then is skipped with a message naming the lock file. It no longer leaves a

@@ -980,7 +980,140 @@ func TestRefreshResumedBase_CancelledFastForwardNamesTheAutostash(t *testing.T) 
 	if !errors.Is(err, context.Canceled) || res.Outcome != "" {
 		t.Fatalf("got %+v, %v; want context.Canceled and no outcome", res, err)
 	}
-	if !strings.Contains(err.Error(), "git stash apply "+id) {
+	if !strings.Contains(err.Error(), "git stash apply "+id) || !strings.Contains(err.Error(), "git merge --quit") {
 		t.Fatalf("the error does not say how to recover the edits: %v", err)
+	}
+}
+
+// A fast-forward killed mid-checkout leaves the uncommitted edits in
+// MERGE_AUTOSTASH and no MERGE_HEAD. The next refresh stops and says so instead
+// of going on without them, and its advice restores a usable worktree (#4382).
+func TestRefreshResumedBase_LeftoverAutostashFromAKilledFastForward(t *testing.T) {
+	ctx := context.Background()
+	upstream, clone := baseRefreshRepos(t)
+	advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+	edited := filepath.Join(clone, "a.txt")
+	writeFileT(t, edited, "uncommitted\n")
+	gitT(t, clone, "fetch", "-q", "origin")
+
+	// git runs the filter through a shell, so $PPID is the merge writing the file.
+	attributes := filepath.Join(clone, ".git", "info", "attributes")
+	writeFileT(t, attributes, "blocker.txt filter=die\n")
+	gitT(t, clone, "config", "filter.die.smudge", "kill -9 $PPID; cat")
+	if out, err := gitCombined(ctx, clone, "merge", "--autostash", "--ff-only", "origin/main"); err == nil {
+		t.Fatalf("the merge was not killed: %s", out)
+	}
+	id := autostashID(ctx, clone)
+	if id == "" || mergeInProgress(ctx, clone) {
+		t.Fatalf("MERGE_AUTOSTASH = %q, MERGE_HEAD present: %v; want only the autostash", id, mergeInProgress(ctx, clone))
+	}
+	if body, err := os.ReadFile(edited); err != nil || string(body) != "a\n" {
+		t.Fatalf("a.txt = %q, %v; want the edit gone from the worktree", body, err)
+	}
+	// Left in place, either would make the refresh fail for another reason. The
+	// advice names the lock, which the killed merge left behind.
+	if err := os.Remove(attributes); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(clone, ".git", "index.lock")); err != nil {
+		t.Fatalf("the killed merge left no index.lock: %v", err)
+	}
+
+	head := gitT(t, clone, "rev-parse", "HEAD")
+	res, err := RefreshResumedBase(ctx, clone, 42)
+	if !errors.Is(err, ErrHalfUpdated) || res.Outcome != "" {
+		t.Fatalf("got %+v, %v; want ErrHalfUpdated and no outcome", res, err)
+	}
+	stop := HalfUpdatedStopReason(err)
+	if !strings.HasPrefix(stop, "[environment-halt] ") || !strings.Contains(stop, "MERGE_AUTOSTASH") ||
+		!strings.Contains(stop, "`git stash apply "+id+"`") || !strings.Contains(stop, "`git merge --quit`") ||
+		!strings.Contains(stop, "index.lock") {
+		t.Fatalf("stop = %q, want a stop naming MERGE_AUTOSTASH, the lock and the recovery commands", stop)
+	}
+	if got := gitT(t, clone, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved from %s to %s", head, got)
+	}
+
+	gitT(t, clone, "stash", "apply", id)
+	gitT(t, clone, "merge", "--quit")
+	res, err = RefreshResumedBase(ctx, clone, 42)
+	if err != nil || res.Outcome != gitpkg.BaseMergeMerged {
+		t.Fatalf("got %+v, %v; want a merge once the advice was followed", res, err)
+	}
+	if body, err := os.ReadFile(edited); err != nil || string(body) != "uncommitted\n" {
+		t.Fatalf("a.txt = %q, %v; want the recovered edit", body, err)
+	}
+}
+
+// git moves HEAD before it reapplies the autostash, so a merge killed in between
+// leaves the branch level with the base and the edits missing. That stops too,
+// and is not reported as up to date (#4382).
+func TestRefreshResumedBase_LeftoverAutostashOnAnUpToDateBranch(t *testing.T) {
+	ctx := context.Background()
+	upstream, clone := baseRefreshRepos(t)
+	base := advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+	writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted\n")
+	gitT(t, clone, "fetch", "-q", "origin")
+	hook := filepath.Join(clone, ".git", "hooks", "post-merge")
+	writeFileT(t, hook, "#!/bin/sh\nkill -9 $PPID\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := gitCombined(ctx, clone, "merge", "--autostash", "--ff-only", "origin/main"); err == nil {
+		t.Fatalf("the merge was not killed: %s", out)
+	}
+	if head := gitT(t, clone, "rev-parse", "HEAD"); head != base || autostashID(ctx, clone) == "" {
+		t.Fatalf("HEAD = %s, MERGE_AUTOSTASH = %q; want %s and an autostash", head, autostashID(ctx, clone), base)
+	}
+	res, err := RefreshResumedBase(ctx, clone, 42)
+	if !errors.Is(err, ErrHalfUpdated) || res.Outcome != "" {
+		t.Fatalf("got %+v, %v; want ErrHalfUpdated and no outcome", res, err)
+	}
+}
+
+// A refused fast-forward reapplies the edits and clears MERGE_AUTOSTASH, so the
+// next refresh does not take it for a killed one (#4382).
+func TestRefreshResumedBase_RefusedFastForwardLeavesNoAutostash(t *testing.T) {
+	ctx := context.Background()
+	upstream, clone := baseRefreshRepos(t)
+	advanceUpstream(t, upstream, "blocker.txt", "landed\n")
+	edited, inTheWay := filepath.Join(clone, "a.txt"), filepath.Join(clone, "blocker.txt")
+	writeFileT(t, edited, "uncommitted\n")
+	writeFileT(t, inTheWay, "in the way\n")
+	gitT(t, clone, "fetch", "-q", "origin")
+	out, err := gitCombined(ctx, clone, "merge", "--autostash", "--ff-only", "origin/main")
+	if err == nil || !strings.Contains(out, "Created autostash") {
+		t.Fatalf("the merge was not refused after its autostash: %v: %s", err, out)
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	res, err := RefreshResumedBase(ctx, clone, 42)
+	if err != nil || res.Outcome != gitpkg.BaseMergeMerged {
+		t.Fatalf("got %+v, %v; want a merge after the refused one", res, err)
+	}
+	if body, err := os.ReadFile(edited); err != nil || string(body) != "uncommitted\n" {
+		t.Fatalf("a.txt = %q, %v; want the edit kept", body, err)
+	}
+}
+
+// A tag or branch called MERGE_AUTOSTASH is not an autostash: it must not stop
+// the run or be offered as edits to recover (#4382).
+func TestRefreshResumedBase_RefNamedLikeTheAutostash(t *testing.T) {
+	for _, kind := range []string{"tag", "branch"} {
+		t.Run(kind, func(t *testing.T) {
+			_, clone := baseRefreshRepos(t)
+			gitT(t, clone, kind, "MERGE_AUTOSTASH")
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			if err != nil || res.Outcome != gitpkg.BaseMergeUpToDate {
+				t.Fatalf("got %+v, %v; want up to date", res, err)
+			}
+			writeFileT(t, filepath.Join(clone, "a.txt"), "uncommitted\n")
+			id := gitT(t, clone, "stash", "create")
+			gitT(t, clone, "update-ref", "MERGE_AUTOSTASH", id)
+			if got := autostashID(context.Background(), clone); got != id {
+				t.Fatalf("autostashID = %q, want the real autostash %s", got, id)
+			}
+		})
 	}
 }

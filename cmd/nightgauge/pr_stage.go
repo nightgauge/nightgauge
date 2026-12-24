@@ -685,8 +685,8 @@ func prStageResumePointCmd() *cobra.Command {
 
 // prStageRefreshBaseJSON is the wire shape `pr-stage refresh-base` prints:
 // the refresh result, Skipped when it could not be done, and StopReason
-// when the run must stop: on a conflict, or on a tree a held index lock left
-// half updated.
+// when the run must stop: on a conflict, or on a half-updated tree
+// (ErrHalfUpdated).
 type prStageRefreshBaseJSON struct {
 	pmstages.BaseRefresh
 	// ConflictFiles shadows the embedded omitempty field so the key is

@@ -37,6 +37,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- A resumed run now stops when an earlier base refresh was killed mid-update and
+  left uncommitted edits in `MERGE_AUTOSTASH`, instead of going on without them.
+  The stop reason names the ref and the commands that recover the edits and clear
+  it (#4382).
 - A run cancelled while its resumed worktree is fast-forwarded onto the base, or
   while its uncommitted work is set aside first, is no longer reported as a merge
   conflict to resolve by hand. The base refresh returns the cancellation, naming
