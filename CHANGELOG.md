@@ -53,6 +53,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Unattended steps no longer rewrite the index, seed the workspace tree or prune
+  in a knowledge base the repository tracks.** With
+  `!/knowledge/` in `.nightgauge/.gitignore`, issue pickup does not seed the
+  workspace tree, planning lists entries without rewriting the index, and the prune
+  and index steps after a merge are skipped with a message. Such changes could block
+  `git pull --ff-only` in the main checkout. Refresh the index and seed the tree by
+  hand there. `nightgauge knowledge index` has a new `--skip-if-tracked` flag; other
+  repositories behave as before (#4401).
 - **pr-create commits an issue's knowledge files found in the run's worktree when
   the repository tracks its knowledge base.** With `!/knowledge/` in
   `.nightgauge/.gitignore`, the uncommitted files under

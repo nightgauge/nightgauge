@@ -11440,6 +11440,13 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 	if err != nil {
 		return
 	}
+	// Seeding a tree git tracks would leave that checkout dirty (#4401). Ask
+	// about wsRoot, where InitTree writes: it can lie outside this repository.
+	if config.KnowledgeTracked(wsRoot) {
+		log.Printf("#%d: workspace knowledge tree at %s not seeded: git tracks the knowledge base "+
+			"there; run `nightgauge knowledge workspace-init` by hand", item.Number, wsRoot)
+		return
+	}
 	if _, err := kbworkspace.InitTree(kbworkspace.InitTreeInput{WorkspaceRoot: wsRoot}); err != nil {
 		log.Printf("#%d: workspace knowledge tree init failed (non-fatal): %v", item.Number, err)
 	}

@@ -1054,7 +1054,8 @@ implemented behavior from planned behavior.
 - **IMPLEMENTED** (#2963): Workspace-level KB auto-scaffold — three-category
   tree (`product/`, `cross-repo/`, `architecture/`) seeded via
   `nightgauge knowledge workspace-init`, auto-run at issue-pickup when
-  `knowledge.workspace_scoped=true` (default). Wiki-link namespaces
+  `knowledge.workspace_scoped=true` (default) and git does not track the
+  knowledge base at the workspace root. Wiki-link namespaces
   `[[product:x]]`, `[[cross-repo:x]]`, `[[architecture:x]]` resolve to the
   seeded entries.
 - **NOT YET IMPLEMENTED**: Auto-frontmatter injection in `scaffoldForIssue`
@@ -1284,6 +1285,9 @@ The knowledge base is controlled by flags in `.nightgauge/config.yaml`:
 | `knowledge.auto_index`          | boolean | `true`  | When `true`, regenerate `.nightgauge/knowledge/index.md` (and `log.md`) after a merge that touched knowledge files. |
 | `knowledge.auto_prune_on_merge` | boolean | `true`  | When `true`, prune boilerplate-only knowledge directories after a successful merge.                                 |
 
+`auto_index` and `auto_prune_on_merge` have no effect when git
+[tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
+
 **Behavior matrix:**
 
 | `enabled` | `auto_scaffold` | Effect                                                                       |
@@ -1504,6 +1508,14 @@ personalized and recognizable to teammates.
    The scaffold and the knowledge verbs write to the main checkout, and files
    there are not picked up: commit those yourself.
 
+   In an opted-in repository, unattended steps do not rewrite the index, seed the
+   workspace tree or prune after a merge, because those changes can block a
+   `git pull` in the main checkout. Do two things by hand, then commit the result:
+   - refresh the index: `nightgauge knowledge index`
+   - seed the workspace tree: `nightgauge knowledge workspace-init`
+
+   To remove boilerplate-only directories, run `nightgauge knowledge prune`.
+
 ---
 
 ## Workspace-Level Knowledge Directory
@@ -1704,6 +1716,9 @@ knowledge:
   `workspace_scoped`.
 - The manual CLI (`nightgauge knowledge workspace-init`) always works,
   regardless of config — anyone can bootstrap the tree on demand.
+- Issue pickup does not seed the tree when git tracks the knowledge base at the
+  workspace root. Seed it by hand: see step 5 of
+  [Adopting the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
 
 ### Git Tracking
 
@@ -1756,15 +1771,15 @@ knowledge:
 ```
 
 The prune step is **non-blocking** — if pruning fails, a warning is logged but
-the merge is not affected.
+the merge is not affected. It is skipped when git
+[tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
 
 ### Auto-Index on Merge
 
 When `knowledge.auto_index: true` (the default), the pr-merge skill
 automatically regenerates `.nightgauge/knowledge/index.md` after a PR is
-successfully merged that touched any knowledge files. The regenerated index is
-committed as part of the merge so the table-of-contents stays browseable on
-GitHub without manual maintenance.
+successfully merged that touched any knowledge files. The step is
+skipped when git tracks the knowledge base (see below).
 
 The README index includes for each entry:
 
@@ -1784,7 +1799,9 @@ knowledge:
 ```
 
 The auto-index step is **non-blocking** — if regeneration fails, a warning is
-logged but the merge is not rolled back.
+logged but the merge is not rolled back. It is skipped when git
+[tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository):
+refresh the index by hand there.
 
 ### CLI: Manual Pruning
 
