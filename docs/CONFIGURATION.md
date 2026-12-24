@@ -7930,6 +7930,10 @@ knowledge:
 | `recall.weights.status_deprecated` | float   | `0.25`              | Multiplier for `status: deprecated`. Non-zero on purpose: a deprecated decision still records what changed. |
 | `recall.weights.expired`           | float   | `0.5`               | Multiplier when `stale_after` has passed, evaluated at query time.                                          |
 
+`auto_index`, `auto_prune_on_merge` and `workspace_scoped` have no effect when git
+[tracks the knowledge base](KNOWLEDGE_BASE.md#adopting-the-knowledge-base-in-an-existing-repository):
+refresh the index and seed the workspace tree by hand there.
+
 Lifecycle weights compose multiplicatively — an unverified draft whose
 `stale_after` has passed scores `0.85 × 0.9 × 0.5`. There is exactly one
 scoring path; there is no plain-BM25 mode.

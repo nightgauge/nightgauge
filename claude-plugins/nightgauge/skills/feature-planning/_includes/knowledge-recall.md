@@ -53,9 +53,11 @@ fi
 
 Calls the Go binary to enumerate both cross-repo and workspace-level knowledge
 directories in a single deterministic pass. No Python required.
+`--skip-if-tracked` keeps the listing from rewriting `index.md` in a repository
+that commits its knowledge base, which would leave the main checkout dirty (#4401).
 
 ```bash
-KNOWLEDGE_JSON=$("${NIGHTGAUGE_BIN:-nightgauge}" knowledge index --cross-repo --workspace --limit 20 --json 2>/dev/null || echo '{}')
+KNOWLEDGE_JSON=$("${NIGHTGAUGE_BIN:-nightgauge}" knowledge index --skip-if-tracked --cross-repo --workspace --limit 20 --json 2>/dev/null || echo '{}')
 CROSS_REPO_ENTRIES_JSON=$(printf '%s\n' "$KNOWLEDGE_JSON" | jq -c '.cross_repo_knowledge // []')
 WORKSPACE_KB_ENTRIES_JSON=$(printf '%s\n' "$KNOWLEDGE_JSON" | jq -c '.workspace_kb // []')
 

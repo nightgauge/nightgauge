@@ -741,6 +741,8 @@ func knowledgeIndexCmd() *cobra.Command {
 		crossRepo  bool
 		wsKB       bool
 		limit      int
+
+		skipIfTracked bool
 	)
 
 	cmd := &cobra.Command{
@@ -751,7 +753,8 @@ func knowledgeIndexCmd() *cobra.Command {
   nightgauge knowledge index --json
   nightgauge knowledge index --cross-repo --workspace --limit 20 --json
   nightgauge knowledge index --cross-repo --limit 5 --json
-  nightgauge knowledge index --workspace --json`,
+  nightgauge knowledge index --workspace --json
+  nightgauge knowledge index --skip-if-tracked --cross-repo --workspace --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if workdir == "" {
 				var err error
@@ -760,24 +763,38 @@ func knowledgeIndexCmd() *cobra.Command {
 					return fmt.Errorf("get working directory: %w", err)
 				}
 			}
+			startDir := workdir
 			workdir = canonicalKnowledgeRoot(workdir)
 			if limit <= 0 {
 				limit = 20
 			}
 
-			start := time.Now()
-			relPath, err := knowledge.GenerateIndex(workdir)
-			if err != nil {
-				return fmt.Errorf("generate knowledge index: %w", err)
-			}
+			// The index is written to the main checkout whatever the starting
+			// one is, and the two can answer differently: either opt-in skips
+			// the write (#4401). The scans below run regardless.
+			skipWrite := skipIfTracked &&
+				(config.KnowledgeTracked(startDir) || config.KnowledgeTracked(workdir))
 
-			emitKnowledgeTelemetry(workdir, telemetry.Event{
-				Type:       telemetry.EventIndex,
-				Scope:      "workspace",
-				Path:       relPath,
-				DurationMs: time.Since(start).Milliseconds(),
-				Status:     "success",
-			})
+			var relPath string
+			var err error
+			if skipWrite {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Index not written: git tracks the knowledge base "+
+					"(--skip-if-tracked); run `nightgauge knowledge index` to refresh it")
+			} else {
+				start := time.Now()
+				relPath, err = knowledge.GenerateIndex(workdir)
+				if err != nil {
+					return fmt.Errorf("generate knowledge index: %w", err)
+				}
+
+				emitKnowledgeTelemetry(workdir, telemetry.Event{
+					Type:       telemetry.EventIndex,
+					Scope:      "workspace",
+					Path:       relPath,
+					DurationMs: time.Since(start).Milliseconds(),
+					Status:     "success",
+				})
+			}
 
 			var crossRepoEntries []knowledge.CrossRepoEntry
 			if crossRepo {
@@ -821,7 +838,9 @@ func knowledgeIndexCmd() *cobra.Command {
 				return enc.Encode(out)
 			}
 
-			fmt.Printf("Index written: %s\n", relPath)
+			if !skipWrite {
+				fmt.Printf("Index written: %s\n", relPath)
+			}
 			if crossRepo && len(crossRepoEntries) > 0 {
 				fmt.Printf("Cross-repo knowledge: %d repo(s)\n", len(crossRepoEntries))
 				for _, e := range crossRepoEntries {
@@ -843,6 +862,7 @@ func knowledgeIndexCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&crossRepo, "cross-repo", false, "Scan sibling repositories' knowledge directories (requires .vscode/nightgauge-workspace.yaml)")
 	cmd.Flags().BoolVar(&wsKB, "workspace", false, "Scan workspace-level KB categories (product/, cross-repo/, architecture/)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "Max entries per repository or category")
+	cmd.Flags().BoolVar(&skipIfTracked, "skip-if-tracked", false, "Do not write the index when git tracks the knowledge base; still list entries")
 
 	return cmd
 }

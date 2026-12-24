@@ -52,6 +52,11 @@ func worktreeFixture(t *testing.T) (string, string) {
 // writeKnowledgeConfig writes .nightgauge/config.yaml with the given flags.
 func writeKnowledgeConfig(t *testing.T, root string, enabled, autoScaffold bool) {
 	t.Helper()
+	writeScopedKnowledgeConfig(t, root, enabled, autoScaffold, false)
+}
+
+func writeScopedKnowledgeConfig(t *testing.T, root string, enabled, autoScaffold, workspaceScoped bool) {
+	t.Helper()
 	dir := filepath.Join(root, ".nightgauge")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -62,7 +67,7 @@ func writeKnowledgeConfig(t *testing.T, root string, enabled, autoScaffold bool)
 	body += "knowledge:\n"
 	body += "  enabled: " + boolLit(enabled) + "\n"
 	body += "  auto_scaffold: " + boolLit(autoScaffold) + "\n"
-	body += "  workspace_scoped: false\n"
+	body += "  workspace_scoped: " + boolLit(workspaceScoped) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -234,5 +239,71 @@ func TestScaffoldKnowledgeAtPickup_MissingContextFileIsNonFatal(t *testing.T) {
 
 	if dirs, _ := filepath.Glob(filepath.Join(root, ".nightgauge", "knowledge", "features", "1205-*")); len(dirs) != 1 {
 		t.Errorf("scaffold = %v with no context file to stamp, want it created anyway", dirs)
+	}
+}
+
+// The workspace seed is skipped when git tracks the knowledge base at the
+// workspace root, and only then (#4401).
+func TestScaffoldKnowledgeAtPickup_WorkspaceSeedRespectsTrackedKnowledge(t *testing.T) {
+	t.Parallel()
+
+	optIn := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, ".nightgauge"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".nightgauge", ".gitignore"),
+			[]byte("/*\n!/knowledge/\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name         string
+		repoTracked  bool
+		parentMarker bool // the workspace root is the repository's parent directory
+		parentRepo   bool // and that parent is itself an opted-in repository
+		wantSeed     bool
+	}{
+		{name: "opted-in repository", repoTracked: true},
+		{name: "default repository", wantSeed: true},
+		{name: "opted-in repository, workspace root outside git", repoTracked: true, parentMarker: true, wantSeed: true},
+		{name: "default repository, opted-in workspace root", parentMarker: true, parentRepo: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, wt := worktreeFixture(t)
+			writeScopedKnowledgeConfig(t, root, true, true, true)
+			writeWorktreeContextFile(t, wt, 1205)
+			if tc.repoTracked {
+				optIn(t, root)
+			}
+			wsRoot := root
+			if tc.parentMarker {
+				wsRoot = filepath.Dir(root)
+			}
+			if tc.parentRepo {
+				gittest.Run(t, wsRoot, "init", "-b", "main")
+				optIn(t, wsRoot)
+			}
+			marker := filepath.Join(wsRoot, ".vscode", "nightgauge-workspace.yaml")
+			if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(marker, []byte("repositories: []\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			(&Scheduler{}).scaffoldKnowledgeAtPickup(wt, wt, types.BoardItem{Number: 1205, Title: "t", Repo: "nightgauge"})
+
+			for _, category := range []string{"product", "cross-repo", "architecture"} {
+				_, err := os.Stat(filepath.Join(wsRoot, ".nightgauge", "knowledge", category))
+				if seeded := err == nil; seeded != tc.wantSeed {
+					t.Errorf("%s/ seeded = %v, want %v", category, seeded, tc.wantSeed)
+				}
+			}
+			if dirs, _ := filepath.Glob(filepath.Join(root, ".nightgauge", "knowledge", "features", "1205-*")); len(dirs) != 1 {
+				t.Errorf("issue directory = %v, want it scaffolded either way", dirs)
+			}
+		})
 	}
 }

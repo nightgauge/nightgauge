@@ -9303,6 +9303,7 @@ nightgauge knowledge index [--json]
 nightgauge knowledge index --cross-repo --workspace --limit 20 --json
 nightgauge knowledge index --cross-repo --limit 5 --json
 nightgauge knowledge index --workspace --json
+nightgauge knowledge index --skip-if-tracked --cross-repo --workspace --json
 
 # Render the ## Knowledge section for a PR body
 nightgauge knowledge render-pr-section --issue N [--workdir <path>]
@@ -9389,6 +9390,11 @@ knowledge context:
 - `--limit N` (default 20) — maximum entries per repository (for `--cross-repo`)
   or cumulative cap across all categories (for `--workspace`).
 
+`--skip-if-tracked` writes no index when git tracks the knowledge base
+(`knowledge tracked`) in the starting checkout or the main one. The entries are
+still listed, `index_path` is `""`, and the reason goes to stderr. In any other
+repository the flag changes nothing. Unattended steps pass it.
+
 When `--json` is combined with `--cross-repo` or `--workspace`, the output
 includes additional fields:
 
@@ -9418,8 +9424,10 @@ checkout's `.nightgauge/.gitignore` un-ignores `knowledge/`, and
 that ignore the directory again count. A directory outside git, a repository
 without that managed file and a failed git call all answer `false`. It judges
 the checkout it is given, not the main checkout: a worktree on another branch
-can answer differently. `pr-create` uses the same check
-([PR_CREATE_STAGE.md](PR_CREATE_STAGE.md#the-knowledge-commit)).
+can answer differently. The same check decides `pr-create`'s
+[knowledge commit](PR_CREATE_STAGE.md#the-knowledge-commit), the workspace seed at
+issue pickup, `knowledge index --skip-if-tracked`, and the pr-merge skill's prune
+and index steps.
 
 **render-pr-section** emits the Markdown `## Knowledge` block for the PR body
 of the given issue. Walks `.nightgauge/knowledge/features/{N}-*/` and
