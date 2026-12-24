@@ -4,6 +4,13 @@ import { describe, expect, it } from "vitest";
 import { parseAcceptanceCriteria } from "../parseAcceptanceCriteria.js";
 
 describe("parseAcceptanceCriteria", () => {
+  it("ends the section at a heading that holds a line separator, as Go does (#4265)", () => {
+    const got = parseAcceptanceCriteria(
+      "## Acceptance Criteria\n\nDone when:\n- a\n\n## Notes\u2028more\n\n- [ ] other\n- b\n"
+    );
+    expect(got.map((c) => c.text)).toEqual(["a", "other"]);
+  });
+
   it("keeps an over-long criterion, capped at 4096 code points like Go (#2906)", () => {
     const long = "é".repeat(4106);
     const got = parseAcceptanceCriteria(

@@ -73,9 +73,10 @@ const LEADING_BOX_RE = /^\[([ xX])\][ \t]+(.+)$/;
 /**
  * ATX Markdown heading: level marks and text. The text capture is greedy and
  * unanchored at the end so no two quantifiers overlap; a closing `#` run is
- * irrelevant to the "acceptance criteria" substring test below.
+ * irrelevant to the "acceptance criteria" substring test below. A trailing `$`
+ * would fail on a line separator `.` cannot match and backtrack quadratically.
  */
-const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
+const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*)/;
 
 /**
  * Plain bullet item (`-`, `*` or `+`) indented at most three spaces. Group 1
