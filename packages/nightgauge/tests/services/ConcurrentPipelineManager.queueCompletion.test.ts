@@ -234,6 +234,32 @@ describe("ConcurrentPipelineManager — queue completion on the extension path (
     );
   });
 
+  it("returns a run held for a funding decision to the queue once its slot is free (#4245)", async () => {
+    const { manager, queueService, controllable } = makeManager([[makeQueueItem(240)]]);
+    let liveAtRelease: number | undefined;
+    queueService.complete.mockImplementation(async () => {
+      liveAtRelease = (manager as any).slots.size;
+    });
+
+    await manager.fillSlots();
+    controllable.resolve(240, {
+      success: false,
+      deferred: true,
+      fundingHold: "[blocked-dependency] provider-key decision pending: plan bucket",
+      completedStages: [],
+      skippedStages: [],
+      deferredStages: ["feature-dev"],
+      outcomeType: "deferred",
+      totalDurationMs: 10,
+    });
+    await manager.settleForTest(240);
+
+    expect(queueService.complete.mock.calls).toEqual([
+      [makeQueueItem(240).repoName ?? "", 240, true],
+    ]);
+    expect(liveAtRelease).toBe(0);
+  });
+
   it("completes the dequeued item after a successful run", async () => {
     const { manager, queueService, controllable } = makeManager([[makeQueueItem(240)]]);
 

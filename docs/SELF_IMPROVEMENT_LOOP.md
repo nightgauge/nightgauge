@@ -174,7 +174,8 @@ still wins when the swap happened **in `feature-dev`** — that is a real
 measurement of what produced the code.
 
 Among the terminal states that deliberately record **nothing**, on both paths, are a
-blocked-dependency deferral (#305 — a non-failure that did no work) and a
+blocked-dependency deferral (#305 — a non-failure that did no work, or, for a run
+held on a provider-key funding decision, #4245, work the resumed run books) and a
 `network_unavailable` failure (#3296 — environmental noise, not model signal).
 The two writers key the deferral on different fields, because #305's
 extension-path override clears the terminal kind: `Scheduler.runPipeline` tests

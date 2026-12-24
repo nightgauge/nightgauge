@@ -253,6 +253,7 @@ import {
 import { ContextBudgetEnforcer } from "../utils/contextBudgetEnforcer";
 import {
   ARCHITECTURE_APPROVAL_REQUIRED_MARKER,
+  BLOCKED_DEPENDENCY_MARKER,
   postBlockedFindingComment,
 } from "../utils/failureComment";
 import {
@@ -555,6 +556,8 @@ interface AutoStartedQueueItem {
   /** runPipeline took the issue: its end completes the item, never puts it back. */
   started: boolean;
   released: boolean;
+  /** Its run was held for a funding decision (#4245): the item goes back to pending. */
+  held?: boolean;
 }
 
 /**
@@ -605,14 +608,21 @@ export interface PipelineRunResult {
   startRefusal?: PipelineStartRefusal;
   /**
    * True when pickup DEFERRED because the issue's native blockedBy
-   * dependencies are still open (#189/#305). A deferral is NOT a failure:
+   * dependencies are still open (#189/#305), or when a stage waits on a
+   * provider-key funding decision (#4245). A deferral is NOT a failure:
    * `success` is false but `failedStage`/`error` are unset, and the run is
    * booked with outcome="cancelled" + outcome_type="deferred" and NO
    * terminal_failure_kind. Consumers must route this away from the failure
    * path (no failure notification, no autonomous pause) and keep the issue
-   * eligible — the Go blocker-close requeue re-dispatches it later.
+   * eligible — the Go blocker-close requeue, or the released funding hold,
+   * re-dispatches it later.
    */
   deferred?: boolean;
+  /**
+   * Set with `deferred` when a stage waits on a provider-key funding decision
+   * (#4245): the daemon's hold reason. A queued issue then goes back to pending.
+   */
+  fundingHold?: string;
   totalDurationMs: number;
   /** Pipeline outcome classification for cost tracking (Issue #709) */
   outcomeType?: PipelineOutcomeType;
@@ -11869,8 +11879,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
   }
 
   /**
-   * Terminate the run as a pickup DEFERRAL — the one implementation, for both
-   * conditions that defer at pickup (#189/#305, #1147).
+   * Terminate the run as a DEFERRAL — the one implementation, for both
+   * conditions that defer at pickup (#189/#305, #1147) and for a stage held for
+   * a provider-key funding decision (#4245).
    *
    * A deferral is NOT a failure: `success` is false but `failedStage` and
    * `error` stay unset, the stage is booked `deferred` (never `failStage`, which
@@ -11878,8 +11889,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * stderr line carries the `[blocked-dependency]` marker the slot manager and
    * the Go scheduler key off to route the completion away from the failure
    * path. Getting any one of those wrong pauses autonomous and pollutes
-   * failure-rate telemetry for a run in which nothing crashed and nothing was
-   * spent.
+   * failure-rate telemetry for a run in which nothing crashed.
    *
    * Extracted (#1147) rather than copied for the second caller. Seven separate
    * side effects have to be right for a deferral to book correctly, and only
@@ -11888,7 +11898,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * then drift the moment either the marker or the result shape moved, which is
    * the `dual-path-drift` class this repo names.
    */
-  private async finishAsDeferredPickup(opts: {
+  private async finishAsDeferred(opts: {
     stage: PipelineStage;
     issueNumber: number;
     startTime: number;
@@ -11898,12 +11908,14 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     skipReason: string;
     /** The `[blocked-dependency]`-marked stderr line, newline included. */
     stderrLine: string;
+    /** The funding hold's reason (#4245); its stage is already booked deferred. */
+    fundingHold?: string;
   }): Promise<PipelineRunResult> {
     const { stage, issueNumber, startTime, completedStages, skippedStages } = opts;
 
     if (this.stateService) {
       try {
-        await this.stateService.deferStage(stage);
+        if (!opts.fundingHold) await this.stateService.deferStage(stage);
         await this.stateService.setOutcomeType("deferred");
       } catch {
         // Non-critical — the return below still halts the pipeline.
@@ -11924,10 +11936,14 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       // No failedStage / error — a deferral is not a failure.
       totalDurationMs: Date.now() - startTime,
       outcomeType: "deferred",
+      ...(opts.fundingHold ? { fundingHold: opts.fundingHold } : {}),
     };
 
     this.firePipelineComplete(deferredResult, issueNumber);
     if (this.queueService) {
+      if (opts.fundingHold && this.autoStartedQueueItem?.issueNumber === issueNumber) {
+        this.autoStartedQueueItem.held = true;
+      }
       this.handleQueueAutoStart(deferredResult.success, issueNumber);
     }
     this.isRunning = false;
@@ -13468,7 +13484,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
                 recordedAt: recordedFinding.recorded_at,
               }
             );
-            return this.finishAsDeferredPickup({
+            return this.finishAsDeferred({
               stage,
               issueNumber,
               startTime,
@@ -13523,7 +13539,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               issueNumber,
               blockedBy: deterministicGenerated.blockedBy.map((d) => d.number),
             });
-            return this.finishAsDeferredPickup({
+            return this.finishAsDeferred({
               stage,
               issueNumber,
               startTime,
@@ -13764,6 +13780,19 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           this.userModelOverride && stageModelOverride === this.userModelOverride
             ? ("user-override" as const)
             : undefined;
+        // #4245: a stage the key gate holds for the operator's funding
+        // decision never started, so the run defers whichever attempt met it.
+        const deferHeldStage = (reason: string): Promise<PipelineRunResult> =>
+          this.finishAsDeferred({
+            stage,
+            issueNumber,
+            startTime,
+            completedStages,
+            skippedStages,
+            skipReason: `Deferred: ${reason.replace(BLOCKED_DEPENDENCY_MARKER, "").trim()}`,
+            stderrLine: `${reason}\n`,
+            fundingHold: reason,
+          });
         let result: StageRunResult;
         if (detOutcome.kind === "handled") {
           result = detOutcome.result;
@@ -13791,6 +13820,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             stageModelSource
           );
         }
+        if (result.deferredReason) return deferHeldStage(result.deferredReason);
 
         if (!result.success) {
           // #3666 follow-up: shipped-partially is a recoverable budget kill,
@@ -13890,6 +13920,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               "opus",
               this.pinnedWorkspaceRoot
             );
+            if (opusRetry.deferredReason) return deferHeldStage(opusRetry.deferredReason);
             void this.recordStageExitDiagnostic(stage, issueNumber, opusRetry, stageStartTime);
             if (opusRetry.success) {
               if (this.stateService) {
@@ -14350,6 +14381,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
                 this.pinnedWorkspaceRoot
               );
 
+              if (retryResult.deferredReason) return deferHeldStage(retryResult.deferredReason);
               if (retryResult.success) {
                 // Verify again after retry
                 const retryVerifyError = await this.verifyPostMergeState(issueNumber, 2, 2);
@@ -14764,6 +14796,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
                   undefined,
                   this.pinnedWorkspaceRoot
                 );
+                if (retryResult.deferredReason) {
+                  return deferHeldStage(retryResult.deferredReason);
+                }
                 if (!retryResult.success) {
                   failedStage = stage;
                   error =
@@ -16148,7 +16183,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       this.autoStartedQueueItem = null;
     }
     try {
-      await this.queueService?.complete(item.repo, item.issueNumber);
+      await (item.held
+        ? this.queueService?.complete(item.repo, item.issueNumber, true)
+        : this.queueService?.complete(item.repo, item.issueNumber));
       let returned = false;
       if (!item.started && this.queueService) {
         const queued = await this.queueService.enqueue(
@@ -17097,6 +17134,27 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             stage,
             getExecutionAdapter(this.getWorkingDirectory())
           );
+          if (acquired.halt && acquired.reason?.includes(BLOCKED_DEPENDENCY_MARKER)) {
+            // #4245: the stage waits for the operator's funding decision. It
+            // did not start, so it is deferred and never failed.
+            this.logger.info("providerKey.acquire holds the stage for a funding decision", {
+              stage,
+              issueNumber,
+              reason: acquired.reason,
+            });
+            try {
+              await this.stateService?.deferStage(stage);
+            } catch (err) {
+              this.logger.warn("Failed to update state on a held stage", { stage, err });
+            }
+            return {
+              success: false,
+              stage,
+              durationMs: Date.now() - startTime,
+              error: new Error(acquired.reason),
+              deferredReason: acquired.reason,
+            };
+          }
           if (acquired.halt) {
             // The daemon's own path halts the scope here; the stage must not
             // run and must not charge a lifetime attempt for it.

@@ -78,6 +78,7 @@ class FakeQueue {
 
 type Internals = {
   handleQueueAutoStart: (success: boolean, completedIssueNumber: number) => Promise<void>;
+  finishAsDeferred: (opts: Record<string, unknown>) => Promise<unknown>;
   startNextQueuedIssue: (item: Record<string, unknown>) => Promise<void>;
   runPipeline: (...args: unknown[]) => Promise<unknown>;
   stop: () => void;
@@ -146,6 +147,30 @@ describe("HeadlessOrchestrator — the auto-started queue item is released (#239
     // Started #9 (dequeue), its end released #9, then looked for the next one.
     expect(order).toEqual(["dequeue", "complete #9", "dequeue"]);
     expect(queue.add(REPO, 9)).toBe(true);
+  });
+
+  it("when the run is held for a funding decision: the item goes back to pending (#4245)", async () => {
+    queue.dequeue.mockImplementationOnce(queue.dequeue.getMockImplementation()!);
+    queue.dequeue.mockResolvedValue(null); // the daemon passes over a held item
+    vi.spyOn(orch, "runPipeline").mockImplementation(async (issueNumber: unknown) => {
+      markStarted(orch);
+      return orch.finishAsDeferred({
+        stage: "feature-dev",
+        issueNumber,
+        startTime: Date.now(),
+        completedStages: [],
+        skippedStages: [],
+        skipReason: "held",
+        stderrLine: "held\n",
+        fundingHold: "[blocked-dependency] provider-key decision pending",
+      });
+    });
+
+    await orch.handleQueueAutoStart(true, 1);
+
+    expect(queue.complete).toHaveBeenCalledTimes(1);
+    expect(queue.complete).toHaveBeenCalledWith(REPO, 9, true);
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
   it("when the run began and ended on a path that never reaches the terminal hook", async () => {

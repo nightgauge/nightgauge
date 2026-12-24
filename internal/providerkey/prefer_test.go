@@ -188,6 +188,9 @@ func TestDescribeReportsAnUnusableStandInKey(t *testing.T) {
 	if g.Granted() || g.Decision.Reason != ReasonCapReached || g.Decision.SpentUSD != 10 {
 		t.Fatalf("Describe of a capped stand-in key = %+v", g)
 	}
+	if g = r.Describe(l, preferScope(10, config.OnPlanExhaustedAsk), "anthropic", "acme/app"); g.Decision.Reason != ReasonCapReached {
+		t.Fatalf("Describe under ask = %+v", g)
+	}
 	// Under wait the key never stands in, so its state is not a reason.
 	g = r.Describe(l, preferScope(10, config.OnPlanExhaustedWait), "anthropic", "acme/app")
 	if g.Decision.Reason != ReasonPreferSubscription {

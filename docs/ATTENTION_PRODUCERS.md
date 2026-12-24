@@ -803,3 +803,38 @@ loop reached, so its observed set is complete.
   named there must be in the configured set. The pass that no longer sees the
   cycle retracts the card. The scheduler also records the cycles for doctor
   ([NGD114](DOCTOR.md#ngd114)).
+
+## `provider-key-choice` (#4245)
+
+The scheduler raises this card when a stage's provider-key scope says `ask` and a
+funding source ran out: a subscription plan bucket at its limit, or a stored key
+that is spent. While it is unanswered the scope's stages are held.
+Answering it is the direct way to release them.
+
+Every command that can hold a stage raises the card, with or without the
+autonomous scheduler: `nightgauge run`, `nightgauge run --auto`,
+`nightgauge queue run`, a headless trigger, and the daemon's
+`providerKey.acquire`. `Scheduler.DecisionStore` opens the workspace's store for
+this producer when none was injected; the other run-scoped producers stay off
+there, because nothing in a CLI run retracts their cards. If the store cannot be
+opened, the stages are still held and the log names the decision that has no
+card.
+
+- **One card per episode.** The key is `provider-key-choice:<episode>`: the
+  bucket and its reset time, or the key's fingerprint. The card's fingerprint
+  adds when the episode was first recorded, so a decision whose record was lost
+  is asked again instead of being suppressed as already resolved.
+- **The options bind `providerKey.choose`** with empty arguments. The episode is
+  the persisted card's fingerprint and the choice is the option's id, so a
+  surface can name neither. `ExecuteProviderKeyChoice` refuses a choice that
+  does not fit the episode. The verb works without a daemon, and through a daemon
+  that has no autonomous scheduler.
+- **It is standing.** `Scheduler.CheckProviderKeyHolds` retracts the card once no
+  scoped repository needs the decision (the bucket reset, the cap was raised, a
+  new key was stored, another workspace answered) and wakes the queue. An
+  unreadable choice store retracts nothing. The daemon's minute tick, each
+  autonomous cycle and each `run --auto` poll make that check. A single `run`,
+  `queue run` or headless trigger exits and leaves its card open; the next
+  process that checks retracts it. A plan card expires at the reset.
+- The card names the key by fingerprint only. The modes and what each choice does
+  are in [CONFIGURATION.md](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key).

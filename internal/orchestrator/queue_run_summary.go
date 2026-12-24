@@ -24,7 +24,9 @@ const (
 	// it, so it counts against the exit status exactly like a failure.
 	QueueOutcomeNotDispatched QueueOutcomeKind = "not-dispatched"
 	// QueueOutcomeBlocked — the entry was deliberately skipped because it has
-	// open `blockedBy` dependencies. A controlled hold, not a failure: it does
+	// open `blockedBy` dependencies or its repository waits on a provider-key
+	// funding decision (#4245), or its run started and was deferred for either
+	// reason. A controlled hold, not a failure: it does
 	// NOT affect the exit status. Reported so the summary still accounts for
 	// every entry.
 	QueueOutcomeBlocked QueueOutcomeKind = "blocked"
@@ -37,6 +39,9 @@ type QueueOutcome struct {
 	Kind         QueueOutcomeKind
 	TerminalKind string // terminal_failure_kind when Kind == QueueOutcomeFailed
 	Detail       string // why, for the non-dispatched and blocked kinds
+	// Ran is true when the pipeline was entered, so the completion callback has
+	// booked the run. False means the pass took the entry and started nothing.
+	Ran bool
 }
 
 // QueueRunSummary accounts for every entry a RunQueue pass consumed.

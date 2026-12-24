@@ -423,9 +423,9 @@ provider:
         adapters: [claude, claude-sdk] # default: both Claude adapters
       budget_usd: 150 # required with repos; >= 0, 0 lets nothing be spent
       expires: 2026-12-15 # YYYY-MM-DD; unusable from the start of the next day (UTC)
-      on_exhausted: fallback # fallback (default) | halt
+      on_exhausted: fallback # fallback (default) | halt | ask
       prefer: key # key (default) | subscription
-      on_plan_exhausted: wait # wait (default) | use_key; read only under prefer: subscription
+      on_plan_exhausted: wait # wait (default) | use_key | ask; only under prefer: subscription
 ```
 
 `nightgauge auth provider enable anthropic` flips `enabled` on; `disable` turns
@@ -469,6 +469,46 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
   an account-wide plan rejection, autonomous mode still pauses new dispatch in
   every repository until the bucket resets, so during that pause the key serves
   only runs already in flight and runs started by hand.
+- `ask` holds stages until you choose the funding source on an Action Center card
+  (#4245). There is one card per episode, however many stages meet it.
+  - `on_plan_exhausted: ask` asks when a plan bucket is at its limit and the
+    stored key could stand in. The card names the bucket, its reset time, both
+    sources and the key's remaining budget. "Use the stored key" grants the key
+    as `use_key` does, until that reset. "Wait for the reset" holds the stages
+    until then. After the reset, stages run on the subscription again without
+    another card. With no stored key there is nothing to choose, so stages stay
+    on the subscription. A key that is spent or expired follows `on_exhausted`.
+  - `on_exhausted: ask` asks once per key fingerprint when the key is marked
+    exhausted or its cap is reached. "Use the subscription" runs stages on the
+    adapter's default login. "Halt" is `on_exhausted: halt`. The choice stays
+    with that key: raise the cap and the key is used again, and the same choice
+    applies if it reaches the new cap. A new key is asked about again. An
+    expired key and an unreadable ledger behave as under `fallback`.
+  - While stages are held, the queue and autonomous mode start no run in the
+    scope's repositories, and a run that reaches a held stage is deferred:
+    `outcome_type: deferred`, no failure recorded, no retry or lifetime attempt
+    used. Repositories outside the scope keep running, as does a scoped one
+    whose stages all use other adapters.
+  - `nightgauge run`, `run --auto`, `queue run` and a headless trigger raise the
+    card too. To answer from a terminal, find it with `nightgauge attention list`
+    and run `nightgauge attention resolve <id> --option <choice>`. The choices
+    are `use_key` and `wait` for a plan limit, `use_subscription` and `halt` for
+    a spent key. `run --auto` goes on at its next poll. After a single run,
+    start the command again; `queue run` lists the held issue as dropped, so add
+    it to the queue again first.
+  - The choice is kept in `provider-spend/choices.json` under the machine-state
+    directory. It survives a daemon restart, names the key by fingerprint only,
+    and changes no config file. If that file cannot be read, stages that need a
+    decision are held and neither source is used.
+  - An answer cannot be changed on the card. To undo one, change the scope's
+    mode, raise the cap of a capped key, or store a new key. After "Halt", also
+    resume the paused repositories.
+  - Anyone who may resolve cards in the workspace, from the dashboard too, can
+    choose the stored key. The scope, `expires` and `budget_usd` still bound
+    what it can spend.
+  - A stage on a source you chose records `provider_key_reason: operator_choice`.
+  - Like `use_key`, `ask` does not lift the pause autonomous mode applies after
+    an account-wide plan rejection (above).
 - A plan bucket is at its limit when the account's rate-limit store
   (`usage/claude-rate-limits.json` under the machine-state directory, written
   by the Claude statusline hook and by stages the scheduler runs through the VS
@@ -510,8 +550,10 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
   exhausted, so the rejected stage re-runs on the adapter's default login — the
   Go-direct funnel re-dispatches the same stage, and autonomous mode re-queues
   the issue after a two-minute backoff with no operator hold — and while the
-  mark stands, later stages skip the key. Under `halt`, and for a rejection that
-  already ran on the default login, the parked semantics stand: autonomous mode
+  mark stands, later stages skip the key. Under `ask` the retry meets the key
+  gate the same way, which raises the card and defers the run. Under `halt`,
+  and for a rejection that already ran on the default login, the parked
+  semantics stand: autonomous mode
   pauses every repository in the key's `use_for.repos` until each is resumed;
   the fleet and repositories on the default login or another key keep
   dispatching (#3925).
@@ -539,9 +581,9 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
   it and records `provider_auth: fallback_subscription`.
 - Validation rejects the block in a repository tier, a scalar `api_key`, a
   negative `budget_usd`, an `expires` that is not a date, an
-  `on_exhausted` other than `fallback` or `halt`, a `prefer` other than `key`
-  or `subscription`, an `on_plan_exhausted` other than `use_key` or `wait`
-  (neither error quotes the value), and a `use_for.adapters`
+  `on_exhausted` other than `fallback`, `halt` or `ask`, a `prefer` other than `key`
+  or `subscription`, an `on_plan_exhausted` other than `use_key`, `wait` or
+  `ask` (none of these errors quotes the value), and a `use_for.adapters`
   entry that is not an adapter using the provider's key. The error never quotes
   an entry that is not an adapter name.
 

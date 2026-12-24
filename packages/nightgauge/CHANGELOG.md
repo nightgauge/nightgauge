@@ -14,6 +14,10 @@ and this project adheres to
 - Every request the extension sends directly to the platform now carries its
   version in `X-Nightgauge-Client-Version` and `vscode` in
   `X-Nightgauge-Client-Kind` (#4329, #4330).
+- When a stored provider key's scope is set to `ask`, the Action Center shows a
+  card to choose the funding source once the plan limit is reached or the key is
+  spent. A run that reaches a held stage is shown as deferred, not failed
+  (#4245).
 
 ### Fixed
 

@@ -145,6 +145,11 @@ func (s *Server) providerKeyAcquire(ctx context.Context, p ProviderKeyAcquirePar
 		EstimateUSD: p.EstimateUSD, WorkspaceRoot: s.workspaceRootPath(),
 	}, rt)
 	defer s.persistGrantRuntime(rt, p.Repo)
+	if halt && grant.Holds() {
+		// #4245: the stage waits for the operator. It did not start and did
+		// not fail, so the run records neither.
+		return &ProviderKeyAcquireResult{Halt: true, Reason: reason}, nil
+	}
 	if halt {
 		rt.BeginStage(state.PipelineStage(p.Stage))
 		rt.SetStageError(state.PipelineStage(p.Stage), reason)
@@ -242,7 +247,8 @@ func (s *Server) expireProviderGrants(all bool) {
 }
 
 // runProviderGrantChecks removes the key files an earlier daemon left behind,
-// then expires overdue grants on every tick until ctx ends.
+// then expires overdue grants and re-checks the funding holds (#4245) on every
+// tick until ctx ends.
 func (s *Server) runProviderGrantChecks(ctx context.Context, ticks <-chan time.Time) {
 	guardProviderGrantPass("startup key-file sweep", func() {
 		sweepProviderEnvFiles(os.TempDir(), s.providerGrants.clock(), routing.LargestStageTimeout()+providerGrantExpiryMargin)
@@ -253,6 +259,7 @@ func (s *Server) runProviderGrantChecks(ctx context.Context, ticks <-chan time.T
 			return
 		case <-ticks:
 			guardProviderGrantPass("grant expiry check", func() { s.expireProviderGrants(false) })
+			guardProviderGrantPass("funding-hold check", func() { s.scheduler.CheckProviderKeyHolds() })
 		}
 	}
 }

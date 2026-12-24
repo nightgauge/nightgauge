@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/gittest"
 	"github.com/nightgauge/nightgauge/internal/intelligence/routing"
+	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/providerkey"
 )
 
@@ -394,5 +396,39 @@ func TestGuardProviderGrantPass_LogsAPanic(t *testing.T) {
 	guardProviderGrantPass("test pass", func() { panic("boom") })
 	if !logs.contains("PANIC in the provider-key test pass: boom") {
 		t.Fatalf("log = %s", logs.String())
+	}
+}
+
+// TestProviderGrantChecks_TickReleasesFundingHold: the minute tick is what
+// retracts a card whose decision is no longer needed when no autonomous cycle
+// runs (#4245).
+func TestProviderGrantChecks_TickReleasesFundingHold(t *testing.T) {
+	sc := grantScope(config.OnExhaustedAsk, 0, "2026-12-31")
+	f := newGrantFixture(t, sc)
+	f.s.writer = io.Discard
+	store := attention.New(layouttest.Repo(t))
+	f.sched.SetAttention(store)
+	f.acquire(t, f.runID, "claude")
+	open := func() int {
+		cards, err := store.List(attention.ListFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cards)
+	}
+	if open() != 1 {
+		t.Fatal("no card for the held stage")
+	}
+	raised := 50.0
+	sc.BudgetUSD = &raised
+	ctx, cancel := context.WithCancel(context.Background())
+	ticks, done := make(chan time.Time), make(chan struct{})
+	go func() { defer close(done); f.s.runProviderGrantChecks(ctx, ticks) }()
+	ticks <- time.Time{}
+	ticks <- time.Time{} // taken only once the first pass is over
+	cancel()
+	<-done
+	if n := open(); n != 0 {
+		t.Fatalf("%d card(s) open after the cap was raised", n)
 	}
 }

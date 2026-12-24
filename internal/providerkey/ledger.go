@@ -123,33 +123,40 @@ func (l *Ledger) read() (*ledgerDoc, error) {
 
 func (l *Ledger) write(doc *ledgerDoc) error {
 	doc.SchemaVersion = ledgerSchemaVersion
-	data, err := json.MarshalIndent(doc, "", "  ")
+	return writeJSONAtomic(l.dir, ledgerFile, "ledger", doc)
+}
+
+// writeJSONAtomic replaces dir/name with v as indented JSON, 0600, through a
+// temp file and a rename, so a reader never sees a partial file. what names
+// the file in errors.
+func writeJSONAtomic(dir, name, what string, v any) error {
+	fail := func(err error) error { return fmt.Errorf("providerkey: write %s: %w", what, err) }
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return fmt.Errorf("providerkey: encode ledger: %w", err)
+		return fmt.Errorf("providerkey: encode %s: %w", what, err)
 	}
-	tmp, err := os.CreateTemp(l.dir, ".ledger-*.json")
+	tmp, err := os.CreateTemp(dir, "."+what+"-*.json")
 	if err != nil {
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
-	name := tmp.Name()
-	defer os.Remove(name) // no-op after a successful rename
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		tmp.Close()
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
-	if err := os.Rename(name, l.Path()); err != nil {
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
+		return fail(err)
 	}
 	return nil
 }

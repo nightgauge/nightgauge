@@ -25,7 +25,11 @@ import { MAX_STAGE_RETRIES } from "../utils/stageTransitionValidator";
 import { createStreamOutputHandler } from "../utils/streamOutputHandler";
 import { createPhaseTracker } from "../utils/phaseTracker";
 import { parsePositiveIssueNumber, validatePositiveIssueNumber } from "../utils/issue-number-input";
-import { getRetryStatusMessage, isRecoveryShapedError } from "./retry-error-presentation";
+import {
+  getRetryStatusMessage,
+  heldRetryMessage,
+  isRecoveryShapedError,
+} from "./retry-error-presentation";
 import type { RecoveryPresenter } from "../orchestrator/recovery/RecoveryCoordinator";
 import { completeSuccessfulRetry } from "./retry-success";
 
@@ -246,6 +250,10 @@ export function registerRetryStageCommand(
 
       if (result.success) {
         await finishSuccess(result.durationMs);
+      } else if (result.deferredReason) {
+        logger.info("Stage retry held", { stage, issueNumber, reason: result.deferredReason });
+        statusBar.showIdle();
+        void vscode.window.showInformationMessage(heldRetryMessage(stage, result.deferredReason));
       } else {
         // Recovery-shaped failures are surfaced through the callback when the
         // orchestrator emits it, or derived from the returned error below.

@@ -18,7 +18,8 @@ func TestRegistryIsClosedAllowlist(t *testing.T) {
 		VerbIssueClose, VerbBudgetRaiseCeiling, VerbRunRetryWithEscalation,
 		VerbIssueApproveArchitecture, VerbDependabotEnableAlerts,
 		VerbWorkspaceAddRepo, VerbBlockedFindingClear, VerbPRUpdateBranch,
-		VerbIssueRerunPostMerge, VerbIssueCloseRemainder, VerbDoctorApplyRemedy, VerbDoctorRecheck, VerbNoop,
+		VerbIssueRerunPostMerge, VerbIssueCloseRemainder, VerbDoctorApplyRemedy, VerbDoctorRecheck,
+		VerbProviderKeyChoose, VerbNoop,
 	}
 	for _, v := range registered {
 		if !IsRegisteredVerb(v) {
@@ -92,7 +93,7 @@ func TestRegistryIsClosedAllowlist(t *testing.T) {
 
 func TestIsCLIExecutableVerb(t *testing.T) {
 	local := []string{VerbNoop, VerbBudgetRaiseCeiling, VerbRunRetryWithEscalation,
-		VerbDoctorApplyRemedy, VerbDoctorRecheck}
+		VerbDoctorApplyRemedy, VerbDoctorRecheck, VerbProviderKeyChoose}
 	for _, v := range local {
 		if !IsCLIExecutableVerb(v) {
 			t.Errorf("verb %q should be CLI-executable (local subset)", v)

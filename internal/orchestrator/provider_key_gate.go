@@ -145,7 +145,7 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 	}
 	g.reserveMu.Lock()
 	inFlight := g.reserved[provider]
-	grant := g.resolver.ResolveWith(ledger, sc, provider, repo, est+inFlight)
+	grant := g.decide(ledger, sc, provider, repo, est, inFlight)
 	if grant.Granted() {
 		if g.reserved == nil {
 			g.reserved = map[string]float64{}
@@ -156,13 +156,13 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 	g.reserveMu.Unlock()
 	if pl := grant.Decision.PlanLimit; grant.Granted() && pl != nil {
 		// #4244: names the bucket and its reset, never the key.
-		log.Printf("provider key: %s stored key %s used for %s in %s: plan bucket %s is at its limit until %s (prefer: subscription, on_plan_exhausted: use_key)",
-			provider, grant.Fingerprint, stage, repo, pl.Bucket, pl.ResetsAt.UTC().Format(time.RFC3339))
+		log.Printf("provider key: %s stored key %s used for %s in %s: plan bucket %s is at its limit until %s (prefer: subscription, on_plan_exhausted: %s)",
+			provider, grant.Fingerprint, stage, repo, pl.Bucket, pl.ResetsAt.UTC().Format(time.RFC3339), sc.PlanExhaustedMode())
 	}
 	if grant.Err != nil {
 		// Never carries key material: keychain and ledger errors only.
 		log.Printf("provider key: %s stored key not used for %s (%s): %v", provider, repo, grant.Decision.Reason, grant.Err)
-	} else if !grant.Granted() && !grant.Unusable() && (sc != nil || g.anyScope()) {
+	} else if !grant.Granted() && !grant.Unusable() && !grant.Holds() && (sc != nil || g.anyScope()) {
 		// no_scope and out_of_scope were silent (#4187); an unusable key is
 		// logged by applyProviderKeyGrant, with the stage.
 		log.Printf("provider key: no stored key for %s in %s: adapter %q %s %s", stage, repo, adapterName, provider, grant.Decision.Reason)
@@ -398,9 +398,22 @@ const haltTagProviderKey = "providerKeyExhausted"
 
 // applyProviderKeyGrant records the gate's outcome on the run and reports
 // whether the stage must not be dispatched. A halt pauses every repository in
-// the key's scope and raises the card; the caller books the stage.
+// the key's scope and raises the card; the caller books the stage. A hold
+// (grant.Holds, #4245) also stops the stage, but the caller books a deferral:
+// nothing is recorded on the run and no repository is paused.
 func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []string, item types.BoardItem, runtime *state.RuntimeState, stage state.PipelineStage) (halt bool, reason string) {
 	repos := providerKeyScopeRepos(scope, item.Repo)
+	runID := ""
+	if runtime != nil {
+		runID = runtime.RunID
+	}
+	if grant.Holds() {
+		s.raiseProviderKeyChoice(grant, repos, attention.Context{Repo: item.Repo, Issue: item.Number, RunID: runID, Stage: string(stage)})
+		s.rememberProviderKeyHold(s.qualifiedRepo(item.Repo), "", false)
+		reason = providerKeyHoldText(grant)
+		log.Printf("#%d: %s is held — %s", item.Number, stage, reason)
+		return true, reason
+	}
 	// A stage withheld the key for its adapter (#4225), because the operator
 	// turned the key off (#4232) or because prefer: subscription kept it on
 	// the subscription (#4244) is recorded with its reason and no auth, so the
@@ -416,12 +429,8 @@ func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []strin
 	}
 	reason = providerKeyRefusalText(grant)
 	if !grant.Halts() {
-		log.Printf("#%d: %s — %s runs on the adapter's default login (on_exhausted: fallback)", item.Number, reason, stage)
+		log.Printf("#%d: %s — %s runs on the adapter's default login (on_exhausted: %s)", item.Number, reason, stage, grant.Decision.OnExhausted)
 		return false, ""
-	}
-	runID := ""
-	if runtime != nil {
-		runID = runtime.RunID
 	}
 	if s.onProviderKeyHalt != nil {
 		for _, r := range repos {
@@ -434,8 +443,13 @@ func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []strin
 
 // providerKeyRecordReason is the run record's reason: empty for an ordinary
 // grant and for the environment's key, plan_exhausted for a grant the
-// subscription's plan limit called for (#4244).
+// subscription's plan limit called for (#4244), and operator_choice for a
+// stage on the source the operator chose on a card (#4245).
 func providerKeyRecordReason(g providerkey.Grant) string {
+	switch g.Decision.OperatorChoice {
+	case providerkey.ChoiceUseKey, providerkey.ChoiceUseSubscription:
+		return string(providerkey.ReasonOperatorChoice)
+	}
 	if g.Granted() && g.Decision.Reason == providerkey.ReasonPlanExhausted {
 		return string(providerkey.ReasonPlanExhausted)
 	}
@@ -508,4 +522,17 @@ type providerKeyState struct {
 	providerKeyOnce   sync.Once
 	providerKey       *providerKeyGate
 	onProviderKeyHalt func(repo, reason string, issue int, stage string)
+
+	// providerKeyHolds are the repositories last seen waiting on a funding
+	// decision (#4245), each with the adapter pins ("" for none) whose items
+	// all wait; CheckProviderKeyHolds wakes the queue when one clears.
+	providerKeyHoldMu sync.Mutex
+	providerKeyHolds  map[string]map[string]bool
+	// decisionStore is the attention store DecisionStore opens when none was
+	// injected.
+	decisionStoreOnce sync.Once
+	decisionStore     *attention.Store
+	// providerKeyDeferrals maps a run id to the hold that deferred it, for the
+	// completion callback: a held stage records no error on the run.
+	providerKeyDeferrals sync.Map
 }

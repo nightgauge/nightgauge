@@ -278,11 +278,17 @@ func TestProviderAPIKeyScopePreferModes(t *testing.T) {
 	const pasted = "sk-ant-api03-PASTEDKEYPASTEDKEY"
 	t.Run("accepted values", func(t *testing.T) {
 		for _, p := range []string{"", PreferKey, PreferSubscription} {
-			for _, o := range []string{"", OnPlanExhaustedUseKey, OnPlanExhaustedWait} {
+			for _, o := range []string{"", OnPlanExhaustedUseKey, OnPlanExhaustedWait, OnPlanExhaustedAsk} {
 				s := ProviderAPIKeyScope{BudgetUSD: f64(1), Prefer: p, OnPlanExhausted: o}
 				if err := s.Validate("anthropic"); err != nil {
 					t.Errorf("prefer=%q on_plan_exhausted=%q: %v", p, o, err)
 				}
+			}
+		}
+		for _, m := range []string{"", OnExhaustedFallback, OnExhaustedHalt, OnExhaustedAsk} {
+			s := ProviderAPIKeyScope{BudgetUSD: f64(1), OnExhausted: m}
+			if err := s.Validate("anthropic"); err != nil {
+				t.Errorf("on_exhausted=%q: %v", m, err)
 			}
 		}
 	})
@@ -292,8 +298,8 @@ func TestProviderAPIKeyScopePreferModes(t *testing.T) {
 			want  string
 		}{
 			{ProviderAPIKeyScope{Prefer: pasted}, `provider.anthropic.api_key.prefer must be "key" or "subscription"`},
-			{ProviderAPIKeyScope{OnPlanExhausted: pasted}, `provider.anthropic.api_key.on_plan_exhausted must be "use_key" or "wait"`},
-			{ProviderAPIKeyScope{OnPlanExhausted: "ask"}, "on_plan_exhausted must be"},
+			{ProviderAPIKeyScope{OnPlanExhausted: pasted}, `provider.anthropic.api_key.on_plan_exhausted must be "use_key", "wait" or "ask"`},
+			{ProviderAPIKeyScope{OnExhausted: pasted}, `provider.anthropic.api_key.on_exhausted must be "fallback", "halt" or "ask"`},
 		} {
 			err := tc.scope.Validate("anthropic")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {

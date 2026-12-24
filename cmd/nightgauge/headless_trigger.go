@@ -304,6 +304,7 @@ func runHeadlessTrigger(ctx context.Context, sched headlessScheduler, req headle
 		}
 		res.Completed = o.Kind == orchestrator.QueueOutcomeCompleted
 		res.TerminalKind = o.TerminalKind
+		res.Held = o.Kind == orchestrator.QueueOutcomeBlocked
 		if o.Kind == orchestrator.QueueOutcomeNotDispatched || o.Kind == orchestrator.QueueOutcomeBlocked {
 			log.Printf("[nightgauge] headless trigger: %s#%d was not run (%s): %s", req.Repo, req.IssueNumber, o.Kind, o.Detail)
 		}

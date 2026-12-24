@@ -317,6 +317,22 @@ describe("retryFailedIssue command", () => {
       );
     });
 
+    it("should keep the original failure when the retry is held (#4245)", async () => {
+      mockStateService.getState.mockResolvedValue(null);
+      mockOrchestrator.runStage.mockResolvedValue({
+        success: false,
+        stage: "feature-dev" as PipelineStage,
+        durationMs: 1,
+        error: new Error("[blocked-dependency] provider-key decision pending: choose"),
+        deferredReason: "[blocked-dependency] provider-key decision pending: choose",
+      });
+
+      await commandHandler(50);
+
+      expect(mockAddFailed).toHaveBeenCalledOnce();
+      expect(mockAddFailed.mock.calls[0][4]).toBe(failedIssue.error);
+    });
+
     it("should block retry when max retries exceeded", async () => {
       mockGetFailedIssue.mockReturnValue({
         ...failedIssue,

@@ -48,8 +48,9 @@ A stored key reaches a stage only when the machine-tier scope enables it:
 ` + "`provider.<name>.api_key.enabled`" + ` — the toggle gates every grant and
 is off by default (#4232) — and the scope's use_for block names the runs and
 adapters it serves. With prefer: subscription, stages run on the
-subscription and get the key only under on_plan_exhausted: use_key while a
-plan bucket is at its limit (#4244; docs/CONFIGURATION.md).`,
+subscription and get the key only while a plan bucket is at its limit, under
+on_plan_exhausted: use_key, or ask once you choose the key on its Action Center
+card (#4244, #4245; docs/CONFIGURATION.md).`,
 	}
 	cmd.AddCommand(authProviderSetCmd(), authProviderStatusCmd(), authProviderClearCmd(),
 		authProviderToggleCmd(true), authProviderToggleCmd(false))

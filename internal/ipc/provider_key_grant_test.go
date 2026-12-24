@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/keychain"
+	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/state"
@@ -47,8 +49,14 @@ type grantFixture struct {
 
 func newGrantFixture(t *testing.T, sc *config.ProviderAPIKeyScope) *grantFixture {
 	t.Helper()
+	return newGrantFixtureAt(t, t.TempDir(), sc)
+}
+
+// newGrantFixtureAt is newGrantFixture over the workspace at root.
+func newGrantFixtureAt(t *testing.T, root string, sc *config.ProviderAPIKeyScope) *grantFixture {
+	t.Helper()
 	dir := t.TempDir()
-	sched := orchestrator.NewScheduler(nil, orchestrator.SchedulerConfig{WorkspaceRoot: t.TempDir()})
+	sched := orchestrator.NewScheduler(nil, orchestrator.SchedulerConfig{WorkspaceRoot: root})
 	if err := sched.UseProviderKeyGateForTest(sc, grantFakeKeys{}, dir, func() time.Time { return grantTestNow }); err != nil {
 		t.Fatal(err)
 	}
@@ -275,5 +283,84 @@ func TestProviderKeySettle_RefusesUnknownSettledAndForeignGrants(t *testing.T) {
 func TestProviderKeyGrant_FeatureAdvertised(t *testing.T) {
 	if featureProviderKeyGrant != "provider_key_grant" {
 		t.Fatalf("feature name = %q", featureProviderKeyGrant)
+	}
+}
+
+// TestProviderKeyAcquire_HoldsForFundingDecision: on the extension's path an
+// unanswered decision is no grant and halt: true with a reason naming it, and
+// the run records neither a started stage nor an error (#4245). Answering the
+// card through the daemon's executor lets the next acquire through.
+func TestProviderKeyAcquire_HoldsForFundingDecision(t *testing.T) {
+	f := newGrantFixture(t, grantScope(config.OnExhaustedAsk, 0, "2026-12-31"))
+	store := attention.New(layouttest.Repo(t))
+	f.sched.SetAttention(store)
+
+	res := f.acquire(t, f.runID, "claude")
+	if !res.Halt || res.GrantID != "" || res.ProviderEnvFile != "" || !strings.Contains(res.Reason, "provider-key decision pending") {
+		t.Fatalf("acquire while pending = %+v", res)
+	}
+	snap := f.runtime(t, f.runID).Snapshot()
+	if len(snap.StageErrors) != 0 || snap.Stage == state.StageFeatureDev || len(f.halted) != 0 {
+		t.Fatalf("a held stage was recorded: stage=%q errors=%v halted=%v", snap.Stage, snap.StageErrors, f.halted)
+	}
+	cards, err := store.List(attention.ListFilter{})
+	if err != nil || len(cards) != 1 {
+		t.Fatalf("cards = %+v, %v; want one", cards, err)
+	}
+	if raw, _ := json.Marshal(cards[0]); strings.Contains(string(raw), grantTestKey) {
+		t.Fatal("the card carries the key")
+	}
+	wakes := make(chan struct{}, 8)
+	f.sched.OnQueueChanged(func(orchestrator.QueueState) { wakes <- struct{}{} })
+	if _, err := store.Resolve(context.Background(), cards[0].ID, providerkey.ChoiceUseSubscription, "tester", "", "", f.s); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wakes:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the answer did not wake the queue")
+	}
+	res = f.acquire(t, f.runID, "claude")
+	if res.Halt || res.GrantID != "" {
+		t.Fatalf("acquire after use_subscription = %+v", res)
+	}
+	if rec := f.runtime(t, f.runID).StageProviderAuth["feature-dev"]; rec.Reason != "operator_choice" {
+		t.Fatalf("run record = %+v, want operator_choice", rec)
+	}
+}
+
+// TestProviderKeyAcquire_CardWithoutAutonomousScheduler: a daemon that does not
+// hold the scheduler lease still raises, lists and answers the funding card,
+// which is what `nightgauge attention` reaches first (#4245).
+func TestProviderKeyAcquire_CardWithoutAutonomousScheduler(t *testing.T) {
+	f := newGrantFixtureAt(t, layouttest.Repo(t), grantScope(config.OnExhaustedAsk, 0, "2026-12-31"))
+	if f.s.attentionStore() != nil {
+		t.Fatal("the fixture has an autonomous scheduler's store")
+	}
+	for range 2 {
+		if res := f.acquire(t, f.runID, "claude"); !res.Halt || !strings.Contains(res.Reason, "provider-key decision pending") {
+			t.Fatalf("acquire while pending = %+v", res)
+		}
+	}
+	out, err := f.call(t, "attention.list", AttentionListParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := out.(AttentionListResult).Requests
+	if len(cards) != 1 || cards[0].Producer != "provider-key-choice" {
+		t.Fatalf("attention.list = %+v, want the one funding card", cards)
+	}
+	if _, err := f.call(t, "attention.acknowledge", AttentionAcknowledgeParams{ID: cards[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.call(t, "attention.resolve", AttentionResolveParams{ID: cards[0].ID, OptionID: providerkey.ChoiceUseSubscription})
+	if err != nil || !out.(AttentionResolveResult).Ok {
+		t.Fatalf("attention.resolve = %+v, %v", out, err)
+	}
+	if res := f.acquire(t, f.runID, "claude"); res.Halt {
+		t.Fatalf("acquire after the answer = %+v", res)
+	}
+	if rec := f.runtime(t, f.runID).StageProviderAuth["feature-dev"]; rec.Reason != "operator_choice" {
+		t.Fatalf("run record = %+v, want operator_choice", rec)
 	}
 }

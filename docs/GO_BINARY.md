@@ -4049,8 +4049,9 @@ resolve` first dials that socket with a short (300ms) timeout:
   `Server.ExecuteVerb`, the same path the VSCode extension's click-to-resolve
   already uses — all registered verbs, not just the CLI's local subset.
 - **Daemon unreachable**: falls back to the CLI's local, file-based
-  `cliVerbExecutor`, which executes only `noop`, `budget.raiseCeiling`, and
-  `run.retryWithEscalation` directly. Any other verb fails with a
+  `cliVerbExecutor`, which executes only `noop`, `budget.raiseCeiling`,
+  `run.retryWithEscalation`, `doctor.applyRemedy`, `doctor.recheck` and
+  `providerKey.choose` directly. Any other verb fails with a
   non-retryable error naming the missing daemon and the exact fix
   (`nightgauge serve`) — retrying the identical command without starting a
   daemon first cannot succeed.

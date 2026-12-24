@@ -69,6 +69,9 @@ type Result struct {
 	// TerminalKind is the run's terminal kind when it did not complete; empty
 	// for a run that never dispatched.
 	TerminalKind string
+	// Held is true when the item was skipped or deferred because it waits on an
+	// open blocker or a provider-key funding decision (#4245).
+	Held bool
 }
 
 // Runner executes one accepted trigger to its end.
@@ -467,13 +470,13 @@ func (h *Handler) sendWithRetry(ctx context.Context, send func(context.Context) 
 // Status maps a run's end to the one terminal status reported for it, in
 // this precedence: success when the item completed or its terminal kind is
 // not a failure (even if ctx was cancelled meanwhile); else cancelled when ctx
-// was cancelled; else failure, including an item that never dispatched and a
+// was cancelled or the item is held; else failure, including an item that never dispatched and a
 // runner error.
 func Status(ctx context.Context, res Result, err error) platform.RemoteRunStatus {
 	if err == nil && (res.Completed || orchestrator.IsNonFailureTerminalKind(res.TerminalKind)) {
 		return platform.RemoteRunSuccess
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || (err == nil && res.Held) {
 		return platform.RemoteRunCancelled
 	}
 	return platform.RemoteRunFailure

@@ -288,8 +288,9 @@ type FailedItem struct {
 	ReleasePending bool `json:"releasePending,omitempty"`
 
 	// KeyFallbackRetry marks a provider_billing entry whose stored key is
-	// exhausted and whose scope runs on_exhausted: fallback (#4232): the
-	// pipeline scheduled the retry on the subscription login, and the kind's
+	// exhausted and whose scope runs on_exhausted: fallback (#4232) or ask
+	// (#4245): the pipeline scheduled a retry through the key gate, which runs
+	// it on the subscription login or holds it for the operator. The kind's
 	// operator hold is lifted — re-admission meets the gate, which withholds
 	// the key, instead of the unchanged condition the hold exists to prevent.
 	// recordFailureLocked clears it on the next attempt, like RetryCapped.
@@ -802,9 +803,9 @@ func (as *AutonomousScheduler) scheduleRetryLocked(key, kind, reason string, unt
 }
 
 // providerBillingFallbackBackoff is the modest per-issue backoff before a
-// billing-rejected stored key's stage re-runs on the subscription login
-// (#4232). The retry needs no quota window — the key is exhausted and the
-// gate withholds it — so the floor only prevents a hot loop.
+// billing-rejected stored key's stage meets the key gate again (#4232, #4245).
+// The retry needs no quota window — the key is exhausted and the gate withholds
+// it — so the floor only prevents a hot loop.
 const providerBillingFallbackBackoff = 2 * time.Minute
 
 // blockedDependencyBackoff is the modest per-issue backoff applied when a
@@ -1001,6 +1002,11 @@ type AutonomousScheduler struct {
 	// active set idempotently (rather than monotonically shrinking).
 	allRepos []depgraph.RepoConfig
 	repos    []depgraph.RepoConfig
+
+	// keyHeldThisCycle says, for each repository this cycle asked about,
+	// whether it waits on a funding decision (#4245). Only the cycle goroutine
+	// touches it.
+	keyHeldThisCycle map[string]bool
 
 	// enabledRepos is the resolved allowlist passed to FilterRepos (fully-
 	// qualified "owner/repo" strings). Set as a side-effect of FilterRepos so
@@ -1851,34 +1857,7 @@ func (as *AutonomousScheduler) runLoop(ctx context.Context) error {
 	// Wire up the pipeline-complete callback so we can cascade unblocks.
 	prevCallback := as.scheduler.onPipelineComplete
 	as.scheduler.OnPipelineComplete(func(repo string, issue int, runtime *state.RuntimeState, success bool) {
-		// CLI mode (non-IPC) has no conflict-restart signal — pass false.
-		// Derive the terminal failure kind from the failed stage's error
-		// text so as.onPipelineComplete can route specific environmental
-		// kinds (e.g. stream_idle_timeout) through dedicated retry policies
-		// instead of penalizing the issue for an upstream-API problem.
-		// (#3398)
-		// merged carries the post-merge ground-truth breadcrumb
-		// (RuntimeState.MergedCommitSha, set only after verifyPRMergeForStage
-		// confirms the run's own PR is MERGED) into as.onPipelineComplete
-		// (#1969). scheduler.go's runPipeline terminal defer already
-		// skips ITS OWN board revert on this signal (shouldSkipBoardRevert),
-		// but that defer returns before this callback fires, so without
-		// threading the flag through, this wrapper independently re-applies
-		// failure accounting, the cascade feed, and its OWN board revert to
-		// a run whose merge already landed — #1650's exact repro.
-		terminalKind, failureDetail, merged := completionTerminalKind(runtime, success)
-		// The booking's flag, not the kind: other not_pipeline_actionable
-		// endings get no close option (#3487).
-		partialNoOp := !success && runtime != nil && runtime.Snapshot().PartialNoOp &&
-			terminalKind == TerminalKindNotPipelineActionable
-		as.completeRun(repo, issue, runCompletion{
-			Success: success, TerminalKind: terminalKind, FailureDetail: failureDetail,
-			Merged: merged, PartialNoOp: partialNoOp,
-			ProviderKey: providerKeyForCompletion(runtime, success, terminalKind),
-		})
-		if !success && !merged {
-			as.recordTransientRunPR(repo, issue, runtime, terminalKind)
-		}
+		as.onRunPipelineComplete(repo, issue, runtime, success)
 		// Chain to any previously registered callback.
 		if prevCallback != nil {
 			prevCallback(repo, issue, runtime, success)
@@ -3204,6 +3183,46 @@ func (as *AutonomousScheduler) stopRequestedDuringStartup(refinementStarted bool
 	return "stopped", true
 }
 
+// onRunPipelineComplete books a run the Go scheduler finished. Run installs it
+// as the scheduler's completion callback.
+func (as *AutonomousScheduler) onRunPipelineComplete(repo string, issue int, runtime *state.RuntimeState, success bool) {
+	// CLI mode (non-IPC) has no conflict-restart signal — pass false.
+	// Derive the terminal failure kind from the failed stage's error
+	// text so as.onPipelineComplete can route specific environmental
+	// kinds (e.g. stream_idle_timeout) through dedicated retry policies
+	// instead of penalizing the issue for an upstream-API problem.
+	// (#3398)
+	// merged carries the post-merge ground-truth breadcrumb
+	// (RuntimeState.MergedCommitSha, set only after verifyPRMergeForStage
+	// confirms the run's own PR is MERGED) into as.onPipelineComplete
+	// (#1969). scheduler.go's runPipeline terminal defer already
+	// skips ITS OWN board revert on this signal (shouldSkipBoardRevert),
+	// but that defer returns before this callback fires, so without
+	// threading the flag through, this wrapper independently re-applies
+	// failure accounting, the cascade feed, and its OWN board revert to
+	// a run whose merge already landed — #1650's exact repro.
+	terminalKind, failureDetail, merged := completionTerminalKind(runtime, success)
+	if runtime != nil {
+		// #4245: a stage held for a funding decision records no error, so
+		// its deferral is read from the scheduler.
+		if why, ok := as.scheduler.providerKeyDeferrals.Load(runtime.RunID); ok && !success {
+			terminalKind, failureDetail = TerminalKindBlockedDependency, why.(string)
+		}
+	}
+	// The booking's flag, not the kind: other not_pipeline_actionable
+	// endings get no close option (#3487).
+	partialNoOp := !success && runtime != nil && runtime.Snapshot().PartialNoOp &&
+		terminalKind == TerminalKindNotPipelineActionable
+	as.completeRun(repo, issue, runCompletion{
+		Success: success, TerminalKind: terminalKind, FailureDetail: failureDetail,
+		Merged: merged, PartialNoOp: partialNoOp,
+		ProviderKey: providerKeyForCompletion(runtime, success, terminalKind),
+	})
+	if !success && !merged {
+		as.recordTransientRunPR(repo, issue, runtime, terminalKind)
+	}
+}
+
 // completionTerminalKind derives what the autonomous completion callback
 // passes to completeRun for a finished run: the terminal kind, the
 // failure detail, and whether the run's own PR already merged. The kind comes
@@ -3458,25 +3477,26 @@ func (as *AutonomousScheduler) providerKeyGate() *providerKeyGate {
 	return as.scheduler.providerKeyGateFor()
 }
 
-// providerKeyScopeFallback reports whether provider's machine-tier scope
-// runs on_exhausted: fallback (#4232) — the mode that makes a
-// billing-rejected stored key recoverable (the retry re-runs on the
-// subscription login) instead of an operator park. It reads the scope
+// providerKeyScopeRecoverable reports whether provider's machine-tier scope
+// runs on_exhausted: fallback (#4232) or ask (#4245) — the modes that make a
+// billing-rejected stored key recoverable instead of an operator park: the
+// retry meets the key gate, which withholds the key and either lets the stage
+// run on the subscription login or holds it for the operator. It reads the scope
 // through the gate, the one source the grants themselves use, so a test's
 // installed gate answers for it too.
-func (as *AutonomousScheduler) providerKeyScopeFallback(provider string) bool {
+func (as *AutonomousScheduler) providerKeyScopeRecoverable(provider string) (mode string, ok bool) {
 	g := as.providerKeyGate()
 	// A gate with no scope reader (a test's ledger-only override, or a
 	// machine tier that declares nothing) cannot confirm the mode, and an
 	// unconfirmed mode is not the recoverable one: park.
 	if g == nil || g.scope == nil {
-		return false
+		return "", false
 	}
 	sc := g.scope(provider)
 	if sc == nil {
-		return false
+		return "", false
 	}
-	return sc.Mode() == config.OnExhaustedFallback
+	return sc.Mode(), sc.Mode() != config.OnExhaustedHalt
 }
 
 // PauseRepo halts dispatch for ONE repository (#1148) without touching the
@@ -4307,6 +4327,7 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 	as.mu.Unlock()
 	// Items orphan recovery kept or held are retried before dispatch (#3555).
 	as.retryHeldRecovery(ctx)
+	as.checkKeyHoldsForCycle()
 	as.mu.Lock()
 	if as.state.Status != "running" {
 		as.mu.Unlock()
@@ -5992,7 +6013,32 @@ func (as *AutonomousScheduler) dispatchStopFor(item CandidateItem, remaining int
 			item.Repo, item.Number, item.Repo)
 		return dispatchStopRepo
 	}
+	// #4245: the repository waits on a funding decision. The issue stays on the
+	// board, charged nothing. Read outside as.mu: it reads files. Each
+	// repository is asked once per cycle; a hold that starts later in the cycle
+	// is met at the stage gate.
+	held, asked := as.keyHeldThisCycle[item.Repo]
+	if !asked && as.scheduler != nil {
+		var why string
+		if held, why = as.scheduler.ProviderKeyHeld(item.Repo); held {
+			log.Printf("autonomous: skipping %s#%d and the rest of %s — %s", item.Repo, item.Number, item.Repo, why)
+		}
+		if as.keyHeldThisCycle == nil {
+			as.keyHeldThisCycle = map[string]bool{}
+		}
+		as.keyHeldThisCycle[item.Repo] = held
+	}
+	if held {
+		return dispatchStopRepo
+	}
 	return dispatchClear
+}
+
+// checkKeyHoldsForCycle settles the funding-decision cards and forgets the last
+// cycle's holds, so an answered repository dispatches again (#4245).
+func (as *AutonomousScheduler) checkKeyHoldsForCycle() {
+	as.scheduler.CheckProviderKeyHolds()
+	as.keyHeldThisCycle = nil
 }
 
 // enqueueItem dispatches item and reports whether it joined the running set;
@@ -6061,13 +6107,45 @@ func (as *AutonomousScheduler) enqueueItem(ctx context.Context, item CandidateIt
 			stop := context.AfterFunc(genCtx, qcancel)
 			defer stop()
 			defer qcancel()
-			if _, err := as.scheduler.RunQueue(qctx); err != nil {
+			summary, err := as.scheduler.RunQueue(qctx)
+			if err != nil {
 				log.Printf("autonomous: queue processing error for %s#%d: %v",
 					item.Repo, item.Number, err)
 			}
+			as.releaseUnstarted(summary)
 		})
 	}
 	return true
+}
+
+// releaseUnstarted takes the entries a queue pass refused before any run
+// started (a funding hold, #4245, an open blocker, an ineligible issue) out of
+// the running set. No completion callback fires for them, so each would hold
+// its slot until a restart. Nothing is recorded as failed.
+func (as *AutonomousScheduler) releaseUnstarted(summary QueueRunSummary) {
+	released := false
+	as.mu.Lock()
+	for _, o := range summary.Outcomes {
+		if o.Ran {
+			continue
+		}
+		kept := make([]RunningItem, 0, len(as.state.Running))
+		for _, r := range as.state.Running {
+			// The queue entry carries the bare slug.
+			if r.Number == o.IssueNumber && (r.Repo == o.Repo || strings.HasSuffix(r.Repo, "/"+o.Repo)) {
+				log.Printf("autonomous: %s#%d did not start — %s", r.Repo, r.Number, o.Detail)
+				released = true
+				continue
+			}
+			kept = append(kept, r)
+		}
+		as.state.Running = kept
+	}
+	as.mu.Unlock()
+	if released {
+		as.persistState()
+		as.wakeSlotPool()
+	}
 }
 
 // onPipelineComplete is called when a pipeline run finishes.
@@ -7009,7 +7087,15 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 				detail = "blocked-dependency deferral — blockedBy dependencies still open"
 			}
 			as.recordFailureLocked(repo, issue, title, now, detail, terminalFailureKind)
+			priorAttempts := as.retryBackoff[key].Attempts
 			as.scheduleRetryLocked(key, terminalFailureKind, detail, time.Now().Add(blockedDependencyBackoff))
+			if strings.Contains(detail, providerKeyHoldMarker) {
+				// A funding hold (#4245) uses up none of the attempts the
+				// permission-denied and overload caps count.
+				plan := as.retryBackoff[key]
+				plan.Attempts = priorAttempts
+				as.retryBackoff[key] = plan
+			}
 			log.Printf("autonomous: %s#%d blocked-dependency deferral (non-failure) — board → Ready, retry in %v (no lifetime-cap increment, no pause) — %s",
 				repo, issue, blockedDependencyBackoff, detail)
 			as.persistStateLocked()
@@ -7029,34 +7115,49 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			// Action Center blockedBy-deferral producer (ADR 015 §F #5): surface
 			// the deferral so the operator can remove a stale edge / requeue /
 			// leave, instead of the issue silently backing off (#305/#310).
-			as.dispatchAttention(func() { as.raiseBlockedByDeferral(repo, issue, title, detail) })
+			// A run deferred for a funding decision (#4245) has its own card. Its
+			// detail names the hold on both paths; the live check covers a
+			// completion that carries only the generic text.
+			as.dispatchAttention(func() {
+				if strings.Contains(detail, providerKeyHoldMarker) {
+					return
+				}
+				if held, _ := as.scheduler.ProviderKeyHeld(repo); held {
+					return
+				}
+				as.raiseBlockedByDeferral(repo, issue, title, detail)
+			})
 			return
 		}
 
 		// #4232: a billing rejection on a stored key whose scope runs
-		// on_exhausted: fallback is recoverable, not an operator park. The
+		// on_exhausted: fallback or ask is recoverable, not an operator park. The
 		// mark above exhausted the key, so the retry meets the gate, which
 		// withholds it, and the failed stage re-runs on the subscription
-		// login; later stages skip the key while the mark stands. The retry
+		// login (under ask, once the operator chose it, #4245); later stages
+		// skip the key while the mark stands. The retry
 		// is naturally once: the re-run records
 		// fallback_subscription, so a second billing rejection arrives
 		// unkeyed and parks below. halt keeps the parked semantics.
-		if terminalFailureKind == TerminalKindProviderBilling && keyedBilling &&
-			as.providerKeyScopeFallback(c.ProviderKey.Provider) {
+		onExhausted, recoverable := "", false
+		if terminalFailureKind == TerminalKindProviderBilling && keyedBilling {
+			onExhausted, recoverable = as.providerKeyScopeRecoverable(c.ProviderKey.Provider)
+		}
+		if recoverable {
 			detail := failureDetail
 			if detail == "" {
 				detail = "no failure text"
 			}
-			reason := fmt.Sprintf("%s (stored key exhausted — recoverable under on_exhausted: fallback) — retrying on the subscription login — %s",
-				terminalFailureKind, detail)
+			reason := fmt.Sprintf("%s (stored key exhausted — recoverable under on_exhausted: %s) — retrying through the key gate — %s",
+				terminalFailureKind, onExhausted, detail)
 			as.recordFailureLocked(repo, issue, title, now, reason, terminalFailureKind)
 			as.markKeyFallbackRetryLocked(repo, issue)
 			as.scheduleRetryLocked(key, terminalFailureKind,
-				fmt.Sprintf("stored %s key %s rejected the stage for billing — retrying on the subscription login",
+				fmt.Sprintf("stored %s key %s rejected the stage for billing — retrying through the key gate",
 					c.ProviderKey.Provider, c.ProviderKey.Fingerprint),
 				time.Now().Add(providerBillingFallbackBackoff))
-			log.Printf("autonomous: %s#%d %s — stored %s key %s billing-rejected, on_exhausted: fallback: retry in %v (no lifetime-cap increment, no cascade feed, no pause) — %s",
-				repo, issue, terminalFailureKind, c.ProviderKey.Provider, c.ProviderKey.Fingerprint, providerBillingFallbackBackoff, detail)
+			log.Printf("autonomous: %s#%d %s — stored %s key %s billing-rejected, on_exhausted: %s: retry in %v (no lifetime-cap increment, no cascade feed, no pause) — %s",
+				repo, issue, terminalFailureKind, c.ProviderKey.Provider, c.ProviderKey.Fingerprint, onExhausted, providerBillingFallbackBackoff, detail)
 			as.persistStateLocked()
 			as.goTrackedBoardOp(func(genCtx context.Context) {
 				as.revertFailedIssueStatus(genCtx, repo, issue, terminalFailureKind, failureDetail)
@@ -8729,6 +8830,16 @@ func (as *AutonomousScheduler) slotAvailability() slotAvailability {
 		// under the autonomous one.
 		pendingItems = as.scheduler.QueuePendingItems()
 	}
+	// An item whose repository waits on a funding decision (#4245) will not be
+	// dequeued, so it reserves no slot.
+	// The last check's answer is used: this runs under the slot pool's
+	// admission lock, where nothing may read the keychain.
+	keyHeld := map[string]bool{}
+	for _, it := range pendingItems {
+		if as.scheduler.knownProviderKeyHold(it) {
+			keyHeld[repoIssueKey(it.Repo, it.IssueNumber)] = true
+		}
+	}
 
 	pendingKeys := make(map[string]bool, len(pendingItems))
 	for _, it := range pendingItems {
@@ -8751,7 +8862,7 @@ func (as *AutonomousScheduler) slotAvailability() slotAvailability {
 	}
 	globalAvail := as.dispatchCeilingLocked() - running - poolHeld
 	repos := as.repos
-	reserved, released := as.pendingReservationsLocked(pendingItems, time.Now())
+	reserved, released := as.pendingReservationsLocked(pendingItems, keyHeld, time.Now())
 	as.mu.Unlock()
 
 	if released && as.scheduler != nil {
@@ -8784,12 +8895,12 @@ func (as *AutonomousScheduler) slotAvailability() slotAvailability {
 // and released reports it, so the caller can wake a dequeue (#3553).
 //
 // Caller MUST hold as.mu.
-func (as *AutonomousScheduler) pendingReservationsLocked(items []QueueItem, now time.Time) (reserved int, released bool) {
+func (as *AutonomousScheduler) pendingReservationsLocked(items []QueueItem, keyHeld map[string]bool, now time.Time) (reserved int, released bool) {
 	if len(items) == 0 || machineHalted(as.state) {
 		return 0, false
 	}
 	for _, it := range items {
-		if repoPaused(as.state, it.Repo) {
+		if repoPaused(as.state, it.Repo) || keyHeld[repoIssueKey(it.Repo, it.IssueNumber)] {
 			continue
 		}
 		age := now.Sub(it.AddedAt)
@@ -9291,7 +9402,7 @@ func (as *AutonomousScheduler) markRetryInReviewLocked(key string) bool {
 }
 
 // markKeyFallbackRetryLocked flags the issue's Failed entry as carrying a
-// scheduled subscription-login retry (#4232), which lifts the kind's
+// scheduled retry through the key gate (#4232, #4245), which lifts the kind's
 // operator hold (FailedItem.hold). Call it right after the
 // recordFailureLocked that wrote the attempt. Caller must hold as.mu.
 func (as *AutonomousScheduler) markKeyFallbackRetryLocked(repo string, number int) {

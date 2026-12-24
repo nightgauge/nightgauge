@@ -233,21 +233,26 @@ func (as *AutonomousScheduler) autoResolveAttention(producer string, observed []
 	}
 }
 
-func raiseThrough(store *attention.Store, req attention.DecisionRequest) {
+// raiseThrough raises req and returns the live request's id, or "" when nothing
+// was raised. Producers may ignore the result: a raise is fail-open.
+func raiseThrough(store *attention.Store, req attention.DecisionRequest) string {
 	if store == nil {
-		return
+		return ""
 	}
 	if req.ID == "" {
 		id, err := attention.NewID()
 		if err != nil {
 			log.Printf("attention: id generation failed (fail-open): %v", err)
-			return
+			return ""
 		}
 		req.ID = id
 	}
-	if _, _, err := store.Raise(req); err != nil {
+	_, id, err := store.Raise(req)
+	if err != nil {
 		log.Printf("attention: raise %q failed (fail-open): %v", req.IdempotencyKey, err)
+		return ""
 	}
+	return id
 }
 
 // auditAttentionTransition is the store TransitionListener that writes the
