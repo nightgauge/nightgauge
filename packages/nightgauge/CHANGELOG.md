@@ -21,6 +21,9 @@ and this project adheres to
 
 ### Fixed
 
+- The architecture-approval check before development now reads the issue's
+  `decisions.md`, which it never found before. Trade-off signals recorded there
+  count, so a run that used to go on can now stop and wait for approval (#4390).
 - Resuming a run whose earlier base refresh was killed partway no longer goes on
   without your uncommitted edits. The issue is parked with a message that says
   where the edits are and how to recover them (#4382).

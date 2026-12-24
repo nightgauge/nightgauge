@@ -48,6 +48,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The architecture-approval gate now reads the issue's `decisions.md`.** It looked
+  for the file under the working directory even when `knowledge_path` was absolute,
+  which is how the scheduler writes it, so the decision text was always empty.
+  Trade-off signals in that file now count toward the gate's threshold of two, so
+  more issues can be held for approval (#4390).
 - **A run deferred on an open blocker is no longer handled as a failure by the
   queue.** `nightgauge queue run` reports it as blocked, so it does not make the
   exit status non-zero, and `failure_mode: halt` does not pause the queue for it.
