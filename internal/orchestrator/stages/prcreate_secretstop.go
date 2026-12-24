@@ -271,6 +271,11 @@ func defaultGitleaksScan(ctx context.Context, workdir, base string) (int, error)
 	cmd := exec.CommandContext(ctx, bin, hooks.GitleaksDetectArgs(base+"..HEAD")...)
 	cmd.Dir = workdir
 	out, err := cmd.CombinedOutput()
+	return gitleaksFindings(out, err)
+}
+
+// gitleaksFindings reads the finding count from a finished gitleaks run.
+func gitleaksFindings(out []byte, err error) (int, error) {
 	if err == nil {
 		return 0, nil
 	}
@@ -312,6 +317,9 @@ func (r *DeterministicPRCreateRunner) defaultSecretStopHooks() {
 	if r.gitleaksScan == nil {
 		r.gitleaksScan = defaultGitleaksScan
 	}
+	if r.scanKnowledge == nil {
+		r.scanKnowledge = defaultScanKnowledge
+	}
 	if r.scannerConfigChanges == nil {
 		r.scannerConfigChanges = defaultScannerConfigChanges
 	}
@@ -319,7 +327,9 @@ func (r *DeterministicPRCreateRunner) defaultSecretStopHooks() {
 
 // scannerConfigPaths are the gitleaks config and ignore files the scanner
 // reads from the root of the working tree.
-var scannerConfigPaths = []string{".gitleaks.toml", ".gitleaksignore"}
+var scannerConfigPaths = []string{gitleaksConfigFile, ".gitleaksignore"}
+
+const gitleaksConfigFile = ".gitleaks.toml"
 
 // defaultScannerConfigChanges lists the scanner config files that differ
 // between the merge base of base and HEAD and what gitleaks will read (#3431).
