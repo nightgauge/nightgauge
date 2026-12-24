@@ -38,6 +38,7 @@ import {
   type Propensity,
   type Provider,
   type ThinkingDisableLimit,
+  type TokenRates,
   type Transport,
 } from "./modelEvalSchemas.js";
 import type { ModelTier } from "../analysis/AutoModelSelector.js";
@@ -181,11 +182,56 @@ export function assertAdapterTransportsComplete(table: AdapterTransports): void 
   }
 }
 
-function loadRegistry(): { models: ModelDescriptor[]; adapterTransports: AdapterTransports } {
-  const raw = readFileSync(resolve(__dirname, "model-registry.json"), "utf-8");
-  const parsed = RegistryFileSchema.parse(JSON.parse(raw));
+/**
+ * Loader-level assert: a `prompt_length_tier` card must price exactly the
+ * cache pools the base card prices. An absent rate prices at $0, so a pool
+ * missing from one card would silently go unbilled on that card's requests.
+ */
+export function assertPromptLengthTiersPriceBasePools(models: readonly ModelDescriptor[]): void {
+  for (const m of models) {
+    const tier = m.prompt_length_tier;
+    if (!tier) continue;
+    for (const pool of ["cache_read", "cache_creation_5m", "cache_creation_1h"] as const) {
+      const inBase = m.rates[pool] !== undefined;
+      if (inBase === (tier.rates[pool] !== undefined)) continue;
+      throw new Error(
+        `model-registry.json: ${m.id} prompt_length_tier.rates ` +
+          (inBase
+            ? `omits ${pool}, which the base card prices`
+            : `prices ${pool}, which the base card does not`)
+      );
+    }
+  }
+}
+
+/** One schema issue as text, with a model's array index replaced by its id. */
+function describeRegistryIssue(raw: unknown, path: readonly PropertyKey[], message: string) {
+  let where = path.map(String);
+  if (path[0] === "models" && typeof path[1] === "number") {
+    const models = (raw as { models: readonly unknown[] }).models;
+    const id = (models[path[1]] as { id?: unknown } | null | undefined)?.id;
+    if (typeof id === "string") where = [id, ...where.slice(2)];
+  }
+  return `${where.join(".")}: ${message}`;
+}
+
+/**
+ * Validate a parsed registry file: its shape ({@link RegistryFileSchema}) and
+ * every loader-level assert. Throws naming the model at fault.
+ */
+export function parseRegistry(raw: unknown): {
+  models: ModelDescriptor[];
+  adapterTransports: AdapterTransports;
+} {
+  const result = RegistryFileSchema.safeParse(raw);
+  if (!result.success) {
+    const issues = result.error.issues.map((i) => describeRegistryIssue(raw, i.path, i.message));
+    throw new Error(`model-registry.json: ${issues.join("; ")}`);
+  }
+  const parsed = result.data;
   assertEffortLevelsMatchAuthority(parsed.effort_levels);
   assertTransportRatesCarryProvenance(parsed.models);
+  assertPromptLengthTiersPriceBasePools(parsed.models);
   assertNonDeprecatedModelsDeclareTransports(parsed.models);
   assertAdapterTransportsComplete(parsed.adapter_transports);
   const ids = new Set<string>();
@@ -205,6 +251,12 @@ function loadRegistry(): { models: ModelDescriptor[]; adapterTransports: Adapter
     }
   }
   return { models: parsed.models, adapterTransports: parsed.adapter_transports };
+}
+
+function loadRegistry(): ReturnType<typeof parseRegistry> {
+  return parseRegistry(
+    JSON.parse(readFileSync(resolve(__dirname, "model-registry.json"), "utf-8"))
+  );
 }
 
 const loaded = loadRegistry();
@@ -804,14 +856,8 @@ export interface TokenCounts {
   cacheCreation1h?: number;
 }
 
-/**
- * USD cost for a model and token counts, from the registry rates. Unknown ids
- * cost a truthful $0 (matching the Go `CalculateCost` default) — check
- * {@link isKnownModel} when a caller needs to flag the estimate as unknown
- * rather than genuinely free.
- */
-export function computeCostUsd(modelId: string, tokens: TokenCounts): number {
-  const rates = getModelDescriptor(modelId)?.rates ?? UNKNOWN_MODEL_RATES;
+/** Price every billable pool on one rate card. */
+function priceTokens(rates: TokenRates, tokens: TokenCounts): number {
   const cacheReadRate = rates.cache_read ?? 0;
   const cacheCreation5mRate = rates.cache_creation_5m ?? 0;
   const cacheCreation1hRate = rates.cache_creation_1h ?? 0;
@@ -823,6 +869,61 @@ export function computeCostUsd(modelId: string, tokens: TokenCounts): number {
       (tokens.cacheCreation1h ?? 0) * cacheCreation1hRate) /
     1_000_000
   );
+}
+
+/** Whether the prompt (input + cache reads + cache writes) is over the model's tier threshold. */
+function isOverPromptLengthTier(model: ModelDescriptor, tokens: TokenCounts): boolean {
+  const promptTokens =
+    tokens.input +
+    (tokens.cacheRead ?? 0) +
+    (tokens.cacheCreation5m ?? 0) +
+    (tokens.cacheCreation1h ?? 0);
+  const tier = model.prompt_length_tier;
+  return tier !== undefined && promptTokens > tier.over_prompt_tokens;
+}
+
+/**
+ * USD cost for a model and AGGREGATE token counts, from the registry's base
+ * rates. A total does not say how long each request's prompt was, so a
+ * `prompt_length_tier` is never applied here: {@link isAggregateCostFloor}
+ * says when the figure may be low, and {@link computeRequestsCostUsd} prices
+ * known requests. Unknown ids
+ * cost a truthful $0 (matching the Go `CalculateCost` default) — check
+ * {@link isKnownModel} when a caller needs to flag the estimate as unknown
+ * rather than genuinely free.
+ */
+export function computeCostUsd(modelId: string, tokens: TokenCounts): number {
+  return priceTokens(getModelDescriptor(modelId)?.rates ?? UNKNOWN_MODEL_RATES, tokens);
+}
+
+/**
+ * USD cost of a list of requests to one model, each priced on the rate card its
+ * own prompt length selects: the `prompt_length_tier` card strictly above the
+ * threshold, the base card otherwise. Unknown ids cost $0. Mirrors the Go
+ * `CalculateRequestsCostFor`.
+ */
+export function computeRequestsCostUsd(modelId: string, requests: readonly TokenCounts[]): number {
+  const model = getModelDescriptor(modelId);
+  if (!model) return 0;
+  let total = 0;
+  for (const tokens of requests) {
+    const tier = isOverPromptLengthTier(model, tokens) ? model.prompt_length_tier : undefined;
+    total += priceTokens(tier?.rates ?? model.rates, tokens);
+  }
+  return total;
+}
+
+/**
+ * Whether {@link computeCostUsd}'s figure for these aggregate counts is a
+ * floor: the model has a `prompt_length_tier` and the aggregate prompt is over
+ * its threshold, so some request may have billed on the higher card. The real
+ * cost MAY be higher, not must be: many short requests also sum past the
+ * threshold. False means only that no DECLARED tier is crossed, not that the
+ * figure is exact. Mirrors the Go `IsAggregateCostFloorFor`.
+ */
+export function isAggregateCostFloor(modelId: string, tokens: TokenCounts): boolean {
+  const model = getModelDescriptor(modelId);
+  return model !== undefined && isOverPromptLengthTier(model, tokens);
 }
 
 /** Per-million rates for one (provider, band) pair. */

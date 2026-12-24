@@ -26,6 +26,9 @@ import {
   withSuccessors,
   isKnownModel,
   computeCostUsd,
+  computeRequestsCostUsd,
+  isAggregateCostFloor,
+  parseRegistry,
   ratesForProviderTier,
   assertEffortLevelsMatchAuthority,
   assertTransportRatesCarryProvenance,
@@ -698,5 +701,133 @@ describe("model registry — adapter→transport axis (#600)", () => {
 
   it("mustTransportForAdapter throws for an adapter outside the closed-transport-adapter set", () => {
     expect(() => mustTransportForAdapter("claude-headless")).toThrow(/adapter_transports/);
+  });
+});
+
+// The Go tests pin the same figures and reject cases (economics_test.go,
+// registry_axes_test.go).
+describe("model registry — prompt-length tier (#4403)", () => {
+  const HAIKU = "claude-haiku-5-5";
+  const atThreshold = {
+    input: 1_000,
+    output: 2_000,
+    cacheRead: 90_000,
+    cacheCreation5m: 5_000,
+    cacheCreation1h: 4_000,
+  };
+  const overThreshold = { ...atThreshold, input: 1_001 };
+  const both = {
+    input: 2_001,
+    output: 4_000,
+    cacheRead: 180_000,
+    cacheCreation5m: 10_000,
+    cacheCreation1h: 8_000,
+  };
+
+  it("only Haiku 5.5 declares a tier, with the published card", () => {
+    const declared = MODEL_REGISTRY.filter((m) => m.prompt_length_tier);
+    expect(declared.map((m) => m.id)).toEqual([HAIKU]);
+    expect(declared[0].prompt_length_tier).toEqual({
+      over_prompt_tokens: 100_000,
+      rates: {
+        input: 0.5,
+        output: 2.5,
+        cache_read: 0.05,
+        cache_creation_5m: 0.625,
+        cache_creation_1h: 1,
+      },
+    });
+  });
+
+  it("prices each request on the card its own prompt selects", () => {
+    expect(computeRequestsCostUsd(HAIKU, [atThreshold])).toBeCloseTo(0.003425, 12);
+    expect(computeRequestsCostUsd(HAIKU, [overThreshold])).toBeCloseTo(0.0171255, 12);
+    expect(computeRequestsCostUsd(HAIKU, [atThreshold, overThreshold])).toBeCloseTo(0.0205505, 12);
+    expect(computeRequestsCostUsd(HAIKU, [atThreshold, atThreshold])).toBeCloseTo(0.00685, 12);
+    expect(computeRequestsCostUsd(HAIKU, [])).toBe(0);
+    expect(computeRequestsCostUsd("no-such-model", [overThreshold])).toBe(0);
+  });
+
+  it("does not count output as prompt", () => {
+    const longOutput = { input: 100_000, output: 50_000 };
+    expect(computeRequestsCostUsd(HAIKU, [longOutput])).toBeCloseTo(0.035, 12);
+    expect(isAggregateCostFloor(HAIKU, longOutput)).toBe(false);
+  });
+
+  it("keeps aggregate pricing on the base card", () => {
+    expect(computeCostUsd(HAIKU, overThreshold)).toBeCloseTo(0.0034251, 12);
+    expect(computeCostUsd(HAIKU, both)).toBeCloseTo(0.0068501, 12);
+    for (const { id, rates } of MODEL_REGISTRY) {
+      const want =
+        (both.input * rates.input +
+          both.output * rates.output +
+          both.cacheRead * (rates.cache_read ?? 0) +
+          both.cacheCreation5m * (rates.cache_creation_5m ?? 0) +
+          both.cacheCreation1h * (rates.cache_creation_1h ?? 0)) /
+        1_000_000;
+      expect(computeCostUsd(id, both), id).toBe(want);
+    }
+  });
+
+  it("reports an aggregate over the threshold as a floor", () => {
+    expect(isAggregateCostFloor(HAIKU, atThreshold)).toBe(false);
+    expect(isAggregateCostFloor(HAIKU, overThreshold)).toBe(true);
+    expect(isAggregateCostFloor(HAIKU, both)).toBe(true);
+    expect(isAggregateCostFloor("claude-sonnet-5", overThreshold)).toBe(false);
+    expect(isAggregateCostFloor("no-such-model", overThreshold)).toBe(false);
+  });
+
+  const parseWith = (mutate: (haiku: any) => void) => {
+    const raw = JSON.parse(
+      readFileSync(resolve(__dirname, "../../src/eval/model-registry.json"), "utf-8")
+    );
+    mutate(raw.models.find((m: { id: string }) => m.id === HAIKU));
+    return parseRegistry(raw);
+  };
+
+  it("the loader accepts the shipped registry", () => {
+    expect(parseWith(() => {}).models).toEqual(MODEL_REGISTRY);
+  });
+
+  const TIER = "prompt_length_tier";
+  it.each([
+    ["threshold 0", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = 0)],
+    ["threshold -1", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = -1)],
+    ["fractional threshold", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = 100000.5)],
+    ["string threshold", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = "100000")],
+    ["no threshold", "over_prompt_tokens", (m) => delete m[TIER].over_prompt_tokens],
+    ["no rates", `${TIER}.rates`, (m) => delete m[TIER].rates],
+    ["no input", "rates.input", (m) => delete m[TIER].rates.input],
+    ["no output", "rates.output", (m) => delete m[TIER].rates.output],
+    ["no cache_read", "omits cache_read", (m) => delete m[TIER].rates.cache_read],
+    ["no 5m write", "omits cache_creation_5m", (m) => delete m[TIER].rates.cache_creation_5m],
+    ["pool the base lacks", "prices cache_creation_1h", (m) => delete m.rates.cache_creation_1h],
+    ["negative input", "rates.input", (m) => (m[TIER].rates.input = -1)],
+    ["negative output", "rates.output", (m) => (m[TIER].rates.output = -1)],
+    ["negative cache_read", "rates.cache_read", (m) => (m[TIER].rates.cache_read = -1)],
+    [
+      "null pool the base lacks",
+      "rates.cache_read",
+      (m) => {
+        delete m.rates.cache_read;
+        m[TIER].rates.cache_read = null;
+      },
+    ],
+    ["unknown key", "multiplier", (m) => (m[TIER].multiplier = 5)],
+    ["null tier", TIER, (m) => (m[TIER] = null)],
+    ["another field", "context_window", (m) => (m.context_window = "big")],
+    ["duplicate band", "duplicate non-deprecated band", (m) => (m.tiers = ["haiku", "haiku"])],
+  ] as [string, string, (haiku: any) => void][])(
+    "the loader rejects %s, naming the model",
+    (_, reason, mutate) => {
+      expect(() => parseWith(mutate)).toThrow(HAIKU);
+      expect(() => parseWith(mutate)).toThrow(reason);
+    }
+  );
+
+  it("reports an issue that has no model id by its path", () => {
+    expect(() => parseRegistry({ models: [null] })).toThrow("models.0: ");
+    expect(() => parseRegistry({ models: [{}] })).toThrow("models.0.id: ");
+    expect(() => parseRegistry({ models: [] })).toThrow("effort_levels: ");
   });
 });

@@ -11,8 +11,10 @@
 package models
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -40,6 +42,69 @@ type Rates struct {
 	CacheCreation5m *float64 `json:"cache_creation_5m,omitempty"`
 	// CacheCreation1h prices writes with a 1-hour TTL (2.0x base input).
 	CacheCreation1h *float64 `json:"cache_creation_1h,omitempty"`
+}
+
+// PromptLengthTier is a second rate card for requests with a long prompt. Rates
+// is the full published card, not a multiplier, and it applies to a whole
+// request whose prompt (input + cache reads + cache writes) is strictly over
+// OverPromptTokens. The loaders require it to price exactly the pools the base
+// card prices.
+type PromptLengthTier struct {
+	OverPromptTokens int   `json:"over_prompt_tokens"`
+	Rates            Rates `json:"rates"`
+}
+
+// UnmarshalJSON rejects what the SDK's strict schema rejects and plain decoding
+// would hide: an unknown key, a null cache rate, and an absent threshold, input
+// or output rate, which would read as 0 and price that pool at $0.
+func (p *PromptLengthTier) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		OverPromptTokens *int `json:"over_prompt_tokens"`
+		Rates            *struct {
+			Input           *float64 `json:"input"`
+			Output          *float64 `json:"output"`
+			CacheRead       *float64 `json:"cache_read"`
+			CacheCreation5m *float64 `json:"cache_creation_5m"`
+			CacheCreation1h *float64 `json:"cache_creation_1h"`
+		} `json:"rates"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return err
+	}
+	switch {
+	case wire.OverPromptTokens == nil:
+		return errors.New("over_prompt_tokens is missing")
+	case wire.Rates == nil:
+		return errors.New("rates is missing")
+	case wire.Rates.Input == nil:
+		return errors.New("rates.input is missing")
+	case wire.Rates.Output == nil:
+		return errors.New("rates.output is missing")
+	}
+	var raw struct {
+		Rates map[string]json.RawMessage `json:"rates"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for name, value := range raw.Rates {
+		if string(value) == "null" {
+			return fmt.Errorf("rates.%s is null", name)
+		}
+	}
+	*p = PromptLengthTier{
+		OverPromptTokens: *wire.OverPromptTokens,
+		Rates: Rates{
+			Input:           *wire.Rates.Input,
+			Output:          *wire.Rates.Output,
+			CacheRead:       wire.Rates.CacheRead,
+			CacheCreation5m: wire.Rates.CacheCreation5m,
+			CacheCreation1h: wire.Rates.CacheCreation1h,
+		},
+	}
+	return nil
 }
 
 // Transport names — the closed set of transports a registry model can be
@@ -106,6 +171,10 @@ type ModelDescriptor struct {
 	DisplayName     string   `json:"display_name"`
 	ConcreteVersion string   `json:"concrete_version"`
 	Rates           Rates    `json:"rates"`
+	// PromptLengthTier is the rate card for requests over a prompt length. Nil
+	// means none is recorded, so Rates prices every request; it does not say the
+	// vendor publishes none.
+	PromptLengthTier *PromptLengthTier `json:"prompt_length_tier,omitempty"`
 	// RateProvenance states where the top-level (default) rate card's figures
 	// came from (#578): measured | list | subscription | placeholder.
 	RateProvenance string `json:"rate_provenance,omitempty"`
@@ -219,27 +288,79 @@ var registry, adapterTransports = mustLoad()
 var closedTransportAdapters = []string{"codex", "gemini", "gemini-sdk", "grok"}
 
 func mustLoad() ([]ModelDescriptor, map[string]string) {
-	var rf registryFile
-	if err := json.Unmarshal(registryJSON, &rf); err != nil {
-		panic(fmt.Sprintf("model registry: invalid embedded JSON: %v", err))
-	}
-	if err := validateEffortLevels(rf.EffortLevels); err != nil {
+	loaded, transports, err := parseRegistry(registryJSON)
+	if err != nil {
 		panic(fmt.Sprintf("model registry: %v", err))
+	}
+	return loaded, transports
+}
+
+// parseRegistry decodes and validates a registry file. Its errors name the
+// model at fault.
+func parseRegistry(data []byte) ([]ModelDescriptor, map[string]string, error) {
+	var rf struct {
+		registryFile
+		// Shadows registryFile.Models, so each entry decodes with its model named.
+		Models []json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(data, &rf); err != nil {
+		return nil, nil, fmt.Errorf("invalid JSON: %w", err)
+	}
+	for _, entry := range rf.Models {
+		m, err := decodeModel(entry)
+		if err != nil {
+			return nil, nil, err
+		}
+		rf.registryFile.Models = append(rf.registryFile.Models, m)
+	}
+	return validateRegistry(rf.registryFile)
+}
+
+// decodeModel decodes one registry entry and names the model in its error;
+// encoding/json alone reports only the struct field. It is not an UnmarshalJSON
+// method on ModelDescriptor, because that would drop a caller's
+// DisallowUnknownFields.
+func decodeModel(data []byte) (ModelDescriptor, error) {
+	var m ModelDescriptor
+	err := json.Unmarshal(data, &m)
+	// Best effort: when err is set, it is the error to report.
+	var raw struct {
+		ID               string          `json:"id"`
+		PromptLengthTier json.RawMessage `json:"prompt_length_tier"`
+	}
+	_ = json.Unmarshal(data, &raw)
+	if err == nil && string(raw.PromptLengthTier) == "null" {
+		// Decodes as "no tier"; the SDK schema rejects it.
+		err = errors.New("prompt_length_tier is null")
+	}
+	if err != nil {
+		return ModelDescriptor{}, fmt.Errorf("model %q: %w", raw.ID, err)
+	}
+	return m, nil
+}
+
+// validateRegistry runs every loader-level assert on a decoded registry.
+func validateRegistry(rf registryFile) ([]ModelDescriptor, map[string]string, error) {
+	if err := validateEffortLevels(rf.EffortLevels); err != nil {
+		return nil, nil, err
 	}
 	if err := validateAxisFields(rf.Models); err != nil {
-		panic(fmt.Sprintf("model registry: %v", err))
+		return nil, nil, err
+	}
+	if err := validatePromptLengthTiers(rf.Models); err != nil {
+		return nil, nil, err
 	}
 	if err := validateTransportsGraduated(rf.Models); err != nil {
-		panic(fmt.Sprintf("model registry: %v", err))
+		return nil, nil, err
 	}
 	if err := validateAdapterTransports(rf.AdapterTransports); err != nil {
-		panic(fmt.Sprintf("model registry: %v", err))
+		return nil, nil, err
 	}
 	seen := make(map[string]bool, len(rf.Models))
 	bands := make(map[string]bool)
 	for _, m := range rf.Models {
 		if seen[m.ID] {
-			panic(fmt.Sprintf("model registry: duplicate model id %q", m.ID))
+			return nil, nil, fmt.Errorf("duplicate model id %q", m.ID)
 		}
 		seen[m.ID] = true
 		// Tier-band resolution must be deterministic: at most one
@@ -250,12 +371,12 @@ func mustLoad() ([]ModelDescriptor, map[string]string) {
 		for _, tier := range m.Tiers {
 			key := m.Provider + "/" + tier
 			if bands[key] {
-				panic(fmt.Sprintf("model registry: duplicate non-deprecated band %q (%s)", key, m.ID))
+				return nil, nil, fmt.Errorf("duplicate non-deprecated band %q (%s)", key, m.ID)
 			}
 			bands[key] = true
 		}
 	}
-	return rf.Models, rf.AdapterTransports
+	return rf.Models, rf.AdapterTransports, nil
 }
 
 // validateEffortLevels is the loader-level assert (#578) tying the data
@@ -270,6 +391,48 @@ func validateEffortLevels(levels []string) error {
 	for i, l := range levels {
 		if l != EffortOrder[i] {
 			return fmt.Errorf("effort_levels %v must equal the effort ladder %v exactly", levels, EffortOrder)
+		}
+	}
+	return nil
+}
+
+// validatePromptLengthTiers is the loader-level assert on prompt_length_tier:
+// the threshold is positive, no rate is negative, and the card prices exactly
+// the cache pools the base card prices, because an absent rate prices at $0.
+// Mirrors assertPromptLengthTiersPriceBasePools and PromptLengthTierSchema in
+// the SDK.
+func validatePromptLengthTiers(models []ModelDescriptor) error {
+	for _, m := range models {
+		tier := m.PromptLengthTier
+		if tier == nil {
+			continue
+		}
+		if tier.OverPromptTokens <= 0 {
+			return fmt.Errorf("%s: prompt_length_tier.over_prompt_tokens %d is not a positive integer",
+				m.ID, tier.OverPromptTokens)
+		}
+		if tier.Rates.Input < 0 {
+			return fmt.Errorf("%s: prompt_length_tier.rates.input %v is negative", m.ID, tier.Rates.Input)
+		}
+		if tier.Rates.Output < 0 {
+			return fmt.Errorf("%s: prompt_length_tier.rates.output %v is negative", m.ID, tier.Rates.Output)
+		}
+		for _, pool := range []struct {
+			name       string
+			base, tier *float64
+		}{
+			{"cache_read", m.Rates.CacheRead, tier.Rates.CacheRead},
+			{"cache_creation_5m", m.Rates.CacheCreation5m, tier.Rates.CacheCreation5m},
+			{"cache_creation_1h", m.Rates.CacheCreation1h, tier.Rates.CacheCreation1h},
+		} {
+			switch {
+			case pool.base != nil && pool.tier == nil:
+				return fmt.Errorf("%s: prompt_length_tier.rates omits %s, which the base card prices", m.ID, pool.name)
+			case pool.base == nil && pool.tier != nil:
+				return fmt.Errorf("%s: prompt_length_tier.rates prices %s, which the base card does not", m.ID, pool.name)
+			case pool.tier != nil && *pool.tier < 0:
+				return fmt.Errorf("%s: prompt_length_tier.rates.%s %v is negative", m.ID, pool.name, *pool.tier)
+			}
 		}
 	}
 	return nil

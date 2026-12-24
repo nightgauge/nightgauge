@@ -242,7 +242,9 @@ that expansion would otherwise have erased.
 1. Add the descriptor to `packages/nightgauge-sdk/src/eval/model-registry.json`
    and mirror it into `internal/models/model-registry.json` with
    `scripts/sync-model-registry.sh`. The Go binary reads the embedded mirror, so
-   an unsynced registry adapts nothing.
+   an unsynced registry adapts nothing. If the vendor publishes a second price
+   row for long prompts, transcribe it in full as `prompt_length_tier`; the
+   model-watch patch does not include it.
 2. Fill in the `behavior` block with the facts overlays reason about —
    `thinking_default`, `effort_default`, `thinking_disable_max_effort`
    (which also accepts `never`, for a model that rejects disabled thinking at
