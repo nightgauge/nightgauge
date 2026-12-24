@@ -543,6 +543,34 @@ func TestCliVerbExecutor_ProviderKeyChooseRunsWithoutADaemon(t *testing.T) {
 	}
 }
 
+// Only a relayed answer is refused the stored key (#4388): the operator's own
+// command still chooses it.
+func TestCliVerbExecutor_ChoosesTheStoredKey(t *testing.T) {
+	layouttest.StateHome(t)
+	dir, err := providerkey.DefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := providerkey.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	rec, err := ledger.Choices().Open(providerkey.Episode{Kind: providerkey.EpisodePlan, Provider: "anthropic",
+		Bucket: "five_hour", ResetsAt: now.Add(3 * time.Hour)}, "acme/app", 1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &attention.DecisionRequest{ID: "dr_plan", Producer: "provider-key-choice", Fingerprint: rec.Key()}
+	opt := attention.Option{ID: providerkey.ChoiceUseKey, Verb: attention.VerbProviderKeyChoose}
+	if err := (cliVerbExecutor{}).ExecuteVerb(context.Background(), req, opt); err != nil {
+		t.Fatal(err)
+	}
+	if recs, err := ledger.Choices().Records(); err != nil || len(recs) != 1 || recs[0].Choice != providerkey.ChoiceUseKey {
+		t.Fatalf("stored choices = %+v, %v", recs, err)
+	}
+}
+
 // TestAttentionListRootCommand_FilteredToZero covers AC 4: a --repo filter
 // that matches nothing must name the filter and the fleet-wide total, not
 // print the bare "All clear" message used for a genuinely empty store.

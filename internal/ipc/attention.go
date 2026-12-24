@@ -25,6 +25,7 @@ import (
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/platform"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/workspacemanifest"
 )
 
@@ -216,6 +217,11 @@ func (s *Server) handleAttentionResolve(ctx context.Context, raw json.RawMessage
 // defense in depth); an unknown option / unregistered verb returns an error and
 // the request is left untouched.
 //
+// Two answers are refused because the relay cannot tell the operator from a
+// teammate: starting a run a teammate proposed (refuseRelayedRunProposal) and
+// choosing the stored provider key (refuseRelayedStoredKey, which also notes
+// the refusal on the open card).
+//
 // A command naming a card this store does not hold is classified separately and
 // returned as platform.ErrRelayedRequestNotHere — it is a misrouted command, not
 // a rejected one, and this daemon never resolves it on the owner's behalf
@@ -235,6 +241,9 @@ func (s *Server) ApplyRelayedResolve(ctx context.Context, requestID, optionID, a
 	}
 	ctx, cancel := withAttentionDeadline(ctx)
 	defer cancel()
+	if err := refuseRelayedStoredKey(ctx, store, requestID, optionID); err != nil {
+		return platform.AttentionResolveOutcome{}, err
+	}
 	res, err := store.Resolve(ctx, requestID, optionID, ipcAttentionActor(actor, actorSurfacePlatform), steerText, "", s)
 	if err != nil {
 		if errors.Is(err, attention.ErrRequestNotFound) {
@@ -277,6 +286,36 @@ func (s *Server) ApplyRelayedResolve(ctx context.Context, requestID, optionID, a
 		Applied:         !res.AlreadyResolved,
 		AlreadyResolved: res.AlreadyResolved,
 	}, nil
+}
+
+// errRelayedStoredKey refuses a relayed answer that would spend the stored key.
+var errRelayedStoredKey = errors.New("the stored key can be chosen only on the machine that holds it")
+
+// refuseRelayedStoredKey keeps a relayed resolution from choosing the stored
+// provider key (#4388): the relay cannot tell the operator from a teammate, and
+// the key spends the machine owner's money. It judges the persisted option. A
+// card or option that is missing, and a card already resolved, are left to
+// Resolve, which reports them. The relay's ack carries no reason, so the refusal
+// is also written on the card, which stays open.
+func refuseRelayedStoredKey(ctx context.Context, store *attention.Store, requestID, optionID string) error {
+	req, ok, err := store.Get(requestID)
+	if err != nil {
+		// Unreadable: refused, never resolved on a guess.
+		return fmt.Errorf("attention_resolve: %w", err)
+	}
+	if !ok || req.Lifecycle.State.IsTerminal() {
+		return nil
+	}
+	opt := req.FindOption(optionID)
+	if opt == nil || opt.Verb != attention.VerbProviderKeyChoose || !providerkey.ChoiceSpendsKey(opt.ID) {
+		return nil
+	}
+	refusal := fmt.Errorf("%w; run `nightgauge attention resolve %s --option %s` there",
+		errRelayedStoredKey, req.ID, opt.ID)
+	if err := store.RecordVerbFailure(ctx, req.ID, opt.ID, opt.Label, refusal.Error()); err != nil {
+		log.Printf("attention_resolve: could not note the refusal on card %s: %v", req.ID, err)
+	}
+	return refusal
 }
 
 // handleAttentionAcknowledge marks a request seen without resolving it.

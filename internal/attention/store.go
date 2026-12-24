@@ -393,7 +393,8 @@ const (
 	// verb failures without conflating them with a normal successful expiry.
 	ActionExpireVerbFailed = "expire_verb_failed"
 	// ActionVerbFailed records that a verb accepted in the background
-	// (VerbQueuedError, #3353) later failed. The card stays open; the entry
+	// (VerbQueuedError, #3353) later failed, or that a relayed answer was
+	// refused before its verb ran (#4388). The card stays open; the entry
 	// carries the cause in Error, and the card's Context.Blocker names it.
 	ActionVerbFailed = "verb_failed"
 )
@@ -1572,7 +1573,8 @@ func (s *Store) emitVerbFailure(id, appliedOption string, verr error) {
 }
 
 // RecordVerbFailure records that a verb running in the background for an open
-// card failed (#3353). The card stays open so the operator can retry; its
+// card failed (#3353), or that a relayed answer to it was refused before any
+// verb ran (#4388). The card stays open so the operator can retry; its
 // Context.Blocker becomes "<label>: <cause>" so `attention show` and the
 // sidebar say why, and an ActionVerbFailed journal entry keeps the cause even
 // after a later refresh rewrites the card. A terminal card is left untouched.

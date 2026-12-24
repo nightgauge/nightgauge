@@ -52,6 +52,17 @@ const (
 	ChoiceHalt            = "halt"
 )
 
+// ChoiceSpendsKey reports whether choice may spend the stored key. A choice it
+// does not know counts as spending it, so a new one stays refused over the
+// platform relay until it is listed here (#4388).
+func ChoiceSpendsKey(choice string) bool {
+	switch choice {
+	case ChoiceWait, ChoiceUseSubscription, ChoiceHalt:
+		return false
+	}
+	return true
+}
+
 // Episode is one condition an ask scope asks about once.
 type Episode struct {
 	Kind     EpisodeKind `json:"kind"`

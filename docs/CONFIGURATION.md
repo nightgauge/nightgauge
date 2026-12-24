@@ -503,9 +503,12 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
   - An answer cannot be changed on the card. To undo one, change the scope's
     mode, raise the cap of a capped key, or store a new key. After "Halt", also
     resume the paused repositories.
-  - Anyone who may resolve cards in the workspace, from the dashboard too, can
-    choose the stored key. The scope, `expires` and `budget_usd` still bound
-    what it can spend.
+  - The dashboard may answer "Wait for the reset", "Use the subscription" and
+    "Halt". "Use the stored key" can be chosen only on the machine that holds the
+    key, in the extension or with `nightgauge attention resolve`, because an
+    answer from the dashboard may be a teammate's (#4388). A refused answer
+    leaves the card open, says so on the card and records no choice. The scope,
+    `expires` and `budget_usd` still bound what the key can spend.
   - A stage on a source you chose records `provider_key_reason: operator_choice`.
   - Like `use_key`, `ask` does not lift the pause autonomous mode applies after
     an account-wide plan rejection (above).

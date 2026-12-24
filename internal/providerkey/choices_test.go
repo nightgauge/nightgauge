@@ -34,6 +34,21 @@ func mustOpen(t *testing.T, s *ChoiceStore, e Episode, now time.Time) ChoiceReco
 	return rec
 }
 
+func TestChoiceSpendsKey(t *testing.T) {
+	for choice, want := range map[string]bool{
+		ChoiceUseKey:          true,
+		ChoiceWait:            false,
+		ChoiceUseSubscription: false,
+		ChoiceHalt:            false,
+		"a_later_choice":      true,
+		"":                    true,
+	} {
+		if got := ChoiceSpendsKey(choice); got != want {
+			t.Errorf("ChoiceSpendsKey(%q) = %v, want %v", choice, got, want)
+		}
+	}
+}
+
 func TestChoiceStoreOpenAndAnswer(t *testing.T) {
 	dir := t.TempDir()
 	s := openLedger(t, dir).Choices()

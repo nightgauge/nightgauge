@@ -27,6 +27,11 @@ changelog, and the release workflow refuses a tag that does not.
   recorded as failed. The choice survives a daemon restart, a plan choice ends at
   the bucket's reset, and stages that follow it record
   `provider_key_reason: operator_choice` (#4245).
+- **Only the machine that holds a stored provider key can choose to spend it.**
+  A dashboard answer to a funding card that picks "Use the stored key" is
+  refused: the card stays open and says to run `nightgauge attention resolve` on
+  that machine. The dashboard can still answer wait, use the subscription or
+  halt, and the extension and the command line can give every answer (#4388).
 - The Go binary names itself on every request its platform client sends:
   `X-Nightgauge-Client-Version` carries the version `nightgauge --version`
   prints and `X-Nightgauge-Client-Kind` is `cli` (#4318).
