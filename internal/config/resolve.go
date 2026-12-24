@@ -412,21 +412,60 @@ func MainCheckoutRoot(dir string) string {
 	return filepath.Dir(filepath.Clean(commonDir))
 }
 
-// KnowledgeBaseDir is the one canonical knowledge-base directory for a run
-// whose workspace or worktree is dir (#2194): the MAIN checkout's
-// .nightgauge/knowledge, absolute. A pipeline stage runs in a linked worktree
-// under .nightgauge/worktrees/, and a knowledge base read or written relative
-// to that worktree is a different, gitignored tree that is deleted with it.
-// The main checkout is found by `git rev-parse --git-common-dir`
-// (MainCheckoutRoot); a dir outside any git checkout keeps dir itself. "" for
-// an empty dir.
-func KnowledgeBaseDir(dir string) string {
-	if dir == "" {
+// KnowledgeRoot is the checkout whose .nightgauge/knowledge belongs to dir
+// (#2194, #4276). A checkout that commits its knowledge base (KnowledgeTracked)
+// keeps its own, so a run's entries reach the issue's branch. Anywhere else the
+// knowledge base is an ignored tree that a linked worktree takes with it when it
+// is removed, so the answer is the main checkout. A dir outside git is returned
+// unchanged.
+func KnowledgeRoot(dir string) string {
+	if root := trackedKnowledgeRoot(dir); root != "" {
+		return root
+	}
+	return mainCheckoutOr(dir)
+}
+
+// RunKnowledgeRoot is KnowledgeRoot for a run that has a workspace root and a
+// worktree; either may be empty. The run's worktree decides. When it does not
+// commit its knowledge base the answer is workspaceRoot's main checkout, without
+// asking about workspaceRoot itself: that can be another linked worktree, whose
+// own opt-in says nothing about this run.
+func RunKnowledgeRoot(workspaceRoot, worktreeDir string) string {
+	if worktreeDir == "" {
+		return KnowledgeRoot(workspaceRoot)
+	}
+	if root := trackedKnowledgeRoot(worktreeDir); root != "" {
+		return root
+	}
+	if workspaceRoot == "" {
+		return mainCheckoutOr(worktreeDir)
+	}
+	return mainCheckoutOr(workspaceRoot)
+}
+
+// trackedKnowledgeRoot is the root of dir's own checkout when that checkout
+// commits its knowledge base, else "".
+func trackedKnowledgeRoot(dir string) string {
+	if !KnowledgeTracked(dir) {
 		return ""
 	}
-	root := dir
-	if canonical := MainCheckoutRoot(dir); canonical != "" {
-		root = canonical
+	return gitToplevel(dir)
+}
+
+func mainCheckoutOr(dir string) string {
+	if root := MainCheckoutRoot(dir); root != "" {
+		return root
+	}
+	return dir
+}
+
+// RunKnowledgeDir is the absolute .nightgauge/knowledge of RunKnowledgeRoot, or
+// "" when both arguments are empty. Every Go stage runner hands this directory
+// to its stage.
+func RunKnowledgeDir(workspaceRoot, worktreeDir string) string {
+	root := RunKnowledgeRoot(workspaceRoot, worktreeDir)
+	if root == "" {
+		return ""
 	}
 	abs, err := filepath.Abs(filepath.Join(root, ".nightgauge", "knowledge"))
 	if err != nil {

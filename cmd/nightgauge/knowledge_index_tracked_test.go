@@ -146,10 +146,18 @@ func TestKnowledgeIndex_SkipIfTrackedWritesNothing(t *testing.T) {
 				t.Errorf("text output claims a write:\n%s", text)
 			}
 
-			// Without the flag an opted-in repository is still indexed.
+			// Without the flag an opted-in repository is still indexed: in the
+			// worktree when that is opted in, else in the main checkout.
 			plain, _ := runIndexJSON(t, from)
-			if _, err := os.Stat(filepath.Join(root, ".nightgauge", "knowledge", "index.md")); err != nil {
+			indexed, untouched := root, wt
+			if tc.fromWorktree && tc.worktreeTracked {
+				indexed, untouched = wt, root
+			}
+			if _, err := os.Stat(filepath.Join(indexed, ".nightgauge", "knowledge", "index.md")); err != nil {
 				t.Errorf("index without the flag: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(untouched, ".nightgauge", "knowledge", "index.md")); err == nil {
+				t.Errorf("index.md also written in %s", untouched)
 			}
 			if !reflect.DeepEqual(got.CrossRepo, plain.CrossRepo) || !reflect.DeepEqual(got.Workspace, plain.Workspace) {
 				t.Errorf("entries differ:\nwith flag %+v\nwithout   %+v", got, plain)
@@ -189,6 +197,68 @@ func TestKnowledgeIndex_SkipIfTrackedChangesNothingByDefault(t *testing.T) {
 		}
 		if stderr != "" {
 			t.Errorf("fromWorktree=%v: unexpected stderr %q", fromWorktree, stderr)
+		}
+	}
+}
+
+// Siblings and the workspace root are the primary checkout's from everywhere
+// (#4276). The manifest and one workspace entry exist only there.
+func TestKnowledgeIndex_SameSharedEntriesFromBothCheckouts(t *testing.T) {
+	for _, tracked := range []bool{true, false} {
+		root, wt := indexFixture(t, tracked, tracked)
+		writeIndexFixtureFile(t, filepath.Join(root, ".nightgauge", "knowledge", "architecture", "only-primary.md"), "# Only here\n")
+		writeIndexFixtureFile(t, filepath.Join(wt, ".nightgauge", "knowledge", "architecture", "only-worktree.md"), "# Only there\n")
+		main, _ := runIndexJSON(t, root)
+		linked, _ := runIndexJSON(t, wt)
+		if !reflect.DeepEqual(main.CrossRepo, linked.CrossRepo) || !reflect.DeepEqual(main.Workspace, linked.Workspace) {
+			t.Errorf("tracked=%v: entries differ:\nprimary  %+v\nworktree %+v", tracked, main, linked)
+		}
+		listed, _ := json.Marshal(linked.Workspace)
+		if !strings.Contains(string(listed), "only-primary.md") || strings.Contains(string(listed), "only-worktree.md") {
+			t.Errorf("tracked=%v: workspace entries are not the primary checkout's: %s", tracked, listed)
+		}
+	}
+}
+
+// A metadata index built in an opted-in worktree can be committed, so sibling
+// paths and the backlinks naming them must not depend on where the worktree is.
+func TestKnowledgeReindex_SiblingPathsDoNotNameTheWorktree(t *testing.T) {
+	root, wt := indexFixture(t, true, true)
+	sibling := filepath.Join(filepath.Dir(root), "sibling", ".nightgauge", "knowledge", "features", "7-x")
+	writeIndexFixtureFile(t, filepath.Join(sibling, "PRD.md"), "# PRD: sibling\n\nSee [[#1]].\n")
+
+	entries := func(from string) (paths, linkedBy []string) {
+		cmd := knowledgeReindexCmd()
+		cmd.SetArgs([]string{"--workdir", from, "--json"})
+		captureKBStdout(t, cmd.Execute)
+		data, err := os.ReadFile(filepath.Join(from, ".nightgauge", "knowledge", ".index.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var idx struct {
+			Entries []struct {
+				Path      string   `json:"path"`
+				Kind      string   `json:"kind"`
+				Backlinks []string `json:"backlinks"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal(data, &idx); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range idx.Entries {
+			if e.Kind == "repo-topic" {
+				paths = append(paths, e.Path)
+			}
+			linkedBy = append(linkedBy, e.Backlinks...)
+		}
+		return paths, linkedBy
+	}
+
+	want := []string{"../sibling/.nightgauge/knowledge/features/7-x/PRD.md"}
+	for name, from := range map[string]string{"primary": root, "worktree": wt} {
+		paths, backlinks := entries(from)
+		if !reflect.DeepEqual(paths, want) || !reflect.DeepEqual(backlinks, want) {
+			t.Errorf("%s: sibling paths = %v, backlinks = %v, want %v for both", name, paths, backlinks, want)
 		}
 	}
 }

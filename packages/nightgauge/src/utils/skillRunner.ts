@@ -3586,8 +3586,30 @@ function isRealDirectory(dir: string): boolean {
 export const KNOWLEDGE_DIR_ENV_VAR = "NIGHTGAUGE_KNOWLEDGE_DIR";
 
 /**
- * The run's knowledge base: the MAIN checkout's `.nightgauge/knowledge`,
- * absolute — the twin of config.KnowledgeBaseDir in Go (#2798). A worktree
+ * Whether the checkout at `dir` commits its knowledge base. `nightgauge
+ * knowledge tracked` answers, so the ignore rules are judged in one place
+ * (config.KnowledgeTracked). Any failure or other output reads as "no", the
+ * default; a failure is logged, because pickup may have answered "yes".
+ */
+function knowledgeTracked(dir: string): boolean {
+  try {
+    const out = execFileSync(skillBinary(), ["knowledge", "tracked", "--workdir", dir], {
+      encoding: "utf-8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return (JSON.parse(String(out)) as { tracked?: unknown } | null)?.tracked === true;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.warn(`[skillRunner] knowledge tracked failed; using the main checkout: ${detail}`);
+    return false;
+  }
+}
+
+/**
+ * The run's knowledge base, absolute — the twin of config.RunKnowledgeDir in Go
+ * (#2798). A worktree that commits its knowledge base keeps its own (#4276);
+ * otherwise it is the MAIN checkout's `.nightgauge/knowledge`. A worktree
  * resolves to its main checkout through the in-tree marker or the recorded
  * worktree, else through git's common dir; a main checkout or a non-git dir
  * resolves to itself. `""` when there is no workspace root.
@@ -3610,15 +3632,16 @@ export function stageKnowledgeDir(workspaceRoot: string | undefined): string {
         root = path.dirname(path.resolve(commonDir));
       }
     } catch {
-      // Not a checkout, or git unavailable: the dir itself, as KnowledgeBaseDir.
+      // Not a checkout, or git unavailable: the dir itself, as RunKnowledgeDir.
     }
   }
+  if (root !== norm && knowledgeTracked(norm)) root = norm;
   return path.join(root, ".nightgauge", "knowledge");
 }
 
 /**
  * Claude flags that make the knowledge base a working directory, so a stage in
- * a worktree can write PRD/decisions/lessons into the main checkout (#2798).
+ * a worktree can also write PRD/decisions/lessons into the main checkout (#2798).
  * The twin of claudeKnowledgeDirArgs in internal/execution/adapters/claude.go.
  */
 export function claudeKnowledgeDirArgs(knowledgeDir: string): string[] {
@@ -5341,6 +5364,10 @@ function runStageSkillHeadlessImpl(
   // other adapter.
   let pluginGate: ClaudePluginGate | null = null;
 
+  // Resolved once per dispatch: in a worktree it costs subprocesses, and the
+  // Claude flags and the exported variable must agree.
+  const knowledgeDir = stageKnowledgeDir(workspaceRoot);
+
   if (adapter === "claude") {
     const authProvider = getAuthProvider(workspaceRoot);
     const claudePlugin = resolveClaudePlugin();
@@ -5354,7 +5381,7 @@ function runStageSkillHeadlessImpl(
       "--allowedTools",
       allAllowedTools.join(","),
       ...claudeSkillsDirArgs(renderedSkillPath, workspaceRoot),
-      ...claudeKnowledgeDirArgs(stageKnowledgeDir(workspaceRoot)),
+      ...claudeKnowledgeDirArgs(knowledgeDir),
       ...claudePluginDirArgs(claudePlugin.dir),
     ];
 
@@ -6088,7 +6115,6 @@ function runStageSkillHeadlessImpl(
   // Composed as a named object rather than inline in the spawn call because the
   // run-identity reconcile below is a DELETION, and a spread cannot express one
   // (see #370 / ADR-017).
-  const knowledgeDir = stageKnowledgeDir(workspaceRoot);
   const spawnEnv: NodeJS.ProcessEnv = {
     // The inherited base, without the credentials this adapter's harness does
     // not declare (#3406, ADR-023 Decision 7; Go: StageEnvWithhold). The maps

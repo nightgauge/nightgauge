@@ -11375,15 +11375,18 @@ func loadFeatureBranch(workspaceRoot string, issueNumber int) string {
 // prediction it was supposed to repair — and would have made reRouteContext
 // write a SECOND context file at the root, diverging from the one the stages
 // actually read (#994).
-// scaffoldKnowledgeAtPickup creates the issue's knowledge base at the CANONICAL
-// workspace root and stamps knowledge_path into the run's context file.
+// scaffoldKnowledgeAtPickup creates the issue's knowledge directory under
+// config.RunKnowledgeRoot and stamps knowledge_path into the run's context file.
 //
-// Root-anchoring is the whole point: a scaffold written relative to the stage's
-// cwd is written into the worktree, and a worktree is reclaimed after merge
-// (#1205). The path written into the context file is ABSOLUTE, because it is
-// read from two different cwds — the stages run in the worktree, the sidebar
-// and retro read from the root — and only an absolute path is correct from
-// both. Both TypeScript readers already accept either form.
+// A worktree that commits its knowledge base gets the directory itself, and
+// pr-create commits it to the issue's branch (#4276). Otherwise the directory
+// goes to the main checkout: git ignores it, so in the worktree it would be
+// deleted when the worktree is reclaimed (#1205).
+//
+// The path written into the context file is ABSOLUTE, because it is read from
+// two different cwds — the stages run in the worktree, the sidebar and retro
+// read from the root — and only an absolute path is correct from both. Both
+// TypeScript readers already accept either form.
 //
 // Non-fatal throughout. The knowledge base is an enrichment; a pickup that
 // otherwise succeeded must not fail because a directory could not be written.
@@ -11407,7 +11410,8 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 		return
 	}
 
-	result, err := knowledge.ScaffoldWithConfig(root, item.Number, item.Title, nil,
+	knowledgeRoot := config.RunKnowledgeRoot(workspaceRoot, worktreeDir)
+	result, err := knowledge.ScaffoldWithConfig(knowledgeRoot, item.Number, item.Title, nil,
 		cfg.Knowledge.IsEnabled(), cfg.Knowledge.IsWorkspaceScoped())
 	if err != nil {
 		log.Printf("#%d: knowledge scaffold failed (non-fatal): %v", item.Number, err)
@@ -11418,7 +11422,7 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 	}
 	// A skipped result is still a usable path — an idempotent rerun returns the
 	// directory that already exists, and the context file still needs it.
-	absPath := filepath.Join(root, result.KnowledgePath)
+	absPath := filepath.Join(knowledgeRoot, result.KnowledgePath)
 	if err := stampKnowledgePath(workspaceRoot, worktreeDir, item, absPath); err != nil {
 		log.Printf("#%d: knowledge scaffolded at %s but knowledge_path was not "+
 			"stamped into the context file (non-fatal): %v", item.Number, absPath, err)

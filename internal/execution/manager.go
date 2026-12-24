@@ -1967,16 +1967,11 @@ func buildRunOptions(opts StageOptions, worktreeDir string) adapters.RunOptions 
 	}
 }
 
-// runKnowledgeDir is the run's canonical knowledge base (#2194): the main
-// checkout of the manager's workspace root, which is where the Go pickup path
-// scaffolds and stamps knowledge_path (scaffoldKnowledgeAtPickup), resolved
-// through git's common dir so a worktree-rooted manager lands there too. With
-// no workspace root it is resolved from the stage's worktree instead.
+// runKnowledgeDir is the run's knowledge base (#2194, #4276), resolved exactly
+// as the Go pickup path resolves where it scaffolds and what it stamps as
+// knowledge_path (scaffoldKnowledgeAtPickup).
 func runKnowledgeDir(workspaceRoot, worktreeDir string) string {
-	if workspaceRoot != "" {
-		return config.KnowledgeBaseDir(workspaceRoot)
-	}
-	return config.KnowledgeBaseDir(worktreeDir)
+	return config.RunKnowledgeDir(workspaceRoot, worktreeDir)
 }
 
 // keptSessionEnv are the CLAUDE_* names a stage needs on purpose, so the

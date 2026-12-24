@@ -52,39 +52,42 @@ When enabled, the pipeline automatically scaffolds a directory for each issue as
 it is picked up. AI agents and developers can then read and update these files
 throughout the lifecycle of an issue.
 
-**Where the scaffold lands, and who creates it.** The scaffold is created by the
-**Go pickup path** — `internal/orchestrator`, immediately after the issue-pickup
-stage completes — at the **canonical workspace root** (the main checkout,
-resolved with `git rev-parse --git-common-dir`), never at the stage's current
-directory. `knowledge_path` is then stamped into the run's issue context file as
-an **absolute** path, wherever `execution.IssueContextCandidates` finds that
-file; on a worktree-isolated run that is inside the worktree, not at the root.
+**Where the scaffold lands, and who creates it.** The **Go pickup path**
+(`internal/orchestrator`) creates the scaffold immediately after the issue-pickup
+stage completes. Where depends on whether the run's worktree commits its knowledge
+base (`nightgauge knowledge tracked`; see
+[Git tracking](#adopting-the-knowledge-base-in-an-existing-repository), step 5):
 
-Absolute is deliberate: the stages read `knowledge_path` from the worktree while
-the sidebar and `/nightgauge:retro` read it from the root, and only an absolute
-path is correct from both.
+| Repository                  | Knowledge base of a run                         |
+| --------------------------- | ----------------------------------------------- |
+| Default (knowledge ignored) | The main checkout's `.nightgauge/knowledge/`    |
+| Opted in (`!/knowledge/`)   | The run worktree's own `.nightgauge/knowledge/` |
 
-This used to be a bash block in the issue-pickup skill that called
-`nightgauge knowledge scaffold` from the stage's cwd. On the scheduler path that
-cwd is the run's worktree, so the PRD and decisions landed in
-`<worktree>/.nightgauge/knowledge/` — deleted with the worktree
-at reclamation. Every later reader then found nothing (#1205). The skill's block
-is gone; there is one path, not two.
+In a default repository git ignores the files, so a copy in the worktree would be
+deleted with it (#1205). In an opted-in one `pr-create` commits them to the
+issue's branch, and the main checkout stays clean (#4276). The worktree's own
+ignore rules decide, not the main checkout's: a worktree whose branch does not
+have the opt-in is a default repository.
 
-`nightgauge knowledge scaffold` remains for manual use and canonicalizes its
-root the same way, so it is safe to run from inside a worktree.
+`knowledge_path` is then stamped into the run's issue context file as an
+**absolute** path, because the file is read from more than one working directory.
+In an opted-in repository that path is valid only while the worktree exists; after
+the merge, the files are in the repository.
 
-**One knowledge base per run (#2194).** Every `nightgauge knowledge` verb
-(recall, scaffold, record-outcome, stamp, render, validate, …) except `tracked`,
-which judges the checkout it is given, resolves its root to the main checkout
-through `git rev-parse --git-common-dir`, so a verb run from a pipeline worktree (under the worktree base outside the checkout,
-[CONFIGURATION.md § Where Nightgauge keeps its data](CONFIGURATION.md#where-nightgauge-keeps-its-data))
-reads and writes the same tree
-the sidebar and retro read, and nothing is lost when the worktree is removed.
+**One knowledge base per run (#2194).** Every `nightgauge knowledge` verb (recall,
+scaffold, record-outcome, stamp, render, validate, …) resolves its root by the
+same rule, so a verb run from a pipeline worktree reads and writes the tree that
+pickup scaffolded. `knowledge tracked` alone judges the checkout it is given.
 `knowledge scaffold --json` reports `knowledge_path`, `prd_path` and
-`decisions_path` as absolute paths for the same reason. A stage is handed the
-directory as `NIGHTGAUGE_KNOWLEDGE_DIR`; the OpenCode adapter allow-lists it
-for read and write and the Claude adapters add it with `--add-dir`.
+`decisions_path` as absolute paths. A stage is handed the directory as
+`NIGHTGAUGE_KNOWLEDGE_DIR`; the OpenCode adapter allow-lists it for read and write
+and the Claude adapters add it with `--add-dir`.
+
+Sibling repositories, the workspace root, configuration and knowledge telemetry
+always resolve from the main checkout, so `knowledge index --cross-repo
+--workspace` lists the same entries from both checkouts. `knowledge graduate
+--auto` checks out the base branch, which git refuses in a worktree while the main
+checkout has it: in an opted-in repository, run it from the main checkout.
 
 **Benefits:**
 
@@ -1502,11 +1505,19 @@ personalized and recognizable to teammates.
    `knowledge/`, so the opt-in commits only authored files.
 
    `nightgauge knowledge tracked` prints whether a checkout has opted in. When
-   the run's worktree has, `pr-create` commits the issue's knowledge files found
-   in it to the issue's PR, after a secret scan, or unscanned when gitleaks is
-   not installed ([PR_CREATE_STAGE.md](PR_CREATE_STAGE.md#the-knowledge-commit)).
-   The scaffold and the knowledge verbs write to the main checkout, and files
-   there are not picked up: commit those yourself.
+   the run's worktree has, the run writes its knowledge there and `pr-create`
+   commits the issue's files to its PR, after a secret scan, or unscanned when
+   gitleaks is not installed
+   ([PR_CREATE_STAGE.md](PR_CREATE_STAGE.md#the-knowledge-commit)). The opt-in
+   must be on the remote base branch, which run worktrees are created from.
+
+   Some files need you:
+   - An outcome recorded after the merge (`/nightgauge:retro`,
+     `nightgauge knowledge record-outcome`) is not in the PR. Commit it by hand.
+   - Files that earlier runs left in the main checkout stay there, untracked.
+     Commit the ones worth keeping and delete the rest.
+   - A draft written before pickup stays in the main checkout.
+   - A run stopped before its first commit loses its knowledge with its worktree.
 
    In an opted-in repository, unattended steps do not rewrite the index, seed the
    workspace tree or prune after a merge, because those changes can block a

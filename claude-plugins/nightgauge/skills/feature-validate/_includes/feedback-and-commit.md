@@ -442,12 +442,19 @@ RALPH loop fixes):
 ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
 : "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
 git add -A
+# Knowledge files are pr-create's to commit, after its secret scan (#4276).
+git reset -q -- ':(top,glob).nightgauge/knowledge/features/'"${ISSUE_NUMBER}"'-*/**'
 git commit -m "feat(#${ISSUE_NUMBER}): <brief summary from dev context>
 
 Includes implementation and validation corrections.
 
 Refs: #${ISSUE_NUMBER}"
 ```
+
+In a repository that tracks its knowledge base, the issue's
+`.nightgauge/knowledge/` files stay uncommitted here on purpose: `pr-create`
+scans and commits them. If they are the only changes and the branch is ahead of
+base, there is nothing to commit; use the existing commit.
 
 Capture the commit SHA:
 

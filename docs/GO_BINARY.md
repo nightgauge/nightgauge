@@ -9326,10 +9326,14 @@ nightgauge knowledge tracked [--workdir <path>]
 **scaffold** creates `.nightgauge/knowledge/features/{N}-{slug}/` with
 `PRD.md` and `decisions.md` template files. Idempotent — safe to re-run;
 returns `"skipped": true` when the directory already exists. `--criteria` is
-repeatable to inject acceptance criteria into `PRD.md`. The directory is
-always created in the main checkout, even when run from a pipeline worktree,
-and `--json` reports `knowledge_path`, `prd_path` and `decisions_path` as
-absolute paths (#2194). Every `knowledge` verb except `tracked` resolves its root the same way.
+repeatable to inject acceptance criteria into `PRD.md`. Run from a
+pipeline worktree, it creates the directory in the main checkout, or in the
+worktree itself when that worktree tracks its knowledge base (`knowledge
+tracked`, #4276). `--json` reports `knowledge_path`, `prd_path` and
+`decisions_path` as absolute paths (#2194). Every `knowledge` verb except
+`tracked` resolves its knowledge base the same way; sibling repositories, the
+workspace root with its entries, configuration and telemetry always come from the
+main checkout.
 
 `--knowledge-enabled` defaults to `true`, matching the `knowledge.enabled`
 config default (ADR-020). When `--knowledge-enabled false` is passed, the

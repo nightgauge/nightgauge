@@ -26,10 +26,14 @@ import (
 // loads and emit failures are swallowed because telemetry must NEVER fail a
 // user-facing operation (see internal/knowledge/telemetry doc). Any error is
 // logged to stderr and dropped.
+//
+// Config and the events file are the primary checkout's, also when workdir is
+// a worktree that keeps its own knowledge base (#4276).
 func emitKnowledgeTelemetry(workdir string, ev telemetry.Event) {
 	if workdir == "" {
 		return
 	}
+	workdir = knowledge.SharedRoot(workdir)
 	cfg, err := config.Load(workdir)
 	if err != nil || cfg == nil || cfg.Knowledge == nil {
 		// No config → no opt-in to KB → no telemetry. Silent.
@@ -84,7 +88,7 @@ func knowledgeRecallCmd() *cobra.Command {
 			workdir = canonicalKnowledgeRoot(workdir)
 
 			// Load config for BM25 params and telemetry.
-			cfg, loadErr := config.Load(workdir)
+			cfg, loadErr := config.Load(knowledge.SharedRoot(workdir))
 			var knowledgeCfg *config.KnowledgeConfig
 			if loadErr != nil || cfg == nil {
 				knowledgeCfg = &config.KnowledgeConfig{}
@@ -585,10 +589,11 @@ func knowledgeScaffoldCmd() *cobra.Command {
 				}
 			}
 
-			// Canonicalize to the main checkout (#1205). On the scheduler path
-			// this command runs with its cwd inside the run's worktree, so a bare
-			// Getwd() wrote the knowledge base into <worktree>/.nightgauge —
-			// gitignored, and deleted with the worktree at reclamation. That is why
+			// Canonicalize to the checkout that keeps the knowledge base: the main
+			// one, unless this worktree commits its own (#4276). On the scheduler
+			// path this command runs with its cwd inside the run's worktree, so a
+			// bare Getwd() wrote the knowledge base into <worktree>/.nightgauge —
+			// gitignored, and deleted with the worktree at reclamation (#1205). That is why
 			// .nightgauge/knowledge/features/ at this workspace's root still ended
 			// at 390- after hundreds of runs.
 			//
@@ -612,7 +617,7 @@ func knowledgeScaffoldCmd() *cobra.Command {
 			})
 
 			// The JSON a skill reads knowledge_path from is ABSOLUTE (#2194).
-			// The paths are relative to the main checkout, but the skill runs
+			// The paths are relative to the knowledge root, but the skill runs
 			// in a worktree: a relative knowledge_path resolved against its
 			// cwd named the worktree's own, gitignored tree, so the PRD and
 			// decisions written through it vanished with the worktree.
@@ -769,9 +774,9 @@ func knowledgeIndexCmd() *cobra.Command {
 				limit = 20
 			}
 
-			// The index is written to the main checkout whatever the starting
-			// one is, and the two can answer differently: either opt-in skips
-			// the write (#4401). The scans below run regardless.
+			// The index is written to the starting checkout only when that one is
+			// opted in, else to the main one, which can answer differently: either
+			// opt-in skips the write (#4401). The scans below run regardless.
 			skipWrite := skipIfTracked &&
 				(config.KnowledgeTracked(startDir) || config.KnowledgeTracked(workdir))
 
@@ -796,9 +801,11 @@ func knowledgeIndexCmd() *cobra.Command {
 				})
 			}
 
+			// Siblings and workspace entries come from the primary checkout.
+			sharedRoot := knowledge.SharedRoot(workdir)
 			var crossRepoEntries []knowledge.CrossRepoEntry
 			if crossRepo {
-				crossRepoEntries, err = knowledge.ScanCrossRepoKnowledge(workdir, limit)
+				crossRepoEntries, err = knowledge.ScanCrossRepoKnowledge(sharedRoot, limit)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "warning: cross-repo scan: %v\n", err)
 					crossRepoEntries = []knowledge.CrossRepoEntry{}
@@ -807,7 +814,7 @@ func knowledgeIndexCmd() *cobra.Command {
 
 			var workspaceKBEntries []knowledge.WorkspaceKBEntry
 			if wsKB {
-				workspaceKBEntries, err = knowledge.ScanWorkspaceKB(workdir, limit)
+				workspaceKBEntries, err = knowledge.ScanWorkspaceKB(sharedRoot, limit)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "warning: workspace KB scan: %v\n", err)
 					workspaceKBEntries = []knowledge.WorkspaceKBEntry{}
@@ -908,7 +915,7 @@ func knowledgeWorkspaceCreateCmd() *cobra.Command {
 			// Canonicalize before walking up (#1205): on the scheduler path the
 			// cwd is the run's worktree, and a worktree placed outside the main
 			// checkout never reaches the workspace marker at all.
-			startDir = canonicalKnowledgeRoot(startDir)
+			startDir = primaryKnowledgeRoot(startDir)
 
 			wsRoot, err := workspace.DetectWorkspaceRoot(startDir)
 			if err != nil {
@@ -1000,7 +1007,7 @@ Workspace root is detected by walking up from --workdir (or CWD) looking for
 					return fmt.Errorf("get working directory: %w", err)
 				}
 			}
-			startDir = canonicalKnowledgeRoot(startDir)
+			startDir = primaryKnowledgeRoot(startDir)
 
 			wsRoot, err := workspace.DetectWorkspaceRoot(startDir)
 			if err != nil {
@@ -1618,7 +1625,7 @@ To disable the decisions gate: set knowledge.require_decisions: false in .nightg
 			}
 
 			// Load knowledge config from project config.yaml; use safe defaults on error.
-			cfg, loadErr := config.Load(workdir)
+			cfg, loadErr := config.Load(knowledge.SharedRoot(workdir))
 			var knowledgeCfg *config.KnowledgeConfig
 			if loadErr != nil {
 				knowledgeCfg = &config.KnowledgeConfig{}
@@ -1791,11 +1798,18 @@ func repairConformance(root string, result *knowledge.ConformanceResult) ([]stri
 }
 
 // canonicalKnowledgeRoot is the root every `knowledge` verb except `tracked`
-// reads and writes the knowledge base under (#1205, #2194): the main checkout of dir, resolved
-// through git's common dir, so a verb run from a pipeline worktree (the
-// stage's cwd) reaches the one knowledge base that survives the worktree's
-// removal. A dir outside any git checkout is returned unchanged.
+// reads and writes the knowledge base under: dir's own checkout when that one
+// commits its knowledge base (#4276), else the main checkout, which survives
+// the removal of a pipeline worktree (#1205, #2194). A dir outside any git
+// checkout is returned unchanged.
 func canonicalKnowledgeRoot(dir string) string {
+	return config.KnowledgeRoot(dir)
+}
+
+// primaryKnowledgeRoot is the main checkout of dir whether or not dir commits
+// its knowledge base: siblings, the workspace root, config and telemetry are
+// found from there. A dir outside any git checkout is returned unchanged.
+func primaryKnowledgeRoot(dir string) string {
 	if root := config.MainCheckoutRoot(dir); root != "" {
 		return root
 	}

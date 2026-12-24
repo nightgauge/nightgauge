@@ -59,6 +59,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **In a repository that tracks its knowledge base, a run now writes its knowledge in
+  its own worktree.** Pickup, the `nightgauge knowledge` commands and the directory
+  handed to each stage used the main checkout, where the files stayed untracked and
+  never reached the issue's PR. With `!/knowledge/` in `.nightgauge/.gitignore` they
+  now use the worktree, and `pr-create` commits the files. Files that earlier runs left
+  in the main checkout need a one-time cleanup by hand. Other repositories behave as
+  before (#4276).
 - **A clean test summary no longer makes a met PR-body criterion unmet.** `pr-create`
   read "0 failed", "0 tests failed" and "failed: 0" in the evidence as failures, so the
   PR said `Refs` and the issue stayed open. Each is now ignored when it is an item of
@@ -82,9 +89,9 @@ changelog, and the release workflow refuses a tag that does not.
   `.nightgauge/knowledge/features/<N>-*/` get their own commit, which is pushed
   also when the PR is already open. A gitleaks finding, or a scan that fails,
   leaves all of them uncommitted and the log says why; without gitleaks installed
-  they are committed unscanned. Pipeline runs still write knowledge to the main
-  checkout, which this does not pick up. The new `nightgauge knowledge tracked`
-  prints whether a checkout tracks its knowledge base (#4400).
+  they are committed unscanned. Files in the main checkout are not picked up. The new
+  `nightgauge knowledge tracked` prints whether a checkout tracks its knowledge base
+  (#4400).
 - **The architecture-approval gate now reads the issue's `decisions.md`.** It looked
   for the file under the working directory even when `knowledge_path` was absolute,
   which is how the scheduler writes it, so the decision text was always empty.

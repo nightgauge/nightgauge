@@ -108,11 +108,10 @@ It makes no commit when:
 
 - the run's own worktree does not track knowledge
   (`nightgauge knowledge tracked`), whatever the main checkout answers;
-- the worktree holds no uncommitted knowledge file for the issue. This is the
-  usual case for a pipeline run: the scaffold and the knowledge verbs write to
-  the main checkout
-  ([One knowledge base per run](KNOWLEDGE_BASE.md#overview)), and files there
-  are not picked up;
+- the worktree holds no uncommitted knowledge file for the issue. A run in an
+  opted-in worktree writes its knowledge there
+  ([One knowledge base per run](KNOWLEDGE_BASE.md#overview)); files in the main
+  checkout are not picked up;
 - the branch has no commit ahead of its base, so knowledge alone never opens a
   PR;
 - HEAD is not the issue's branch, or the files have merge conflicts;
@@ -122,7 +121,8 @@ It makes no commit when:
   all of them. When gitleaks is not installed, the files are committed and the
   log says they were not scanned.
 
-The work commit leaves these files out, so a tracked knowledge file is not
+The work commit leaves these files out, and so do `feature-validate`'s commit and
+`feature-dev`'s checkpoint commit, so a tracked knowledge file is not
 committed before its scan. A new PR's push carries the commit. When the PR is
 already open, the runner pushes the branch, also on a retry after an earlier
 push failed. No refusal or failure stops the stage. When files

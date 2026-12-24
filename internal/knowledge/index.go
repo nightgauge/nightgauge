@@ -31,7 +31,8 @@ const (
 	metadataIndexSchemaVersion = 2
 
 	// metadataIndexPath is the workspace-relative path for the persistent
-	// metadata index. Gitignored — see decisions.md ADR-001.
+	// metadata index. Gitignored unless the repository tracks its knowledge
+	// base — see decisions.md ADR-001.
 	metadataIndexPath = ".nightgauge/knowledge/.index.json"
 
 	// metadataIndexMaxEntries caps the index size as a safety guard. Repos
@@ -41,7 +42,7 @@ const (
 
 // IndexEntry stores per-file metadata for the persistent knowledge index.
 type IndexEntry struct {
-	Path      string   `json:"path"`      // workspace-relative path
+	Path      string   `json:"path"`      // workspace-relative; a "repo-topic" path is relative to SharedRoot
 	Title     string   `json:"title"`     // first H1 or filename
 	Tags      []string `json:"tags"`      // from frontmatter
 	Backlinks []string `json:"backlinks"` // workspace-relative paths that [[wiki-link]] to this file
@@ -82,7 +83,8 @@ func BuildMetadataIndex(workdir string) (*MetadataIndex, error) {
 		return nil, fmt.Errorf("workdir is required")
 	}
 
-	entries, err := scanKBFiles(workdir)
+	shared := SharedRoot(workdir)
+	entries, err := scanKBFiles(workdir, shared)
 	if err != nil {
 		return nil, fmt.Errorf("scan KB files: %w", err)
 	}
@@ -91,7 +93,9 @@ func BuildMetadataIndex(workdir string) (*MetadataIndex, error) {
 		entries = entries[:metadataIndexMaxEntries]
 	}
 
+	// computeBacklinks reads workdir + Path, so sibling paths change after it.
 	computeBacklinks(workdir, entries)
+	rebaseSiblingPaths(workdir, shared, entries)
 
 	// Stable order: lexicographic by path so callers can rely on diffability.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
@@ -172,8 +176,9 @@ func FindByTitle(idx *MetadataIndex, query string) []IndexEntry {
 // scanKBFiles enumerates every .md file in the knowledge tree across all
 // scopes — local issues, cross-repo, and workspace categories — and emits an
 // IndexEntry for each. Backlinks are populated by computeBacklinks in a second
-// pass.
-func scanKBFiles(workdir string) ([]IndexEntry, error) {
+// pass. Cross-repo entries are found from shared (SharedRoot), but every Path is
+// relative to workdir.
+func scanKBFiles(workdir, shared string) ([]IndexEntry, error) {
 	var entries []IndexEntry
 
 	// Local features/ and epics/ directories.
@@ -222,9 +227,9 @@ func scanKBFiles(workdir string) ([]IndexEntry, error) {
 	}
 
 	// Cross-repo entries declared in workspace config.
-	crossEntries, _ := ScanCrossRepoKnowledge(workdir, 200)
+	crossEntries, _ := ScanCrossRepoKnowledge(shared, 200)
 	for _, ce := range crossEntries {
-		base := filepath.Join(workdir, ce.Path)
+		base := filepath.Join(shared, ce.Path)
 		for _, name := range ce.Entries {
 			abs := filepath.Join(base, name)
 			if e, ok := indexFile(workdir, abs, "repo-topic"); ok {
@@ -295,6 +300,35 @@ func extractTitle(content, absPath string) string {
 		return strings.TrimSpace(m[1])
 	}
 	return strings.TrimSuffix(filepath.Base(absPath), ".md")
+}
+
+// rebaseSiblingPaths rewrites the sibling-repository paths in entries from
+// workdir-relative to shared-relative. The two differ only for a linked
+// worktree, whose location must not end up in an index that is committed.
+func rebaseSiblingPaths(workdir, shared string, entries []IndexEntry) {
+	if shared == workdir {
+		return
+	}
+	rebased := make(map[string]string)
+	for i, e := range entries {
+		if e.Kind != "repo-topic" {
+			continue
+		}
+		rel, err := filepath.Rel(shared, filepath.Join(workdir, filepath.FromSlash(e.Path)))
+		if err != nil {
+			continue
+		}
+		rebased[e.Path] = filepath.ToSlash(rel)
+		entries[i].Path = rebased[e.Path]
+	}
+	for i := range entries {
+		for j, src := range entries[i].Backlinks {
+			if to, ok := rebased[src]; ok {
+				entries[i].Backlinks[j] = to
+			}
+		}
+		sort.Strings(entries[i].Backlinks)
+	}
 }
 
 // computeBacklinks resolves every [[wiki-link]] in every entry to its target

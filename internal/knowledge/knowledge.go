@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/issueslug"
 	"github.com/nightgauge/nightgauge/internal/knowledge/okf"
 	"github.com/nightgauge/nightgauge/internal/knowledge/telemetry"
@@ -1065,6 +1066,23 @@ type workspaceRepo struct {
 // workspaceConfig is the minimal subset of .vscode/nightgauge-workspace.yaml.
 type workspaceConfig struct {
 	Repositories []workspaceRepo `json:"repositories"`
+}
+
+// SharedRoot is the checkout that siblings and workspace-level entries are
+// found from when the knowledge base is read at root (#4276): the main checkout
+// when root is a linked worktree, because the workspace manifest's relative
+// paths, and files git does not track, exist only there. Any other root, such as
+// a plain directory or a subdirectory of a repository, is returned unchanged.
+func SharedRoot(root string) string {
+	// Only a linked worktree, a submodule or a separate git dir has a .git file,
+	// so the usual case costs no git process.
+	if info, err := os.Lstat(filepath.Join(root, ".git")); err != nil || !info.Mode().IsRegular() {
+		return root
+	}
+	if main := config.MainCheckoutRoot(root); main != "" {
+		return main
+	}
+	return root
 }
 
 // ScanCrossRepoKnowledge reads .vscode/nightgauge-workspace.yaml from
