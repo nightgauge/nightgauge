@@ -91,6 +91,118 @@ func TestReadApprovalFacts_MissingFileIsSafe(t *testing.T) {
 	}
 }
 
+// TestReadApprovalFacts_DecisionsText covers both forms of knowledge_path. The
+// scheduler stamps it absolute, outside the worktree the gate runs in (#4390).
+func TestReadApprovalFacts_DecisionsText(t *testing.T) {
+	const decisions = "## ADR-001: consistency over availability\n"
+	relative := filepath.Join(".nightgauge", "knowledge", "features", "46-x")
+
+	tests := []struct {
+		name     string
+		absolute bool
+		write    bool
+		want     string
+	}{
+		{name: "absolute", absolute: true, write: true, want: decisions},
+		{name: "relative", write: true, want: decisions},
+		{name: "absolute missing", absolute: true},
+		{name: "relative missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			knowledgePath := relative
+			if tt.absolute {
+				knowledgePath = t.TempDir()
+			}
+			body, err := json.Marshal(map[string]any{
+				"knowledge_path": knowledgePath,
+				"requirements":   map[string]any{"summary": "fix a bug"},
+			})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			workdir := writeIssueContext(t, 46, string(body))
+
+			if tt.write {
+				dir := knowledgePath
+				if !tt.absolute {
+					dir = filepath.Join(workdir, relative)
+				}
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "decisions.md"), []byte(decisions), 0o644); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+			}
+
+			facts := readApprovalFacts(workdir, 46)
+			if facts.DecisionsText != tt.want {
+				t.Errorf("DecisionsText = %q, want %q", facts.DecisionsText, tt.want)
+			}
+			if facts.Summary != "fix a bug" {
+				t.Errorf("Summary = %q, want the other facts still loaded", facts.Summary)
+			}
+		})
+	}
+}
+
+// TestApprovalGateCmd_CountsSignalsFromDecisionsFile runs the command on an
+// issue whose only trade-off signals are in decisions.md. An approval file keeps
+// the command from calling os.Exit; high_impact shows the signals were counted.
+func TestApprovalGateCmd_CountsSignalsFromDecisionsFile(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+	knowledgeDir := t.TempDir()
+	decisions := "We weighed build vs buy, and sync vs async delivery.\n"
+	if err := os.WriteFile(filepath.Join(knowledgeDir, "decisions.md"), []byte(decisions), 0o644); err != nil {
+		t.Fatalf("write decisions: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"knowledge_path": knowledgeDir,
+		"requirements":   map[string]any{"summary": "fix a bug"},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	workdir := writeIssueContext(t, 47, string(body))
+	approval := filepath.Join(layouttest.PipelineDir(t, workdir), "approval-47.json")
+	if err := os.WriteFile(approval, []byte(`{"approved": true}`), 0o644); err != nil {
+		t.Fatalf("write approval: %v", err)
+	}
+
+	out := runApprovalGateJSON(t, 47, workdir)
+	var res struct {
+		HighImpact bool `json:"high_impact"`
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatalf("stdout is not JSON: %v\nstdout: %q", err, out)
+	}
+	if !res.HighImpact {
+		t.Errorf("high_impact = false, want true from decisions.md alone\nstdout: %s", out)
+	}
+}
+
+// runApprovalGateJSON runs `approval-gate <issue> --json` and returns its stdout.
+func runApprovalGateJSON(t *testing.T, issueNum int, workdir string) []byte {
+	t.Helper()
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	os.Stdout = w
+	cmd := approvalGateCmd()
+	cmd.SetArgs([]string{fmt.Sprint(issueNum), "--workdir", workdir, "--json"})
+	runErr := cmd.Execute()
+	w.Close()
+	os.Stdout = origStdout
+	out, _ := io.ReadAll(r)
+	if runErr != nil {
+		t.Fatalf("Execute: %v", runErr)
+	}
+	return out
+}
+
 // TestApprovalGateCmd_DisabledEmitsJSON pins the --json contract on the
 // gate-disabled short-circuit: exit 0 with a parseable ApprovalResult on
 // stdout. The pre-fix plain-text line made the VSCode pre-check's JSON.parse
@@ -109,23 +221,7 @@ func TestApprovalGateCmd_DisabledEmitsJSON(t *testing.T) {
 	// Hermetic machine tier.
 	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
 
-	// Capture stdout across the command run.
-	origStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	os.Stdout = w
-	cmd := approvalGateCmd()
-	cmd.SetArgs([]string{"42", "--workdir", dir, "--json"})
-	runErr := cmd.Execute()
-	w.Close()
-	os.Stdout = origStdout
-	out, _ := io.ReadAll(r)
-
-	if runErr != nil {
-		t.Fatalf("Execute: %v", runErr)
-	}
+	out := runApprovalGateJSON(t, 42, dir)
 	var res struct {
 		RequiresApproval bool     `json:"requires_approval"`
 		Reasons          []string `json:"reasons"`

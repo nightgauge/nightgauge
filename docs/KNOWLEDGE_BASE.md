@@ -1344,8 +1344,10 @@ receives the path and may enrich the knowledge directory.
 | `dev-{N}.json`      | v1.5                 | `knowledge_path: string \| null`                                |
 | `pr-{N}.json`       | v1.1                 | `knowledge_path: string \| null`                                |
 
-`knowledge_path` is a path relative to the workspace root (e.g.,
-`.nightgauge/knowledge/features/1673-knowledge-base-schema-doc`).
+`knowledge_path` is the absolute path of the issue's knowledge directory, as the
+Go pickup path stamps it. A reader must also accept a relative path (e.g.,
+`.nightgauge/knowledge/features/1673-knowledge-base-schema-doc`) and resolve it
+against its working directory.
 
 `knowledge_entries` (planning context only) is a list of **basenames only** of
 markdown files in the knowledge directory when planning ran. For example:

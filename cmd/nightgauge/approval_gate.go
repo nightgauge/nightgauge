@@ -180,11 +180,19 @@ func readApprovalFacts(workdir string, issueNum int) approvalFacts {
 		facts.IsProductionChange = raw.DependencyAnalysis.ProductionArea
 	}
 
-	// ADR text from the issue's knowledge directory, if present.
+	// ADR text from the issue's knowledge directory, if present. The scheduler
+	// stamps an absolute path, because the knowledge base can live outside the
+	// worktree this gate runs in.
 	if raw.KnowledgePath != "" {
-		if b, e := os.ReadFile(filepath.Join(workdir, raw.KnowledgePath, "decisions.md")); e == nil {
-			facts.DecisionsText = string(b)
+		knowledgeDir := raw.KnowledgePath
+		if !filepath.IsAbs(knowledgeDir) {
+			knowledgeDir = filepath.Join(workdir, knowledgeDir)
 		}
+		b, e := os.ReadFile(filepath.Join(knowledgeDir, "decisions.md"))
+		if e != nil && !os.IsNotExist(e) {
+			fmt.Fprintf(os.Stderr, "warning: approval gate could not read the decision text: %v\n", e)
+		}
+		facts.DecisionsText = string(b)
 	}
 	return facts
 }
