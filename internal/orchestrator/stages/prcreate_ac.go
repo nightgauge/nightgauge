@@ -316,6 +316,39 @@ var acResultEvidenceRE = regexp.MustCompile(`(?i)\bexit(?:ed|s)?\s*(?:code\s*|st
 // carries one is never promoted, whatever result shape it also holds.
 var acFailureEvidenceRE = regexp.MustCompile(`(?i)\bFAIL(?:ED|S|URE)?\b|\bdid not\b|\bnot (?:pass|succeed)|\bexit(?:ed|s)?\s*(?:code\s*|status\s*)?(?:=\s*)?[1-9]\d*\b|\b[1-9]\d*\s+failed\b`)
 
+// acZeroFailureItemRE matches a zero failure count that is a whole item of the
+// evidence: "0 failed", "0 tests failed" or "failed: 0" between the start or a
+// comma, semicolon or line break, and the end, one of those, or a full stop
+// that ends a sentence (#4408). "shard 0 failed" and "failed: 0 != 1" are not
+// whole items.
+var acZeroFailureItemRE = regexp.MustCompile(`(?i)(^|[,;\r\n]) *(?:0 failed|0 tests failed|failed: 0) *($|[,;\r\n]|\.(?:\s|$))`)
+
+// acDropZeroFailures removes the zero failure counts acZeroFailureItemRE
+// matches, so that acFailureEvidenceRE does not read them as failures (#4408).
+// It removes nothing when "exit" appears outside a zero exit status that
+// acResultEvidenceRE matches: "33 passed, 0 failed, exit code: 1" records a
+// failure that acFailureEvidenceRE does not match by itself. Zero statuses that
+// acResultEvidenceRE does not match, such as "exit code: 0", also block it.
+func acDropZeroFailures(evidence string) string {
+	rest := acResultEvidenceRE.ReplaceAllStringFunc(evidence, func(m string) string {
+		if strings.HasPrefix(strings.ToLower(m), "exit") {
+			return " "
+		}
+		return m
+	})
+	if strings.Contains(strings.ToLower(rest), "exit") {
+		return evidence
+	}
+	// Adjacent items share a separator, so one pass skips every second item.
+	for {
+		next := acZeroFailureItemRE.ReplaceAllString(evidence, "$1$2")
+		if next == evidence {
+			return evidence
+		}
+		evidence = next
+	}
+}
+
 // ACNoPRNote is the reason a PR-body criterion is unmet when feature-validate
 // recorded nothing for the body to carry: no pr_note and no command result
 // (#2941, #3154).
@@ -355,7 +388,8 @@ func acAsksForPRBody(text string) bool {
 // done here. A verdict that is not unmet becomes met when it carries a
 // pr_note, which the body renders under ACNotesHeading, or when it is
 // not_verifiable with evidence recording a command result, which the body
-// carries beside the criterion. No verdict, or one with neither, is unmet
+// carries beside the criterion. A zero failure count that acDropZeroFailures
+// removes is not a failure (#4408). No verdict, or one with neither, is unmet
 // with ACNoPRNote: the body would carry nothing. An unmet verdict stays unmet.
 func acPRBodyVerdict(v ACVerdict, ok bool) (ACVerdict, bool) {
 	if ok && v.Status == ACUnmet {
@@ -368,7 +402,8 @@ func acPRBodyVerdict(v ACVerdict, ok bool) (ACVerdict, bool) {
 		}
 		return v, true
 	}
-	if !ok || v.Evidence == "" || !acResultEvidenceRE.MatchString(v.Evidence) || acFailureEvidenceRE.MatchString(v.Evidence) {
+	checked := acDropZeroFailures(v.Evidence)
+	if !ok || !acResultEvidenceRE.MatchString(checked) || acFailureEvidenceRE.MatchString(checked) {
 		return ACVerdict{Status: ACUnmet, Source: ACSourceValidate, Evidence: ACNoPRNote}, true
 	}
 	if v.Status == ACNotVerifiable {

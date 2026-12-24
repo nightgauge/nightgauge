@@ -824,6 +824,69 @@ func TestResolveACVerdicts_PRNote(t *testing.T) {
 	}
 }
 
+// #4408: a zero failure count that is a whole item of the evidence is not a
+// failure. Every other wording keeps the verdict it had.
+func TestACPRBodyVerdict_ZeroFailureCount(t *testing.T) {
+	met := []string{
+		"exit 0, 33 passed, 8 skipped, 0 failed",
+		"33 passed, 0 failed, 2 errors",
+		"33 passed, 2 errors",
+		"exit 0, 5 passed, 0 tests failed",
+		"exit 0, 5 passed, failed: 0",
+		"33 passed; 0 failed; 8 ignored",
+		"33 passed\n0 failed\nexit 0",
+		"exit 0, 33 passed, 0 failed.",
+		"5 passed, 0 failed, 0 failed, failed: 0",
+		"0 FAILED\r\n5 passed",
+		"5 passed, 0 failed. Done",
+		"5 passed, 0 failed , exit 0",
+		"Exit 0, 5 passed, 0 failed",
+	}
+	unmet := []string{
+		"exit 0, 5 passed, 10 failed",
+		"exit 0, 5 passed, failed: 3",
+		"exit 0, 5 passed, 0 failed, 1 failed",
+		"exit 0, 5 passed, skipped: 0 failed: 3",
+		"5 passed, exit 0 failed",
+		"exit 0, 5 passed, shard 0 failed",
+		"4 passed, assertion failed: 0 != 1",
+		"exit 0, 5 passed, 0 failed, FAIL",
+		"exit 0, 5 passed, 0 failed, did not pass",
+		"exit 0, 5 passed, 0 failed, exit 1",
+		"33 passed, 0 failed, exited with code 1",
+		"33 passed, 0 failed, exit code: 1",
+		// Decorated summaries are not whole items, on purpose.
+		"=== Results: 33 passed, 0 failed ===",
+		"33 passed, 0 failed (3.2s)",
+		"exit 0 (33 passed, 0 failed)",
+		// Item boundaries.
+		"5 passed. 0 failed",
+		"5 passed, 0 failed.5",
+		"5 passed, 0 failed.,",
+		"5 passed, 0 failed, exit_code=1",
+		"33 passed, 0 failed, Exit code: 1",
+		"ok a/b;exited with code 1, 0 failed",
+		"5 passed, skipped: 0\nFAILED tests/a.py::t",
+		"0 failed",
+	}
+	check := func(evidence, wantStatus, wantEvidence string) {
+		t.Helper()
+		for _, status := range []string{ACMet, ACNotVerifiable} {
+			got, ok := acPRBodyVerdict(ACVerdict{Status: status, Evidence: evidence}, true)
+			if !ok || got.Status != wantStatus || got.Evidence != wantEvidence {
+				t.Errorf("%s with %q: got %q with %q, want %q with %q",
+					status, evidence, got.Status, got.Evidence, wantStatus, wantEvidence)
+			}
+		}
+	}
+	for _, evidence := range met {
+		check(evidence, ACMet, evidence)
+	}
+	for _, evidence := range unmet {
+		check(evidence, ACUnmet, ACNoPRNote)
+	}
+}
+
 // #3154: the broadened PR-body phrasing.
 func TestACAsksForPRBody(t *testing.T) {
 	for _, s := range []string{

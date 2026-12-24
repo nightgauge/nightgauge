@@ -53,6 +53,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A clean test summary no longer makes a met PR-body criterion unmet.** `pr-create`
+  read "0 failed", "0 tests failed" and "failed: 0" in the evidence as failures, so the
+  PR said `Refs` and the issue stayed open. Each is now ignored when it is an item of
+  its own, unless the evidence also mentions an exit in any form but a plain zero
+  status such as "exit 0" or "exit code 0" (#4408).
 - **The Claude usage meter no longer drops to 0% when nothing was reset.** A
   `rate_limit_event` without a percentage was stored as 0% over the known one. It now
   leaves the stored percentage alone, and rate-limit messages omit a percentage that
