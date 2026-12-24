@@ -1,6 +1,7 @@
 package preflight
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -797,5 +798,78 @@ func assertACTexts(t *testing.T, got []acCriterion, want []string) {
 	}
 	if strings.Join(texts, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got %q, want %q", texts, want)
+	}
+}
+
+// issue4265Cases is testdata/issue-4265-cases.json, which the SDK tests read
+// too, so both languages assert the same rows.
+type issue4265Cases struct {
+	FileRule []struct {
+		Text string  `json:"text"`
+		Path *string `json:"path"` // nil = the file rule does not apply
+	} `json:"file_rule"`
+	LeadIn []struct {
+		Name string   `json:"name"`
+		Body string   `json:"body"`
+		Want []string `json:"want"`
+	} `json:"lead_in"`
+}
+
+func loadIssue4265Cases(t *testing.T) issue4265Cases {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/issue-4265-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases issue4265Cases
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases.FileRule) == 0 || len(cases.LeadIn) == 0 {
+		t.Fatal("issue-4265-cases.json holds no rows")
+	}
+	return cases
+}
+
+// TestReconcileACs_Issue4265FileRule runs each row through the whole rule
+// registry with the named files present, then absent.
+func TestReconcileACs_Issue4265FileRule(t *testing.T) {
+	present, absent := t.TempDir(), t.TempDir()
+	writeTreeFile(t, present, "scripts/p.sh", "x")
+	writeTreeFile(t, present, "docs/q.md", "x")
+	for _, c := range loadIssue4265Cases(t).FileRule {
+		t.Run(c.Text, func(t *testing.T) {
+			for dir, want := range map[string]string{present: ACSatisfied, absent: ACUnsatisfied} {
+				res := ReconcileACs(dir, 4265, "- [ ] "+c.Text+"\n")
+				if len(res.AcceptanceCriteria) != 1 {
+					t.Fatalf("got %d criteria, want 1", len(res.AcceptanceCriteria))
+				}
+				got := res.AcceptanceCriteria[0]
+				if c.Path == nil {
+					if got.RuleApplied != nil || got.Classification != ACUndetectable {
+						t.Errorf("got %+v, want no rule applied", got)
+					}
+					continue
+				}
+				if got.RuleApplied == nil || *got.RuleApplied != "file-exists" ||
+					got.Classification != want || !strings.HasSuffix(got.Reason, ": "+*c.Path) {
+					t.Errorf("got %+v, want %s by file-exists for %s", got, want, *c.Path)
+				}
+			}
+		})
+	}
+}
+
+func TestParseACs_Issue4265LeadIn(t *testing.T) {
+	for _, c := range loadIssue4265Cases(t).LeadIn {
+		t.Run(c.Name, func(t *testing.T) {
+			got := parseACs(c.Body)
+			assertACTexts(t, got, c.Want)
+			for i, ac := range got {
+				if ac.index != i {
+					t.Errorf("criterion %d has index %d", i, ac.index)
+				}
+			}
+		})
 	}
 }

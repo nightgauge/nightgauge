@@ -379,4 +379,26 @@ describe("parseAcceptanceCriteria", () => {
   ])("lead-in case: %s (#4256)", (_name, body, want) => {
     expect(parseAcceptanceCriteria(body).map((c) => c.text)).toEqual(want);
   });
+
+  // #4265: the Go test reads the same rows from the same file.
+  const { lead_in: leadIn } = JSON.parse(
+    readFileSync(
+      join(
+        __dirname,
+        "..",
+        "..",
+        "..",
+        "..",
+        "..",
+        "internal/preflight/testdata/issue-4265-cases.json"
+      ),
+      "utf8"
+    )
+  ) as { lead_in: { name: string; body: string; want: string[] }[] };
+
+  it.each(leadIn)("early lead-in: $name (#4265)", ({ body, want }) => {
+    const got = parseAcceptanceCriteria(body);
+    expect(got.map((c) => c.text)).toEqual(want);
+    expect(got.map((c) => c.index)).toEqual(want.map((_, i) => i));
+  });
 });

@@ -2,14 +2,31 @@ import { access, readdir } from "node:fs/promises";
 import path from "node:path";
 import type { RuleEvaluator } from "../types.js";
 
-const PATH_RE = /([A-Za-z0-9_./-]+\.(?:md|ts|tsx|js|jsx|json|sh|ya?ml|toml|go|py|rs))/;
-const PRESENCE_VERB_RE = /\b(exists|created|present|added|new\s+file)\b/i;
-// Clause boundaries: clause punctuation followed by whitespace or the end
-// (never a bare `.`, so `scripts/x.sh` survives) and the subordinators that
-// open a new clause. The presence verb must refer to the path, so both have
-// to sit in one clause (#3269). Mirrors acClauseSplitRE in
-// internal/preflight/ac_reconcile.go.
-const CLAUSE_SPLIT_RE = /[.,;:!?](?:\s+|$)|\b(?:when|if|unless|while|whereas|but)\b/i;
+const PATH_PATTERN = String.raw`[A-Za-z0-9_./-]+\.(?:md|ts|tsx|js|jsx|json|sh|ya?ml|toml|go|py|rs)`;
+
+/** One file path in a matched pair of backticks (group 1) or bare (group 2). */
+const FILE_PATH_PATTERN = "(?:`(" + PATH_PATTERN + ")`|(" + PATH_PATTERN + "))";
+
+/**
+ * The only two whole-criterion forms the rule accepts (#4265):
+ * "[[new] file] P exists/[is] present/[is] created/[is] added" and
+ * "[add/create] [a/the] new file P". The list is closed. Mirrors
+ * acFileStatementREs in internal/preflight/ac_reconcile.go.
+ */
+const FILE_STATEMENT_RES = [
+  new RegExp(
+    String.raw`^(?:(?:new[ \t]+)?file[ \t]+)?` +
+      FILE_PATH_PATTERN +
+      String.raw`[ \t]+(?:exists|(?:is[ \t]+)?(?:present|created|added))\.?$`,
+    "i"
+  ),
+  new RegExp(
+    String.raw`^(?:(?:adds?|creates?)[ \t]+)?(?:(?:a|the)[ \t]+)?new[ \t]+file[ \t]+` +
+      FILE_PATH_PATTERN +
+      String.raw`\.?$`,
+    "i"
+  ),
+];
 
 const EXCLUDED_DIRS = new Set([
   "node_modules",
@@ -23,12 +40,14 @@ const EXCLUDED_DIRS = new Set([
   ".turbo",
 ]);
 
-/** The first path in the first clause holding both a presence verb and a path. */
+/**
+ * The path of a criterion that is, as a whole, a plain statement that one file
+ * exists or is created (see FILE_STATEMENT_RES); null for any other wording.
+ */
 function fileExistsPath(text: string): string | null {
-  for (const clause of text.split(new RegExp(CLAUSE_SPLIT_RE, "gi"))) {
-    if (!PRESENCE_VERB_RE.test(clause)) continue;
-    const m = PATH_RE.exec(clause);
-    if (m) return m[1];
+  for (const re of FILE_STATEMENT_RES) {
+    const m = re.exec(text);
+    if (m) return m[1] ?? m[2];
   }
   return null;
 }
@@ -62,7 +81,9 @@ async function findFilesByBasename(
 }
 
 /**
- * Checks a file a criterion says exists. Only an exact path with a directory
+ * Checks a file when the whole criterion is a plain existence or creation
+ * statement (see fileExistsPath); every other wording that names a path is left
+ * to the model's diff check (#4265). Only an exact path with a directory
  * component that is absent is unsatisfied; a bare basename is resolved by
  * searching the tree, and none or several matches leave the criterion
  * undetectable for the model's diff check (#3269).

@@ -27,7 +27,7 @@ import (
 )
 
 // The AC 4 scenario 1 remainder: a missing test file.
-const partialRerunCriterion = "An integration test `internal/x/x_integration_test.go` exists"
+const partialRerunCriterion = "File `internal/x/x_integration_test.go` exists"
 
 // partialRerunRunner exits 0 on every stage, writes a context reporting no
 // changed files, records each dispatch's stage and prompt, and runs onStage
