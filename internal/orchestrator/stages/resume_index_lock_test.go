@@ -282,6 +282,9 @@ func TestRefreshResumedBase_DoesNotRepeatAMergeThatMovedTheEdits(t *testing.T) {
 			if !strings.Contains(err.Error(), rig.path) || !strings.Contains(err.Error(), tc.want(id)) {
 				t.Fatalf("err = %v, want it to name the lock and say %q", err, tc.want(id))
 			}
+			if tc.autostash && !strings.Contains(err.Error(), "git merge --quit") {
+				t.Fatalf("err = %v, want it to say how to clear MERGE_AUTOSTASH", err)
+			}
 			assertStops(t, rig, err)
 		})
 	}

@@ -30,7 +30,8 @@ const (
 	cannotWriteIndex = "could not write index"
 )
 
-// mergeAutostashRef holds the uncommitted edits of a merge in progress.
+// mergeAutostashRef holds the uncommitted edits of a merge in progress, or of a
+// fast-forward that was killed.
 const mergeAutostashRef = "MERGE_AUTOSTASH"
 
 // indexLockSleep waits d, or less when ctx ends first. A seam for tests.
@@ -49,8 +50,9 @@ var indexLockSleep = func(ctx context.Context, d time.Duration) error {
 var indexLockGit = gitCombined
 
 // ErrHalfUpdated matches a refresh error about a half-updated worktree: a merge
-// an earlier run left open with unmerged paths or autostashed edits, or
-// uncommitted edits not known to be in place.
+// an earlier run left open with unmerged paths or autostashed edits, edits a
+// killed fast-forward left in MERGE_AUTOSTASH, or uncommitted edits not known to
+// be in place.
 var ErrHalfUpdated = errors.New("the worktree is half updated onto its base")
 
 // indexLockError reports an index.lock another git process kept past the wait.
@@ -217,18 +219,45 @@ func (l *indexLock) checkEdits(ctx context.Context, before []string, out string)
 		return nil
 	}
 	if id := autostashID(ctx, l.workdir); id != "" {
-		return l.heldChanged(fmt.Sprintf("the uncommitted changes are in %s; recover them with `git stash apply %s`", mergeAutostashRef, id))
+		return l.heldChanged(autostashRecovery(id))
 	}
 	return l.heldChanged("the uncommitted changes are not as they were before the merge")
 }
 
-// autostashID is the commit holding a merge's autostashed edits, or "".
+// autostashID is the commit holding a merge's autostashed edits, or "". The name
+// also resolves to a tag or branch called MERGE_AUTOSTASH, which a fetch can bring
+// in; git gives those a full name under refs/, and they are not an autostash.
 func autostashID(ctx context.Context, workdir string) string {
 	id, err := gitOutput(ctx, workdir, "rev-parse", "--verify", "--quiet", mergeAutostashRef)
 	if err != nil {
 		return ""
 	}
+	name, err := gitOutput(ctx, workdir, "rev-parse", "--symbolic-full-name", mergeAutostashRef)
+	if err == nil && strings.HasPrefix(name, "refs/") {
+		return ""
+	}
 	return id
+}
+
+// autostashRecovery says how to recover the edits in MERGE_AUTOSTASH when no
+// merge is open. Applying them leaves the ref, which would stop the next refresh
+// (#4382), so the advice clears it too, but only after the apply worked: a killed
+// git leaves its index.lock, which stops the apply and not `git merge --quit`.
+func autostashRecovery(id string) string {
+	return fmt.Sprintf("the uncommitted changes are in %s; once no git process is using the worktree, "+
+		"remove a leftover index.lock (`git rev-parse --git-path index.lock` prints its path) and "+
+		"recover them with `git stash apply %s`; only after that succeeds, run `git merge --quit`, "+
+		"which clears %s and keeps a copy in `git stash list`",
+		mergeAutostashRef, id, mergeAutostashRef)
+}
+
+// leftoverAutostashError reports edits an earlier run's killed fast-forward left
+// in MERGE_AUTOSTASH. A fast-forward writes no MERGE_HEAD, so there is no merge
+// to abort (#4382).
+func leftoverAutostashError(workdir, id string) error {
+	return fmt.Errorf("%w: a merge that did not finish took the uncommitted changes out of %s; %s; "+
+		"check `git status` for files the merge had already written",
+		ErrHalfUpdated, workdir, autostashRecovery(id))
 }
 
 // cancelledMergeError is ctx's error after a cancellation killed an autostash
@@ -245,8 +274,7 @@ func cancelledMergeError(ctx context.Context, workdir string, before []string) e
 	if id == "" {
 		return ctx.Err()
 	}
-	return fmt.Errorf("the uncommitted changes are in %s; recover them with `git stash apply %s`: %w",
-		mergeAutostashRef, id, ctx.Err())
+	return fmt.Errorf("%s: %w", autostashRecovery(id), ctx.Err())
 }
 
 // checkReapplied looks at a merge that succeeded. git still

@@ -1,6 +1,8 @@
 package hooks
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -135,6 +137,41 @@ func TestIssueCriteriaLeadInEdges(t *testing.T) {
 		if !reflect.DeepEqual(texts, c.want) {
 			t.Errorf("%s: got %q, want %q", c.name, texts, c.want)
 		}
+	}
+}
+
+// TestIssueCriteriaEarlyLeadIn runs the case file preflight.parseACs and the
+// SDK parser are tested with, so the post-merge remainder cannot list bullets
+// that pr-create never judges (#4265).
+func TestIssueCriteriaEarlyLeadIn(t *testing.T) {
+	raw, err := os.ReadFile("../preflight/testdata/issue-4265-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		LeadIn []struct {
+			Name string   `json:"name"`
+			Body string   `json:"body"`
+			Want []string `json:"want"`
+		} `json:"lead_in"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases.LeadIn) == 0 {
+		t.Fatal("issue-4265-cases.json holds no lead-in rows")
+	}
+	for _, c := range cases.LeadIn {
+		t.Run(c.Name, func(t *testing.T) {
+			if got := IssueCriterionTexts(c.Body); !reflect.DeepEqual(got, c.Want) {
+				t.Errorf("got %q, want %q", got, c.Want)
+			}
+		})
+	}
+	remaining, _ := RemainingCriteria(cases.LeadIn[0].Body,
+		"## Acceptance criteria\n\n- ✅ met: real criterion\n")
+	if len(remaining) != 0 {
+		t.Errorf("remaining = %q, want none", remaining)
 	}
 }
 

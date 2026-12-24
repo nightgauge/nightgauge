@@ -37,6 +37,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The acceptance-criteria check no longer reports "File not found" for a file a
+  criterion only mentions.** It judges a file path by existence only when the whole
+  criterion says that one file exists or is created, such as "`docs/x.md` exists" or
+  "adds a new file `docs/x.md`"; every other wording is left to the diff check. A
+  list under a lead-in such as `Files:` above a section's first checkbox is no
+  longer read as criteria, there or in the post-merge remainder (#4265).
+- A resumed run now stops when an earlier base refresh was killed mid-update and
+  left uncommitted edits in `MERGE_AUTOSTASH`, instead of going on without them.
+  The stop reason names the ref and the commands that recover the edits and clear
+  it (#4382).
 - A run cancelled while its resumed worktree is fast-forwarded onto the base, or
   while its uncommitted work is set aside first, is no longer reported as a merge
   conflict to resolve by hand. The base refresh returns the cancellation, naming

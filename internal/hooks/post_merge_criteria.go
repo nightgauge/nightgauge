@@ -109,10 +109,11 @@ var (
 // acparse.List Index. Once the section has produced a criterion, a top-level
 // prose paragraph such as "Closed file list:" introduces a reference
 // list rather than more criteria, so numbered and plain items after it are
-// ignored until the next heading (#3947). Prose before the first criterion
-// ("The change must:") is an introduction and does not stop collection; a
-// lazy continuation line, a thematic break, a table row and an HTML line are
-// never lead-ins.
+// ignored until the next heading (#3947). Before the first criterion, a prose
+// line ending in `:` ("Files:") does the same when its heading block holds a
+// live checkbox, as preflight.parseACs rules (#4265); otherwise it ("The change
+// must:") is an introduction and does not stop collection. A lazy continuation
+// line, a thematic break, a table row and an HTML line are never lead-ins.
 func issueCriteria(body string) []issueCriterion {
 	boxes := acparse.List(body)
 	boxAt := make(map[int]acparse.Item, len(boxes))
@@ -126,8 +127,10 @@ func issueCriteria(body string) []issueCriterion {
 	// acLevel is the heading level of the open Acceptance criteria section; 0 = none.
 	acLevel := 0
 	// sawCriterion: the open section has produced a criterion. leadIn: a prose
-	// paragraph followed it. prevBlank: the previous line was blank.
-	sawCriterion, leadIn, prevBlank := false, false, true
+	// paragraph introduced a reference list. blockHasBox: a live checkbox sits
+	// between the last heading and the next. prevBlank: the previous line was
+	// blank.
+	sawCriterion, leadIn, blockHasBox, prevBlank := false, false, false, true
 	for i, raw := range lines {
 		blank := strings.TrimSpace(raw) == ""
 		paragraphStart := prevBlank
@@ -142,8 +145,9 @@ func issueCriteria(body string) []issueCriterion {
 		}
 		if b, ok := boxAt[i]; ok {
 			// A box inside <details> is an archived copy (issue-refine's
-			// "Original Issue"), not a live criterion (#4257).
-			if !archived[i] {
+			// "Original Issue"), not a live criterion (#4257). A box with no text
+			// names none, and preflight.parseACs skips it too (#4265).
+			if !archived[i] && strings.TrimSpace(b.Text) != "" {
 				out = append(out, issueCriterion{Text: b.Text, Checked: b.Checked, Box: true, Index: b.Index})
 				if acLevel > 0 {
 					sawCriterion = true
@@ -159,6 +163,7 @@ func issueCriteria(body string) []issueCriterion {
 			} else if acLevel > 0 && level <= acLevel {
 				acLevel = 0
 			}
+			blockHasBox = acLevel > 0 && blockHasLiveBox(lines, i+1, boxAt, archived)
 			continue
 		}
 		if acLevel == 0 || archived[i] || line != strings.TrimLeft(line, " \t") {
@@ -170,7 +175,8 @@ func issueCriteria(body string) []issueCriterion {
 		}
 		m := listItemRe.FindStringSubmatch(t)
 		if m == nil {
-			if sawCriterion && paragraphStart && isLeadInProse(t) {
+			if isLeadInProse(t) && ((sawCriterion && paragraphStart) ||
+				(!sawCriterion && blockHasBox && strings.HasSuffix(t, ":"))) {
 				leadIn = true
 			}
 			continue
@@ -181,6 +187,29 @@ func issueCriteria(body string) []issueCriterion {
 		}
 	}
 	return out
+}
+
+// blockHasLiveBox reports whether a checkbox with text, outside <details> and
+// code fences, sits between line from and the next heading (#4265). It mirrors
+// preflight.blockHasCheckbox.
+func blockHasLiveBox(lines []string, from int, boxAt map[int]acparse.Item, archived []bool) bool {
+	inFence := false
+	for i := from; i < len(lines); i++ {
+		if fenceLineRe.MatchString(lines[i]) {
+			inFence = !inFence
+			continue
+		}
+		if inFence || archived[i] {
+			continue
+		}
+		if headingRe.MatchString(strings.TrimSpace(lines[i])) {
+			return false
+		}
+		if b, ok := boxAt[i]; ok && strings.TrimSpace(b.Text) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 var thematicBreakRe = regexp.MustCompile(`^([-*_])(\s*[-*_])*$`)

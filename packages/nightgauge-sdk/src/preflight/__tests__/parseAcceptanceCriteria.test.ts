@@ -4,6 +4,13 @@ import { describe, expect, it } from "vitest";
 import { parseAcceptanceCriteria } from "../parseAcceptanceCriteria.js";
 
 describe("parseAcceptanceCriteria", () => {
+  it("ends the section at a heading that holds a line separator, as Go does (#4265)", () => {
+    const got = parseAcceptanceCriteria(
+      "## Acceptance Criteria\n\nDone when:\n- a\n\n## Notes\u2028more\n\n- [ ] other\n- b\n"
+    );
+    expect(got.map((c) => c.text)).toEqual(["a", "other"]);
+  });
+
   it("keeps an over-long criterion, capped at 4096 code points like Go (#2906)", () => {
     const long = "é".repeat(4106);
     const got = parseAcceptanceCriteria(
@@ -378,5 +385,27 @@ describe("parseAcceptanceCriteria", () => {
     ],
   ])("lead-in case: %s (#4256)", (_name, body, want) => {
     expect(parseAcceptanceCriteria(body).map((c) => c.text)).toEqual(want);
+  });
+
+  // #4265: the Go test reads the same rows from the same file.
+  const { lead_in: leadIn } = JSON.parse(
+    readFileSync(
+      join(
+        __dirname,
+        "..",
+        "..",
+        "..",
+        "..",
+        "..",
+        "internal/preflight/testdata/issue-4265-cases.json"
+      ),
+      "utf8"
+    )
+  ) as { lead_in: { name: string; body: string; want: string[] }[] };
+
+  it.each(leadIn)("early lead-in: $name (#4265)", ({ body, want }) => {
+    const got = parseAcceptanceCriteria(body);
+    expect(got.map((c) => c.text)).toEqual(want);
+    expect(got.map((c) => c.index)).toEqual(want.map((_, i) => i));
   });
 });

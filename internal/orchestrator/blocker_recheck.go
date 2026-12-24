@@ -103,7 +103,7 @@ type BlockerRecheck struct {
 	Note string `json:"note"`
 	// ConflictReason is set when the refresh must stop the run; it replaces the
 	// verdict and the run books refreshStopKind: merge_conflict, or
-	// environment_halt when a held index lock left the tree half updated.
+	// environment_halt when the tree is half updated (ErrHalfUpdated).
 	ConflictReason string `json:"stop_reason"`
 	// ConflictFiles lists the files the conflicting refresh named.
 	ConflictFiles []string `json:"conflict_files"`

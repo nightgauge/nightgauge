@@ -6189,7 +6189,7 @@ func TestRunCallback_PartialNoOp(t *testing.T) {
 			if calls != "comment close board" || !strings.EqualFold(forge.synced[0], "done") {
 				t.Fatalf("calls = %q board = %v", calls, forge.synced)
 			}
-			for _, want := range []string{"`octocat` account", "An integration test", "PR #3141"} {
+			for _, want := range []string{"`octocat` account", "- File \\`internal/x/", "PR #3141"} {
 				if !strings.Contains(forge.comments[0], want) {
 					t.Errorf("comment lacks %q: %s", want, forge.comments[0])
 				}

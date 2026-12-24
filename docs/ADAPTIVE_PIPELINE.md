@@ -365,8 +365,13 @@ stops with a reason naming the entry.
 A refresh whose run is cancelled is not a conflict (#4375). It returns the
 cancellation with no outcome, and the error names the stash entry that holds, or
 may hold, work being set aside. If the killed fast-forward had already taken the
-uncommitted edits, the error names `MERGE_AUTOSTASH` and the `git stash apply`
-command that recovers them.
+uncommitted edits, the error names `MERGE_AUTOSTASH` and the recovery steps:
+
+1. Once no git process is using the worktree, remove a leftover `index.lock`. A
+   killed git leaves one, and it makes the next step fail.
+2. Recover the edits with the `git stash apply` command the error gives.
+3. Only after that succeeds, run `git merge --quit`. It clears the ref and keeps a
+   copy of the edits in `git stash list`.
 
 A git command that fails because another git process holds `index.lock` runs
 again until the lock is released (#4345). The wait totals at most 10 seconds per
@@ -386,12 +391,15 @@ with a reason that says where the edits are when that is known, when:
 
 - the lock outlasts the wait before that reset, or the entry does not match;
 - a blocked merge moved the uncommitted edits, for example into `MERGE_AUTOSTASH`,
-  which `git stash list` does not show (the reason gives the `git stash apply`
-  command);
+  which `git stash list` does not show (the reason gives the recovery
+  steps above);
 - the lock was taken before the edits were reapplied, which leaves them in a stash
   entry;
 - a merge from an earlier run is still open with unmerged paths or edits in
-  `MERGE_AUTOSTASH`.
+  `MERGE_AUTOSTASH`;
+- a fast-forward killed in an earlier run left the edits in `MERGE_AUTOSTASH` with
+  no merge open (#4382). Follow the recovery steps above; while the ref exists,
+  every refresh stops.
 
 The VS Code extension's `HeadlessOrchestrator` runs the same refresh through
 `nightgauge pr-stage refresh-base` (#2962), after its preserved-resume and

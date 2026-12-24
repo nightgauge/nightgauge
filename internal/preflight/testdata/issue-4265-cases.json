@@ -1,0 +1,149 @@
+{
+  "file_rule": [
+    {
+      "text": "`scripts/p.sh` exists",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "adds a new file `scripts/p.sh`",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "New file `scripts/p.sh` created",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "The build check runs the repository's own analyze entry point when one exists (`scripts/p.sh`)",
+      "path": null
+    },
+    {
+      "text": "core's build check runs `scripts/p.sh` in the Flutter repository",
+      "path": null
+    },
+    {
+      "text": "The gate runs `scripts/p.sh` and `docs/q.md` is updated",
+      "path": null
+    },
+    {
+      "text": "The gate runs `scripts/p.sh` and `docs/q.md` is created",
+      "path": null
+    },
+    {
+      "text": "`scripts/p.sh` is created to list repos",
+      "path": null
+    },
+    {
+      "text": "New file `scripts/p.sh` lists scripts found in the Flutter repository",
+      "path": null
+    },
+    {
+      "text": "`scripts/p.sh` is added in the Flutter repository",
+      "path": null
+    },
+    {
+      "text": "`scripts/p.sh` exists.",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "NEW FILE `scripts/p.sh` IS ADDED",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "File scripts/p.sh is created",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "`scripts/p.sh` is present",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "a new file `scripts/p.sh`",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "Creates the new file `scripts/p.sh`.",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "`scripts/p.sh` exists..",
+      "path": null
+    },
+    {
+      "text": "`scripts/p.sh exists",
+      "path": null
+    },
+    {
+      "text": "scripts/p.sh` exists",
+      "path": null
+    },
+    {
+      "text": "Add a new file `scripts/p.sh`",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "Create new file scripts/p.sh",
+      "path": "scripts/p.sh"
+    },
+    {
+      "text": "The gate runs `docs/q.md` and adds a new file `scripts/p.sh`",
+      "path": null
+    }
+  ],
+  "lead_in": [
+    {
+      "name": "file list before the first checkbox",
+      "body": "## Acceptance Criteria\n\nFiles:\n- `a.go`\n\n- [ ] real criterion",
+      "want": ["real criterion"]
+    },
+    {
+      "name": "plain bullets only",
+      "body": "## Acceptance Criteria\n\nDone when:\n- a\n- b",
+      "want": ["a", "b"]
+    },
+    {
+      "name": "numbered items before a checkbox",
+      "body": "## Acceptance Criteria\n\nSteps:\n1. one\n2. two\n\n- [ ] first\n- [x] second",
+      "want": ["first", "second"]
+    },
+    {
+      "name": "CRLF line endings",
+      "body": "## Acceptance Criteria\r\n\r\nFiles:\r\n- `a.go`\r\n\r\n- [ ] real criterion\r\n",
+      "want": ["real criterion"]
+    },
+    {
+      "name": "checkbox only inside a fence",
+      "body": "## Acceptance Criteria\n\nDone when:\n- a\n- b\n\n```\n- [ ] example\n```\n",
+      "want": ["a", "b"]
+    },
+    {
+      "name": "checkbox only inside details",
+      "body": "## Acceptance Criteria\n\nDone when:\n- a\n- b\n\n<details>\n- [ ] archived\n</details>\n",
+      "want": ["a", "b"]
+    },
+    {
+      "name": "checkbox only under a later subheading",
+      "body": "## Acceptance Criteria\n\nDone when:\n- a\n- b\n\n### More\n\n- [ ] c",
+      "want": ["a", "b", "c"]
+    },
+    {
+      "name": "heading inside a fence does not end the block",
+      "body": "## Acceptance Criteria\n\nFiles:\n- `a.go`\n\n```\n# comment\n```\n\n- [ ] real criterion",
+      "want": ["real criterion"]
+    },
+    {
+      "name": "blank checkbox only",
+      "body": "## Acceptance Criteria\n\nDone when:\n- a\n- b\n- [ ]   ",
+      "want": ["a", "b"]
+    },
+    {
+      "name": "checkbox in an earlier block only",
+      "body": "## Acceptance Criteria\n\n- [ ] x\n\n### More\n\nDone when:\n- a\n- b",
+      "want": ["x", "a", "b"]
+    },
+    {
+      "name": "file list under a subheading",
+      "body": "## Acceptance Criteria\n\n### Part A\n\nFiles:\n- `a.go`\n\n- [ ] x",
+      "want": ["x"]
+    }
+  ]
+}
