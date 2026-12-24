@@ -829,6 +829,12 @@ card.
   surface can name neither. `ExecuteProviderKeyChoice` refuses a choice that
   does not fit the episode. The verb works without a daemon, and through a daemon
   that has no autonomous scheduler.
+- **The stored key is chosen locally only (#4388).** The platform relay cannot
+  tell the operator from a teammate, so `Server.ApplyRelayedResolve` refuses an
+  option for which `providerkey.ChoiceSpendsKey` is true. The card stays open
+  with the refusal as its blocker, and no choice is recorded. Relayed `wait`,
+  `use_subscription` and `halt` are applied. A choice that function does not
+  know counts as spending the key.
 - **It is standing.** `Scheduler.CheckProviderKeyHolds` retracts the card once no
   scoped repository needs the decision (the bucket reset, the cap was raised, a
   new key was stored, another workspace answered) and wakes the queue. An
