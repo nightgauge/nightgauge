@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/ipc"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
 )
 
 // startTestDaemon starts a Server's socket listener rooted at dir, wired to
@@ -508,6 +510,36 @@ func TestCliVerbExecutor_DoctorVerbsRunWithoutADaemon(t *testing.T) {
 		if strings.Contains(err.Error(), "requires the Nightgauge daemon") || !strings.Contains(err.Error(), "refuses a card raised by producer") {
 			t.Errorf("%s did not reach its own executor: %v", opt.Verb, err)
 		}
+	}
+}
+
+// A funding choice (#4245) is stored by a plain CLI process, with no daemon.
+func TestCliVerbExecutor_ProviderKeyChooseRunsWithoutADaemon(t *testing.T) {
+	layouttest.StateHome(t)
+	dir, err := providerkey.DefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := providerkey.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := ledger.Choices().Open(providerkey.Episode{Kind: providerkey.EpisodeKey, Provider: "anthropic", Fingerprint: "fp1"}, "acme/app", 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &attention.DecisionRequest{ID: "dr_key", Producer: "provider-key-choice", Fingerprint: rec.Key()}
+	var refused *attention.VerbExecutionError
+	bad := attention.Option{ID: providerkey.ChoiceUseKey, Verb: attention.VerbProviderKeyChoose}
+	if err := (cliVerbExecutor{}).ExecuteVerb(context.Background(), req, bad); !errors.As(err, &refused) || refused.Retryable {
+		t.Fatalf("a choice that does not fit the episode: %v", err)
+	}
+	opt := attention.Option{ID: providerkey.ChoiceHalt, Verb: attention.VerbProviderKeyChoose}
+	if err := (cliVerbExecutor{}).ExecuteVerb(context.Background(), req, opt); err != nil {
+		t.Fatal(err)
+	}
+	if recs, err := ledger.Choices().Records(); err != nil || len(recs) != 1 || recs[0].Choice != providerkey.ChoiceHalt {
+		t.Fatalf("stored choices = %+v, %v", recs, err)
 	}
 }
 

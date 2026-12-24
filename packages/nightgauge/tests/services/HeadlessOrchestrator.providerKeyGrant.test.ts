@@ -472,6 +472,26 @@ describe("HeadlessOrchestrator provider-key grant (#4227)", () => {
     );
   });
 
+  it("defers a stage held for the operator's funding decision (#4245)", async () => {
+    const reason =
+      "[blocked-dependency] provider-key decision pending: anthropic plan bucket five_hour is at its limit";
+    ipc.providerKeyAcquire.mockResolvedValue({ halt: true, reason });
+    mockSpawn();
+    const state = createMockStateService();
+    const onStageError = vi.fn();
+
+    const result = await makeOrchestrator(state).runStage("feature-dev", ISSUE, { onStageError });
+
+    expect(result.success).toBe(false);
+    expect(result.deferredReason).toBe(reason);
+    expect(runStageSkillHeadless).not.toHaveBeenCalled();
+    expect(ipc.providerKeySettle).not.toHaveBeenCalled();
+    // Held, not failed.
+    expect(state.deferStage).toHaveBeenCalledWith("feature-dev");
+    expect(state.failStage).not.toHaveBeenCalled();
+    expect(onStageError).not.toHaveBeenCalled();
+  });
+
   it("runs the stage untouched on an older daemon without the feature", async () => {
     ipc.supportsFeature.mockReturnValue(false);
     mockSpawn();

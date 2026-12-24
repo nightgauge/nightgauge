@@ -544,8 +544,10 @@ type ProviderKeyAcquireParams struct {
 
 // ProviderKeyAcquireResult is the gate's answer. A grant carries GrantID and
 // ProviderEnvFile, the one-shot 0600 file holding the key; the key itself is
-// never in this payload. Halt means the stage must not run (on_exhausted:
-// halt). Reason is the gate's reason code.
+// never in this payload. Halt means the stage must not run. Reason is
+// the gate's reason code, or prose when Halt is set: a Reason that contains
+// orchestrator.BlockedDependencyMarker is a hold for the operator's funding
+// decision (#4245), so the run is deferred; any other is on_exhausted: halt.
 type ProviderKeyAcquireResult struct {
 	GrantID         string `json:"grantId,omitempty"`
 	ProviderEnvFile string `json:"providerEnvFile,omitempty"`
@@ -728,6 +730,9 @@ type QueueCompleteParams struct {
 	// Repo is the "owner/name" identity carried on the dequeued item.
 	Repo        string `json:"repo"`
 	IssueNumber int    `json:"issueNumber"`
+	// Held is true when the run was held for a provider-key funding decision
+	// (#4245): the item goes back to pending instead of leaving the queue.
+	Held bool `json:"held,omitempty"`
 }
 
 // QueueRunningRef identifies an in-flight pipeline by repo + issue number so
@@ -1532,7 +1537,8 @@ type PipelineNotifyCompleteParams struct {
 	PrMerged bool `json:"prMerged,omitempty"`
 	// Deferred marks this completion as a NON-FAILURE blocked-dependency
 	// deferral (#305): the run was dispatched for an issue whose blockedBy
-	// dependencies were still open, so the pipeline deferred before doing work.
+	// dependencies were still open, so the pipeline deferred before doing work,
+	// or a stage waits on a provider-key funding decision (#4245).
 	// The TS layer calls notifyComplete with success=false, deferred=true. When
 	// true the recording boundary books the run as outcome="cancelled" (the
 	// closest non-failure enum value), terminal_failure_kind="", and

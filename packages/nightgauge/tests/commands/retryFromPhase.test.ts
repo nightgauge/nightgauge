@@ -131,6 +131,7 @@ function createStatusBar(): StatusBarManager {
     showRunning: vi.fn(),
     showComplete: vi.fn(),
     showError: vi.fn(),
+    showIdle: vi.fn(),
   } as unknown as StatusBarManager;
 }
 
@@ -441,6 +442,23 @@ describe("registerRetryFromPhaseCommand", () => {
       'Pipeline paused. Run "feature-validate" to continue.'
     );
     expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+  });
+
+  it("reports a stage held for a funding decision as a hold, not a failure (#4245)", async () => {
+    vi.mocked(orchestrator.runStage).mockResolvedValueOnce({
+      success: false,
+      stage: "feature-dev",
+      durationMs: 1,
+      error: new Error("[blocked-dependency] provider-key decision pending: choose"),
+      deferredReason: "[blocked-dependency] provider-key decision pending: choose",
+    });
+    await handler(phaseItem());
+    expect(statusBar.showError).not.toHaveBeenCalled();
+    expect(statusBar.showIdle).toHaveBeenCalledOnce();
+    expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    expect(mocks.showInformationMessage).toHaveBeenCalledWith(
+      'Stage "feature-dev" is on hold: provider-key decision pending: choose'
+    );
   });
 
   it("reports resolved failures and rejected dispatches", async () => {

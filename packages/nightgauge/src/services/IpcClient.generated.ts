@@ -342,8 +342,8 @@ export class IpcClientGenerated extends IpcClientBase {
     return this.call<IpcQueueItem[]>('queue.dequeueIndependent', { maxSlots, runningItems, dispatch }, callOptions);
   }
 
-  async queueComplete(repo: string, issueNumber: number, callOptions?: IpcCallOptions): Promise<void> {
-    await this.call<void>('queue.complete', { repo, issueNumber }, callOptions);
+  async queueComplete(repo: string, issueNumber: number, held?: boolean, callOptions?: IpcCallOptions): Promise<void> {
+    await this.call<void>('queue.complete', { repo, issueNumber, held }, callOptions);
   }
 
   async queueEnqueueEpic(owner: string, repo: string, epicNumber: number, title?: string, labels?: string[], eligibleSubIssues?: unknown[], visibility?: string, callOptions?: IpcCallOptions): Promise<void> {

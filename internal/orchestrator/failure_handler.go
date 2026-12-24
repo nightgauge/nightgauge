@@ -29,8 +29,14 @@ const OutcomeTypeBlocked = "blocked"
 // deferral is NOT a failure — the issue is simply not ready yet — so it books
 // as a non-failure "cancelled" run carrying this outcome_type rather than a
 // generic failure, keeping the dashboard honest and leaving the issue eligible
-// for a later tick once its blocker closes. Issue #305.
+// for a later tick once its blocker closes. Issue #305. A run held at any stage
+// for a provider-key funding decision books the same way (#4245).
 const OutcomeTypeDeferred = "deferred"
+
+// BlockedDependencyMarker opens a deferral's text. ClassifyTerminalKind maps it
+// to blocked_dependency, and the extension mirrors it as
+// BLOCKED_DEPENDENCY_MARKER (utils/failureComment.ts).
+const BlockedDependencyMarker = "[blocked-dependency]"
 
 // OutcomeTypeAwaitingApproval is the run outcome_type for a run the
 // architecture-approval gate halted. The pause is a deliberate human hold, not
@@ -121,7 +127,8 @@ func IsNonFailureTerminalKind(kind string) bool {
 // ApplyNonFailureOutcome rewrites a built run record whose terminal kind is a
 // non-failure into outcome "cancelled" with a distinct outcome_type:
 // awaiting_approval for a human hold (#2756), issue_closed for a skip on a
-// closed issue (#3081). The terminal kind and detail are retained. Every other
+// closed issue (#3081). The terminal kind and detail are retained, except for a
+// blocked-dependency deferral (#305), which has neither. Every other
 // record is left untouched. Both run-record writers call it after
 // BuildV2Record so the local history and the telemetry push agree.
 func ApplyNonFailureOutcome(rec *state.V2RunRecord) {
@@ -135,6 +142,9 @@ func ApplyNonFailureOutcome(rec *state.V2RunRecord) {
 		rec.OutcomeType = OutcomeTypeIssueClosed
 	case TerminalKindOperatorStop:
 		rec.OutcomeType = OutcomeTypeOperatorStopped
+	case TerminalKindBlockedDependency:
+		rec.OutcomeType = OutcomeTypeDeferred
+		rec.TerminalFailureKind, rec.TerminalFailureDetail = "", ""
 	default:
 		return
 	}
@@ -511,13 +521,15 @@ const (
 	TerminalKindContainmentBreach = "containment_breach"
 	// TerminalKindBlockedDependency is set when the autonomous scheduler
 	// dispatches an issue whose blockedBy dependencies are still OPEN — the
-	// pipeline defers the run before any AI stages do work. This is a
+	// pipeline defers the run at pickup, before any AI stage. This is a
 	// NON-FAILURE deferral, not a crash: the issue simply isn't ready yet.
 	// Does NOT increment LifetimeIssueFailures, does NOT feed the cascade
 	// circuit breaker, and does NOT pause autonomous. The issue stays ELIGIBLE
 	// (board → Ready, modest per-issue backoff to avoid hot-looping) so the
 	// blocker-close requeue re-dispatches it once the blocker closes. Booked as
 	// a "cancelled" run with outcome_type "deferred" (see OutcomeTypeDeferred).
+	// Also set when any stage, earlier ones done or not, waits on a provider-key
+	// funding decision (#4245); its answer or the plan's reset re-dispatches it.
 	// The TS layer stamps the failure text with the `[blocked-dependency]`
 	// marker. Issue #305.
 	TerminalKindBlockedDependency = "blocked_dependency"

@@ -66,7 +66,7 @@ func TestRunLifecycle_FreshRunTracksStagesAndCompletes(t *testing.T) {
 		t.Fatalf("spike-materialize changed current_stage: %v", m)
 	}
 
-	lc.finish(context.Background(), true)
+	lc.finish(context.Background(), true, "")
 	m = readRunStateFile(t, root)
 	if m["state"] != "completed" {
 		t.Fatalf("state = %v, want completed", m["state"])
@@ -89,7 +89,7 @@ func TestRunLifecycle_CancelPausesAndReinvocationResumes(t *testing.T) {
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(errors.New("terminated"))
-	lc.finish(ctx, false)
+	lc.finish(ctx, false, "")
 
 	m := readRunStateFile(t, root)
 	if m["state"] != "paused" || m["resume_from_stage"] != "feature-validate" {
@@ -115,7 +115,7 @@ func TestRunLifecycle_CancelPausesAndReinvocationResumes(t *testing.T) {
 	if i := resumeStageIndex(stages, from); i != 3 {
 		t.Fatalf("resumeStageIndex = %d, want 3", i)
 	}
-	lc2.finish(context.Background(), false)
+	lc2.finish(context.Background(), false, "")
 	if m = readRunStateFile(t, root); m["state"] != "aborted" {
 		t.Fatalf("failed run state = %v, want aborted", m["state"])
 	}
@@ -153,12 +153,12 @@ func TestRunLifecycle_LiveRunOfAnotherIssueIsNotClobbered(t *testing.T) {
 	lc1, _ := beginRunLifecycle(root, 1, "")
 	lc2, _ := beginRunLifecycle(root, 2, "")
 	lc2.stage(state.StageFeatureDev, "")
-	lc2.finish(context.Background(), true)
+	lc2.finish(context.Background(), true, "")
 	m := readRunStateFile(t, root)
 	if m["issue_number"] != float64(1) || m["state"] != "running" {
 		t.Fatalf("issue #2 overwrote #1's record: %v", m)
 	}
-	lc1.finish(context.Background(), true)
+	lc1.finish(context.Background(), true, "")
 }
 
 // cancellingRunner records every stage it is asked to run, snapshots the

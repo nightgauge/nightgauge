@@ -256,7 +256,10 @@ and a remedy ID; a `confirm` remedy needs `confirm: true`), `doctor.recheck` and
   `ledger_unreadable`, `adapter_not_opted_in` when the adapter is outside
   `use_for.adapters`, `disabled` when `provider.<name>.api_key.enabled` is
   off, `prefer_subscription` when `prefer: subscription` keeps stages on the
-  subscription). Under `on_plan_exhausted: use_key`, a stored key that could not
+  subscription; and, under an `ask` mode, `decision_pending`,
+  `waiting_for_reset` or `choice_unreadable` while stages are held, each with a
+  warning, and `operator_choice` when the source is the one you chose, #4245).
+  Under `on_plan_exhausted: use_key` or `ask`, a stored key that could not
   stand in for the next plan episode reports `expired`, `exhausted` or
   `cap_reached` with a warning instead, although runs outside an episode still
   record `prefer_subscription`. `prefer` and `on_plan_exhausted` (#4244) are the
@@ -265,9 +268,11 @@ and a remedy ID; a `confirm` remedy needs `confirm: true`), `doctor.recheck` and
   `funding:` line. When a key is stored for the configured repository, including while
   the toggle is off (#4251), `budget` carries `scope_repos`, `spent_usd`, `cap_usd`, `remaining_usd`,
   `expires`, `on_exhausted`, `exhausted` and
-  `expired`. While `prefer: subscription` with
-  `on_plan_exhausted: use_key` reaches for the key because a plan bucket is at
-  its limit, `budget.plan_episode` carries `bucket` (the last to reset when
+  `expired`. A `waiting_for_reset` or `choice_unreadable` row for a plan limit
+  has none, because the stage is held before the keychain is read. While
+  `prefer: subscription` with `on_plan_exhausted: use_key`, or
+  `ask` with the key chosen, reaches for the key because a plan bucket is at its
+  limit, `budget.plan_episode` carries `bucket` (the last to reset when
   several are at their limit), `resets_at` (RFC 3339)
   and `remaining_usd`, and the human output adds a `plan:` line. Under
   `prefer: subscription` the NGD053 "key never reached a stage" warning is

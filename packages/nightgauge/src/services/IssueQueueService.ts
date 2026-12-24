@@ -410,9 +410,12 @@ export class IssueQueueService implements vscode.Disposable {
    * `onItemRemoved` for this item at dispatch, and re-emitting it here would
    * wrongly clear a pending re-queue that the Go side deliberately spares.
    */
-  async complete(repo: string, issueNumber: number): Promise<void> {
+  async complete(repo: string, issueNumber: number, held = false): Promise<void> {
     const ipc = IpcClient.getInstance();
-    await ipc.queueComplete(repo, issueNumber);
+    // Held for a funding decision (#4245): Go puts the item back to pending.
+    await (held
+      ? ipc.queueComplete(repo, issueNumber, true)
+      : ipc.queueComplete(repo, issueNumber));
   }
 
   /**

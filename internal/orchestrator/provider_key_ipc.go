@@ -31,7 +31,9 @@ type ProviderKeyStageRequest struct {
 // extension runs itself (HeadlessOrchestrator, #4226). It is the same gate
 // and the same grant handling as the scheduler's own stage loop: the outcome
 // is recorded on runtime, and an unusable key under on_exhausted: halt halts
-// the scope's repositories and raises the card. The returned grant carries
+// the scope's repositories and raises the card. A stage that waits on a
+// funding decision (#4245) is halted too, with a grant whose Holds reports true
+// and nothing recorded on runtime. The returned grant carries
 // the key in Env; the caller hands it to the stage only through the one-shot
 // env file and must end it with SettleProviderKey or, when no settle arrives,
 // ExpireProviderKey.
@@ -59,7 +61,7 @@ func (s *Scheduler) AcquireProviderKey(ctx context.Context, req ProviderKeyStage
 	halt, reason = s.applyProviderKeyGrant(grant, scope, item, runtime, state.PipelineStage(req.Stage))
 	if halt {
 		gate.Release(grant)
-		return providerkey.Grant{}, true, reason
+		return providerkey.Grant{Provider: grant.Provider, Decision: grant.Decision}, true, reason
 	}
 	if !grant.Granted() {
 		return providerkey.Grant{Provider: grant.Provider, Decision: grant.Decision}, false, string(grant.Decision.Reason)

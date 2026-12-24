@@ -123,8 +123,11 @@ type WaveOrchestrator struct {
 type AgentResult struct {
 	IssueNumber int `json:"issueNumber"`
 	// Repo is the sub-issue's own repository ("owner/name").
-	Repo         string        `json:"repo,omitempty"`
-	Success      bool          `json:"success"`
+	Repo    string `json:"repo,omitempty"`
+	Success bool   `json:"success"`
+	// Deferred is true when the run waits on an open blocker or a provider-key
+	// funding decision (#4245). It did not succeed, and it is not a failure.
+	Deferred     bool          `json:"deferred,omitempty"`
 	Error        string        `json:"error,omitempty"`
 	InputTokens  int           `json:"inputTokens"`
 	OutputTokens int           `json:"outputTokens"`
@@ -152,7 +155,7 @@ type WaveDetail struct {
 	WaveIndex int `json:"waveIndex"`
 	// Issues names each sub-issue as "owner/repo#N".
 	Issues []string `json:"issues"`
-	Status string   `json:"status"` // pending, running, completed, failed
+	Status string   `json:"status"` // pending, running, completed, deferred, failed
 }
 
 // WaveSummary provides aggregate metrics after epic completion.
@@ -160,6 +163,7 @@ type WaveSummary struct {
 	TotalIssues    int           `json:"totalIssues"`
 	Succeeded      int           `json:"succeeded"`
 	Failed         int           `json:"failed"`
+	Deferred       int           `json:"deferred,omitempty"`
 	TotalTokensIn  int           `json:"totalTokensIn"`
 	TotalTokensOut int           `json:"totalTokensOut"`
 	TotalCostUSD   float64       `json:"totalCostUsd"`
@@ -326,10 +330,14 @@ func (s *Scheduler) RunEpicWaves(ctx context.Context, item types.BoardItem) bool
 			wo.recordResult(result)
 			if !result.Success {
 				allSuccess = false
-				// Check if downstream waves depend on this failed issue
-				// We don't abort the entire epic — just log the failure
-				log.Printf("epic #%d: wave %d issue %s#%d failed — downstream dependencies may be affected",
-					item.Number, waveIdx, result.Repo, result.IssueNumber)
+				outcome := "failed"
+				if result.Deferred {
+					outcome = "deferred"
+				}
+				// Check if downstream waves depend on this issue
+				// We don't abort the entire epic — just log the outcome
+				log.Printf("epic #%d: wave %d issue %s#%d %s — downstream dependencies may be affected",
+					item.Number, waveIdx, result.Repo, result.IssueNumber, outcome)
 			}
 		}
 
@@ -347,8 +355,8 @@ func (s *Scheduler) RunEpicWaves(ctx context.Context, item types.BoardItem) bool
 	wo.mu.Unlock()
 
 	log.Printf("epic #%d: ═══ Epic Complete ═══", item.Number)
-	log.Printf("epic #%d:   issues: %d succeeded, %d failed of %d total",
-		item.Number, summary.Succeeded, summary.Failed, summary.TotalIssues)
+	log.Printf("epic #%d:   issues: %d succeeded, %d failed, %d deferred of %d total",
+		item.Number, summary.Succeeded, summary.Failed, summary.Deferred, summary.TotalIssues)
 	log.Printf("epic #%d:   tokens: %d in / %d out",
 		item.Number, summary.TotalTokensIn, summary.TotalTokensOut)
 	log.Printf("epic #%d:   cost: $%.4f", item.Number, summary.TotalCostUSD)
@@ -635,6 +643,7 @@ func (wo *WaveOrchestrator) runSubagent(ctx context.Context, si teams.SubIssue, 
 	// Track that this subagent is running — use a done channel for the caller
 	done := make(chan struct{})
 	var pipelineSuccess bool
+	var terminalKind string
 	var pipelineRuntime *state.RuntimeState
 
 	// Run the pipeline synchronously (runPipeline blocks until done).
@@ -642,7 +651,7 @@ func (wo *WaveOrchestrator) runSubagent(ctx context.Context, si teams.SubIssue, 
 	// before this function returns — #491 pin allowlist cites this line.
 	go func() {
 		defer close(done)
-		wo.scheduler.runPipeline(subCtx, subItem)
+		_, terminalKind = wo.scheduler.runPipeline(subCtx, subItem)
 	}()
 
 	// Wait for pipeline completion or context cancellation
@@ -676,6 +685,10 @@ func (wo *WaveOrchestrator) runSubagent(ctx context.Context, si teams.SubIssue, 
 			wo.epicNumber, waveIdx, subItem.Repo, si.Number, result.Duration)
 		// Append sub-issue findings to epic context accumulator
 		wo.appendSubIssueToEpicContext(si)
+	} else if terminalKind == TerminalKindBlockedDependency {
+		result.Deferred = true
+		log.Printf("epic #%d: wave %d — subagent %s#%d deferred: it waits on an open blocker or a funding decision",
+			wo.epicNumber, waveIdx, subItem.Repo, si.Number)
 	} else {
 		errMsg := "pipeline failed"
 		if result.Error != "" {
@@ -813,6 +826,8 @@ func (wo *WaveOrchestrator) buildSummary(totalDuration time.Duration) *WaveSumma
 		sequentialEstimate += r.Duration
 		if r.Success {
 			summary.Succeeded++
+		} else if r.Deferred {
+			summary.Deferred++
 		} else {
 			summary.Failed++
 		}
@@ -912,10 +927,12 @@ func (wo *WaveOrchestrator) persistWaveStatus(summary *WaveSummary) {
 		}
 		// Determine wave status from results
 		allDone := true
-		anyFailed := false
+		anyFailed, anyDeferred := false, false
 		for _, si := range w.Issues {
 			if r, ok := wo.agentResults[wo.subIssueKey(si)]; ok {
-				if !r.Success {
+				if r.Deferred {
+					anyDeferred = true
+				} else if !r.Success {
 					anyFailed = true
 				}
 			} else {
@@ -926,6 +943,8 @@ func (wo *WaveOrchestrator) persistWaveStatus(summary *WaveSummary) {
 			detail.Status = "pending"
 		} else if anyFailed {
 			detail.Status = "failed"
+		} else if anyDeferred {
+			detail.Status = "deferred"
 		} else {
 			detail.Status = "completed"
 		}

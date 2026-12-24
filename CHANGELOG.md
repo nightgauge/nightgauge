@@ -16,6 +16,17 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Nightgauge can ask which funding source to use when one runs out.** Set
+  `on_plan_exhausted: ask` (with `prefer: subscription`) or `on_exhausted: ask`
+  in a stored provider key's scope. When the subscription plan reaches its
+  limit, or the key is spent, the scope's stages are held and one Action Center
+  card asks. For a plan limit it offers the stored key or waiting for the reset;
+  for a spent key, the subscription or a halt. `nightgauge run`, `run --auto`,
+  `queue run` and headless triggers raise the card too, and
+  `nightgauge attention resolve` answers it from a terminal. A held issue is not
+  recorded as failed. The choice survives a daemon restart, a plan choice ends at
+  the bucket's reset, and stages that follow it record
+  `provider_key_reason: operator_choice` (#4245).
 - The Go binary names itself on every request its platform client sends:
   `X-Nightgauge-Client-Version` carries the version `nightgauge --version`
   prints and `X-Nightgauge-Client-Kind` is `cli` (#4318).
@@ -37,6 +48,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A run deferred on an open blocker is no longer handled as a failure by the
+  queue.** `nightgauge queue run` reports it as blocked, so it does not make the
+  exit status non-zero, and `failure_mode: halt` does not pause the queue for it.
+  A headless trigger held this way reports `cancelled` to the platform, not a failure.
+  Autonomous mode also frees the slot of an issue the queue refused before its
+  run started; it was held until a restart (#4245).
 - **The acceptance-criteria check no longer reports "File not found" for a file a
   criterion only mentions.** It judges a file path by existence only when the whole
   criterion says that one file exists or is created, such as "`docs/x.md` exists" or

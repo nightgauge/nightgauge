@@ -5265,7 +5265,11 @@ func (s *Server) registerMethods() {
 		if s.scheduler == nil {
 			return nil, errors.New(errSchedulerNotConfigured)
 		}
-		s.scheduler.CompleteQueueItem(p.Repo, p.IssueNumber)
+		if p.Held {
+			s.scheduler.ReleaseHeldQueueItem(p.Repo, p.IssueNumber)
+		} else {
+			s.scheduler.CompleteQueueItem(p.Repo, p.IssueNumber)
+		}
 		return map[string]string{"status": "ok"}, nil
 	}
 

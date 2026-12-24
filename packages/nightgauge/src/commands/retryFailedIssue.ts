@@ -16,6 +16,7 @@ import { uuidV7, type PipelineStage } from "@nightgauge/sdk";
 import { CompletedIssuesService } from "../services/CompletedIssuesService";
 import type { HeadlessOrchestrator, StageRunResult } from "../services/HeadlessOrchestrator";
 import type { PipelineStateService } from "../services/PipelineStateService";
+import { heldRetryMessage } from "./retry-error-presentation";
 import type { FailedIssueTreeItem } from "../views/items/FailedIssueTreeItem";
 import { getRepoIdentity } from "../utils/configPathResolver";
 
@@ -209,7 +210,20 @@ export function registerRetryFailedIssueCommand(
             },
           });
 
-          if (!result.success) {
+          if (result.deferredReason) {
+            // Held, not failed (#4245): the entry keeps its original error.
+            service.addFailed(
+              issueNumber,
+              failedIssue.title,
+              failedIssue.branch,
+              stage,
+              failedIssue.error,
+              failedIssue.labels
+            );
+            void vscode.window.showInformationMessage(
+              heldRetryMessage(stage, result.deferredReason)
+            );
+          } else if (!result.success) {
             // Re-add to failed list with incremented retry count
             service.addFailed(
               issueNumber,

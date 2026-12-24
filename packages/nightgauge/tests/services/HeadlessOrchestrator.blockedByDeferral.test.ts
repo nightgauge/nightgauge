@@ -244,4 +244,65 @@ describe("HeadlessOrchestrator blockedBy deferral (Issue #305)", () => {
       expect.objectContaining({ success: false, deferred: true })
     );
   });
+
+  it("defers the run when a stage is held for a funding decision (#4245)", async () => {
+    const { orchestrator, mockState } = makeOrchestratorWithOpenBlockers();
+    // No blockers and no deterministic context: issue-pickup runs its skill.
+    (
+      orchestrator as unknown as {
+        contextAssembler: { generateDeterministicContext: unknown };
+      }
+    ).contextAssembler.generateDeterministicContext = vi
+      .fn()
+      .mockResolvedValue({ generated: false });
+    const reason = "[blocked-dependency] provider-key decision pending: choose a funding source";
+    vi.spyOn(orchestrator, "runStage").mockResolvedValue({
+      success: false,
+      stage: "issue-pickup",
+      durationMs: 1,
+      error: new Error(reason),
+      deferredReason: reason,
+    });
+    const onStderr = vi.fn();
+
+    const result = await orchestrator.runPipeline(304, { onStderr });
+
+    expect(result.deferred).toBe(true);
+    // ConcurrentPipelineManager keeps the queue item on this field alone.
+    expect(result.fundingHold).toBe(reason);
+    expect(result.failedStage).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(mockState.failStage).not.toHaveBeenCalled();
+    expect(mockState.notifyPipelineComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ success: false, deferred: true })
+    );
+    // The slot manager and the Go scheduler route on this marker.
+    expect(onStderr).toHaveBeenCalledWith("issue-pickup", `${reason}\n`);
+  });
+
+  it("defers the run when a retry is the attempt that is held (#4245)", async () => {
+    const { orchestrator, mockState } = makeOrchestratorWithOpenBlockers();
+    const internals = orchestrator as unknown as {
+      contextAssembler: { generateDeterministicContext: unknown };
+      shouldFallbackFableToOpus: () => boolean;
+    };
+    internals.contextAssembler.generateDeterministicContext = vi
+      .fn()
+      .mockResolvedValue({ generated: false });
+    vi.spyOn(internals, "shouldFallbackFableToOpus").mockReturnValueOnce(true);
+    const reason = "[blocked-dependency] provider-key decision pending: choose a funding source";
+    const failed = { success: false, stage: "issue-pickup" as const, durationMs: 1 };
+    const runStage = vi
+      .spyOn(orchestrator, "runStage")
+      .mockResolvedValueOnce({ ...failed, error: new Error("usage limit reached") })
+      .mockResolvedValue({ ...failed, error: new Error(reason), deferredReason: reason });
+
+    const result = await orchestrator.runPipeline(304, {});
+
+    expect(runStage).toHaveBeenCalledTimes(2);
+    expect(result.deferred).toBe(true);
+    expect(result.fundingHold).toBe(reason);
+    expect(result.failedStage).toBeUndefined();
+    expect(mockState.failStage).not.toHaveBeenCalled();
+  });
 });

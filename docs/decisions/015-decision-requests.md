@@ -199,6 +199,7 @@ already trust.
 | `issue.close`                   | IPC `issue.close`                                                        | IPC                |
 | `issue.closeRemainder`          | daemon `CloseRemainderByOperator` (#3487)                                | IPC                |
 | `issue.rerunPostMerge`          | daemon `ResolveRerunTarget`, then the post-merge hook (#3081)            | IPC                |
+| `providerKey.choose`            | `ExecuteProviderKeyChoice` over `providerkey.ChoiceStore` (#4245)        | CLI, IPC           |
 
 ¹ `issue.removeBlockedBy` exists as a CLI verb and internal method but has **no
 IPC method today**; E1 adds the thin IPC wrapper (it is a pure re-export of the
@@ -389,7 +390,8 @@ Binding per surface:
   (every registered verb, matching the VSCode extension's path exactly). When
   unreachable, `resolve` falls back to the CLI's local `cliVerbExecutor`,
   which executes only the file-based subset (`noop`, `budget.raiseCeiling`,
-  `run.retryWithEscalation`, see `internal/attention.IsCLIExecutableVerb`) and
+  `run.retryWithEscalation`, `providerKey.choose` and the doctor verbs, see
+  `internal/attention.IsCLIExecutableVerb`) and
   fails every other verb with a non-retryable, actionable error rather than
   the misleading "requires the daemon" message that previously fired
   unconditionally. No push/subscribe traffic rides this socket — it is

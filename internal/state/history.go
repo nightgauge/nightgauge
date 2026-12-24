@@ -349,7 +349,8 @@ type V2StageDetail struct {
 	// won, recorded for any claude stage on the Go-direct executor, scope or
 	// not). Absent otherwise. ProviderKeyFingerprint names the key
 	// (keychain.Fingerprint, never the key) and ProviderKeyReason the gate's
-	// reason for a refusal.
+	// reason for a refusal, or for a grant that took more than the scope's
+	// default (plan_exhausted, operator_choice).
 	ProviderAuth           string `json:"provider_auth,omitempty"`
 	ProviderKeyFingerprint string `json:"provider_key_fingerprint,omitempty"`
 	ProviderKeyReason      string `json:"provider_key_reason,omitempty"`

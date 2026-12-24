@@ -27,7 +27,9 @@ const (
 	StateAttention = "attention"
 	// StateProviderSpend holds the per-key spend ledger of keychain-stored
 	// model-provider API keys (provider-spend/ledger.json, #3852), keyed by
-	// key fingerprint. The scheduler writes it; doctor reads it (#3853).
+	// key fingerprint. The scheduler writes it; doctor reads it (#3853). It
+	// also holds the operator's funding choices (choices.json, #4245), which
+	// the scheduler and `nightgauge attention resolve` write under choices.lock.
 	StateProviderSpend = "provider-spend"
 )
 

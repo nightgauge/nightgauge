@@ -863,3 +863,33 @@ func TestWorkspaceConcurrencyCache_EveryTierInvalidates(t *testing.T) {
 		})
 	}
 }
+
+// outcomeScheduler is a headlessScheduler whose RunQueue ends one way.
+type outcomeScheduler struct {
+	headlessScheduler
+	kind orchestrator.QueueOutcomeKind
+}
+
+func (outcomeScheduler) QueueAddItem(...orchestrator.QueueItem) {}
+
+func (s outcomeScheduler) RunQueue(context.Context) (orchestrator.QueueRunSummary, error) {
+	return orchestrator.QueueRunSummary{Outcomes: []orchestrator.QueueOutcome{
+		{Repo: "acme/widgets", IssueNumber: 42, Kind: s.kind}}}, nil
+}
+
+// A trigger held for a funding decision or an open blocker is not reported to
+// the platform as a failed run (#4245).
+func TestRunHeadlessTrigger_HeldIsNotAFailure(t *testing.T) {
+	for kind, want := range map[orchestrator.QueueOutcomeKind]platform.RemoteRunStatus{
+		orchestrator.QueueOutcomeBlocked:       platform.RemoteRunCancelled,
+		orchestrator.QueueOutcomeNotDispatched: platform.RemoteRunFailure,
+		orchestrator.QueueOutcomeFailed:        platform.RemoteRunFailure,
+		orchestrator.QueueOutcomeCompleted:     platform.RemoteRunSuccess,
+	} {
+		res, err := runHeadlessTrigger(t.Context(), outcomeScheduler{kind: kind},
+			headlesstrigger.Request{Repo: "acme/widgets", IssueNumber: 42})
+		if got := headlesstrigger.Status(t.Context(), res, err); got != want {
+			t.Errorf("%s: reported %s, want %s", kind, got, want)
+		}
+	}
+}

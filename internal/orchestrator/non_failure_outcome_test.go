@@ -35,6 +35,13 @@ func TestApplyNonFailureOutcome(t *testing.T) {
 		})
 	}
 	ApplyNonFailureOutcome(nil) // must not panic
+
+	// A deferral (#305, #4245) is booked with no terminal kind and no detail.
+	rec := state.V2RunRecord{Outcome: "failed", TerminalFailureKind: TerminalKindBlockedDependency, TerminalFailureDetail: "held"}
+	ApplyNonFailureOutcome(&rec)
+	if rec.Outcome != "cancelled" || rec.OutcomeType != OutcomeTypeDeferred || rec.TerminalFailureKind != "" || rec.TerminalFailureDetail != "" {
+		t.Errorf("deferral booked %+v, want cancelled/deferred with no terminal kind", rec)
+	}
 }
 
 // #3487: only a writer holding the booking's flag calls this, and it books

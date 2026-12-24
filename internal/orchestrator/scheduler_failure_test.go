@@ -2464,6 +2464,7 @@ func TestFailurePausesQueue_HeldKindsStopOneIssue(t *testing.T) {
 		{TerminalKindReviewCapReached, FailureModeHalt, false},
 		{TerminalKindNotPipelineActionable, FailureModeHalt, false},
 		{TerminalKindArchitectureApprovalRequired, FailureModeHalt, false},
+		{TerminalKindBlockedDependency, FailureModeHalt, false},
 		{TerminalKindValidationFailed, "continue-queue", false},
 	}
 	for _, c := range cases {
