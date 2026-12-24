@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,18 @@ func snapshotKnowledge(t *testing.T, checkouts ...string) map[string]string {
 		}
 	}
 	return files
+}
+
+var generatedAt = regexp.MustCompile(`(?m)^( *at: )"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"$`)
+
+// maskGeneratedAt blanks the one-second build stamp, so that two runs either
+// side of a second boundary compare equal. Everything else still has to match.
+func maskGeneratedAt(files map[string]string) map[string]string {
+	masked := make(map[string]string, len(files))
+	for path, body := range files {
+		masked[path] = generatedAt.ReplaceAllString(body, `$1"<at>"`)
+	}
+	return masked
 }
 
 func runIndexText(t *testing.T, from string, args ...string) (stdout, stderr string) {
@@ -154,7 +167,7 @@ func TestKnowledgeIndex_SkipIfTrackedChangesNothingByDefault(t *testing.T) {
 		}
 		empty := snapshotKnowledge(t, root, wt)
 		plain, _ := runIndexJSON(t, from)
-		want := snapshotKnowledge(t, root, wt)
+		want := maskGeneratedAt(snapshotKnowledge(t, root, wt))
 
 		// Back to the starting state, so the flagged run has to write it all.
 		for path := range want {
@@ -165,7 +178,7 @@ func TestKnowledgeIndex_SkipIfTrackedChangesNothingByDefault(t *testing.T) {
 			}
 		}
 		flagged, stderr := runIndexJSON(t, from, "--skip-if-tracked")
-		if got := snapshotKnowledge(t, root, wt); !reflect.DeepEqual(got, want) || len(got) == len(empty) {
+		if got := maskGeneratedAt(snapshotKnowledge(t, root, wt)); !reflect.DeepEqual(got, want) || len(got) == len(empty) {
 			t.Errorf("fromWorktree=%v: files with the flag = %v, want %v", fromWorktree, got, want)
 		}
 		if !reflect.DeepEqual(flagged, plain) || flagged.IndexPath == "" {

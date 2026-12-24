@@ -45,7 +45,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { resolveStateHome } from "../../utils/machineStateDir";
-import type { RateLimitEventData } from "../../utils/tokenParser";
+import { isHardRateLimit, type RateLimitEventData } from "../../utils/tokenParser";
 
 /**
  * Path to the persisted readings, relative to the machine-state root
@@ -75,11 +75,15 @@ const STORE_VERSION = 1;
 export interface RateLimitReading {
   /** The vendor's own bucket name, e.g. `"five_hour"` / `"seven_day"` / `"daily"`. */
   rateLimitType: string;
-  /** Percentage of the bucket consumed, 0-100, as the vendor reported it. */
+  /**
+   * Percentage of the bucket consumed, 0-100, as the vendor last reported it.
+   * After a refusal that carried none it is the earlier percentage, or 0 when
+   * there was none to keep (#4398).
+   */
   utilization: number;
   /** Unix epoch **seconds** when the bucket refills, or 0 when the event carried none. */
   resetsAt: number;
-  /** `"allowed"` / `"allowed_warning"` / `"limited"`, verbatim from the event. */
+  /** `"allowed"` / `"allowed_warning"` / `"limited"` / `"rejected"`, verbatim from the event. */
   status: string;
   /** When nightgauge observed this reading. The "as of" the UI shows. */
   observedAt: Date;
@@ -183,6 +187,9 @@ export function readingHasExpired(reading: RateLimitReading, now: Date): boolean
  * memory would let whichever process wrote last erase the other's fresher
  * number, and would drop buckets the writer had never heard of.
  *
+ * One exception (#4398): a newer refusal that carried no percentage wins with
+ * its status and times, but keeps the newest percentage either writer reported.
+ *
  * ## Consequences of the second writer
  *
  * `load()` re-reads when the file has changed on disk rather than hydrating
@@ -201,6 +208,13 @@ export function readingHasExpired(reading: RateLimitReading, now: Date): boolean
  */
 export class ClaudeRateLimitStore {
   private readonly buckets = new Map<string, RateLimitReading>();
+  /**
+   * For each bucket whose percentage was carried over from an earlier reading
+   * (#4398): when that percentage was really observed, or the epoch when there
+   * was none to carry. The reading's own `observedAt` is the refusal's, so
+   * without this a merge could not tell that the disk holds a newer percentage.
+   */
+  private readonly carriedSince = new Map<string, Date>();
   /** Serialises writes so two events in flight cannot interleave a file rewrite. */
   private writeChain: Promise<void> = Promise.resolve();
 
@@ -275,14 +289,31 @@ export class ClaudeRateLimitStore {
    * `live` flag across the re-read triggered by its own persist: the two
    * copies carry the same `observedAt`, and only the in-memory one knows the
    * run is still streaming.
+   *
+   * An in-memory reading that wins with a carried percentage still takes a
+   * percentage the other writer observed later than the carried one, unless
+   * that percentage's window had reset by the time of the refusal.
    */
   private mergeFromDisk(readings: RateLimitReading[]): void {
     for (const reading of readings) {
       const existing = this.buckets.get(reading.rateLimitType);
       if (existing !== undefined && existing.observedAt >= reading.observedAt) {
+        const carriedSince = this.carriedSince.get(reading.rateLimitType);
+        if (
+          carriedSince !== undefined &&
+          reading.observedAt > carriedSince &&
+          !readingHasExpired(reading, existing.observedAt)
+        ) {
+          existing.utilization = reading.utilization;
+          if (existing.resetsAt <= 0) {
+            existing.resetsAt = reading.resetsAt;
+          }
+          this.carriedSince.set(reading.rateLimitType, reading.observedAt);
+        }
         continue;
       }
       this.buckets.set(reading.rateLimitType, reading);
+      this.carriedSince.delete(reading.rateLimitType);
     }
   }
 
@@ -298,6 +329,15 @@ export class ClaudeRateLimitStore {
    * a missing `rateLimitType` to `"unknown"`, which names no window and must
    * not become one.
    *
+   * An event may carry no utilization (#4398). Unless its status is a refusal
+   * (`limited` / `rejected`) it says nothing about the bucket and is ignored.
+   * A refusal updates the status, reset time and observation time and keeps the
+   * stored percentage, or 0 when there is none or its window has reset. It is
+   * never raised to 100: a refusal is not always account-wide. If the refusal
+   * has no reset time either, the stored one stays, so that the kept percentage
+   * still expires with its window. The percentage is provisional until the
+   * returned promise settles: the write may find a newer one on disk.
+   *
    * Returns the queued write. The in-memory update is already done when this
    * returns, so the stream's hot path drops the promise; a caller that needs
    * the file on disk (a test, or any future flush-on-shutdown) can await it.
@@ -311,13 +351,32 @@ export class ClaudeRateLimitStore {
     if (event.rateLimitType === "unknown") {
       return Promise.resolve();
     }
-    if (typeof event.utilization !== "number" || !Number.isFinite(event.utilization)) {
-      return Promise.resolve();
+    let utilization = event.utilization;
+    let resetsAt = Number.isFinite(event.resetsAt) ? event.resetsAt : 0;
+    if (utilization === undefined || !Number.isFinite(utilization)) {
+      if (!isHardRateLimit(event.status)) {
+        return Promise.resolve();
+      }
+      const existing = this.buckets.get(event.rateLimitType);
+      if (existing !== undefined && !readingHasExpired(existing, observedAt)) {
+        utilization = existing.utilization;
+        if (resetsAt <= 0) {
+          resetsAt = existing.resetsAt;
+        }
+        if (!this.carriedSince.has(event.rateLimitType)) {
+          this.carriedSince.set(event.rateLimitType, existing.observedAt);
+        }
+      } else {
+        utilization = 0;
+        this.carriedSince.set(event.rateLimitType, new Date(0));
+      }
+    } else {
+      this.carriedSince.delete(event.rateLimitType);
     }
     this.buckets.set(event.rateLimitType, {
       rateLimitType: event.rateLimitType,
-      utilization: event.utilization,
-      resetsAt: Number.isFinite(event.resetsAt) ? event.resetsAt : 0,
+      utilization,
+      resetsAt,
       status: typeof event.status === "string" ? event.status : "unknown",
       observedAt,
       live: true,

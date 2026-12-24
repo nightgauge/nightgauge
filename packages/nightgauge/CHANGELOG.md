@@ -21,6 +21,10 @@ and this project adheres to
 
 ### Fixed
 
+- **The Claude usage meter no longer drops to 0% when nothing was reset.** A
+  `rate_limit_event` without a percentage was stored as 0% over the known one. It now
+  leaves the stored percentage alone, and rate-limit messages omit a percentage that
+  the event did not carry (#4398).
 - The architecture-approval check before development now reads the issue's
   `decisions.md`, which it never found before. Trade-off signals recorded there
   count, so a run that used to go on can now stop and wait for approval (#4390).

@@ -151,12 +151,17 @@ export interface RateLimitEventData {
   resetsAt: number;
   /** API rate limit category (e.g., "seven_day", "daily", "five_hour") */
   rateLimitType: string;
-  /** Percentage of rate limit used (0-100) */
-  utilization: number;
+  /**
+   * Percentage of rate limit used (0-100). `undefined` when the event carried
+   * none, which the CLI does for a plain "allowed" status (#4398): missing is
+   * not 0%.
+   */
+  utilization?: number;
   /**
    * "allowed" — request served from existing budget
    * "allowed_warning" — approaching the limit
    * "limited" — hard limit hit; subsequent requests will block until reset
+   * "rejected" — the API refused the request (#3465)
    */
   status: string;
   /** Whether overage rates apply to the current request */
@@ -500,7 +505,7 @@ export function parseStreamJsonLine(line: string): ParsedStreamMessage | null {
         rateLimitEvent: {
           resetsAt: info.resetsAt ?? 0,
           rateLimitType: info.rateLimitType ?? "unknown",
-          utilization: info.utilization ?? 0,
+          utilization: Number.isFinite(info.utilization) ? info.utilization : undefined,
           status: info.status ?? "limited",
           isUsingOverage: info.isUsingOverage ?? false,
           overageStatus: info.overageStatus,

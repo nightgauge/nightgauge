@@ -568,6 +568,70 @@ describe("PipelineBridge — 5xx backoff (Issue #3619)", () => {
   });
 });
 
+describe("PipelineBridge — rate-limit messages (#4398)", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it.each([
+    [
+      "limited",
+      97,
+      "\u23F8 Pipeline paused \u2014 rate limited (five_hour)\n   Utilization: 97%\n   Resuming in ~1m",
+    ],
+    [
+      "limited",
+      undefined,
+      "\u23F8 Pipeline paused \u2014 rate limited (five_hour)\n   Resuming in ~1m",
+    ],
+    [
+      "limited",
+      0,
+      "\u23F8 Pipeline paused \u2014 rate limited (five_hour)\n   Utilization: 0%\n   Resuming in ~1m",
+    ],
+    ["allowed", 0, "\u26A0 Approaching rate limit (five_hour). Utilization: 0%"],
+    ["allowed", undefined, "\u26A0 Approaching rate limit (five_hour)."],
+  ])("status %s with utilization %s", async (status, utilization, expected) => {
+    const { SkillRunner: MockSkillRunner } = await import("../../src/services/SkillRunner");
+    vi.mocked(MockSkillRunner).mockImplementation(function () {
+      return {
+        runStage: vi.fn(async (_params: unknown, callbacks: any) => {
+          callbacks.onRateLimitEvent({
+            resetsAt: 1786001400,
+            rateLimitType: "five_hour",
+            utilization,
+            status,
+            isUsingOverage: false,
+            waitMs: 60_000,
+          });
+          return { success: true, exitCode: 0, inputTokens: 1, outputTokens: 1 };
+        }),
+        abort: vi.fn(),
+        isRunning: false,
+      } as any;
+    });
+    const outputWindow = {
+      show: vi.fn(),
+      setIssueNumber: vi.fn(),
+      updateStageStatus: vi.fn(),
+      appendLine: vi.fn(),
+      addStallWarning: vi.fn(),
+      removeStallWarnings: vi.fn(),
+    };
+    const ipc = makeIpcClient();
+    new PipelineBridge(ipc as any, createLogger(), null, null, null, outputWindow as any);
+
+    ipc.emit("pipeline.runStage", makeRunStageParams());
+
+    await vi.waitFor(() =>
+      expect(mockIpcCall).toHaveBeenCalledWith("pipeline.stageResult", expect.anything())
+    );
+    const messages = outputWindow.appendLine.mock.calls
+      .map(([text]) => String(text))
+      .filter((text) => text.includes("rate limit") || text.includes("rate limited"));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toBe(expected);
+  });
+});
+
 // Issue #3605 — verify the stage-exit diagnostic fields populated by the
 // SkillRunner are forwarded verbatim into the pipeline.stageResult IPC call
 // so the Go scheduler can persist them in the daily JSONL exit-record.

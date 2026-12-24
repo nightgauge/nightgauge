@@ -5471,7 +5471,9 @@ happens to be in. `internal/usagestore` and the extension's
 `ClaudeRateLimitStore` share that one file byte for byte; neither is
 authoritative, so both merge per bucket on `observedAt` (newest wins) and both
 write via temp-file + rename. A blind rewrite from either side would delete
-buckets the other had recorded.
+buckets the other had recorded. The extension makes one exception, for a refusal
+that carried no percentage: see point 3 of the #709 amendment in
+[ADR 018](decisions/018-adapter-usage-quota-model.md).
 
 **It never fails a render.** A malformed payload, an absent `rate_limits` block
 (the normal state for a non-subscriber, and for a subscriber before the

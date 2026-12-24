@@ -1025,10 +1025,47 @@ describe("parseStreamJsonLine", () => {
       expect(result?.rateLimitEvent).toEqual({
         resetsAt: 0,
         rateLimitType: "unknown",
-        utilization: 0,
         status: "limited",
         isUsingOverage: false,
       });
+      expect(result?.rateLimitEvent?.utilization).toBeUndefined();
+    });
+
+    it("keeps a reported utilization of 0 (#4398)", () => {
+      const result = parseStreamJsonLine(
+        JSON.stringify({
+          type: "rate_limit_event",
+          rate_limit_info: { status: "allowed", rateLimitType: "five_hour", utilization: 0 },
+        })
+      );
+
+      expect(result?.rateLimitEvent?.utilization).toBe(0);
+    });
+
+    it.each(['"44"', "null", "1e999"])("reports utilization %s as missing (#4398)", (raw) => {
+      const result = parseStreamJsonLine(
+        `{"type":"rate_limit_event","rate_limit_info":{"utilization":${raw}}}`
+      );
+
+      expect(result?.rateLimitEvent?.utilization).toBeUndefined();
+    });
+
+    it("reports no utilization for the captured event that carries none (#4398)", () => {
+      const capture = readFileSync(
+        resolve(
+          process.cwd(),
+          "../../internal/execution/testdata/claude_stream_real_capture.jsonl"
+        ),
+        "utf8"
+      );
+
+      const rateLimitEvent = parseStreamJsonLine(
+        capture.split("\n").find((line) => line.includes('"type":"rate_limit_event"'))!
+      )?.rateLimitEvent;
+
+      expect(rateLimitEvent?.status).toBe("allowed");
+      expect(rateLimitEvent?.rateLimitType).toBe("five_hour");
+      expect(rateLimitEvent?.utilization).toBeUndefined();
     });
 
     it("should handle overage flag", () => {
