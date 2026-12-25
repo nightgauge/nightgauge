@@ -19,6 +19,7 @@ const PACKAGE_DIR = resolve(__dirname, "../..");
 // pass when a file is dropped from it.
 const GIT_FIXTURE_TESTS = [
   "tests/orchestrator/context/ContextAssembler.devBaseRef.test.ts",
+  "tests/services/HeadlessOrchestrator.budgetStopWip.test.ts",
   "tests/services/HeadlessOrchestrator.validateCommitContract.test.ts",
   "tests/utils/preserveWorkInProgress.test.ts",
   "tests/utils/preservedWip.test.ts",

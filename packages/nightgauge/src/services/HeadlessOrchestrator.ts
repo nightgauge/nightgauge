@@ -164,6 +164,7 @@ import type {
   PipelineMeta,
 } from "./PipelineStateService";
 import { isOrdinaryBacktrack } from "./PipelineStateService";
+import { unstageKnowledge } from "../utils/knowledgeStaging";
 import { countFailedStages } from "../utils/failedStages";
 import { createDeterministicPhaseReporter } from "../utils/deterministicPhases";
 import { SUCCESS_OUTCOMES } from "../utils/telemetryEventBuilder";
@@ -2385,7 +2386,11 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * This preserves work-in-progress on the branch so it isn't lost when the
    * worktree is cleaned up after pipeline failure.
    *
+   * The commit is pushed, so it leaves out the issue's knowledge files:
+   * pr-create commits those after its secret scan.
+   *
    * @see Issue #1935 - Budget-pause: save work before stopping
+   * @see Issue #4423 - Knowledge files stay out of the WIP commit
    */
   private async autoCommitWorktreeWIP(issueNumber: number, stage: string): Promise<void> {
     const workDir = this.getWorkingDirectory();
@@ -2409,6 +2414,15 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       await execAsync("git add -A", { cwd: workDir, timeout: 10_000 });
       // Never publish the ephemeral Codex steering block (issue 1675).
       await sanitizeStagedAgentsMd(workDir);
+      const staged = await unstageKnowledge(workDir, issueNumber);
+      if (staged.length === 0) {
+        this.logger.info("No WIP to commit: only knowledge files or generated steering changed", {
+          issueNumber,
+          stage,
+          workDir,
+        });
+        return;
+      }
       const commitMsg =
         `WIP: budget-exceeded checkpoint for #${issueNumber} (${stage})\n\n` +
         `Auto-committed by pipeline budget-pause (Issue #1935).\n` +

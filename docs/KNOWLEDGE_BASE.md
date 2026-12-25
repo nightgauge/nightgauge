@@ -1517,7 +1517,8 @@ personalized and recognizable to teammates.
    - Files that earlier runs left in the main checkout stay there, untracked.
      Commit the ones worth keeping and delete the rest.
    - A draft written before pickup stays in the main checkout.
-   - A run stopped before its first commit loses its knowledge with its worktree.
+   - A run stopped before `pr-create` commits its knowledge loses it with its
+     worktree. Work-in-progress commits leave it out.
 
    In an opted-in repository, unattended steps do not rewrite the index, seed the
    workspace tree or prune after a merge, because those changes can block a

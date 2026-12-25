@@ -8,6 +8,7 @@ const GIT_FIXTURE_TESTS = [
   "tests/utils/preserveWorkInProgress.test.ts",
   "tests/utils/preservedWip.test.ts",
   "tests/utils/skillRunner.worktreeContainment.test.ts",
+  "tests/services/HeadlessOrchestrator.budgetStopWip.test.ts",
   "tests/services/HeadlessOrchestrator.validateCommitContract.test.ts",
   "tests/orchestrator/context/ContextAssembler.devBaseRef.test.ts",
 ];

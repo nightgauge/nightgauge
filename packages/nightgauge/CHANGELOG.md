@@ -24,6 +24,10 @@ and this project adheres to
 
 ### Fixed
 
+- **A stopped stage's work-in-progress commit no longer includes the issue's knowledge
+  files.** In a repository that tracks its knowledge base, a budget stop committed and
+  pushed them before `pr-create` had scanned them for secrets. They now stay uncommitted in the
+  worktree, also when a guard kills a stage (#4423).
 - In a repository that tracks its knowledge base (`!/knowledge/` in
   `.nightgauge/.gitignore`), stages now read and write the knowledge base in the
   run's worktree, so it reaches the issue's pull request. It used to stay untracked

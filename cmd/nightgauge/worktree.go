@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -54,6 +55,8 @@ func worktreeRecoverCmd() *cobra.Command {
 commit, and push. The pipeline's own UNTRACKED exhaust under .nightgauge/ and
 .claude/ is excluded so the rescue never publishes it into the issue branch — but
 a tracked bookkeeping file the stage changed IS the deliverable and is committed.
+The issue's knowledge files are the exception: they stay uncommitted for
+pr-create, which scans them for secrets first.
 
 Idempotent: a clean worktree is a no-op, reported as recovered=false. The push
 is best-effort — a push failure still leaves the recovery commit on the local
@@ -81,6 +84,9 @@ branch, which is what actually prevents the work being lost.`,
 			}
 
 			rec, err := orchestrator.RecoverUncommittedWork(worktree, issue, stage)
+			if errors.Is(err, orchestrator.ErrOnlyKnowledgeUncommitted) {
+				return emitRecoverResult(cmd, jsonOut, false, "nothing to recover: "+err.Error(), rec)
+			}
 			if err != nil {
 				return fmt.Errorf("recover %s: %w", worktree, err)
 			}

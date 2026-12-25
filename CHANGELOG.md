@@ -67,6 +67,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A stopped stage's work-in-progress commit no longer publishes unscanned knowledge
+  files.** In a repository that tracks its knowledge base, the commit made at a budget
+  stop included the issue's knowledge files and pushed them before `pr-create` had
+  scanned them for secrets. That commit, the local one made when a guard kills a stage,
+  and the pushed recovery commit (`nightgauge worktree recover`) now leave them
+  uncommitted for `pr-create` (#4423).
 - **An auto-fix commit no longer publishes knowledge files the secret scan refused.**
   In a repository that tracks its knowledge base, `pr-create` leaves knowledge files
   uncommitted when gitleaks flags them, but the `pr-merge` auto-fix loop then staged the
