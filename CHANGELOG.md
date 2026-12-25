@@ -67,6 +67,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A "no longer uses `git add -A`" criterion is no longer judged by whether the diff
+  adds the text.** `pr-create` reported a complete removal as unmet, and reported the
+  criterion met when another file added the text. It is now unmet, with the file and
+  line, while a file the criterion names still holds the text. Otherwise the
+  feature-validate verdict stands (#4431).
 - **A stage with its own adapter gets the stored provider key it was promised.** With
   `ui.core.adapter: codex` and a `claude` entry in `pipeline.stage_adapters`, a plan
   limit left the repository dispatching on the stored key, but the extension asked for
