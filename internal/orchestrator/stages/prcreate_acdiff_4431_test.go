@@ -72,6 +72,7 @@ func TestVerifyACAgainstDiff_Issue4431NoLongerUses(t *testing.T) {
 		{"file after the span", "The pipeline no longer uses `git add -A` in `scripts/a.sh`", held, edited, ACUnmet, "scripts/a.sh:2"},
 		{"file after the span, removed", "The pipeline no longer uses `git add -A` in `scripts/a.sh`", held, two("a\n", add), "", ""},
 		{"file before with prose", "In `scripts/a.sh`, the stage no longer uses `git add -A`", held, edited, ACUnmet, "scripts/a.sh:2"},
+		{"a file listed after a longer path that contains it", "`run scripts/a.sh/b.sh`, `scripts/a.sh` and `a.sh/b.sh` no longer use `git add -A`", held, edited, ACUnmet, "scripts/a.sh:2"},
 		{"no file named", "The pipeline no longer uses `git add -A`", held, two("a\n", add), "", ""},
 		{"heading", "`docs/a.md` no longer uses `git add -A` under `## Setup`",
 			map[string]string{"docs/a.md": "## Setup\n\n" + add + "\n## Other\n\n" + add},

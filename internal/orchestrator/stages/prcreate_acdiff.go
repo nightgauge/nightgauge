@@ -2150,6 +2150,8 @@ var (
 	acSubjectBreakRE = regexp.MustCompile(`(?i)^\s*,\s*$|\b(?:and|or|but|then)\b`)
 	// acInFileRE matches what joins the last span to the file it is gone from.
 	acInFileRE = regexp.MustCompile(`(?i)^\s*(?:anywhere\s+)?(?:in|from)\s+$`)
+	// acPathCharRE matches a character that continues a path.
+	acPathCharRE = regexp.MustCompile(`^[A-Za-z0-9_./-]$`)
 )
 
 // acNoLongerSubjects returns the files a "no longer uses `X`" phrase at the given
@@ -2171,10 +2173,9 @@ func acNoLongerSubjects(c acClause, at [2]int) []string {
 			}
 			r := ref{from + i, from + i + len(p), p}
 			from = r.end
-			if longer := slices.ContainsFunc(c.Paths, func(q string) bool {
-				k := strings.Index(q, p)
-				return q != p && k >= 0 && r.start >= k && strings.HasPrefix(c.Raw[r.start-k:], q)
-			}); longer {
+			// A part of a longer path (`a.sh` in "x/a.sh/b") is not this path.
+			if r.start > 0 && acPathCharRE.MatchString(c.Raw[r.start-1:r.start]) ||
+				r.end < len(c.Raw) && acPathCharRE.MatchString(c.Raw[r.end:r.end+1]) && c.Raw[r.end] != '.' {
 				continue
 			}
 			if r.start > 0 && r.end < len(c.Raw) && c.Raw[r.start-1] == '`' && c.Raw[r.end] == '`' {
@@ -2189,13 +2190,16 @@ func acNoLongerSubjects(c acClause, at [2]int) []string {
 		}
 	}
 	byStart := func(a, b ref) int { return a.start - b.start }
+	joined := func(a, b ref) bool {
+		return a.end <= b.start && acSpanJoinRE.MatchString(c.Raw[a.end:b.start])
+	}
 	slices.SortFunc(before, byStart)
 	slices.SortFunc(after, byStart)
 	var out []string
 	if len(before) == 0 {
 		for i, r := range after {
 			if i == 0 && !acInFileRE.MatchString(c.Raw[at[1]:r.start]) ||
-				i > 0 && !acSpanJoinRE.MatchString(c.Raw[after[i-1].end:r.start]) {
+				i > 0 && !joined(after[i-1], r) {
 				break
 			}
 			out = append(out, r.path)
@@ -2203,7 +2207,7 @@ func acNoLongerSubjects(c acClause, at [2]int) []string {
 		return out
 	}
 	for i, r := range before {
-		if i > 0 && !acSpanJoinRE.MatchString(c.Raw[before[i-1].end:r.start]) {
+		if i > 0 && !joined(before[i-1], r) {
 			return nil
 		}
 		out = append(out, r.path)
