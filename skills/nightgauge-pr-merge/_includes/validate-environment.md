@@ -124,7 +124,7 @@ if [ "$SKIP_VET" = "false" ] && [ -f "go.mod" ] && command -v go >/dev/null 2>&1
     echo "     grep -rn '<TypeName>' --include='*.go' <package_dir>/"
     echo "  2. Move all methods from the duplicate file into the canonical file"
     echo "  3. Delete the duplicate file"
-    echo "  4. Commit the consolidation: git add -A && git commit -m 'fix: consolidate duplicate <TypeName> declarations'"
+    echo "  4. Commit the consolidation: git add <files> && git commit -m 'fix: consolidate duplicate <TypeName> declarations'"
     echo ""
     echo "This usually happens when two concurrent issues created separate files"
     echo "for the same struct in the same package. One file should be canonical."

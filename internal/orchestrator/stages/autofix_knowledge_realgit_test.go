@@ -200,14 +200,30 @@ func TestAutoFixCommit_TrackedFileUnderIgnoredDirectory(t *testing.T) {
 	}
 }
 
-// A staging error must stop the loop: committing anyway could publish a
-// knowledge file that is still in the index.
-func TestAutoFixCommit_StagingFailureCommitsNothing(t *testing.T) {
-	// Fails one git subcommand and passes the rest through.
+// failGit puts a git on PATH that fails one subcommand and passes the rest
+// through. The returned func puts the real one back.
+func failGit(t *testing.T, sub string) (restore func()) {
+	t.Helper()
 	const failing = `#!/bin/sh
 for a in "$@"; do [ "$a" = %s ] && exit 128; done
 exec '%s' "$@"
 `
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	put(t, bin, "git", fmt.Sprintf(failing, sub, git))
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	return func() { t.Setenv("PATH", filepath.Dir(git)) }
+}
+
+// A staging error must stop the loop: committing anyway could publish a
+// knowledge file that is still in the index.
+func TestAutoFixCommit_StagingFailureCommitsNothing(t *testing.T) {
 	for name, shell := range autoFixShells(t) {
 		for _, sub := range []string{"reset", "ls-files", "add"} {
 			t.Run(name+"/"+sub, func(t *testing.T) {
@@ -217,18 +233,9 @@ exec '%s' "$@"
 				gittest.Run(t, repo, "add", autoFixPRD)
 				put(t, repo, "work.txt", "fixed\n")
 
-				git, err := exec.LookPath("git")
-				if err != nil {
-					t.Fatal(err)
-				}
-				bin := t.TempDir()
-				put(t, bin, "git", fmt.Sprintf(failing, sub, git))
-				if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("PATH", bin)
+				restore := failGit(t, sub)
 				out := runAutoFixCommit(t, shell, repo)
-				t.Setenv("PATH", filepath.Dir(git))
+				restore()
 
 				if !strings.Contains(out, "exit-reason=staging-failed") {
 					t.Errorf("staging failure not reported:\n%s", out)
