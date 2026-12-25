@@ -371,10 +371,21 @@ describe("Dashboard analytics memoization (#4001)", () => {
     d.historyDisplayCount = 20;
     d.state.history = [makeRun(2, 2.5), makeRun(1, 1.5)];
     d.state.startRun(42, "Test Issue", "feat/42");
+    // The refreshes await real imports and file reads, which fake timers do not
+    // drive, so wait for the refreshes themselves: on a loaded machine they
+    // outlast any number of advanced timers.
+    const refreshes = [
+      "refreshProjectBoardData",
+      "refreshHealthWidgetData",
+      "refreshModelRoutingMetrics",
+      "refreshCostSummary",
+      "refreshCostEstimate",
+      "refreshDiscoveryActivityData",
+    ].map((method) => vi.spyOn(d, method));
     dashboard.show();
     vi.advanceTimersByTime(200);
-    // Settle show()'s background refreshes and the renders they trigger:
-    // they legitimately replace widget data.
+    await Promise.all(refreshes.map((refresh) => refresh.mock.results[0].value));
+    // Settle the renders they trigger: they legitimately replace widget data.
     await vi.advanceTimersByTimeAsync(2000);
     fireTokenUsage();
     resolverCalls.multiplier = 0;

@@ -50,7 +50,8 @@ const (
 
 // clientVersionPattern is what may be sent as a version: the semver character
 // set, so a line break can never make net/http reject a request, in at most 64
-// characters. The extension applies the same rule (clientHeaders.ts).
+// characters. The extension (packages/nightgauge/src/platform/clientHeaders.ts)
+// and the SDK (packages/nightgauge-sdk/src/clientHeaders.ts) apply the same rule.
 var clientVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,64}$`)
 
 // clientVersion holds the version string every request carries. Empty until
@@ -67,9 +68,10 @@ func SetClientVersion(version string) {
 	clientVersion.Store(version)
 }
 
-// setClientHeaders puts the client version and kind on req, replacing any
-// value a caller set. It must run after every other header source.
-func setClientHeaders(req *http.Request) {
+// SetClientHeaders puts the client version and kind on req, replacing any
+// value a caller set. It must run after every other header source. Code that
+// sends platform requests outside this package's client calls it last.
+func SetClientHeaders(req *http.Request) {
 	version, ok := clientVersion.Load().(string)
 	if !ok {
 		version = fallbackClientVersion
@@ -86,7 +88,7 @@ type clientHeaderDoer struct {
 }
 
 func (d clientHeaderDoer) Do(req *http.Request) (*http.Response, error) {
-	setClientHeaders(req)
+	SetClientHeaders(req)
 	return d.next.Do(req)
 }
 
@@ -266,7 +268,7 @@ func (c *Client) newRequest(ctx context.Context, spec requestSpec) (*http.Reques
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	setClientHeaders(req)
+	SetClientHeaders(req)
 	return req, nil
 }
 

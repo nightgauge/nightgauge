@@ -22,13 +22,18 @@ on either.
 With cloud features off, the hosted service hears from this machine only when
 you act: signing in or out, activating a license, starting a trial, managing
 your subscription, opening a dashboard tab that shows your account's cloud data
-(Cost, Health, Runs, Trends, Compliance), or running
-`nightgauge pipeline backfill`. Each sends what that action needs: activating a
-license sends the key you entered with this machine's id, hostname and
-operating system; the backfill uploads the run history you point it at. Requests
-that go through the Go binary's platform client also carry its version
-(`X-Nightgauge-Client-Version`) and `cli` (`X-Nightgauge-Client-Kind`). There
-are no health checks, registrations or run data in the background.
+(Cost, Health, Runs, Trends, Compliance), or running `nightgauge pipeline
+backfill`, `nightgauge integration probe-platform` or, in a source checkout,
+`scripts/evaluate-models.ts --mode live --emit`. Each sends what that action
+needs: activating a license sends the key you entered with this machine's id,
+hostname and operating system; the backfill uploads the run history you point it
+at; the probe sends requests with no body to the platform's routes; the
+evaluation script uploads the whole evaluation run. Requests that go through the
+Go binary's platform client also carry its version
+(`X-Nightgauge-Client-Version`) and `cli` (`X-Nightgauge-Client-Kind`), as do
+the probe's. The evaluation upload carries the SDK's version and `sdk` in the
+same headers. There are no health checks, registrations or run data in the
+background.
 
 **Run telemetry**, everything under [What a run sends](#what-a-run-sends),
 also needs:
@@ -192,7 +197,9 @@ features themselves. The telemetry switches do not stop these;
   extension sends itself also carries two headers: its version
   (`X-Nightgauge-Client-Version`) and `vscode` (`X-Nightgauge-Client-Kind`).
   Every request the Go binary's platform client sends carries the same two
-  headers, with the binary's version and `cli`.
+  headers, with the binary's version and `cli`, and so does every request
+  `nightgauge integration probe-platform` sends. A model-eval upload carries
+  them with the SDK's version and `sdk`.
 - **Remote commands.** Each agent keeps a connection open for the commands the
   dashboard or the app sends it (start a run, cancel, change the throttle), and
   reads the throttle your workspace sets. The daemon reads it when it

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nightgauge/nightgauge/internal/platform"
 )
 
 func TestCategorize_StatusCodes(t *testing.T) {
@@ -255,6 +257,57 @@ func TestProbe_PerEntryAuthOverride(t *testing.T) {
 	}
 	if sawAuth != "" {
 		t.Errorf("Authorization header leaked to AuthModeNone endpoint: %q", sawAuth)
+	}
+}
+
+// TestProbe_ClientHeaders is not parallel: the client version is process-wide.
+func TestProbe_ClientHeaders(t *testing.T) {
+	platform.SetClientVersion("1.2.3")
+	t.Cleanup(func() { platform.SetClientVersion("dev") })
+
+	manifest := &EndpointManifest{
+		Version: 1,
+		Groups: map[string][]EndpointEntry{
+			"A": {{Method: "GET", Path: "/v1/a"}, {Method: "POST", Path: "/v1/b/:id"}},
+			"B": {{Method: "GET", Path: "/v1/c", AuthMode: AuthModeLicense}},
+		},
+	}
+	for _, token := range []string{"", "tok"} {
+		t.Run("token="+token, func(t *testing.T) {
+			// Probe sends its requests one at a time, so seen needs no lock.
+			seen := map[string]http.Header{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen[r.URL.Path] = r.Header.Clone()
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			defer srv.Close()
+
+			if _, err := Probe(context.Background(), &http.Client{Timeout: 2 * time.Second},
+				srv.URL, AuthModeJWT, token, manifest); err != nil {
+				t.Fatalf("Probe: %v", err)
+			}
+			if len(seen) != 3 {
+				t.Fatalf("server saw %d paths, want 3", len(seen))
+			}
+			for path, h := range seen {
+				if got := h.Values("X-Nightgauge-Client-Version"); !reflect.DeepEqual(got, []string{"1.2.3"}) {
+					t.Errorf("%s: client version = %q, want [1.2.3]", path, got)
+				}
+				if got := h.Values("X-Nightgauge-Client-Kind"); !reflect.DeepEqual(got, []string{"cli"}) {
+					t.Errorf("%s: client kind = %q, want [cli]", path, got)
+				}
+			}
+			wantJWT := ""
+			if token != "" {
+				wantJWT = "Bearer " + token
+			}
+			if got := seen["/v1/a"].Get("Authorization"); got != wantJWT {
+				t.Errorf("Authorization = %q, want %q", got, wantJWT)
+			}
+			if got := seen["/v1/c"].Get("X-License-Key"); got != token {
+				t.Errorf("X-License-Key = %q, want %q", got, token)
+			}
+		})
 	}
 }
 
