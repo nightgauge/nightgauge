@@ -67,6 +67,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **An auto-fix commit no longer publishes knowledge files the secret scan refused.**
+  In a repository that tracks its knowledge base, `pr-create` leaves knowledge files
+  uncommitted when gitleaks flags them, but the `pr-merge` auto-fix loop then staged the
+  whole tree and pushed them. It now leaves out everything under `.nightgauge/knowledge`,
+  and stops as an empty fix when nothing else changed (#4419).
 - **In a repository that tracks its knowledge base, a run now writes its knowledge in
   its own worktree.** Pickup, the `nightgauge knowledge` commands and the directory
   handed to each stage used the main checkout, where the files stayed untracked and
