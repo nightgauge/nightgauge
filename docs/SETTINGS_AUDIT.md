@@ -112,11 +112,11 @@ is displayed but not enforced.
 
 **Missing from UI (consumed at runtime):**
 
-| Setting                    | In Schema | Consumed | Consumer               |
-| -------------------------- | --------- | -------- | ---------------------- |
-| `pr.auto_fix_ci`           | YES       | YES      | `getPrCICheckConfig()` |
-| `pr.auto_fix_max_attempts` | YES       | YES      | `getPrCICheckConfig()` |
-| `pr.ci_check_timeout`      | YES       | YES      | `getPrCICheckConfig()` |
+| Setting                    | In Schema | Consumed | Consumer                               |
+| -------------------------- | --------- | -------- | -------------------------------------- |
+| `pr.auto_fix_ci`           | YES       | YES      | `getPrCICheckConfig()`                 |
+| `pr.auto_fix_max_attempts` | YES       | YES      | `getPrCICheckConfig()`                 |
+| `pr.ci_check_timeout`      | YES       | YES      | Go: `PRConfig.ResolveCICheckTimeout()` |
 
 **Issues Found:**
 
