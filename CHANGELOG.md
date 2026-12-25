@@ -67,6 +67,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A criterion that a Go symbol is unchanged is no longer unmet because a call to it
+  changed.** `pr-create` read any changed line holding the name as a change to the symbol.
+  For "`X` is unchanged" it now compares the Go definition of `X` before and after the
+  change: lines that only use `X` do not count, and an edited definition is unmet even when
+  the edited line does not hold the name. When several definitions share the name, that
+  needs all of them edited. Other wording, other languages and already merged
+  changes keep the line check (#4416).
 - **A stopped stage's work-in-progress commit no longer publishes unscanned knowledge
   files.** In a repository that tracks its knowledge base, the commit made at a budget
   stop included the issue's knowledge files and pushed them before `pr-create` had
