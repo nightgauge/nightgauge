@@ -910,7 +910,7 @@ they share one version.
 | Component | Build version source            | Example |
 | --------- | ------------------------------- | ------- |
 | Extension | Tag → `npm version`             | `0.2.0` |
-| SDK       | Tag → `npm version`             | `0.2.0` |
+| SDK       | `package.json`, never stamped   | `0.1.0` |
 | Go binary | Tag → `make build-cli VERSION=` | `0.2.0` |
 
 ### Version Rules

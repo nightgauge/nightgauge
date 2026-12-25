@@ -53,6 +53,10 @@ changelog, and the release workflow refuses a tag that does not.
   directly: `X-Nightgauge-Client-Version` carries the extension's version and
   `X-Nightgauge-Client-Kind` is `vscode`. Calls that go through the Go binary,
   normally including the online check, carry the binary's own (#4329, #4330).
+- `nightgauge integration probe-platform` and the SDK's `emitEvalRun` name
+  themselves on their platform requests too. The probe sends the binary's
+  version and `cli`; `emitEvalRun` sends the SDK's package version and `sdk`
+  (#4324).
 - The SDK's `AuditEventClient` takes an `extraHeaders` option: headers to send
   with each batch. They cannot replace `Authorization` or `Content-Type`
   (#4330).

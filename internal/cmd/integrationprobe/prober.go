@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nightgauge/nightgauge/internal/platform"
 )
 
 // placeholderRE matches `:identifier` path segments like `:id`, `:teamId`.
@@ -134,6 +136,7 @@ func probeOne(
 	if h, v := authHeader(effectiveAuth, token); h != "" {
 		req.Header.Set(h, v)
 	}
+	platform.SetClientHeaders(req)
 
 	start := time.Now()
 	resp, err := client.Do(req)

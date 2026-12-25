@@ -2381,9 +2381,10 @@ client that sent it, including the calls it proxies for the extension:
 | `X-Nightgauge-Client-Version` | The version `nightgauge --version` prints; `dev` if it is unusable |
 | `X-Nightgauge-Client-Kind`    | `cli`                                                              |
 
-`setClientHeaders` in `internal/platform/request.go` sets both, for hand-written
+`SetClientHeaders` in `internal/platform/request.go` sets both, for hand-written
 requests and for the generated OpenAPI client, after any headers the caller set,
-so a caller cannot replace them. The root command supplies the version once at
+so a caller cannot replace them. `nightgauge integration probe-platform` builds
+its own requests and calls it too. The root command supplies the version once at
 startup. A development build sends the module version Go stamped into it, or
 `dev+<revision>` or `dev` when Go stamped none.
 
@@ -2400,6 +2401,15 @@ headers from `packages/nightgauge/src/platform/clientHeaders.ts`:
 Only requests to the platform API use the helper, never those to a notification
 service such as Slack, Discord or Mattermost. The online check normally goes
 through the Go binary, so it carries the binary's values instead.
+
+The SDK's `emitEvalRun`, which uploads a model-eval run, sends the same two
+headers from `packages/nightgauge-sdk/src/clientHeaders.ts`:
+
+| Header                        | Value                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `X-Nightgauge-Client-Version` | The SDK's own `package.json` version, which releases do not stamp; `dev` if it is unusable |
+| `X-Nightgauge-Client-Kind`    | `sdk`                                                                                      |
+
 See
 [CONFIGURATION.md](./CONFIGURATION.md#platform-configuration) for the full
 schema and [GO_ARCHITECTURE.md](./GO_ARCHITECTURE.md) for the Go module design.
