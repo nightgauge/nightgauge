@@ -1,6 +1,10 @@
 package stages
 
-import "testing"
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 // #4431: "no longer uses" a span that is not one command word and flags is
 // judged by what the named file holds, never by what the diff adds.
@@ -43,26 +47,15 @@ func TestVerifyACAgainstDiff_Issue4431NoLongerUses(t *testing.T) {
 		{"declaration is not a use", "`src/a.go` no longer calls `foo()`",
 			map[string]string{"src/a.go": "func foo(x int)\nfoo()\n"}, map[string]string{"src/a.go": "func foo(x int)\n"}, "", ""},
 		{"a test asserts it, still there", "A test asserts that " + uses, held, edited, ACUnmet, "scripts/a.sh:2"},
-		// These shapes get no decision, and the added text does not give one.
 		{"glob", "`scripts/*.sh` no longer uses `git add -A`", held, two("a\n", add), "", ""},
-		{"glob beside a file that holds it", "`scripts/*.sh` and `scripts/a.sh` no longer use `git add -A`", held, edited, "", ""},
+		{"glob beside a file that holds it", "`scripts/*.sh` and `scripts/a.sh` no longer use `git add -A`", held, edited, ACUnmet, "scripts/a.sh:2"},
 		{"blank span", "`scripts/a.sh` no longer uses ` `", held, edited, "", ""},
-		{"path first in the list, added elsewhere", "`scripts/a.sh` no longer uses `scripts/old.sh` or `git add -A`",
-			script4357("scripts/old.sh\n" + add), two("a\n", add), "", ""},
-		{"path first in the list, removed", "`scripts/a.sh` no longer uses `scripts/old.sh` or `git add -A`",
-			script4357("scripts/old.sh\n" + add), gone, "", ""},
 		{"bold phrase, removed", "`scripts/a.sh` **no longer uses** `git add -A`", held, gone, "", ""},
 		{"bold phrase, added elsewhere", "`scripts/a.sh` **no longer** uses `git add -A`", held, two("a\n", add), "", ""},
 		{"bold phrase, still there", "`scripts/a.sh` **no longer uses** `git add -A`", held, edited, ACUnmet, "scripts/a.sh:2"},
-		{"qualifier, removed", "`scripts/a.sh` no longer uses a blanket `git add -A`", held, gone, "", ""},
-		{"qualifier, added elsewhere", "`scripts/a.sh` no longer uses a blanket `git add -A`", held, two("a\n", add), "", ""},
-		{"adverb, removed", "`scripts/a.sh` no longer directly calls `git add -A`", held, gone, "", ""},
-		{"adverb, added elsewhere", "`scripts/a.sh` no longer directly calls `git add -A`", held, two("a\n", add), "", ""},
 		// A span the phrase does not govern is still judged by the presence rules.
 		{"not governed, added", "`scripts/a.sh` no longer runs twice and logs `newFlag`", held, script4357("a\nnewFlag\n"), ACMet, "newFlag"},
 		{"not governed, absent", "`scripts/a.sh` no longer runs twice and logs `newFlag`", held, gone, ACUnmet, "newFlag"},
-		{"joined qualifiers, removed", "`scripts/a.sh` no longer uses the old and unsafe `git add -A`", held, gone, "", ""},
-		{"comma qualifiers, added elsewhere", "`scripts/a.sh` no longer uses the unscoped, repository-wide `git add -A`", held, two("a\n", add), "", ""},
 		{"part of a longer word", "`scripts/a.sh` no longer runs `sed`", held, script4357("# used\nsed-x\n"), "", ""},
 		{"whole word", "`scripts/a.sh` no longer runs `sed`", held, script4357("used\n/usr/bin/sed x\n"), ACUnmet, "scripts/a.sh:2"},
 		{"longer flag", "`scripts/a.sh` no longer uses `git add -A`", held, script4357("git add -All\n"), "", ""},
@@ -89,4 +82,178 @@ func TestVerifyACAgainstDiff_Issue4431NoLongerUses(t *testing.T) {
 		)
 	}
 	run4357(t, cases)
+}
+
+// #4431: every wording of the phrase, and every place its subject or section can
+// stand, gives the same three answers: unmet while the file holds the span, else
+// no decision, whatever another file adds.
+func TestVerifyACAgainstDiff_Issue4431Wordings(t *testing.T) {
+	const (
+		a, b = "scripts/a.sh", "scripts/b.sh"
+		add  = "git add -A\n"
+		body = "a\nnewFlag\n"
+	)
+	base := map[string]string{a: "a\n" + add, b: "a\n"}
+	var cases []case4357
+	for _, crit := range []string{
+		"`scripts/a.sh` no longer uses or calls `git add -A`",
+		"`scripts/a.sh` no longer uses, calls, or runs `git add -A`",
+		"`scripts/a.sh` no longer uses: `git add -A`",
+		"`scripts/a.sh` no longer uses (`git add -A`)",
+		"`scripts/a.sh` no longer uses the staging command (`git add -A`)",
+		"`scripts/a.sh` is no longer using `git add -A`",
+		"`scripts/a.sh` no longer uses \"`git add -A`\"",
+		"`scripts/a.sh` no longer uses `git add -A` and does not contain `foo`",
+		"`scripts/a.sh` does not contain `foo` and no longer uses `git add -A`",
+		"`scripts/a.sh` no longer uses a blanket `git add -A`",
+		"`scripts/a.sh` no longer uses commands such as `git add -A`",
+		"`scripts/a.sh` no longer uses blanket commands (e.g. `git add -A`)",
+		"`scripts/a.sh` no longer uses staging commands, for example `git add -A`",
+		"`scripts/a.sh` documents `newFlag` and no longer uses `git add -A`",
+		"`scripts/a.sh` will no longer be using `git add -A`",
+		"`scripts/a.sh` no longer uses `git add -A`, `newFlag` is logged",
+		"`scripts/a.sh` no longer uses `git add -A` and `newFlag` is logged",
+		"`scripts/a.sh` no longer uses `git commit -a`, `git add -A` and `foo`",
+		"A test asserts that `scripts/a.sh` no longer uses `git add -A`",
+		"`scripts/a.sh` no longer uses the old and unsafe `git add -A`",
+		"`scripts/a.sh` no longer uses the unscoped, repository-wide `git add -A`",
+		"`scripts/a.sh` no longer uses either `git add -A` or `git commit -a`",
+		"`scripts/a.sh` no longer uses both `git commit -a` and `git add -A`",
+		"`scripts/a.sh` no longer uses `git commit -a` nor `git add -A`",
+		"`scripts/a.sh` no longer uses temporary files or `git add -A`",
+		"`scripts/a.sh` no longer uses `scripts/old.sh` or `git add -A`",
+		"`scripts/a.sh` no longer uses `git add -A` or `scripts/old.sh`",
+		"`scripts/*.sh` and `scripts/a.sh` no longer use `git add -A`",
+		"`scripts/a.sh` and `scripts/*.sh` no longer use `git add -A`",
+		"`scripts/a.sh` logs `newFlag` and no longer uses `git add -A`",
+		"`scripts/a.sh` exits 1 and no longer uses `git add -A`",
+		"`scripts/a.sh` exits 1, and no longer uses `git add -A`",
+		"`scripts/a.sh` keeps `a` and no longer uses `git add -A`",
+		"`scripts/a.sh` calls `scripts/b.sh` and no longer uses `git add -A`",
+		"`scripts/a.sh` no longer uses `foo bar` and no longer uses `git add -A`",
+		"The pipeline no longer uses (`git add -A`) in the file `scripts/a.sh`",
+	} {
+		cases = append(cases,
+			case4357{crit + ": held", crit, base, script4357(body + add), ACUnmet, "`git add -A` still present at `scripts/a.sh:3`"},
+			case4357{crit + ": gone", crit, base, script4357(body), "", ""},
+			case4357{crit + ": added elsewhere", crit, base, map[string]string{a: body, b: add}, "", ""},
+		)
+	}
+	// No verdict in any state: the phrase, its object or its subject is unclear.
+	for _, crit := range []string{
+		"`scripts/a.sh` no longer directly calls `git add -A`",
+		"`scripts/a.sh` no longer ever uses `git add -A`",
+		"`scripts/a.sh` no longer uses the output of `git add -A`",
+		"`scripts/a.sh` no longer runs the check and logs `git add -A`",
+		"`scripts/a.sh` no longer uses temporary files: it logs `git add -A`",
+		"`scripts/*.sh` no longer uses `git add -A`",
+		"`scripts/a.sh` no longer runs `git add -A` or `unzip -d`",
+		"`scripts/a.sh` exits 1 and the pipeline no longer uses `git add -A`",
+		"The pipeline calls `scripts/a.sh` and no longer uses `git add -A`",
+		"`scripts/a.sh` says the pipeline no longer uses `git add -A`",
+		"`scripts/a.sh` no longer uses a command that stages everything (`git add -A`)",
+		"`scripts/a.sh` no longer uses commands that stage files and caches (`git add -A`)",
+		"`scripts/a.sh` no longer uses the staging command for all files, `git add -A`",
+		"`scripts/a.sh` no longer calls out to `git add -A`",
+		"`scripts/a.sh` no longer uses temp files, using `git add -A` instead",
+		"`scripts/a.sh` no longer uses temp files, only `git add -A`",
+		"`scripts/a.sh` no longer uses the cache, only `git add -A`",
+		"`scripts/a.sh` no longer uses the cache → `git add -A`",
+		"`scripts/a.sh` no longer uses temp files and instead `git add -A`",
+		"When `scripts/a.sh` no longer uses temp files, `git add -A` is logged",
+		"`scripts/a.sh` no longer uses temp files (`git add -A` replaces them)",
+		"`scripts/a.sh` no longer uses temp files - `git add -A` replaces them",
+		"`scripts/a.sh` documents that the pipeline no longer uses `git add -A`",
+		"`scripts/a.sh` has a comment stating: the pipeline no longer uses `git add -A`",
+		"`scripts/a.sh` exits 1 because the pipeline no longer uses `git add -A`",
+		"`scripts/a.sh` exits 1 while the stage logs and no longer uses `git add -A`",
+		"`scripts/a.sh` and `scripts/b.sh` no longer use the cache and log `git add -A`",
+	} {
+		cases = append(cases,
+			case4357{crit + ": held", crit, base, script4357(body + add), "", ""},
+			case4357{crit + ": gone", crit, base, script4357(body), "", ""},
+			case4357{crit + ": added elsewhere", crit, base, map[string]string{a: body, b: add}, "", ""},
+		)
+	}
+	const calls = "`scripts/a.sh` no longer calls `scripts/old.sh`"
+	old := script4357("a\nscripts/old.sh\n")
+	const page, setup = "docs/a.md", "`docs/a.md` no longer uses `git add -A` under `## Setup`"
+	doc := func(setup, other string) map[string]string {
+		return map[string]string{page: "## Setup\n\n" + setup + "\n## Other\n\n" + other}
+	}
+	run4357(t, append(cases,
+		case4357{"path object, held", calls, old, script4357("b\nscripts/old.sh\n"), ACUnmet, "`scripts/old.sh` still present at `scripts/a.sh:2`"},
+		case4357{"path object, gone", calls, old, script4357("a\n"), "", ""},
+		case4357{"path object, added elsewhere", calls, old, map[string]string{a: "a\n", b: "scripts/old.sh\n"}, "", ""},
+		case4357{"heading, held", setup, doc(add, "a\n"), doc("b\n"+add, "a\n"), ACUnmet, "docs/a.md:4"},
+		case4357{"heading, held under another only", setup, doc(add, add), doc("b\n", add), "", ""},
+		case4357{"heading, added elsewhere", setup, doc(add, "a\n"), map[string]string{page: doc("b\n", "a\n")[page], b: add}, "", ""},
+		case4357{"heading, file reports it", "`docs/a.md` has a section `## Setup` that says the pipeline no longer uses `git add -A`",
+			doc("a\n", "a\n"), doc("The pipeline no longer uses `git add -A`.\n", "a\n"), "", ""},
+		case4357{"heading added, held", "`docs/a.md` adds `## New` and no longer uses `git add -A`", doc(add, "a\n"),
+			map[string]string{page: doc(add, "a\n")[page] + "\n## New\n\nb\n"}, ACUnmet, "docs/a.md:3"},
+		case4357{"command and flags, new wording", "`scripts/a.sh` is no longer using `unzip -d`",
+			script4357("a\n" + loose4357), script4357("a\n"), ACMet, "removed"},
+		case4357{"later path in an or list", "`scripts/a.sh` no longer uses `git add -A` or `scripts/old.sh`", old,
+			script4357("b\nscripts/old.sh\n"), ACUnmet, "`scripts/old.sh` still present"},
+		case4357{"path after a comma opens a new part", "`scripts/a.sh` no longer uses `git add -A`, `scripts/old.sh`", old,
+			script4357("b\nscripts/old.sh\n"), "", ""},
+		case4357{"helper is not the subject", "The pipeline no longer uses `git add -A` and calls `scripts/b.sh` instead", base,
+			map[string]string{a: "a\n", b: add}, "", ""},
+		case4357{"helper after the named file", "The pipeline no longer uses `git add -A` in `scripts/a.sh` and calls `scripts/b.sh`", base,
+			map[string]string{a: "a\n", b: add}, "", ""},
+		case4357{"two heading levels", "`docs/a.md` no longer uses `git add -A` under `## Setup` and `### Sub`", doc(add, "a\n"),
+			doc(add+"\n### Sub\n\nb\n", "a\n"), "", ""},
+		case4357{"two heading levels, held", "`docs/a.md` no longer uses `git add -A` under `## Setup` and `### Sub`", doc(add, "a\n"),
+			doc("b\n\n### Sub\n\n"+add, "a\n"), ACUnmet, "docs/a.md:7"},
+		case4357{"heading in a fence", setup, doc(add, "a\n"), doc("```\n## Other\n```\n"+add, "a\n"), ACUnmet, "docs/a.md:6"},
+		// Text the phrase does not govern, still judged by the presence rules.
+		case4357{"new part after and", "`scripts/a.sh` no longer uses temp files and `newFlag` is logged", base, script4357(body), ACMet, "newFlag"},
+		case4357{"condition before the span", "`scripts/a.sh` no longer runs when `newFlag` is set", base, script4357(body), ACMet, "newFlag"},
+		case4357{"next sentence", "`scripts/a.sh` no longer uses temp files. It logs `newFlag`", base, script4357(body), ACMet, "newFlag"},
+		case4357{"phrase in a code span", "`scripts/a.sh` logs `no longer uses x` and `newFlag`", base,
+			script4357("no longer uses x\nnewFlag\n"), ACMet, "newFlag"},
+		case4357{"names a test", "`TestFoo` asserts `scripts/a.sh` no longer uses `git add -A`", base, script4357(body + add), ACUnmet, "`TestFoo` is not defined"},
+		// Malformed text must not panic or bind anything.
+		case4357{"ends after the phrase", "`scripts/a.sh` no longer uses", base, script4357(body), "", ""},
+		case4357{"unclosed backtick", "`scripts/a.sh` no longer uses `git add -A", base, script4357(body + add), "", ""},
+		case4357{"empty span", "`scripts/a.sh` no longer uses ``", base, script4357(body + add), "", ""},
+	))
+}
+
+// #4431: a phrase inside quotation marks is quoted text, not a claim.
+func TestVerifyACAgainstDiff_Issue4431Quoted(t *testing.T) {
+	const add = "git add -A\n"
+	dir := repo3042(t, script4357("a\n"+add))
+	writeFile(t, dir, "scripts/a.sh", "b\n"+add)
+	got, _ := VerifyACAgainstDiff("`scripts/a.sh` drops the comment \"no longer uses `git add -A`\"", nil, collect(t, dir), ACTestState{})
+	if strings.Contains(got.Evidence, "still present") {
+		t.Errorf("quoted phrase judged as a claim: %+v", got)
+	}
+}
+
+// #4431: a bare name that several diffed files share names none of them, nor an
+// unchanged file of that name in the root.
+func TestVerifyACAgainstDiff_Issue4431AmbiguousName(t *testing.T) {
+	const add, crit = "git add -A\n", "`a.sh` no longer uses `git add -A`"
+	base := map[string]string{"x/a.sh": add, "y/a.sh": add}
+	change := map[string]string{"x/a.sh": "b\n" + add, "y/a.sh": "a\n"}
+	run4357(t, []case4357{
+		{"shared name", crit, base, change, "", ""},
+		{"shared with a root file", crit, map[string]string{"a.sh": add, "x/a.sh": add, "y/a.sh": add}, change, "", ""},
+	})
+}
+
+// #4431: a criterion cannot make the judge read a file outside the worktree.
+func TestACDiffLines_StaysInWorktree(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "secret.json", "x\n")
+	writeFile(t, root, "repo/a.json", "x\n")
+	d := &ACDiff{Workdir: filepath.Join(root, "repo")}
+	if _, ok := d.lines("../secret.json"); ok {
+		t.Error("read a file outside the worktree")
+	}
+	if _, ok := d.lines("a.json"); !ok {
+		t.Error("did not read a file in the worktree")
+	}
 }
