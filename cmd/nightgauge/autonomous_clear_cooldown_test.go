@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nightgauge/nightgauge/internal/ipc"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 )
@@ -97,5 +99,55 @@ func TestOrchestratorClearQuotaCooldownOfflineReportsPrevious(t *testing.T) {
 	cleared, prev, found, err := orchestrator.ClearQuotaCooldownOffline(root)
 	if err != nil || !cleared || !found || prev != testCooldownUntil {
 		t.Fatalf("ClearQuotaCooldownOffline = (%v, %q, %v, %v), want (true, %q, true, nil)", cleared, prev, found, err, testCooldownUntil)
+	}
+}
+
+// TestAutonomousStatusNamesTheReposRunningOnTheStoredKey: during a plan pause
+// the status names the repositories the stored key keeps running (#4387), from
+// the state file and from the live daemon. An elapsed pause prints nothing.
+func TestAutonomousStatusNamesTheReposRunningOnTheStoredKey(t *testing.T) {
+	paused := orchestrator.AutonomousState{
+		Status:                    "stopped",
+		QuotaCooldownUntil:        testCooldownUntil,
+		QuotaCooldownReason:       "plan limit",
+		QuotaCooldownCoveredRepos: []string{"acme/api", "acme/web"},
+	}
+	const pauseLine, coveredLine = "Dispatch paused until " + testCooldownUntil + ": plan limit", "Running on the stored key: acme/api, acme/web"
+
+	root := layouttest.Repo(t)
+	writeAutonomousState(t, root, paused)
+	out := runAutonomousStatus(t, root)
+	if !strings.Contains(out, pauseLine) || !strings.Contains(out, coveredLine) {
+		t.Errorf("state-file status lacks the pause or the covered repositories:\n%s", out)
+	}
+
+	live := daemonWorkspace(t)
+	writeAutonomousState(t, live, paused)
+	startStatusDaemon(t, live)
+	out = runAutonomousStatus(t, live)
+	if !strings.Contains(out, "Source: live daemon") || !strings.Contains(out, pauseLine) || !strings.Contains(out, coveredLine) {
+		t.Errorf("live status lacks the pause or the covered repositories:\n%s", out)
+	}
+	got := liveStatusJSON(t, live)
+	if repos, _ := got["quotaCooldownCoveredRepos"].([]any); len(repos) != 2 || got["quotaCooldownUntil"] != testCooldownUntil || got["quotaCooldownReason"] != "plan limit" {
+		t.Errorf("live JSON = %v, want the pause and both repositories", got)
+	}
+
+	none := liveAutonomousStatusJSON(orchestrator.AutonomousState{}, ipc.RunningPipelinesResult{}, true)
+	if repos, ok := none["quotaCooldownCoveredRepos"].([]string); !ok || repos == nil {
+		t.Errorf("covered repositories = %#v, want an empty list, never null", none["quotaCooldownCoveredRepos"])
+	}
+
+	var buf bytes.Buffer
+	paused.QuotaCooldownCoveredRepos = nil
+	printQuotaCooldown(&buf, &paused, time.Now())
+	if s := buf.String(); !strings.Contains(s, pauseLine) || strings.Contains(s, "stored key") {
+		t.Errorf("uncovered pause prints %q", s)
+	}
+	buf.Reset()
+	paused.QuotaCooldownUntil = "2020-01-01T00:00:00Z"
+	printQuotaCooldown(&buf, &paused, time.Now())
+	if buf.Len() != 0 {
+		t.Errorf("elapsed pause prints %q", buf.String())
 	}
 }

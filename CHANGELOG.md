@@ -32,6 +32,14 @@ changelog, and the release workflow refuses a tag that does not.
   refused: the card stays open and says to run `nightgauge attention resolve` on
   that machine. The dashboard can still answer wait, use the subscription or
   halt, and the extension and the command line can give every answer (#4388).
+- **A stored provider key keeps autonomous mode working through a plan limit.**
+  After an account-wide plan rejection, autonomous mode still pauses new dispatch
+  until the plan resets, but no longer in repositories whose Claude stages would
+  all run on the stored key: with `on_plan_exhausted: use_key`, or after you
+  answer the card with "Use the stored key". The key is checked again before each
+  dispatch, so a spent or expired key ends it. Pauses with any other cause are
+  unchanged. `nightgauge autonomous status` now shows the pause and names the
+  repositories that keep running (#4387).
 - The model registry can declare a second rate card for long prompts, and
   Claude Haiku 5.5 declares one: a request over 100,000 prompt tokens is priced
   at $0.50 input and $2.50 output per million tokens. The SDK gains

@@ -18,6 +18,9 @@ and this project adheres to
   card to choose the funding source once the plan limit is reached or the key is
   spent. A run that reaches a held stage is shown as deferred, not failed
   (#4245).
+- While a stored provider key keeps some repositories running through a plan
+  limit, the status bar shows autonomous mode as running instead of in cooldown,
+  and the start prompt names those repositories (#4387).
 
 ### Fixed
 

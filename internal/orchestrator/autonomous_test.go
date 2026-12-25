@@ -4709,7 +4709,7 @@ func TestApplyQuotaCooldownLocked_NeverShortens(t *testing.T) {
 	as.state.QuotaCooldownUntil = farFuture
 	near := time.Now().Add(1 * time.Hour).Unix()
 	failureText := fmt.Sprintf("resetsAt=%d", near)
-	as.applyQuotaCooldownLocked("rate-limit-quota-exhausted", "R#1", failureText)
+	as.applyQuotaCooldownLocked("rate-limit-quota-exhausted", "R#1", failureText, true)
 	if got := as.state.QuotaCooldownUntil; got != farFuture {
 		t.Errorf("cooldown shortened from %s to %s", farFuture, got)
 	}

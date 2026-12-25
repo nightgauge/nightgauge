@@ -541,6 +541,16 @@ type AutonomousState struct {
 	// $2-14 of front-loaded cache_creation tokens per dead session.
 	QuotaCooldownUntil  string `json:"quotaCooldownUntil,omitempty"`
 	QuotaCooldownReason string `json:"quotaCooldownReason,omitempty"`
+	// PlanPauseUntil and FirmCooldownUntil record what holds QuotaCooldownUntil,
+	// which stays the later of the two (#4387). The first is the deadline of a
+	// subscription-plan rejection, which a stored key can lift for the
+	// repositories it covers. The second is the latest deadline of any other
+	// cause, which nothing lifts. A cooldown with neither is not lifted.
+	PlanPauseUntil    string `json:"planPauseUntil,omitempty"`
+	FirmCooldownUntil string `json:"firmCooldownUntil,omitempty"`
+	// QuotaCooldownCoveredRepos names the repositories that keep dispatching on
+	// the stored key while the plan pause holds the others, sorted.
+	QuotaCooldownCoveredRepos []string `json:"quotaCooldownCoveredRepos,omitempty"`
 
 	// PendingRetries lists issues that failed and are waiting out a backoff
 	// before re-dispatch, newest deadline last. Projected from the scheduler's
@@ -888,21 +898,13 @@ func computeQuotaCooldownUntil(failureText string, now time.Time) time.Time {
 //
 // The cooldown is the LATER of the existing cooldown (if any) and the new
 // computed value — multiple concurrent failures all reporting the same
-// resetsAt should not shorten the cooldown.
+// resetsAt should not shorten the cooldown. planCause says the subscription
+// plan rejected the stage, so a stored key may lift the cooldown for the
+// repositories it covers (#4387).
 //
 // Issue #3431.
-func (as *AutonomousScheduler) applyQuotaCooldownLocked(label, key, failureText string) {
-	now := time.Now()
-	until := computeQuotaCooldownUntil(failureText, now)
-
-	// Honor the longer of any existing cooldown and the new value.
-	if existing, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil {
-		if existing.After(until) {
-			until = existing
-		}
-	}
-
-	as.state.QuotaCooldownUntil = until.UTC().Format(time.RFC3339)
+func (as *AutonomousScheduler) applyQuotaCooldownLocked(label, key, failureText string, planCause bool) {
+	until := as.extendCooldownLocked(computeQuotaCooldownUntil(failureText, time.Now()), planCause)
 	as.state.QuotaCooldownReason = fmt.Sprintf(
 		"%s (Anthropic API quota exhausted; first observed via %s) — dispatch suspended until %s",
 		label, key, until.UTC().Format(time.RFC3339))
@@ -933,12 +935,7 @@ func (as *AutonomousScheduler) applyGitHubQuotaCooldownLocked(resetAt time.Time,
 	if max := now.Add(time.Hour); until.After(max) {
 		until = max
 	}
-	if existing, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil {
-		if existing.After(until) {
-			until = existing
-		}
-	}
-	as.state.QuotaCooldownUntil = until.UTC().Format(time.RFC3339)
+	until = as.extendCooldownLocked(until, false)
 	as.state.QuotaCooldownReason = fmt.Sprintf(
 		"GitHub API quota low (%s) — dispatch suspended until %s",
 		detail, until.UTC().Format(time.RFC3339))
@@ -956,20 +953,88 @@ func (as *AutonomousScheduler) quotaCooldownActiveLocked() (bool, time.Time) {
 	deadline, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil)
 	if err != nil {
 		// Malformed — clear it so we don't re-fail every cycle.
-		as.state.QuotaCooldownUntil = ""
-		as.state.QuotaCooldownReason = ""
+		as.clearCooldownLocked()
 		return false, time.Time{}
 	}
 	if !time.Now().Before(deadline) {
 		// Expired — clear it. Next runCycle resumes dispatching.
-		as.state.QuotaCooldownUntil = ""
-		as.state.QuotaCooldownReason = ""
+		as.clearCooldownLocked()
 		log.Printf("autonomous: quota cooldown expired at %s, dispatching resumes",
 			deadline.UTC().Format(time.RFC3339))
 		return false, time.Time{}
 	}
 	return true, deadline
 }
+
+// extendCooldownLocked moves the shared dispatch cooldown to until, never
+// earlier, records which kind of cause asked for it, and returns the deadline
+// in force. Caller must hold as.mu.
+func (as *AutonomousScheduler) extendCooldownLocked(until time.Time, planCause bool) time.Time {
+	st := as.state
+	if st.PlanPauseUntil == "" && st.FirmCooldownUntil == "" {
+		// A cooldown an older binary recorded names no cause, so no key lifts it.
+		st.FirmCooldownUntil = st.QuotaCooldownUntil
+	}
+	own := &st.FirmCooldownUntil
+	if planCause {
+		own = &st.PlanPauseUntil
+	}
+	*own = laterDeadline(*own, until).UTC().Format(time.RFC3339)
+	effective := laterDeadline(st.QuotaCooldownUntil, until)
+	st.QuotaCooldownUntil = effective.UTC().Format(time.RFC3339)
+	return effective
+}
+
+func laterDeadline(existing string, until time.Time) time.Time {
+	if t, err := time.Parse(time.RFC3339, existing); err == nil && t.After(until) {
+		return t
+	}
+	return until
+}
+
+// clearCooldownLocked drops the cooldown with every field that describes it.
+// Caller must hold as.mu.
+func (as *AutonomousScheduler) clearCooldownLocked() {
+	as.state.QuotaCooldownUntil = ""
+	as.state.QuotaCooldownReason = ""
+	as.state.PlanPauseUntil = ""
+	as.state.FirmCooldownUntil = ""
+	as.state.QuotaCooldownCoveredRepos = nil
+}
+
+// runsLocally reports whether dispatched runs execute on this machine, where the
+// stored key can fund them.
+func (as *AutonomousScheduler) runsLocally() bool {
+	if as.dispatcher == nil {
+		return true
+	}
+	_, local := as.dispatcher.(*LocalDispatcher)
+	return local
+}
+
+// planPauseLiftableLocked reports whether a plan rejection is the only thing
+// that holds the active cooldown. A field that does not parse is not proof of
+// that. It is never so for runs another host executes, such as the cloud's: they
+// do not pass this machine's key gate. Caller must hold as.mu.
+func (as *AutonomousScheduler) planPauseLiftableLocked() bool {
+	if !as.runsLocally() {
+		return false
+	}
+	now := time.Now()
+	plan, err := time.Parse(time.RFC3339, as.state.PlanPauseUntil)
+	if err != nil || !now.Before(plan) {
+		return false
+	}
+	if as.state.FirmCooldownUntil == "" {
+		return true
+	}
+	firm, err := time.Parse(time.RFC3339, as.state.FirmCooldownUntil)
+	return err == nil && !now.Before(firm)
+}
+
+// rejectionQuotaCooldown is the LastRejectionReasons key, always 1, of a cycle
+// that dispatched nothing because of the cooldown. The extension reads it.
+const rejectionQuotaCooldown = "quota-cooldown"
 
 // graphIncompleteThreshold is the fraction of dropped board items above which
 // the scheduler logs a WARNING that its scheduling decisions may be incorrect.
@@ -2310,9 +2375,15 @@ func (as *AutonomousScheduler) NotifyComplete(repo string, issueNumber int, succ
 	if !success && terminalFailureKind == TerminalKindProviderBilling {
 		providerKey = as.persistedProviderKey(repo, issueNumber)
 	}
+	// Likewise a quota rejection: only the run record says whether the plan or
+	// a key was rejected (#4387).
+	offPlan := false
+	if !success && terminalFailureKind == TerminalKindRateLimitQuotaExhausted {
+		offPlan = quotaOffPlan(as.persistedRun(repo, issueNumber))
+	}
 	as.completeRun(repo, issueNumber, runCompletion{
 		Success: success, ConflictRestart: conflictRestart, TerminalKind: terminalFailureKind,
-		FailureDetail: failureDetail, PartialNoOp: partialNoOp, ProviderKey: providerKey,
+		FailureDetail: failureDetail, PartialNoOp: partialNoOp, ProviderKey: providerKey, QuotaOffPlan: offPlan,
 	})
 }
 
@@ -2324,6 +2395,17 @@ func (as *AutonomousScheduler) persistedProviderKey(repo string, issue int) comp
 	if as.persistedProviderKeyOverride != nil {
 		return as.persistedProviderKeyOverride(repo, issue)
 	}
+	rs := as.persistedRun(repo, issue)
+	if rs == nil {
+		return completionProviderKey{}
+	}
+	return providerKeyForCompletion(rs, false, TerminalKindProviderBilling)
+}
+
+// persistedRun is the newest persisted runtime snapshot of repo's issue, nil
+// when there is none or it cannot be read. The caller then takes the wider
+// pause.
+func (as *AutonomousScheduler) persistedRun(repo string, issue int) *state.RuntimeState {
 	root := as.workspaceRoot
 	if as.scheduler != nil {
 		if r := as.scheduler.runRoot(repo); r != "" {
@@ -2331,19 +2413,19 @@ func (as *AutonomousScheduler) persistedProviderKey(repo string, issue int) comp
 		}
 	}
 	if root == "" {
-		return completionProviderKey{}
+		return nil
 	}
 	stateDir, err := layout.PipelineStateDir(root)
 	if err != nil {
-		log.Printf("autonomous: %s#%d provider key unknown, billing pause stays fleet-wide: %v", repo, issue, err)
-		return completionProviderKey{}
+		log.Printf("autonomous: %s#%d funding source unknown, the pause stays fleet-wide: %v", repo, issue, err)
+		return nil
 	}
 	rs, err := state.PickPersistedStateForRepoIssue(stateDir, repo, issue)
 	if err != nil || rs == nil {
-		log.Printf("autonomous: %s#%d provider key unknown, billing pause stays fleet-wide: %v", repo, issue, err)
-		return completionProviderKey{}
+		log.Printf("autonomous: %s#%d funding source unknown, the pause stays fleet-wide: %v", repo, issue, err)
+		return nil
 	}
-	return providerKeyForCompletion(rs, false, TerminalKindProviderBilling)
+	return rs
 }
 
 // gateNotifyTerminalKind applies the host-sleep verdict gate to a kind that
@@ -3216,7 +3298,8 @@ func (as *AutonomousScheduler) onRunPipelineComplete(repo string, issue int, run
 	as.completeRun(repo, issue, runCompletion{
 		Success: success, TerminalKind: terminalKind, FailureDetail: failureDetail,
 		Merged: merged, PartialNoOp: partialNoOp,
-		ProviderKey: providerKeyForCompletion(runtime, success, terminalKind),
+		ProviderKey:  providerKeyForCompletion(runtime, success, terminalKind),
+		QuotaOffPlan: !success && terminalKind == TerminalKindRateLimitQuotaExhausted && quotaOffPlan(runtime),
 	})
 	if !success && !merged {
 		as.recordTransientRunPR(repo, issue, runtime, terminalKind)
@@ -3535,8 +3618,14 @@ func (as *AutonomousScheduler) pauseRepoLocked(repo, reason, triggeredBy string,
 	// force. The cooldown auto-clears; a halt waits for a human. Scoping the
 	// halt to a repo does not make it correct to strand that repo over an
 	// upstream quota miss.
+	//
+	// A repository the stored key covers is still dispatching (#4387), so its
+	// own failures halt it as they do outside a cooldown.
 	if triggeredBy == haltTagSlotFailure && as.state.QuotaCooldownUntil != "" {
-		if until, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil && time.Now().UTC().Before(until) {
+		kind := as.latestFailureKindLocked(repo, issue)
+		dispatching := as.planPauseLiftableLocked() && as.coveredInPauseLocked(repo) &&
+			kind != TerminalKindRateLimitQuotaExhausted && kind != TerminalKindStreamIdleTimeout
+		if until, err := time.Parse(time.RFC3339, as.state.QuotaCooldownUntil); err == nil && time.Now().UTC().Before(until) && !dispatching {
 			log.Printf("autonomous: declining repo halt for %s — quota cooldown active until %s (%s)",
 				repo, as.state.QuotaCooldownUntil, reason)
 			return false
@@ -3926,8 +4015,7 @@ func (as *AutonomousScheduler) ClearQuotaCooldown() (bool, string) {
 	if previous == "" {
 		return false, ""
 	}
-	as.state.QuotaCooldownUntil = ""
-	as.state.QuotaCooldownReason = ""
+	as.clearCooldownLocked()
 	as.persistStateLocked()
 	return true, previous
 }
@@ -4191,6 +4279,7 @@ func (as *AutonomousScheduler) Status() AutonomousState {
 	copy(snapshot.Completed, as.state.Completed)
 	snapshot.Failed = make([]FailedItem, len(as.state.Failed))
 	copy(snapshot.Failed, as.state.Failed)
+	snapshot.QuotaCooldownCoveredRepos = append([]string(nil), as.state.QuotaCooldownCoveredRepos...)
 	// Deep copy refinement state
 	snapshot.RefinementRunning = make([]RefinementItem, len(as.state.RefinementRunning))
 	copy(snapshot.RefinementRunning, as.state.RefinementRunning)
@@ -4340,7 +4429,35 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 	// failing issue while letting other Ready items continue feeding work
 	// into the same exhausted quota and burning $2-14 of front-loaded
 	// cache_creation tokens per dead session.
-	if active, deadline := as.quotaCooldownActiveLocked(); active {
+	//
+	// #4387: a pause that only a plan rejection holds does not stop the
+	// repositories the stored key covers. The check reads the keychain and
+	// files, so it runs outside the lock.
+	active, deadline := as.quotaCooldownActiveLocked()
+	if active && as.planPauseLiftableLocked() {
+		repos := make([]string, 0, len(as.repos))
+		for _, rc := range as.repos {
+			repos = append(repos, rc.FullName())
+		}
+		as.mu.Unlock()
+		covered := as.scheduler.planPauseCoveredRepos(ctx, repos)
+		as.mu.Lock()
+		if as.state.Status != "running" {
+			as.mu.Unlock()
+			return
+		}
+		if active, deadline = as.quotaCooldownActiveLocked(); !active || !as.planPauseLiftableLocked() {
+			covered = nil
+		}
+		as.state.QuotaCooldownCoveredRepos = covered
+	} else {
+		as.state.QuotaCooldownCoveredRepos = nil
+	}
+	if active && len(as.state.QuotaCooldownCoveredRepos) > 0 {
+		as.state.LastRejectionReasons = nil // the last cycle may have been suppressed
+		log.Printf("autonomous: plan pause active until %s — only %s dispatch, on the stored key",
+			deadline.UTC().Format(time.RFC3339), strings.Join(as.state.QuotaCooldownCoveredRepos, ", "))
+	} else if active {
 		as.state.LastScanAt = time.Now().UTC().Format(time.RFC3339)
 		reason := as.state.QuotaCooldownReason
 		// #3446: Surface the cooldown as a rejection reason so TS-side
@@ -4349,7 +4466,7 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 		// every cooldown-blocked cycle so the user sees activity rather
 		// than a silent idle.
 		as.state.LastRejectionReasons = map[string]int{
-			"quota-cooldown": 1,
+			rejectionQuotaCooldown: 1,
 		}
 		as.state.LastCandidateCount = 0
 		as.mu.Unlock()
@@ -4612,7 +4729,7 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 	as.mu.Unlock()
 
 	// 6. Fill slots with top candidates (safety-checked)
-	dispatched := 0
+	dispatched, planPaused := 0, false
 dispatchLoop:
 	for i := 0; i < len(candidates) && dispatched < availableSlots; i++ {
 		// Stop-aware bail-out: if Stop() was called since this cycle began,
@@ -4634,6 +4751,9 @@ dispatchLoop:
 		switch as.dispatchStopFor(item, len(candidates)-i) {
 		case dispatchStopFleet:
 			break dispatchLoop
+		case dispatchStopPlanPause:
+			planPaused = true
+			continue
 		case dispatchStopRepo:
 			continue
 		}
@@ -4763,15 +4883,32 @@ dispatchLoop:
 		// refined first when a slot and the rate rail allow it, and dispatched
 		// unrefined (with a line saying so) when they do not. A cold workspace
 		// therefore needs no backlog sweep before the pipeline is useful.
-		as.refineBeforeDispatch(ctx, graph, item)
+		//
+		// Refinement is not a stage the key gate funds, so during a plan pause
+		// it would run on the exhausted plan (#4387).
+		as.mu.Lock()
+		inPause, _ := as.quotaCooldownActiveLocked()
+		as.mu.Unlock()
+		if inPause {
+			log.Printf("[refinement] pre-dispatch: dispatching %s unrefined if it needs refinement — the plan pause is active", key)
+		} else {
+			as.refineBeforeDispatch(ctx, graph, item)
+		}
 
 		// #2865: refinement takes minutes, so what the top of this loop read may
 		// be stale. A stopped candidate is simply not started: it stays on the
 		// board for the next cycle, charged nothing, which is why the pipeline
 		// start is counted only past this point.
-		switch as.dispatchStopFor(item, len(candidates)-i) {
+		stop := as.dispatchStopFor(item, len(candidates)-i)
+		if stop == dispatchClear {
+			stop = as.planPauseStopFor(item, len(candidates)-i, true)
+		}
+		switch stop {
 		case dispatchStopFleet:
 			break dispatchLoop
+		case dispatchStopPlanPause:
+			planPaused = true
+			continue
 		case dispatchStopRepo:
 			continue
 		}
@@ -4788,6 +4925,14 @@ dispatchLoop:
 
 	// 6. Check budget (legacy check — safety rails also enforce this)
 	as.mu.Lock()
+	if dispatched == 0 && planPaused {
+		// A new map: Status() hands the current one to its callers.
+		reasons := map[string]int{rejectionQuotaCooldown: 1}
+		for r, n := range as.state.LastRejectionReasons {
+			reasons[r] = n
+		}
+		as.state.LastRejectionReasons = reasons
+	}
 	if as.state.TokensCeiling > 0 && as.state.TokensSpent >= as.state.TokensCeiling {
 		as.mu.Unlock()
 		as.complete("budget_exhausted")
@@ -5981,9 +6126,10 @@ func candidatePriorityRank(p string) int {
 type dispatchStop int
 
 const (
-	dispatchClear     dispatchStop = iota
-	dispatchStopFleet              // end the dispatch loop
-	dispatchStopRepo               // skip this candidate; other repositories go on
+	dispatchClear         dispatchStop = iota
+	dispatchStopFleet                  // end the dispatch loop
+	dispatchStopRepo                   // skip this candidate; other repositories go on
+	dispatchStopPlanPause              // as dispatchStopRepo: the plan pause holds the repository
 )
 
 // dispatchStopFor re-reads what may have stopped a dispatch since the cycle
@@ -6031,7 +6177,7 @@ func (as *AutonomousScheduler) dispatchStopFor(item CandidateItem, remaining int
 	if held {
 		return dispatchStopRepo
 	}
-	return dispatchClear
+	return as.planPauseStopFor(item, remaining, false)
 }
 
 // checkKeyHoldsForCycle settles the funding-decision cards and forgets the last
@@ -6182,10 +6328,11 @@ func (as *AutonomousScheduler) releaseUnstarted(summary QueueRunSummary) {
 // no extension-side equivalent.
 func (as *AutonomousScheduler) onPipelineComplete(repo string, issue int, success bool, conflictRestart bool, terminalFailureKind string, failureDetail string, merged bool) {
 	// No runtime reaches this entry, so the run is booked as on the default
-	// login: a billing rejection keeps the fleet-wide pause (#3925).
+	// login: a billing rejection keeps the fleet-wide pause (#3925), and a
+	// quota rejection's cooldown is not lifted by a stored key (#4387).
 	as.completeRun(repo, issue, runCompletion{
 		Success: success, ConflictRestart: conflictRestart, TerminalKind: terminalFailureKind,
-		FailureDetail: failureDetail, Merged: merged, ProviderKey: completionProviderKey{},
+		FailureDetail: failureDetail, Merged: merged, ProviderKey: completionProviderKey{}, QuotaOffPlan: true,
 	})
 }
 
@@ -6204,6 +6351,9 @@ type runCompletion struct {
 	// for the default login (#3925). A billing rejection on a key pauses the
 	// key's scope; on the default login it pauses the fleet (#3769).
 	ProviderKey completionProviderKey
+	// QuotaOffPlan says a quota rejection did not come from the subscription
+	// plan (quotaOffPlan), so no stored key lifts the cooldown it causes.
+	QuotaOffPlan bool
 }
 
 // completionProviderKey identifies a stored provider key by fingerprint,
@@ -6579,7 +6729,8 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			// #3431: GLOBAL cooldown derived from the failure-text resetsAt
 			// hint when present (preferred — runs until the actual bucket
 			// reset), or the streamIdleTimeoutBackoff floor as a fallback.
-			as.applyQuotaCooldownLocked(label, key, failureDetail)
+			as.applyQuotaCooldownLocked(label, key, failureDetail,
+				terminalFailureKind == TerminalKindRateLimitQuotaExhausted && !c.QuotaOffPlan)
 			log.Printf("autonomous: %s for %s — environmental failure, retry in %v (no lifetime-cap increment)",
 				label, key, streamIdleTimeoutBackoff)
 			as.persistStateLocked()

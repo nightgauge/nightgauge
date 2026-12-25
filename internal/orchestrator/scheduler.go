@@ -9792,6 +9792,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				// it, because that says nothing about the account's quota.
 				log.Printf("#%d: stage %s — %s", item.Number, stage, capDecision.Why)
 				terminalFailureKind = capDecision.EffectiveKind
+				runtime.RecordQuotaOnPlan(rejectedOnPlan(keyAdapter, capDecision.Provider))
 			}
 
 			// Stage failed — evaluate model escalation before giving up.

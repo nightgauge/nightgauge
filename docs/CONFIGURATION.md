@@ -465,10 +465,35 @@ it off again.
 plan_exhausted`, and the scheduler logs the bucket that resets last and its reset time. A key
   that is unusable during the episode follows `on_exhausted` as usual. Under
   `prefer: key` the setting is accepted but inert: the plan is never read.
-  The setting funds stages; it does not change dispatch. When a stage fails on
-  an account-wide plan rejection, autonomous mode still pauses new dispatch in
-  every repository until the bucket resets, so during that pause the key serves
-  only runs already in flight and runs started by hand.
+- When a stage fails on an account-wide plan rejection, autonomous mode pauses new
+  dispatch until the bucket resets, except in the repositories the stored key
+  covers (#4387).
+  - A repository is covered when each of its stages that runs on a Claude adapter
+    would get the key now because of the plan limit: under `use_key`, or under
+    `ask` once you chose "Use the stored key". At least one stage must run on a
+    Claude adapter. Stages on other adapters are not considered.
+  - Coverage is the stage gate's own decision, taken again before each dispatch.
+    When the key is spent, expired or out of scope, the pause applies to the
+    repository again. If the ledger, the choices file or the repository's config
+    cannot be read, the repository is not covered.
+  - The pause stays for every other repository, and for all of them under `wait`,
+    under an `ask` card that is unanswered or answered "Wait for the reset", under
+    `prefer: key`, with no stored key, and with `pipeline.executor: cloud`, whose
+    runs never receive this machine's key.
+  - Only a rejection by the Claude subscription plan is lifted. A GitHub quota or
+    network cooldown, a stalled model stream, a halted repository and a paused fleet
+    stop dispatch as before. So does a rejection of the stored key, of
+    `ANTHROPIC_API_KEY` or of a stage on another provider's adapter, and one whose
+    run record is missing or unreadable.
+  - Coverage needs a plan reading at its limit in the rate-limit store (below). A
+    limit met only by a stage the CLI ran directly writes no reading, so the pause
+    then stays until the reset.
+  - Issues dispatched during the pause are not refined first, because refinement
+    would run on the exhausted plan.
+  - `nightgauge autonomous status` prints the pause and names the repositories
+    after `Running on the stored key:`. `--json` has `quotaCooldownUntil`,
+    `quotaCooldownReason` and `quotaCooldownCoveredRepos`; without a running daemon,
+    empty ones are left out.
 - `ask` holds stages until you choose the funding source on an Action Center card
   (#4245). There is one card per episode, however many stages meet it.
   - `on_plan_exhausted: ask` asks when a plan bucket is at its limit and the
@@ -510,8 +535,8 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
     leaves the card open, says so on the card and records no choice. The scope,
     `expires` and `budget_usd` still bound what the key can spend.
   - A stage on a source you chose records `provider_key_reason: operator_choice`.
-  - Like `use_key`, `ask` does not lift the pause autonomous mode applies after
-    an account-wide plan rejection (above).
+  - "Use the stored key" also lifts autonomous mode's plan pause for the
+    repositories the key covers, as `use_key` does (above).
 - A plan bucket is at its limit when the account's rate-limit store
   (`usage/claude-rate-limits.json` under the machine-state directory, written
   by the Claude statusline hook and by stages the scheduler runs through the VS
@@ -6389,7 +6414,8 @@ the first:
    within one run. The hop is pinned for the remainder of the run, so the next
    stage does not resolve straight back to the capped provider.
 3. **Global cooldown** only once both are exhausted. Dispatch is suspended for
-   every repo until the bucket's own `resetsAt`. With no chain configured, step 2
+   every repo until the bucket's own `resetsAt`, except those a
+   [stored key covers](#scope-spend-cap-and-expiry-for-a-stored-provider-key) after a plan rejection. With no chain configured, step 2
    is a no-op and this is reached directly — which is the pre-existing behaviour
    for an account that genuinely is out of quota.
 

@@ -1166,7 +1166,9 @@ for capture provenance and the redaction rules.
 
 The two cap kinds route very differently — `model_unavailable` descends the tier
 ladder and keeps going; `rate_limit_quota_exhausted` backs off on the same model
-and applies a **global** cooldown that suspends dispatch for every repo. Picking
+and applies a **global** cooldown that suspends dispatch for every repo, except
+those a [stored key covers](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key)
+after a plan rejection. Picking
 between them from text alone works only when the text names a model.
 
 `Claude Opus 4.5 usage limit reached; resets at 5pm` does, and satisfies
@@ -1213,7 +1215,7 @@ So the account-wide reading — and the global cooldown it triggers — is _earn
 by surviving both recoveries, which is the only evidence the account itself is
 out rather than one model's window. An empty chain collapses `hop_provider` into
 `cool_down`, which is why an account-wide rejection with no fallback configured
-still cools the fleet down exactly as it did before.
+still cools down every repo the stored key does not cover.
 
 A `model_unavailable` that survives both keeps its own kind and therefore still
 takes no global cooldown: a plan that does not offer a band says nothing about

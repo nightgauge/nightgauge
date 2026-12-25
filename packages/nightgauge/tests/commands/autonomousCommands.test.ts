@@ -276,6 +276,26 @@ describe("registerAutonomousCommands", () => {
       );
     });
 
+    it.each([
+      ["no repository is covered", undefined, 1],
+      ["the stored key covers a repository (#4387)", ["acme/web"], 0],
+    ])(
+      "shows the cooldown badge only when it stops the fleet: %s",
+      async (_name, covered, times) => {
+        mockIpc.autonomousStatus.mockResolvedValue(
+          createMockStatus({
+            status: "running",
+            quotaCooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
+            quotaCooldownCoveredRepos: covered,
+          })
+        );
+        getStatusChangedHandler()({ status: "running", runningCount: 1, remaining: 2 });
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(mockStatusBar.showAutonomousRunning).toHaveBeenCalledWith(1, 2);
+        expect(mockStatusBar.showAutonomousCooldown).toHaveBeenCalledTimes(times);
+      }
+    );
+
     it("clears running context on terminal states (stopped/complete/budget_exhausted/crashed)", () => {
       const handler = getStatusChangedHandler();
       for (const status of ["stopped", "complete", "budget_exhausted", "crashed"]) {
@@ -1786,6 +1806,30 @@ describe("liveness probe — socket disconnect triggers handleBackendDisconnecte
     expect(mockStatusBar.showAutonomousDisconnected).toHaveBeenCalled();
   });
 
+  it.each([
+    ["cooldown", undefined],
+    ["running", ["acme/web"]],
+  ])("reconciles the badge to %s during a quota cooldown (#4387)", async (badge, covered) => {
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValue("Start" as any);
+    mockIpc.autonomousStatus.mockResolvedValue(createMockStatus({ status: "stopped" }));
+    registerAutonomousCommands(mockLogger, mockStatusBar, null);
+    await getHandlerById("nightgauge.autonomousRun")();
+    vi.mocked(mockStatusBar.showAutonomousRunning).mockClear();
+    mockIpc.autonomousStatus.mockResolvedValue(
+      createMockStatus({
+        status: "running",
+        quotaCooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
+        quotaCooldownCoveredRepos: covered,
+      })
+    );
+
+    await vi.advanceTimersByTimeAsync(11_000);
+
+    const shown = (fn: unknown) => vi.mocked(fn as any).mock.calls.length > 0;
+    expect(shown((mockStatusBar as any).showAutonomousCooldown)).toBe(badge === "cooldown");
+    expect(shown(mockStatusBar.showAutonomousRunning)).toBe(badge === "running");
+  });
+
   it("sets autonomousRunning context to false on disconnect", async () => {
     vi.mocked(vscode.window.showWarningMessage)
       .mockResolvedValueOnce("Start" as any)
@@ -1915,6 +1959,26 @@ describe("autonomousRun prompt-on-cooldown (#3446)", () => {
     // "Wait" path does NOT clear the cooldown — scheduler idles itself.
     expect(mockIpc.autonomousClearQuotaCooldown).not.toHaveBeenCalled();
     expect(mockIpc.autonomousStart).toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, "will not dispatch any issue"],
+    [["acme/api", "acme/web"], "acme/api, acme/web"],
+  ])("says what still dispatches during the cooldown (%s)", async (covered, want) => {
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce("Start" as any);
+    mockIpc.autonomousStatus.mockResolvedValue(
+      createMockStatus({
+        status: "stopped",
+        quotaCooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
+        quotaCooldownCoveredRepos: covered,
+      })
+    );
+
+    await getHandlerById("nightgauge.autonomousRun")();
+
+    const prompt = vi.mocked(vscode.window.showWarningMessage).mock.calls[1] as any[];
+    expect(prompt[1].detail).toContain(want);
+    expect(prompt[1].detail.includes("will not dispatch any issue")).toBe(!covered);
   });
 
   it("clears the cooldown when user clicks 'Override cooldown and start'", async () => {
