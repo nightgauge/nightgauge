@@ -326,13 +326,28 @@ loop** — do not continue to the next attempt and do not invent a re-trigger
 commit. "No diff" means Step 3 produced nothing meaningful; making another
 attempt without new diagnostics will produce the same nothing.
 
-Otherwise stage the working tree and run the sham-commit guard **before**
-calling `git commit`:
+Otherwise stage the changes outside `.nightgauge/knowledge` and run the
+sham-commit guard **before** calling `git commit`. Never stage knowledge files
+here: `pr-create` may have left them uncommitted because its secret scan
+flagged them, and nothing scans this commit.
 
 ```bash
 ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
 : "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
-git add -A
+# Knowledge files are pr-create's to commit, after its secret scan (#4419).
+# Not `git add` with an exclude pathspec: that exits 1 where the path is ignored.
+# -f: a tracked file under an ignored directory needs it; ls-files lists no ignored untracked file.
+FIX_ROOT="$(git rev-parse --show-toplevel)"
+if ! (
+  set -o pipefail
+  git reset -q -- ':(top).nightgauge/knowledge' &&
+    git -C "$FIX_ROOT" ls-files -z -m -d -o --exclude-standard -- . ':(exclude).nightgauge/knowledge' |
+    git -C "$FIX_ROOT" --literal-pathspecs add -f --pathspec-from-file=- --pathspec-file-nul
+); then
+  echo "[auto-fix] Staging failed — refusing to commit an index that may hold knowledge files."
+  AUTO_FIX_EXIT_REASON="staging-failed"
+  break
+fi
 
 # --- Sham-commit guard (deterministic, mandatory) ---
 # Reject any "fix" that has no real diff or that resembles a CI re-trigger
@@ -410,7 +425,8 @@ If `AUTO_FIX_SUCCESS != true` after the loop ends:
 - In batch mode: write failure info to context file (`ci_auto_fix_failed`,
   `ci_failure` with name/url/type/attempts), set `ci_auto_fix_exit_reason`
   from `$AUTO_FIX_EXIT_REASON` (one of: `max-attempts`, `inherited-only`,
-  `empty-fix`, `sham-commit`, `security`, `push-failed`), then exit 1.
+  `empty-fix`, `staging-failed`, `sham-commit`, `security`, `push-failed`), then
+  exit 1.
 - pr-merge uses `ci_auto_fix_exit_reason` to choose the surface message and
   PR label:
   - `inherited-only` → label `pipeline-failed-inherited`, comment names the
@@ -419,7 +435,7 @@ If `AUTO_FIX_SUCCESS != true` after the loop ends:
   - `empty-fix` / `sham-commit` → label `pipeline-failed-no-diagnosis`,
     comment includes the last failure log and the regressions list — the
     pipeline ran out of useful fixes, not the user.
-  - `max-attempts` → label `pipeline-failed`, existing behavior.
+  - `max-attempts` / `staging-failed` → label `pipeline-failed`, existing behavior.
 - Options the user has from the surface comment: view failure details, try
   more attempts, fix manually, force merge with admin.
 

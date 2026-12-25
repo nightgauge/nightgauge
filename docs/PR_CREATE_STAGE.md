@@ -123,7 +123,9 @@ It makes no commit when:
 
 The work commit leaves these files out, and so do `feature-validate`'s commit and
 `feature-dev`'s checkpoint commit, so a tracked knowledge file is not
-committed before its scan. A new PR's push carries the commit. When the PR is
+committed before its scan. The `pr-merge` auto-fix commit leaves out everything
+under `.nightgauge/knowledge`, so files a finding held back stay out of later fix
+commits too. A new PR's push carries the commit. When the PR is
 already open, the runner pushes the branch, also on a retry after an earlier
 push failed. No refusal or failure stops the stage. When files
 are waiting in an opted-in worktree, the log says why they were left.

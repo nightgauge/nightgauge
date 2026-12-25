@@ -10,6 +10,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The auto-fix commit leaves out `.nightgauge/knowledge`, so it cannot publish
+  knowledge files `pr-create` refused after its secret scan (#4419).
 - Steps 7.2.5 (prune) and 7.2.6 (index) are skipped, with a message, when git
   tracks the knowledge base (#4401).
 - Freshness check no longer aborts a merge that is already open, so a staged
