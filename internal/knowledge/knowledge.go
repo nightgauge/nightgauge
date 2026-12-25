@@ -168,6 +168,9 @@ type ScaffoldResult struct {
 // Scaffold creates the knowledge directory and template files for an issue.
 // Idempotent — safe to call multiple times; returns Skipped=true on repeat calls.
 //
+// The issue number identifies the directory: one that exists under features/ or
+// epics/ is reused, whatever its slug, so a retitled issue keeps one directory.
+//
 // Templates match the TypeScript generatePRD / generateDecisionsTemplate output
 // verbatim so both layers produce identical files.
 //
@@ -178,9 +181,14 @@ func Scaffold(workspaceRoot string, issueNumber int, title string, acceptanceCri
 	if len(eventWriter) > 0 {
 		w = eventWriter[0]
 	}
-	slug := issueslug.Of(title)
-	dirName := fmt.Sprintf("%d-%s", issueNumber, slug)
-	knowledgePath := filepath.Join(workspaceRoot, ".nightgauge", "knowledge", "features", dirName)
+	knowledgePath, err := findIssueDir(workspaceRoot, issueNumber)
+	if err != nil {
+		return ScaffoldResult{}, fmt.Errorf("look up knowledge directory: %w", err)
+	}
+	if knowledgePath == "" {
+		dirName := fmt.Sprintf("%d-%s", issueNumber, issueslug.Of(title))
+		knowledgePath = filepath.Join(workspaceRoot, knowledgeRel, issueCategories[0], dirName)
+	}
 
 	// Idempotent: detect existing directory before creating.
 	_, statErr := os.Stat(knowledgePath)

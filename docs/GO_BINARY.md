@@ -9327,7 +9327,9 @@ nightgauge knowledge tracked [--workdir <path>]
 
 **scaffold** creates `.nightgauge/knowledge/features/{N}-{slug}/` with
 `PRD.md` and `decisions.md` template files. Idempotent — safe to re-run;
-returns `"skipped": true` when the directory already exists. `--criteria` is
+returns `"skipped": true` when the issue already has a directory. That one is
+reused whatever its slug, found by number under `features/` and then `epics/`, so
+a retitled issue keeps its directory (#4393). `--criteria` is
 repeatable to inject acceptance criteria into `PRD.md`. Run from a
 pipeline worktree, it creates the directory in the main checkout, or in the
 worktree itself when that worktree tracks its knowledge base (`knowledge

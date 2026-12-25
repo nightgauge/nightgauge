@@ -11404,6 +11404,9 @@ func loadFeatureBranch(workspaceRoot string, issueNumber int) string {
 // goes to the main checkout: git ignores it, so in the worktree it would be
 // deleted when the worktree is reclaimed (#1205).
 //
+// In the first case a draft written before pickup is an untracked file in the
+// main checkout. It moves into the worktree before the scaffold runs (#4393).
+//
 // The path written into the context file is ABSOLUTE, because it is read from
 // two different cwds — the stages run in the worktree, the sidebar and retro
 // read from the root — and only an absolute path is correct from both. Both
@@ -11427,11 +11430,17 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 	if err != nil || cfg == nil {
 		return
 	}
+	// False with knowledge off too. Either way a draft stays where it is.
 	if !cfg.Knowledge.IsAutoScaffold() {
 		return
 	}
 
 	knowledgeRoot := config.RunKnowledgeRoot(workspaceRoot, worktreeDir)
+	if primary := config.MainCheckoutRoot(knowledgeRoot); primary != "" && primary != knowledgeRoot {
+		if err := knowledge.CarryDraft(primary, knowledgeRoot, item.Number); err != nil {
+			log.Printf("#%d: knowledge draft not carried over cleanly (non-fatal): %v", item.Number, err)
+		}
+	}
 	result, err := knowledge.ScaffoldWithConfig(knowledgeRoot, item.Number, item.Title, nil,
 		cfg.Knowledge.IsEnabled(), cfg.Knowledge.IsWorkspaceScoped())
 	if err != nil {

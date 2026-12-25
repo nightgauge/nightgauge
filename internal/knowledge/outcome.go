@@ -194,31 +194,14 @@ func stampRetroVerification(targetPath string, input RecordOutcomeInput) error {
 	return nil
 }
 
-// findKnowledgePath locates the knowledge directory for the given issue by
-// scanning .nightgauge/knowledge/{features,epics}/ for a directory
-// whose name starts with "{issueNumber}-".
+// findKnowledgePath is findIssueDir for callers that need the directory to
+// exist: it fails when the issue has none.
 func findKnowledgePath(workspaceRoot string, issueNumber int) (string, error) {
-	root := filepath.Join(workspaceRoot, ".nightgauge", "knowledge")
-	prefix := fmt.Sprintf("%d-", issueNumber)
-	for _, category := range []string{"features", "epics"} {
-		catDir := filepath.Join(root, category)
-		entries, err := os.ReadDir(catDir)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return "", fmt.Errorf("read %s: %w", catDir, err)
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			if strings.HasPrefix(e.Name(), prefix) {
-				return filepath.Join(catDir, e.Name()), nil
-			}
-		}
+	dir, err := findIssueDir(workspaceRoot, issueNumber)
+	if err == nil && dir == "" {
+		err = fmt.Errorf("no knowledge directory found for issue #%d", issueNumber)
 	}
-	return "", fmt.Errorf("no knowledge directory found for issue #%d", issueNumber)
+	return dir, err
 }
 
 // formatOutcomeBlock produces the ## Outcome Markdown section.

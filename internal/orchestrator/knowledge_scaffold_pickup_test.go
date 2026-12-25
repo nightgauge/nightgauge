@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,21 +247,23 @@ func TestScaffoldKnowledgeAtPickup_MissingContextFileIsNonFatal(t *testing.T) {
 	}
 }
 
+// optInKnowledge makes the checkout at dir track its knowledge base.
+func optInKnowledge(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".nightgauge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".nightgauge", ".gitignore"),
+		[]byte("/*\n!/knowledge/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The workspace seed is skipped when git tracks the knowledge base at the
 // workspace root, and only then (#4401).
 func TestScaffoldKnowledgeAtPickup_WorkspaceSeedRespectsTrackedKnowledge(t *testing.T) {
 	t.Parallel()
 
-	optIn := func(t *testing.T, dir string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Join(dir, ".nightgauge"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, ".nightgauge", ".gitignore"),
-			[]byte("/*\n!/knowledge/\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, tc := range []struct {
 		name         string
 		repoTracked  bool
@@ -279,7 +282,7 @@ func TestScaffoldKnowledgeAtPickup_WorkspaceSeedRespectsTrackedKnowledge(t *test
 			writeScopedKnowledgeConfig(t, root, true, true, true)
 			writeWorktreeContextFile(t, wt, 1205)
 			if tc.repoTracked {
-				optIn(t, root)
+				optInKnowledge(t, root)
 			}
 			wsRoot := root
 			if tc.parentMarker {
@@ -287,7 +290,7 @@ func TestScaffoldKnowledgeAtPickup_WorkspaceSeedRespectsTrackedKnowledge(t *test
 			}
 			if tc.parentRepo {
 				gittest.Run(t, wsRoot, "init", "-b", "main")
-				optIn(t, wsRoot)
+				optInKnowledge(t, wsRoot)
 			}
 			marker := filepath.Join(wsRoot, ".vscode", "nightgauge-workspace.yaml")
 			if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
@@ -427,5 +430,134 @@ func TestKnowledgeReachesTheIssueBranch(t *testing.T) {
 				t.Errorf("commits on %s = %s, want %s", branch, got, wantCommits)
 			}
 		})
+	}
+}
+
+// A draft written before pickup, under the title the issue had then (#4393).
+func TestScaffoldKnowledgeAtPickup_CarriesTheDraft(t *testing.T) {
+	t.Parallel()
+
+	const draft = "the draft"
+	item := types.BoardItem{Number: 1205, Title: "new title", Repo: "nightgauge"}
+	issueDirs := func(root string) []string {
+		dirs, _ := filepath.Glob(filepath.Join(root, ".nightgauge", "knowledge", "*", "1205-*"))
+		return dirs
+	}
+	setup := func(t *testing.T, tracked, enabled bool) (root, wt string) {
+		t.Helper()
+		root, wt = worktreeFixture(t)
+		writeKnowledgeConfig(t, root, enabled, true)
+		if tracked {
+			optInKnowledge(t, root)
+			optInKnowledge(t, wt)
+		}
+		dir := filepath.Join(root, ".nightgauge", "knowledge", "features", "1205-old-title")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "PRD.md"), []byte(draft), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return root, wt
+	}
+	// pickup runs it and checks that owner has the issue's one directory, that
+	// knowledge_path names it, and that its PRD is the draft or not.
+	pickup := func(t *testing.T, root, wt, owner string, wantDraft bool) {
+		t.Helper()
+		contextPath := writeWorktreeContextFile(t, wt, 1205)
+		(&Scheduler{}).scaffoldKnowledgeAtPickup(root, wt, item)
+		dirs := issueDirs(owner)
+		if len(dirs) != 1 {
+			t.Fatalf("issue directories in %s = %v, want one", owner, dirs)
+		}
+		var stamped struct {
+			KnowledgePath string `json:"knowledge_path"`
+		}
+		raw, err := os.ReadFile(contextPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &stamped); err != nil {
+			t.Fatal(err)
+		}
+		if stamped.KnowledgePath != dirs[0] {
+			t.Errorf("knowledge_path = %q, want %q", stamped.KnowledgePath, dirs[0])
+		}
+		prd, err := os.ReadFile(filepath.Join(dirs[0], "PRD.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(prd) == draft; got != wantDraft {
+			t.Errorf("PRD.md is the draft = %v, want %v:\n%s", got, wantDraft, prd)
+		}
+	}
+
+	t.Run("retitled issue, then a retry in a new worktree", func(t *testing.T) {
+		t.Parallel()
+		root, wt := setup(t, true, true)
+		pickup(t, root, wt, wt, true)
+		if dirs := issueDirs(root); len(dirs) != 0 {
+			t.Errorf("the primary checkout still has %v", dirs)
+		}
+
+		gittest.Run(t, root, "worktree", "remove", "--force", wt)
+		gittest.Run(t, root, "worktree", "add", wt, "-b", "fix/1205-retry")
+		optInKnowledge(t, wt)
+		pickup(t, root, wt, wt, true)
+	})
+
+	t.Run("a failed save still scaffolds and keeps the draft", func(t *testing.T) {
+		t.Parallel()
+		root, wt := setup(t, true, true)
+		state := layouttest.PipelineDir(t, root)
+		if err := os.MkdirAll(state, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(state, "knowledge-drafts"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pickup(t, root, wt, wt, false)
+		if dirs := issueDirs(root); len(dirs) != 1 {
+			t.Errorf("draft in the primary checkout = %v, want it kept", dirs)
+		}
+	})
+
+	t.Run("default repository uses the draft in place", func(t *testing.T) {
+		t.Parallel()
+		root, wt := setup(t, false, true)
+		pickup(t, root, wt, root, true)
+		if dirs := issueDirs(wt); len(dirs) != 0 {
+			t.Errorf("the worktree got %v", dirs)
+		}
+	})
+
+	t.Run("knowledge disabled moves nothing", func(t *testing.T) {
+		t.Parallel()
+		root, wt := setup(t, true, false)
+		(&Scheduler{}).scaffoldKnowledgeAtPickup(root, wt, item)
+		if got := append(issueDirs(root), issueDirs(wt)...); len(got) != 1 || !strings.HasPrefix(got[0], root) ||
+			strings.HasPrefix(got[0], wt) {
+			t.Errorf("issue directories = %v, want only the draft in %s", got, root)
+		}
+	})
+}
+
+// A failed carry is logged (#4393).
+//
+// Serial: redirects the process-global logger.
+func TestScaffoldKnowledgeAtPickup_LogsAFailedCarry(t *testing.T) {
+	root, wt := worktreeFixture(t)
+	writeKnowledgeConfig(t, root, true, true)
+	optInKnowledge(t, wt)
+	if err := os.WriteFile(filepath.Join(root, ".git", "index"), []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var logs strings.Builder
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	(&Scheduler{}).scaffoldKnowledgeAtPickup(root, wt, types.BoardItem{Number: 1205, Title: "t", Repo: "nightgauge"})
+	if !strings.Contains(logs.String(), "#1205: knowledge draft not carried over") {
+		t.Errorf("the failure was not logged:\n%s", logs.String())
 	}
 }

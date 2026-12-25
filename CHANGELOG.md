@@ -82,6 +82,13 @@ changelog, and the release workflow refuses a tag that does not.
   agent to stage and commit without saying what, so staging the whole tree could push
   knowledge files `pr-create` had left out after its secret scan. It now stages everything
   except `.nightgauge/knowledge`, and stops without merging when staging fails (#4430).
+- **A knowledge draft written before pickup now reaches the issue's PR.** In a repository
+  that tracks its knowledge base, the draft from `issue-create --with-knowledge` stayed
+  untracked in the main checkout: the run started from a blank scaffold, and `git pull`
+  later refused to overwrite the draft. Pickup now moves it into the run's worktree and
+  keeps a copy in the clone's pipeline state directory for retries. In every repository,
+  a retitled issue now keeps its knowledge directory instead of getting a second one
+  (#4393).
 - **In a repository that tracks its knowledge base, a run now writes its knowledge in
   its own worktree.** Pickup, the `nightgauge knowledge` commands and the directory
   handed to each stage used the main checkout, where the files stayed untracked and
