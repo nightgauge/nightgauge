@@ -443,7 +443,7 @@ func (s *Scheduler) applyProviderKeyGrant(grant providerkey.Grant, scope []strin
 		runID = runtime.RunID
 	}
 	if grant.Holds() {
-		s.raiseProviderKeyChoice(grant, repos, attention.Context{Repo: item.Repo, Issue: item.Number, RunID: runID, Stage: string(stage)})
+		s.raiseProviderKeyChoice(grant, repos, nil, attention.Context{Repo: item.Repo, Issue: item.Number, RunID: runID, Stage: string(stage)})
 		s.rememberProviderKeyHold(s.qualifiedRepo(item.Repo), "", false)
 		reason = providerKeyHoldText(grant)
 		log.Printf("#%d: %s is held — %s", item.Number, stage, reason)

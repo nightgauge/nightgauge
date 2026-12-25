@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -38,21 +40,50 @@ func (g *providerKeyGate) previewStage(adapterName, repo string, est float64) pr
 	return d.grant
 }
 
+// planPauseAsk is a repository whose stages wait for the operator to choose a
+// source for the paused plan, with the largest estimate among them.
+type planPauseAsk struct {
+	repo        string
+	estimateUSD float64
+}
+
+// planPauseView is what a plan pause means for the fleet now. Each list is
+// sorted; asks is the part of uncovered that waits for an unanswered decision.
+type planPauseView struct {
+	covered, uncovered []string
+	asks               []planPauseAsk
+}
+
+// pendingPlanDecision reports whether g waits for the operator's answer about a
+// plan limit. A spent key's question (on_exhausted: ask) is not one.
+func pendingPlanDecision(g providerkey.Grant) bool {
+	return g.Err == nil && g.Decision.Reason == providerkey.ReasonDecisionPending &&
+		g.Decision.Episode != nil && g.Decision.Episode.Kind == providerkey.EpisodePlan
+}
+
 // planPauseCovered reports whether repo keeps dispatching during a plan pause.
-// Anything that cannot be read means it does not. It reads the keychain and
-// files, so callers must not hold as.mu, s.mu or a slot-pool lock.
+// It does planPauseCheck's I/O, so the same locks must not be held.
 func (s *Scheduler) planPauseCovered(ctx context.Context, repo string) bool {
+	covered, _ := s.planPauseCheck(ctx, repo)
+	return covered
+}
+
+// planPauseCheck reports whether repo keeps dispatching during a plan pause
+// and, when it does not, the decision it waits for, if any. Anything that
+// cannot be read means it does not dispatch. It opens no decision. It reads the
+// keychain and files, so callers must not hold as.mu, s.mu or a slot-pool lock.
+func (s *Scheduler) planPauseCheck(ctx context.Context, repo string) (covered bool, ask *planPauseAsk) {
 	gate := s.providerKeyGateFor()
 	if gate == nil || gate.scope == nil {
-		return false
+		return false, nil
 	}
 	repo = s.qualifiedRepo(repo)
 	if !gate.scope(planPauseProvider).InScope(repo) {
-		return false // the common case, settled before any config or keychain read
+		return false, nil // the common case, settled before any config or keychain read
 	}
-	refuse := func(why any) bool {
+	refuse := func(why any) (bool, *planPauseAsk) {
 		log.Printf("provider key: %s stays in the plan pause: %v", repo, why)
-		return false
+		return false, nil
 	}
 	root, err := s.resolveRunRoot(repo)
 	if err != nil {
@@ -79,32 +110,74 @@ func (s *Scheduler) planPauseCovered(ctx context.Context, repo string) bool {
 	if len(estimates) == 0 {
 		return refuse("none of its stages runs on the paused plan")
 	}
-	for adapter, est := range estimates {
+	// Every adapter is checked, in order, so a refusal of one cannot hide the
+	// question another waits on.
+	var refusals []error
+	for _, adapter := range slices.Sorted(maps.Keys(estimates)) {
+		est := estimates[adapter]
 		grant := gate.previewStage(adapter, repo, est)
-		switch {
-		case grant.Err != nil: // keychain, ledger and choice-store errors carry no key material
-			return refuse(fmt.Errorf("adapter %s: %s: %w", adapter, grant.Decision.Reason, grant.Err))
-		case grant.Auth != providerkey.AuthStoredKey || grant.Decision.Reason != providerkey.ReasonPlanExhausted:
-			return refuse(fmt.Sprintf("adapter %s: the stored key is not standing in for the plan (auth %q, reason %q)",
+		if grant.Auth == providerkey.AuthStoredKey && grant.Decision.Reason == providerkey.ReasonPlanExhausted && grant.Err == nil {
+			continue
+		}
+		if pendingPlanDecision(grant) && (ask == nil || est > ask.estimateUSD) {
+			ask = &planPauseAsk{repo: repo, estimateUSD: est}
+		}
+		if grant.Err != nil { // keychain, ledger and choice-store errors carry no key material
+			refusals = append(refusals, fmt.Errorf("adapter %s: %s: %w", adapter, grant.Decision.Reason, grant.Err))
+		} else {
+			refusals = append(refusals, fmt.Errorf("adapter %s: the stored key is not standing in for the plan (auth %q, reason %q)",
 				adapter, grant.Auth, grant.Decision.Reason))
 		}
 	}
-	return true
+	if len(refusals) > 0 {
+		refuse(errors.Join(refusals...))
+		return false, ask
+	}
+	return true, nil
 }
 
-// planPauseCoveredRepos is the sorted subset of repos that is covered now.
-func (s *Scheduler) planPauseCoveredRepos(ctx context.Context, repos []string) []string {
+// planPauseSurvey runs planPauseCheck on every one of repos. It does the same
+// I/O, so the same locks must not be held.
+func (s *Scheduler) planPauseSurvey(ctx context.Context, repos []string) planPauseView {
+	var v planPauseView
 	if s == nil {
-		return nil
+		return v
 	}
-	var covered []string
-	for _, r := range repos {
-		if s.planPauseCovered(ctx, r) {
-			covered = append(covered, r)
+	for _, r := range slices.Sorted(slices.Values(repos)) {
+		covered, ask := s.planPauseCheck(ctx, r)
+		if covered {
+			v.covered = append(v.covered, r)
+			continue
+		}
+		v.uncovered = append(v.uncovered, r)
+		if ask != nil {
+			v.asks = append(v.asks, *ask)
 		}
 	}
-	slices.Sort(covered)
-	return covered
+	return v
+}
+
+// askPlanPauseFunding raises the funding card for a plan pause in force
+// (#4425). It takes as.mu, and releases it before any keychain or file read.
+func (as *AutonomousScheduler) askPlanPauseFunding(ctx context.Context) {
+	as.mu.Lock()
+	active, _ := as.quotaCooldownActiveLocked()
+	ask := active && as.planPauseLiftableLocked()
+	repos := as.repoNamesLocked()
+	as.mu.Unlock()
+	if ask {
+		as.scheduler.raisePlanPauseChoice(as.scheduler.planPauseSurvey(ctx, repos))
+	}
+}
+
+// repoNamesLocked is the full name of every configured repository. Caller must
+// hold as.mu.
+func (as *AutonomousScheduler) repoNamesLocked() []string {
+	repos := make([]string, 0, len(as.repos))
+	for _, rc := range as.repos {
+		repos = append(repos, rc.FullName())
+	}
+	return repos
 }
 
 // quotaOffPlan reports whether a quota rejection says nothing about the paused

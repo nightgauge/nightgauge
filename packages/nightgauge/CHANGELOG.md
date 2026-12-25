@@ -24,6 +24,9 @@ and this project adheres to
 
 ### Fixed
 
+- The Action Center card that asks for a funding source now appears as soon as the plan
+  limit pauses autonomous mode, also when nothing is running, and names the paused
+  repositories (#4425).
 - **A stopped stage's work-in-progress commit no longer includes the issue's knowledge
   files.** In a repository that tracks its knowledge base, a budget stop committed and
   pushed them before `pr-create` had scanned them for secrets. They now stay uncommitted in the

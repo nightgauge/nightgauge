@@ -67,6 +67,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The `on_plan_exhausted: ask` card appears when the plan pause starts.** A
+  plan rejection pauses autonomous dispatch, but only a stage start raised the
+  card, so with nothing running nobody was asked and the fleet waited for the
+  reset. The pause now raises the card itself and names the repositories it
+  holds. There is still one card per plan limit (#4425).
 - **A criterion that a Go symbol is unchanged is no longer unmet because a call to it
   changed.** `pr-create` read any changed line holding the name as a change to the symbol.
   For "`X` is unchanged" it now compares the Go definition of `X` before and after the
