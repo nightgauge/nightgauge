@@ -74,6 +74,24 @@ have the opt-in is a default repository.
 In an opted-in repository that path is valid only while the worktree exists; after
 the merge, the files are in the repository.
 
+**A draft written before pickup (#4393).** `issue-create --with-knowledge` leaves
+an untracked draft in the main checkout. A default repository uses it there. In an
+opted-in repository pickup moves it into the run's worktree before the scaffold,
+unless `knowledge.auto_scaffold` is `false`:
+
+- The draft is the issue's untracked files under `features/{N}-*/` and
+  `epics/{N}-*/`, found by issue number. Tracked files and other issues' files are
+  not touched, and a file the worktree already has is kept.
+- All of them go into the issue's one directory in the worktree. A new one is
+  created under `features/`, also for a draft from `epics/`, because `pr-create`
+  commits only `features/`.
+- A copy is saved first, in
+  `<git-common-dir>/nightgauge/pipeline/knowledge-drafts/{N}/`, one numbered
+  directory per draft. A retry in a new worktree gets the draft from there. Copies
+  are not removed automatically.
+- The original is deleted only after the copy is saved and the worktree has the
+  files. When a step fails, pickup logs it and continues.
+
 **One knowledge base per run (#2194).** Every `nightgauge knowledge` verb (recall,
 scaffold, record-outcome, stamp, render, validate, …) resolves its root by the
 same rule, so a verb run from a pipeline worktree reads and writes the tree that
@@ -256,7 +274,9 @@ Each issue gets a single subdirectory named `{issueNumber}-{slug}`:
 ```
 
 The `{slug}` is derived from the issue title using the algorithm described in
-[Naming Conventions](#naming-conventions).
+[Naming Conventions](#naming-conventions). The number identifies the directory:
+pickup and `nightgauge knowledge scaffold` reuse the one an issue has after it is
+retitled.
 
 ---
 
@@ -1514,9 +1534,9 @@ personalized and recognizable to teammates.
    Some files need you:
    - An outcome recorded after the merge (`/nightgauge:retro`,
      `nightgauge knowledge record-outcome`) is not in the PR. Commit it by hand.
-   - Files that earlier runs left in the main checkout stay there, untracked.
-     Commit the ones worth keeping and delete the rest.
-   - A draft written before pickup stays in the main checkout.
+   - Files that earlier runs left in the main checkout stay there, untracked, until
+     their issue is picked up again: then they move like a
+     [draft](#overview). Commit the ones worth keeping and delete the rest.
    - A run stopped before `pr-create` commits its knowledge loses it with its
      worktree. Work-in-progress commits leave it out.
 
