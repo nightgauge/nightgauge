@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/depgraph"
 	"github.com/nightgauge/nightgauge/internal/execution"
@@ -192,6 +193,17 @@ func TestPlanPauseCovered_StageAdapters(t *testing.T) {
 		if got := f.s.planPauseCovered(context.Background(), "acme/web"); got != c.want {
 			t.Errorf("%s: covered = %v, want %v", c.name, got, c.want)
 		}
+	}
+
+	// claude is refused first; claude-sdk still waits for the operator.
+	f.sc.OnPlanExhausted = config.OnPlanExhaustedAsk
+	optIn(f.sc, "claude-sdk")
+	yaml := "owner: acme\nui:\n  core:\n    adapter: claude\npipeline:\n  stage_adapters:\n    feature-dev: claude-sdk\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if covered, ask := f.s.planPauseCheck(context.Background(), "acme/web"); covered || ask == nil {
+		t.Errorf("mixed adapters: covered = %v, ask = %+v", covered, ask)
 	}
 }
 
@@ -441,6 +453,283 @@ func TestPlanPause_OtherCausesAreNotLifted(t *testing.T) {
 			t.Fatalf("dispatched %v into a paused fleet", got)
 		}
 	})
+}
+
+// completeRejectedRun completes a run the plan rejected, which starts the pause, and
+// waits for the work it spawned. No stage is in flight and no cycle runs.
+func (f *pauseFixture) completeRejectedRun() {
+	f.as.completeRun("acme/api", 99, runCompletion{TerminalKind: TerminalKindRateLimitQuotaExhausted})
+	f.as.waitBackground()
+}
+
+// newPauseStartFixture is newPauseFixture before any plan rejection.
+func newPauseStartFixture(t *testing.T, sc *config.ProviderAPIKeyScope) *pauseFixture {
+	t.Helper()
+	f := newPauseFixture(t, sc)
+	f.as.ClearQuotaCooldown()
+	return f
+}
+
+// TestPlanPauseStart_AsksWithNoStageInFlight: the rejection that starts the
+// pause raises the card, and its answer lifts the pause where the key covers.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPauseStart_AsksWithNoStageInFlight(t *testing.T) {
+	f := newPauseStartFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web"))
+	f.completeRejectedRun()
+	card := f.oneCard()
+	if len(*f.dispatched) != 0 {
+		t.Fatalf("dispatched %v", *f.dispatched)
+	}
+	if want := "paused on the anthropic plan in: acme/api, acme/web."; !strings.Contains(card.Body, want) {
+		t.Errorf("card body lacks %q:\n%s", want, card.Body)
+	}
+	if card.Context.Repo != "acme/web" {
+		t.Errorf("card repo = %q, want the asking repository", card.Context.Repo)
+	}
+	asks := f.s.planPauseSurvey(context.Background(), []string{"acme/web"}).asks
+	recs, err := f.s.providerKey.ledger.Choices().Records()
+	if err != nil || len(recs) != 1 || len(asks) != 1 || recs[0].EstimateUSD <= 0 || recs[0].EstimateUSD != asks[0].estimateUSD {
+		t.Errorf("records = %+v (%v), want one with the estimate of %+v", recs, err, asks)
+	}
+	if n := len(f.s.providerKey.reserved); n != 0 {
+		t.Errorf("asking left %d reservations", n)
+	}
+	if _, halt, _, _ := f.acquire("acme/web"); !halt {
+		t.Error("a stage is not held while the card is open")
+	}
+	f.answer(providerkey.ChoiceUseKey)
+	if got := f.cycle(); !slices.Equal(got, []string{"acme/web#10", "acme/web#11"}) {
+		t.Errorf("after the answer dispatched %v", got)
+	}
+}
+
+// TestPlanPauseStart_AsksNobody: a repository the key covers, or that is not in
+// ask mode for the plan, raises no card at the start or from the next cycle.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPauseStart_AsksNobody(t *testing.T) {
+	ask := func() *config.ProviderAPIKeyScope { return planScope(config.OnPlanExhaustedAsk, "acme/web") }
+	spentKey := planScope(config.OnPlanExhaustedUseKey, "acme/web")
+	spentKey.OnExhausted = config.OnExhaustedAsk
+	for name, c := range map[string]struct {
+		sc    *config.ProviderAPIKeyScope
+		setup func(*testing.T, *askFixture)
+	}{
+		"wait":              {planScope(config.OnPlanExhaustedWait, "acme/web"), nil},
+		"use_key, covered":  {planScope(config.OnPlanExhaustedUseKey, "acme/web"), nil},
+		"prefer key":        {ask(), uncover["prefer key"]},
+		"out of scope":      {ask(), uncover["out of scope"]},
+		"toggle off":        {ask(), uncover["toggle off"]},
+		"no stored key":     {ask(), uncover["no stored key"]},
+		"a spent key's ask": {spentKey, uncover["exhausted"]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPauseStartFixture(t, c.sc)
+			if c.setup != nil {
+				c.setup(t, f.askFixture)
+			}
+			f.completeRejectedRun()
+			f.cycle()
+			if cards := f.cards(); len(cards) != 0 {
+				t.Fatalf("raised %+v", cards)
+			}
+		})
+	}
+}
+
+// TestPlanPauseStart_NotLiftable: a rejection asks nobody when an answer could
+// not lift the pause.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPauseStart_NotLiftable(t *testing.T) {
+	for name, setup := range map[string]func(*AutonomousScheduler){
+		"firm cooldown": func(as *AutonomousScheduler) {
+			as.mu.Lock()
+			defer as.mu.Unlock()
+			as.applyGitHubQuotaCooldownLocked(time.Now().Add(time.Hour), "test")
+		},
+		"cloud runs": func(as *AutonomousScheduler) {
+			as.SetDispatcher(NewCloudDispatcher("http://127.0.0.1:0", "acct", ""))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPauseStartFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web"))
+			setup(f.as)
+			f.completeRejectedRun()
+			if cards := f.cards(); len(cards) != 0 {
+				t.Fatalf("raised %+v", cards)
+			}
+		})
+	}
+}
+
+// TestPlanPauseStart_RemembersEveryHold: each asking repository is held until
+// the answer releases it.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPauseStart_RemembersEveryHold(t *testing.T) {
+	f := newPauseStartFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web", "acme/api"))
+	held := func(want bool) {
+		t.Helper()
+		for _, repo := range []string{"acme/web", "acme/api"} {
+			if got := f.s.knownProviderKeyHold(QueueItem{Repo: repo}); got != want {
+				t.Errorf("%s held = %v, want %v", repo, got, want)
+			}
+		}
+	}
+	f.completeRejectedRun()
+	held(true)
+	f.answer(providerkey.ChoiceUseKey)
+	f.s.CheckProviderKeyHolds()
+	held(false)
+}
+
+// TestRaisePlanPauseChoice_StaleSurvey: a decision that was answered, or became
+// unreadable, after the survey raises no card.
+func TestRaisePlanPauseChoice_StaleSurvey(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*testing.T, *askFixture){
+		"answered":   func(_ *testing.T, f *askFixture) { f.acquire("acme/web"); f.answer(providerkey.ChoiceWait) },
+		"unreadable": func(t *testing.T, f *askFixture) { breakFile(t, f.s.providerKey.ledger.Choices().Path()) },
+	} {
+		f := coverageFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web", "acme/api"))
+		view := f.s.planPauseSurvey(context.Background(), []string{"acme/web", "acme/api"})
+		if len(view.asks) != 2 {
+			t.Fatalf("%s: asks = %+v", name, view.asks)
+		}
+		change(t, f)
+		f.s.raisePlanPauseChoice(view)
+		if cards := f.cards(); len(cards) != 0 || f.s.knownProviderKeyHold(QueueItem{Repo: "acme/api"}) {
+			t.Errorf("%s: a stale survey raised %+v or a hold", name, cards)
+		}
+	}
+}
+
+// TestPlanPauseStart_OneCardPerEpisode: neither a second rejection, a cycle nor
+// a stage adds a card, whichever path opened it, and an answer ends the asking.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPauseStart_OneCardPerEpisode(t *testing.T) {
+	paths := []struct {
+		name string
+		ask  func(*pauseFixture)
+	}{
+		{"rejection", (*pauseFixture).completeRejectedRun},
+		{"cycle", func(f *pauseFixture) { f.cycle() }},
+		{"stage", func(f *pauseFixture) { f.acquire("acme/web") }},
+	}
+	for _, first := range paths {
+		t.Run(first.name+" first", func(t *testing.T) {
+			// The pause is already in force, so a cycle can ask first.
+			f := newPauseFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web", "acme/api"))
+			first.ask(f)
+			id := f.oneCard().ID
+			for _, again := range paths {
+				again.ask(f)
+				if got := f.oneCard().ID; got != id {
+					t.Fatalf("%s replaced the card", again.name)
+				}
+			}
+			f.answer(providerkey.ChoiceWait)
+			for _, again := range paths {
+				again.ask(f)
+				if cards := f.cards(); len(cards) != 0 {
+					t.Fatalf("%s asked again after the answer: %+v", again.name, cards)
+				}
+			}
+		})
+	}
+}
+
+// TestPlanPause_CycleAsksWhatTheStartMissed: a plan reading that arrives after
+// the rejection is asked about by the next cycle, but not while another cause
+// also holds dispatch: no answer would lift that.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPause_CycleAsksWhatTheStartMissed(t *testing.T) {
+	f := newPauseStartFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web"))
+	limits := f.limits
+	f.limits = nil
+	f.completeRejectedRun()
+	f.cycle()
+	if cards := f.cards(); len(cards) != 0 {
+		t.Fatalf("asked with no plan reading: %+v", cards)
+	}
+	f.limits = limits
+	f.as.mu.Lock()
+	f.as.applyGitHubQuotaCooldownLocked(time.Now().Add(time.Hour), "test")
+	f.as.mu.Unlock()
+	f.cycle()
+	if cards := f.cards(); len(cards) != 0 {
+		t.Fatalf("asked under a firm cooldown: %+v", cards)
+	}
+	f.as.mu.Lock()
+	f.as.state.FirmCooldownUntil = ""
+	f.as.mu.Unlock()
+	f.cycle()
+	f.oneCard()
+}
+
+// blockedKeys is a keychain that does not answer until released.
+type blockedKeys struct {
+	gateFakeKeys
+	reading, release chan struct{}
+}
+
+func (k *blockedKeys) ResolveProviderKey(p keychain.Provider) (keychain.Result, error) {
+	select {
+	case k.reading <- struct{}{}:
+	default:
+	}
+	<-k.release
+	return k.gateFakeKeys.ResolveProviderKey(p)
+}
+
+// TestPlanPauseStart_DoesNotHoldTheLock: a keychain that blocks does not block
+// the completion or a status read.
+//
+// Serial: swaps package var reconcileExecGh (via newPauseFixture).
+func TestPlanPauseStart_DoesNotHoldTheLock(t *testing.T) {
+	f := newPauseStartFixture(t, planScope(config.OnPlanExhaustedAsk, "acme/web"))
+	keys := &blockedKeys{reading: make(chan struct{}, 1), release: make(chan struct{})}
+	f.s.providerKey.resolver.Keys = keys
+	defer func() {
+		close(keys.release)
+		f.as.waitBackground()
+		f.oneCard()
+	}()
+	within := func(what string, fn func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { defer close(done); fn() }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s did not happen", what)
+		}
+	}
+	within("the completion", func() {
+		f.as.completeRun("acme/api", 99, runCompletion{TerminalKind: TerminalKindRateLimitQuotaExhausted})
+	})
+	within("the keychain read", func() { <-keys.reading })
+	within("a status read during the keychain read", func() { f.as.Status() })
+}
+
+// TestBuildProviderKeyChoice_NamesPausedRepos: only a pause adds the sentence.
+func TestBuildProviderKeyChoice_NamesPausedRepos(t *testing.T) {
+	t.Parallel()
+	g := providerkey.Grant{Decision: providerkey.Decision{Episode: &providerkey.Episode{
+		Kind: providerkey.EpisodePlan, Provider: "anthropic", Bucket: "five_hour", ResetsAt: gatePlanLimit.ResetsAt}}}
+	build := func(paused []string) string {
+		return BuildProviderKeyChoice(g, []string{"acme/web"}, paused, attention.Context{Repo: "acme/web"}).Body
+	}
+	if body := build([]string{"acme/api"}); !strings.Contains(body, "paused on the anthropic plan in: acme/api.") {
+		t.Errorf("body = %s", body)
+	}
+	if body := build(nil); strings.Contains(body, "paused") {
+		t.Errorf("a stage's card mentions a pause: %s", body)
+	}
 }
 
 // TestPlanPause_CoveredRepositoryIsHaltedByItsOwnFailure: a slot-failure halt is

@@ -140,8 +140,9 @@ type ChoiceRecord struct {
 	Episode
 	// Choice is the answer, "" while the card is unanswered.
 	Choice string `json:"choice,omitempty"`
-	// Repo and EstimateUSD are the stage's that opened the episode. The
-	// dispatch hold re-resolves with the estimate, so a raised cap or a new
+	// Repo and EstimateUSD are the stage's that opened the episode, or, when a
+	// plan pause opened it, the first asking repository and the largest
+	// estimate of its waiting stages. The dispatch hold re-resolves with the estimate, so a raised cap or a new
 	// key releases it.
 	Repo        string     `json:"repo,omitempty"`
 	EstimateUSD float64    `json:"estimate_usd,omitempty"`

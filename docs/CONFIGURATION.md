@@ -503,6 +503,10 @@ plan_exhausted`, and the scheduler logs the bucket that resets last and its rese
     until then. After the reset, stages run on the subscription again without
     another card. With no stored key there is nothing to choose, so stages stay
     on the subscription. A key that is spent or expired follows `on_exhausted`.
+  - Autonomous mode raises the plan card as soon as a plan rejection pauses
+    dispatch, with no stage running (#4425). The card also names the repositories
+    the pause holds. If there is no plan reading yet, or another cooldown also
+    stops dispatch, a later cycle asks once that changes.
   - `on_exhausted: ask` asks once per key fingerprint when the key is marked
     exhausted or its cap is reached. "Use the subscription" runs stages on the
     adapter's default login. "Halt" is `on_exhausted: halt`. The choice stays

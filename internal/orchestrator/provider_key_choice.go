@@ -126,8 +126,8 @@ func asksOperator(sc *config.ProviderAPIKeyScope) bool {
 }
 
 // ProviderKeyHeld reports whether repo's runs wait on a funding decision, and
-// why. It looks only at episodes a stage already opened, so it costs one small
-// file read when nothing is held. While the decision is pending it puts the
+// why. It looks only at episodes a stage or a plan pause (#4425) already opened,
+// so it costs one small file read when nothing is held. While the decision is pending it puts the
 // card back if none is open. Callers must not hold as.mu or s.mu, nor run
 // inside a verb.
 func (s *Scheduler) ProviderKeyHeld(repo string) (held bool, reason string) {
@@ -168,7 +168,7 @@ func (s *Scheduler) providerKeyHeld(repo, pin string, metGate bool) (held bool, 
 				// Never carries key material: choice-store errors only.
 				log.Printf("provider key: %s is held: %v", repo, grant.Err)
 			}
-			s.raiseProviderKeyChoice(grant, sc.UseFor.Repos, attention.Context{Repo: repo})
+			s.raiseProviderKeyChoice(grant, sc.UseFor.Repos, nil, attention.Context{Repo: repo})
 			s.rememberProviderKeyHold(repo, pin, !metGate)
 			return true, providerKeyHoldText(grant)
 		}
@@ -382,8 +382,9 @@ func openProviderKeyChoices(store *attention.Store) ([]attention.DecisionRequest
 
 // raiseProviderKeyChoice raises the episode's card unless it is already open:
 // one card per episode, however many stages wait on it. The hold stands without
-// a card, so a card that could not be raised is logged.
-func (s *Scheduler) raiseProviderKeyChoice(grant providerkey.Grant, repos []string, at attention.Context) {
+// a card, so a card that could not be raised is logged. paused is as for
+// BuildProviderKeyChoice.
+func (s *Scheduler) raiseProviderKeyChoice(grant providerkey.Grant, repos, paused []string, at attention.Context) {
 	if grant.Err != nil ||
 		grant.Decision.Reason != providerkey.ReasonDecisionPending || grant.Decision.EpisodeKey == "" {
 		return
@@ -398,7 +399,7 @@ func (s *Scheduler) raiseProviderKeyChoice(grant providerkey.Grant, repos []stri
 			return
 		}
 	}
-	req := BuildProviderKeyChoice(grant, providerKeyScopeRepos(repos, at.Repo), at)
+	req := BuildProviderKeyChoice(grant, providerKeyScopeRepos(repos, at.Repo), paused, at)
 	id := raiseThrough(store, req)
 	if id == "" {
 		log.Printf("provider key: the pending decision %s has no card: the workspace's attention store could not be used (workspace root %q)",
@@ -413,14 +414,42 @@ func (s *Scheduler) raiseProviderKeyChoice(grant providerkey.Grant, repos []stri
 		"`nightgauge attention resolve %s --option <%s>`", id, strings.Join(choices, "|"))
 }
 
+// raisePlanPauseChoice asks which source to use for a plan pause that holds
+// autonomous dispatch (#4425), so the question does not wait for a stage that
+// the pause keeps from starting. The scope and the episode are the provider's,
+// so the first asking repository opens the decision for all. It does file and
+// keychain I/O; callers must not hold as.mu or s.mu.
+func (s *Scheduler) raisePlanPauseChoice(v planPauseView) {
+	if len(v.asks) == 0 {
+		return
+	}
+	gate, first := s.providerKeyGateFor(), v.asks[0]
+	sc := gate.scope(planPauseProvider)
+	grant := gate.resolveRecord(gate.currentLedger(true), sc, planPauseProvider, first.repo,
+		providerkey.ChoiceRecord{EstimateUSD: first.estimateUSD})
+	if grant.Err != nil {
+		// Never carries key material: choice-store and keychain errors only.
+		log.Printf("provider key: the plan pause could not ask for a funding decision: %v", grant.Err)
+		return
+	}
+	if !pendingPlanDecision(grant) {
+		return // answered, or no longer needed, since the survey
+	}
+	s.raiseProviderKeyChoice(grant, sc.UseFor.Repos, v.uncovered, attention.Context{Repo: first.repo})
+	for _, a := range v.asks {
+		s.rememberProviderKeyHold(a.repo, "", true)
+	}
+}
+
 func providerKeyChoiceKey(e providerkey.Episode) string {
 	return producerProviderKeyChoice + ":" + e.ID()
 }
 
 // BuildProviderKeyChoice is the card of one episode awaiting the operator.
 // Pure, like the other builders. It names the key by fingerprint only. at
-// carries the repository, issue, run and stage that met the decision.
-func BuildProviderKeyChoice(g providerkey.Grant, repos []string, at attention.Context) attention.DecisionRequest {
+// carries the repository, issue, run and stage that met the decision. paused
+// names the repositories a plan pause holds, nil when a stage asks.
+func BuildProviderKeyChoice(g providerkey.Grant, repos, paused []string, at attention.Context) attention.DecisionRequest {
 	ep, d := *g.Decision.Episode, g.Decision
 	option := func(id, label string, style attention.OptionStyle) attention.Option {
 		return attention.Option{ID: id, Label: label, Verb: attention.VerbProviderKeyChoose, Style: style}
@@ -441,6 +470,9 @@ func BuildProviderKeyChoice(g providerkey.Grant, repos []string, at attention.Co
 	held := fmt.Sprintf("Held until you choose: %s. Nothing is recorded as failed.", strings.Join(repos, ", "))
 	if ep.Kind == providerkey.EpisodePlan {
 		reset := ep.ResetsAt.UTC().Format(time.RFC3339)
+		if len(paused) > 0 {
+			held += fmt.Sprintf(" New autonomous dispatch is paused on the %s plan in: %s.", ep.Provider, strings.Join(paused, ", "))
+		}
 		req.Title = fmt.Sprintf("%s plan limit reached (%s): use the stored API key or wait?", ep.Provider, ep.Bucket)
 		req.Body = fmt.Sprintf("The %s subscription's plan bucket %s is at its limit and resets at %s.\n\n"+
 			"- Stored API key %s: $%.2f left ($%.2f recorded of a $%.2f cap).\n"+

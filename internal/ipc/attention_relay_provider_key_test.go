@@ -45,7 +45,7 @@ func fundingCard(t *testing.T, kind providerkey.EpisodeKind) (*grantFixture, *at
 	grant := providerkey.Grant{Provider: "anthropic", Fingerprint: "fp1"}
 	grant.Decision.Episode, grant.Decision.EpisodeKey = &rec.Episode, rec.Key()
 	store := s.attentionStore()
-	card := orchestrator.BuildProviderKeyChoice(grant, []string{"acme/app"}, attention.Context{Repo: "acme/app"})
+	card := orchestrator.BuildProviderKeyChoice(grant, []string{"acme/app"}, nil, attention.Context{Repo: "acme/app"})
 	if card.ID, err = attention.NewID(); err != nil {
 		t.Fatal(err)
 	}

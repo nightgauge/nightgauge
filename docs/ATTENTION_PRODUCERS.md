@@ -806,10 +806,23 @@ loop reached, so its observed set is complete.
 
 ## `provider-key-choice` (#4245)
 
-The scheduler raises this card when a stage's provider-key scope says `ask` and a
-funding source ran out: a subscription plan bucket at its limit, or a stored key
-that is spent. While it is unanswered the scope's stages are held.
+The scheduler raises this card when a provider-key scope says `ask` and a funding
+source ran out: a subscription plan bucket at its limit, or a stored key that is
+spent. While it is unanswered the scope's stages are held.
 Answering it is the direct way to release them.
+
+Two events open the decision and raise it:
+
+- A stage meets the key gate.
+- A plan rejection pauses autonomous dispatch while a repository in the scope
+  waits for the plan decision (#4425). No stage has to start.
+  `askPlanPauseFunding` asks when the pause starts, and each autonomous cycle
+  during the pause asks again if the question is still open and has no card. The
+  body of a card raised here also names the repositories the pause holds. A spent
+  key's question is opened only by a stage.
+
+While the decision is pending, the hold check puts a missing card back, without
+the pause's repositories.
 
 Every command that can hold a stage raises the card, with or without the
 autonomous scheduler: `nightgauge run`, `nightgauge run --auto`,

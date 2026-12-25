@@ -4435,12 +4435,13 @@ func (as *AutonomousScheduler) runCycle(ctx context.Context) {
 	// files, so it runs outside the lock.
 	active, deadline := as.quotaCooldownActiveLocked()
 	if active && as.planPauseLiftableLocked() {
-		repos := make([]string, 0, len(as.repos))
-		for _, rc := range as.repos {
-			repos = append(repos, rc.FullName())
-		}
+		repos := as.repoNamesLocked()
 		as.mu.Unlock()
-		covered := as.scheduler.planPauseCoveredRepos(ctx, repos)
+		view := as.scheduler.planPauseSurvey(ctx, repos)
+		covered := view.covered
+		// #4425: asks what the pause's start could not, such as after a restart
+		// or when the plan reading arrived later.
+		as.scheduler.raisePlanPauseChoice(view)
 		as.mu.Lock()
 		if as.state.Status != "running" {
 			as.mu.Unlock()
@@ -6729,8 +6730,14 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			// #3431: GLOBAL cooldown derived from the failure-text resetsAt
 			// hint when present (preferred — runs until the actual bucket
 			// reset), or the streamIdleTimeoutBackoff floor as a fallback.
-			as.applyQuotaCooldownLocked(label, key, failureDetail,
-				terminalFailureKind == TerminalKindRateLimitQuotaExhausted && !c.QuotaOffPlan)
+			planCause := terminalFailureKind == TerminalKindRateLimitQuotaExhausted && !c.QuotaOffPlan
+			as.applyQuotaCooldownLocked(label, key, failureDetail, planCause)
+			// #4425: no stage may start during the pause, so the pause itself
+			// asks for the funding decision. Spawned: as.mu is held here, and
+			// the check reads the keychain and files.
+			if planCause && as.scheduler != nil {
+				as.goTracked(as.askPlanPauseFunding)
+			}
 			log.Printf("autonomous: %s for %s — environmental failure, retry in %v (no lifetime-cap increment)",
 				label, key, streamIdleTimeoutBackoff)
 			as.persistStateLocked()
