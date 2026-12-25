@@ -84,6 +84,71 @@ func (g *providerKeyGate) currentLedger(open bool) *providerkey.Ledger {
 	return g.ledger
 }
 
+// stageKeyDecision is decideStage's result. mapped is false for an adapter no
+// key provider serves; withheld says the scope refused the stage before the
+// keychain or the ledger was read.
+type stageKeyDecision struct {
+	grant    providerkey.Grant
+	scope    *config.ProviderAPIKeyScope
+	mapped   bool
+	withheld bool
+}
+
+// decideStage applies the gate's rules to one stage: the adapter's provider,
+// the scope's `enabled` toggle and adapter list, then resolve. BeforeStage and
+// the plan-pause coverage check (#4387) share it, so they cannot disagree.
+// estimate is called only for a run the scope selects.
+func (g *providerKeyGate) decideStage(adapterName, repo string, estimate func() float64,
+	resolve func(ledger *providerkey.Ledger, sc *config.ProviderAPIKeyScope, provider string, est float64) providerkey.Grant) stageKeyDecision {
+	provider, ok := providerkey.ProviderForAdapter(adapterName)
+	if !ok {
+		return stageKeyDecision{}
+	}
+	sc := g.scope(provider)
+	d := stageKeyDecision{scope: sc, mapped: true}
+	// #4232, #4225: a switched-off key or an adapter that is not opted in is
+	// refused before the keychain or the ledger is read. The provider's env
+	// var, when set, still wins through resolve below.
+	if sc.InScope(repo) && (!sc.Enabled || !sc.AllowsAdapter(adapterName)) && !g.providerEnvSet(provider) {
+		d.withheld = true
+		d.grant = providerkey.Grant{Provider: provider, Decision: providerkey.Decision{
+			Reason: providerkey.ReasonDisabled, OnExhausted: sc.Mode(), CapUSD: sc.CapUSD()}}
+		if sc.Enabled {
+			d.grant.Decision.Reason = providerkey.ReasonAdapterNotOptedIn
+			if p, ok := keychain.LookupProvider(provider); ok {
+				d.grant.EnvVar = p.EnvVar
+			}
+		}
+		return d
+	}
+	est := 0.0
+	var ledger *providerkey.Ledger
+	if sc.InScope(repo) {
+		ledger = g.currentLedger(true)
+		if estimate != nil {
+			est = estimate()
+		}
+	}
+	d.grant = resolve(ledger, sc, provider, est)
+	return d
+}
+
+// decideAndReserve resolves one stage and reserves a grant's estimate under one
+// lock, opening the funding decision the stage may wait on.
+func (g *providerKeyGate) decideAndReserve(ledger *providerkey.Ledger, sc *config.ProviderAPIKeyScope, provider, repo string, est float64) providerkey.Grant {
+	g.reserveMu.Lock()
+	defer g.reserveMu.Unlock()
+	grant := g.decide(ledger, sc, provider, repo, est, g.reserved[provider])
+	if grant.Granted() {
+		if g.reserved == nil {
+			g.reserved = map[string]float64{}
+		}
+		g.reserved[provider] += est
+		grant.ReservedUSD = est
+	}
+	return grant
+}
+
 // BeforeStage decides one stage and returns the scope's repositories, which a
 // halt pauses. estimate is called only for a run the scope selects. A stage in
 // a scope whose `enabled` toggle is false is refused with disabled and runs on
@@ -99,8 +164,11 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 	if g.onDecide != nil {
 		g.onDecide(adapterName, repo, stage)
 	}
-	provider, ok := providerkey.ProviderForAdapter(adapterName)
-	if !ok {
+	d := g.decideStage(adapterName, repo, estimate,
+		func(ledger *providerkey.Ledger, sc *config.ProviderAPIKeyScope, provider string, est float64) providerkey.Grant {
+			return g.decideAndReserve(ledger, sc, provider, repo, est)
+		})
+	if !d.mapped {
 		if g.anyScope() {
 			why := "maps to no key provider"
 			if adapterName == "" {
@@ -110,50 +178,17 @@ func (g *providerKeyGate) BeforeStage(adapterName, repo, stage string, estimate 
 		}
 		return providerkey.Grant{}, nil
 	}
-	sc := g.scope(provider)
-	if sc.InScope(repo) && !sc.Enabled && !g.providerEnvSet(provider) {
-		// #4232: the operator turned the stored key off, so no stage in the
-		// scope gets it whatever the adapter list says. The withhold happens
-		// before the keychain or the ledger is read, like adapter_not_opted_in.
-		// The provider's env var, when set, still wins through ResolveWith below.
-		grant := providerkey.Grant{Provider: provider, Decision: providerkey.Decision{
-			Reason: providerkey.ReasonDisabled, OnExhausted: sc.Mode(), CapUSD: sc.CapUSD()}}
-		log.Printf("provider key: no stored %s key for %s in %s: the API-key toggle is off (provider.%s.api_key.enabled is false); it runs on the adapter's default login",
-			provider, stage, repo, provider)
+	grant, sc, provider := d.grant, d.scope, d.grant.Provider
+	if d.withheld {
+		if grant.Decision.Reason == providerkey.ReasonDisabled {
+			log.Printf("provider key: no stored %s key for %s in %s: the API-key toggle is off (provider.%s.api_key.enabled is false); it runs on the adapter's default login",
+				provider, stage, repo, provider)
+		} else {
+			log.Printf("provider key: no stored %s key for %s in %s: adapter %q is not in provider.%s.api_key.use_for.adapters (%s); it runs on the adapter's default login",
+				provider, stage, repo, adapterName, provider, strings.Join(sc.EffectiveAdapters(), ", "))
+		}
 		return grant, append([]string(nil), sc.UseFor.Repos...)
 	}
-	if sc.InScope(repo) && !sc.AllowsAdapter(adapterName) && !g.providerEnvSet(provider) {
-		// #4225: the stage's adapter is not opted in, so the key is withheld
-		// before the keychain or the ledger is read. The provider's env var,
-		// when set, still wins through ResolveWith below.
-		grant := providerkey.Grant{Provider: provider, Decision: providerkey.Decision{
-			Reason: providerkey.ReasonAdapterNotOptedIn, OnExhausted: sc.Mode(), CapUSD: sc.CapUSD()}}
-		if p, ok := keychain.LookupProvider(provider); ok {
-			grant.EnvVar = p.EnvVar
-		}
-		log.Printf("provider key: no stored %s key for %s in %s: adapter %q is not in provider.%s.api_key.use_for.adapters (%s); it runs on the adapter's default login",
-			provider, stage, repo, adapterName, provider, strings.Join(sc.EffectiveAdapters(), ", "))
-		return grant, append([]string(nil), sc.UseFor.Repos...)
-	}
-	est := 0.0
-	var ledger *providerkey.Ledger
-	if sc.InScope(repo) {
-		ledger = g.currentLedger(true)
-		if estimate != nil {
-			est = estimate()
-		}
-	}
-	g.reserveMu.Lock()
-	inFlight := g.reserved[provider]
-	grant := g.decide(ledger, sc, provider, repo, est, inFlight)
-	if grant.Granted() {
-		if g.reserved == nil {
-			g.reserved = map[string]float64{}
-		}
-		g.reserved[provider] += est
-		grant.ReservedUSD = est
-	}
-	g.reserveMu.Unlock()
 	if pl := grant.Decision.PlanLimit; grant.Granted() && pl != nil {
 		// #4244: names the bucket and its reset, never the key.
 		log.Printf("provider key: %s stored key %s used for %s in %s: plan bucket %s is at its limit until %s (prefer: subscription, on_plan_exhausted: %s)",

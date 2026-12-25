@@ -1296,6 +1296,11 @@ export interface AutonomousStatusResult {
   /** Human-readable reason for the active cooldown (Issue #3431/#3446). */
   quotaCooldownReason?: string;
   /**
+   * Repositories that keep dispatching on the stored provider key while a plan
+   * pause holds the others (#4387). Absent when none does.
+   */
+  quotaCooldownCoveredRepos?: string[];
+  /**
    * Issue #3446 — per-cycle rejection reasons. When a runCycle is suppressed
    * by an active cooldown the scheduler records `{ "quota-cooldown": 1 }` so
    * the TS output channel can log a "[cooldown] Dispatch suppressed …" line

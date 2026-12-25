@@ -39,7 +39,10 @@ type RuntimeState struct {
 	// Unexported and unserialized — see PinCapAdapter below for the scope
 	// argument and for why they are not part of the run record.
 	capHopAdapter string
-	capHopTried   map[string]bool
+	// quotaOnPlan is what the scheduler recorded about the rejection that ended
+	// the run; nil when it recorded none (#4387). In memory only, like the pin.
+	quotaOnPlan *bool
+	capHopTried map[string]bool
 
 	// Execution identity
 	Repo        string `json:"repo"`
@@ -2380,6 +2383,26 @@ func (rs *RuntimeState) PinCapAdapter(adapter string) {
 		rs.capHopTried = make(map[string]bool)
 	}
 	rs.capHopTried[adapter] = true
+}
+
+// RecordQuotaOnPlan records whether the usage-cap rejection that ended the run
+// came from a stage on a Claude adapter (#4387). StageAdapter cannot tell: the
+// scheduler records it only on a provider hop.
+func (rs *RuntimeState) RecordQuotaOnPlan(onPlan bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.quotaOnPlan = &onPlan
+}
+
+// QuotaOnPlan returns what RecordQuotaOnPlan recorded; known is false when it
+// recorded nothing.
+func (rs *RuntimeState) QuotaOnPlan() (onPlan, known bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.quotaOnPlan == nil {
+		return false, false
+	}
+	return *rs.quotaOnPlan, true
 }
 
 // CapAdapterPin returns the pinned cap-recovery adapter, or "" when this run has

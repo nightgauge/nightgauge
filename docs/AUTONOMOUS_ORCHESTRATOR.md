@@ -366,8 +366,8 @@ autonomous:
 hook immediately before it enqueues an item. If that issue is unrefined and a
 refinement slot is free — bounded by the same workspace-wide semaphore and the
 same hourly rate rail as the scan — it is refined first, synchronously, and
-then dispatched. If no slot is free, the rail is spent, or refinement has no way
-to execute, the issue is **dispatched anyway** and one line records that it went
+then dispatched. If no slot is free, the rail is spent, a [plan pause](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key) is active, or
+refinement has no way to execute, the issue is **dispatched anyway** and one line records that it went
 unrefined:
 
 ```text
