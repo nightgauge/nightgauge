@@ -442,18 +442,31 @@ Removal and kept-text criteria use the same rule (#4357):
 - **Removal** ("no longer contains", "no longer runs", "is removed from"): a line
   of a named file that holds the span, literally or with arguments in between, is
   `unmet` with its `file:line`. "No longer runs" (also "uses", "calls", "invokes",
-  "executes") and "is removed from" are `met` only when no such line is left and
+  "executes", and "is no longer using") and "is removed from" are `met` only when no such line is left and
   the diff removed one. They get no verdict when the diff removed none, when a file
   cannot be read, or when the clause also names another span or asks for anything
   besides the removal ("and exits 1"). The merged-diff judge searches for "is removed" the same way.
-- **"No longer uses" any other span** (`git add -A`, with the same verbs): `unmet`
-  with its `file:line` while a file the clause names still holds the span
-  as written (`foo()` is not found in `foo(x)`, nor `sed` in `used`). Only the
-  files the phrase speaks about are read, not "and calls `b.sh` instead". Otherwise there is no verdict, so the feature-validate verdict stands.
-  It is never `met`, and what the diff adds never decides it. A list that also
-  names a command and its flags, a glob, a clause with a heading, a clause that
-  names no file, a list that starts with a path and a phrase with another word
-  before the span ("no longer uses a blanket `X`") get no verdict (#4431).
+- **"No longer uses" any other span** (`git add -A`, with the same verbs, joined or
+  in the "using" form): `unmet` with its `file:line` while a file the phrase speaks
+  about still holds the span as written (`foo()` is not found in `foo(x)`, nor `sed`
+  in `used`). Otherwise there is no verdict, so the feature-validate verdict stands.
+  It is never `met`, and what the diff adds never decides it. The rule runs before
+  every other rule except the one for the PR's own description. The files are those
+  the clause opens with ("`a.sh` logs `Y` and no longer uses `X`"), else those in
+  "in `a.sh`" after the span, not "and calls `b.sh` instead". A clause with a
+  heading is judged on the lines under it, unless a verb such as "adds" takes the
+  heading as its object. These get no verdict even while the span
+  is held (#4431): a list that also names a command and its flags, a glob with no
+  file beside it, a clause that names no file, an unclear subject ("`a.sh` exits 1
+  and the stage no longer uses `X`"), a file that reports it ("`a.md` says the stage
+  no longer uses `X`"), an adverb before the verb ("no longer directly
+  calls `X`"), "the output of `X`", a preposition before the span ("a command that
+  stages everything (`X`)"), text that may name the replacement ("temp files, only `X`"),
+  and words after an article that may be a second action ("no longer runs the check and
+  logs `X`"). Without the article ("no longer
+  runs twice and logs `X`") the phrase does not govern the span, and the presence
+  rules judge it. A clause that names a test is
+  judged on that test.
 - **Kept text** ("keeps `unzip -d`"): `unmet` when the diff removes the last line
   that holds the span, `met` when one is left and the diff changed none, and no
   verdict when it changed one and another is left. Changed comment lines do not
