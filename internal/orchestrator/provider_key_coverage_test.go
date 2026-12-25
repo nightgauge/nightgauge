@@ -165,10 +165,7 @@ func TestPlanPauseCovered_Ask(t *testing.T) {
 //
 // Serial: clears the host's adapter override.
 func TestPlanPauseCovered_StageAdapters(t *testing.T) {
-	t.Setenv("NIGHTGAUGE_ADAPTER", "")
-	for _, stage := range state.AllPipelineStages {
-		t.Setenv("NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_"+strings.ToUpper(strings.ReplaceAll(string(stage), "-", "_")), "")
-	}
+	clearAdapterEnv(t)
 	root := layouttest.Repo(t)
 	path := filepath.Join(root, ".nightgauge", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -204,6 +201,71 @@ func TestPlanPauseCovered_StageAdapters(t *testing.T) {
 	}
 	if covered, ask := f.s.planPauseCheck(context.Background(), "acme/web"); covered || ask == nil {
 		t.Errorf("mixed adapters: covered = %v, ask = %+v", covered, ask)
+	}
+}
+
+// clearAdapterEnv keeps the host's adapter settings out of a test.
+func clearAdapterEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("NIGHTGAUGE_ADAPTER", "")
+	for _, stage := range state.AllPipelineStages {
+		t.Setenv("NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_"+strings.ToUpper(strings.ReplaceAll(string(stage), "-", "_")), "")
+	}
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+}
+
+// Every plan-bound stage of a covered repository gets the stored key when it
+// is acquired with its own adapter (#4427). The global adapter gets nothing.
+//
+// Serial: clears the host's adapter override.
+func TestPlanPauseCovered_EachPlanStageIsGranted(t *testing.T) {
+	clearAdapterEnv(t)
+	root := layouttest.Repo(t)
+	path := filepath.Join(root, ".nightgauge", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := "owner: acme\nui:\n  core:\n    adapter: codex\npipeline:\n  stage_adapters:\n    feature-dev: claude\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := coverageFixture(t, planScope(config.OnPlanExhaustedUseKey, "acme/web"))
+	f.s.adapterExplicit = ""
+	f.s.repoPathResolver = func(string) string { return root }
+	optIn(f.sc, "claude")
+	if !f.s.planPauseCovered(context.Background(), "acme/web") {
+		t.Fatal("the repository is not covered")
+	}
+	cfg, err := config.LoadMerged(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquire := func(stage, adapter string) (bool, string) {
+		grant, halt, reason := f.s.AcquireProviderKey(context.Background(), ProviderKeyStageRequest{
+			Repo: "acme/web", Issue: 1, Stage: stage, Adapter: adapter, EstimateUSD: 1, WorkspaceRoot: root,
+		}, &state.RuntimeState{})
+		defer f.s.providerKey.Release(grant)
+		if halt {
+			t.Errorf("%s on %s halted: %s", stage, adapter, reason)
+		}
+		return grant.Granted(), reason
+	}
+	var planBound []string
+	for _, stage := range state.AllPipelineStages {
+		adapter, _ := keyGateAdapter(nil, string(stage), "", cfg, os.Getenv)
+		if p, ok := providerkey.ProviderForAdapter(adapter); !ok || p != planPauseProvider {
+			continue
+		}
+		planBound = append(planBound, string(stage))
+		if granted, reason := acquire(string(stage), adapter); !granted || reason != string(providerkey.ReasonPlanExhausted) {
+			t.Errorf("%s on %s: granted = %v, reason %q", stage, adapter, granted, reason)
+		}
+	}
+	if !slices.Equal(planBound, []string{"feature-dev"}) {
+		t.Errorf("plan-bound stages = %v, want feature-dev only", planBound)
+	}
+	if granted, _ := acquire("feature-dev", "codex"); granted {
+		t.Error("a request naming the global codex adapter was granted the Claude key")
 	}
 }
 
