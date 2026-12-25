@@ -446,6 +446,14 @@ Removal and kept-text criteria use the same rule (#4357):
   the diff removed one. They get no verdict when the diff removed none, when a file
   cannot be read, or when the clause also names another span or asks for anything
   besides the removal ("and exits 1"). The merged-diff judge searches for "is removed" the same way.
+- **"No longer uses" any other span** (`git add -A`, with the same verbs): `unmet`
+  with its `file:line` while a file the clause names still holds the span
+  as written (`foo()` is not found in `foo(x)`, nor `sed` in `used`). Only the
+  files the phrase speaks about are read, not "and calls `b.sh` instead". Otherwise there is no verdict, so the feature-validate verdict stands.
+  It is never `met`, and what the diff adds never decides it. A list that also
+  names a command and its flags, a glob, a clause with a heading, a clause that
+  names no file, a list that starts with a path and a phrase with another word
+  before the span ("no longer uses a blanket `X`") get no verdict (#4431).
 - **Kept text** ("keeps `unzip -d`"): `unmet` when the diff removes the last line
   that holds the span, `met` when one is left and the diff changed none, and no
   verdict when it changed one and another is left. Changed comment lines do not

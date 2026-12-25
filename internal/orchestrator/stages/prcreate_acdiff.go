@@ -1155,7 +1155,11 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 		return acAbsent(c, d)
 	}
 	if _, _, isTest := acTestName(c); !isTest {
-		if r, ok := acCommandFlagsRemoved(acNoLongerRuns(c.Raw), c, d); ok {
+		spans, at := acNoLongerRuns(c.Raw)
+		if r, ok := acCommandFlagsRemoved(spans, c, d); ok {
+			return r
+		}
+		if r, ok := acOtherSpansHeld(spans, acNoLongerSubjects(c, at), c, d); ok {
 			return r
 		}
 	}
@@ -2060,18 +2064,36 @@ func acAbsent(c acClause, d *ACDiff) acResult {
 
 // acNoLongerRunsRE matches "no longer runs `X`" up to the backtick that opens
 // the span it takes as its object (#4357). It is kept apart from
-// acNegContentRE, because only a command-and-flag span is judged by it: the
-// same words about any other span describe behaviour.
-var acNoLongerRunsRE = regexp.MustCompile(`(?i)\bno longer (?:runs?|uses?|calls?|invokes?|executes?)\s+` +
-	`(?:(?:the|any|an?|its)\s+)?(?:(?:old|existing)\s+)?(?:(?:commands?|flags?|calls?)\s+)?` + "`")
+// acNegContentRE, because only a command-and-flag span can be met by it: the
+// same words about any other span may describe behaviour, so that span can only
+// be unmet, while a named file still holds it (#4431).
+var acNoLongerRunsRE = regexp.MustCompile(`(?i)\bno longer[*_]*\s+(?:runs?|uses?|calls?|invokes?|executes?)[*_]*\s+` +
+	`(?:(?:the|any|an?|its)\s+)?(?:(?:old|existing)\s+)?(?:(?:commands?|flags?|calls?)\s+)?[*_]*` + "`")
+
+// acNoLongerLooseRE matches the same phrase with up to three other words before
+// the span ("no longer uses a blanket `X`") or an adverb before the verb
+// ("no longer directly calls `X`"). Group 1 is the words before the span.
+// After an article they may be joined ("the old and unsafe `X`"): group 2.
+var acNoLongerLooseRE = regexp.MustCompile(`(?i)\bno longer[*_]*\s+(?:[a-z]+ly\s+)?` +
+	`(?:runs?|uses?|calls?|invokes?|executes?)[*_]*\s+` +
+	`(?:((?:[*_]*[a-z][a-z-]*[*_]*\s+){0,3})|(?:the|any|an?|its)\s+((?:[*_]*[a-z][a-z-]*[*_]*,?\s+){1,6}))[*_]*` + "`")
+
+// acNoLongerBreakRE matches a word that ends the phrase's object, so that a span
+// after it is not what the phrase governs ("no longer runs twice and logs `X`").
+var acNoLongerBreakRE = regexp.MustCompile(`(?i)\b(?:and|or|but|so|then|when|while|if|unless|because|since|as|` +
+	`after|before|until|to|in|on|at|by|for|from|with|without|via|under|inside|outside|through|than|that|which)\b`)
 
 // acSpanJoinRE matches what may join the code spans of one list.
 var acSpanJoinRE = regexp.MustCompile(`(?i)^\s*(?:,|,?\s*\b(?:and|or)\b)\s*$`)
 
 // acNoLongerRuns returns the spans "no longer runs" governs: the one directly
-// after it and those listed with it. The phrase inside double quotation marks
-// is quoted text and governs none.
-func acNoLongerRuns(raw string) []string {
+// after it and those listed with it, up to the first path. A path directly after
+// it returns one blank span, which no rule decides, so the presence rules do not
+// answer it either (#4431). Neither do they when a qualifier or an adverb keeps
+// the phrase from binding its span. The phrase inside double quotation marks is
+// quoted text and governs none. The range runs from the phrase to the end of its
+// last span.
+func acNoLongerRuns(raw string) ([]string, [2]int) {
 	spans := acCodeSpans(raw)
 	quoted := acQuotedRanges(raw, spans)
 	for _, m := range acNoLongerRunsRE.FindAllStringIndex(raw, -1) {
@@ -2079,23 +2101,133 @@ func acNoLongerRuns(raw string) []string {
 			continue
 		}
 		var out []string
+		at := [2]int{m[0], m[1]}
 		for i, sp := range spans {
 			switch {
 			case sp[0] < m[1]-1:
 				continue
 			case len(out) == 0 && sp[0] != m[1]-1, len(out) > 0 && !acSpanJoinRE.MatchString(raw[spans[i-1][1]:sp[0]]):
-				return out
+				return out, at
 			}
 			tok := strings.TrimSpace(acSpanContent(raw[sp[2]:sp[3]]))
 			if acIsPath(tok) {
-				return out
+				if len(out) == 0 {
+					// The phrase governs a path: a blank span gets no decision.
+					return []string{""}, at
+				}
+				return out, at
 			}
 			out = append(out, tok)
+			at[1] = sp[1]
+		}
+		return out, at
+	}
+	for _, m := range acNoLongerLooseRE.FindAllStringSubmatchIndex(raw, -1) {
+		if acInRanges(quoted, m[0]) {
+			continue
+		}
+		words := ""
+		if m[2] >= 0 {
+			words = raw[m[2]:m[3]]
+		} else {
+			words = acQualifierJoinRE.ReplaceAllString(raw[m[4]:m[5]], " ")
+		}
+		if acArticleRE.MatchString(words) {
+			words = acQualifierJoinRE.ReplaceAllString(words, " ")
+		}
+		if !acNoLongerBreakRE.MatchString(words) {
+			return []string{""}, [2]int{}
+		}
+	}
+	return nil, [2]int{}
+}
+
+var (
+	acArticleRE       = regexp.MustCompile(`(?i)^(?:the|any|an?|its)\s`)
+	acQualifierJoinRE = regexp.MustCompile(`(?i),|\b(?:and|or)\b`)
+	// acSubjectBreakRE matches text between a file and "no longer" that may make
+	// something else the subject ("`F` calls `G` and no longer uses `X`").
+	acSubjectBreakRE = regexp.MustCompile(`(?i)^\s*,\s*$|\b(?:and|or|but|then)\b`)
+	// acInFileRE matches what joins the last span to the file it is gone from.
+	acInFileRE = regexp.MustCompile(`(?i)^\s*(?:anywhere\s+)?(?:in|from)\s+$`)
+)
+
+// acNoLongerSubjects returns the files a "no longer uses `X`" phrase at the given
+// range speaks about: the one list of files before it, or, when no file precedes
+// it, the list in "in `F`" directly after its spans. Any other file in the clause
+// has another part ("and calls `G` instead"). It returns nil when the files
+// before the phrase are not one list, because the subject is then not certain.
+func acNoLongerSubjects(c acClause, at [2]int) []string {
+	type ref struct {
+		start, end int
+		path       string
+	}
+	var before, after []ref
+	for _, p := range c.Paths {
+		for from := 0; ; {
+			i := strings.Index(c.Raw[from:], p)
+			if i < 0 {
+				break
+			}
+			r := ref{from + i, from + i + len(p), p}
+			from = r.end
+			if longer := slices.ContainsFunc(c.Paths, func(q string) bool {
+				k := strings.Index(q, p)
+				return q != p && k >= 0 && r.start >= k && strings.HasPrefix(c.Raw[r.start-k:], q)
+			}); longer {
+				continue
+			}
+			if r.start > 0 && r.end < len(c.Raw) && c.Raw[r.start-1] == '`' && c.Raw[r.end] == '`' {
+				r.start, r.end = r.start-1, r.end+1
+			}
+			switch {
+			case r.end <= at[0]:
+				before = append(before, r)
+			case r.start >= at[1]:
+				after = append(after, r)
+			}
+		}
+	}
+	byStart := func(a, b ref) int { return a.start - b.start }
+	slices.SortFunc(before, byStart)
+	slices.SortFunc(after, byStart)
+	var out []string
+	if len(before) == 0 {
+		for i, r := range after {
+			if i == 0 && !acInFileRE.MatchString(c.Raw[at[1]:r.start]) ||
+				i > 0 && !acSpanJoinRE.MatchString(c.Raw[after[i-1].end:r.start]) {
+				break
+			}
+			out = append(out, r.path)
 		}
 		return out
 	}
-	return nil
+	for i, r := range before {
+		if i > 0 && !acSpanJoinRE.MatchString(c.Raw[before[i-1].end:r.start]) {
+			return nil
+		}
+		out = append(out, r.path)
+	}
+	if acSubjectBreakRE.MatchString(c.Raw[before[len(before)-1].end:at[0]]) {
+		return nil
+	}
+	return out
 }
+
+// acHoldsLiteral matches a line that holds span as written, not as a part of a
+// longer word: `sed` is not in "used", nor `docker` in "docker-compose".
+func acHoldsLiteral(span string) func(line string) bool {
+	re := regexp.QuoteMeta(span)
+	if acWordCharRE.MatchString(span[:1]) {
+		re = `(?:^|[^A-Za-z0-9_-])` + re
+	}
+	if acWordCharRE.MatchString(span[len(span)-1:]) {
+		re += `(?:[^A-Za-z0-9_-]|$)`
+	}
+	return regexp.MustCompile(re).MatchString
+}
+
+var acWordCharRE = regexp.MustCompile(`^[A-Za-z0-9_]$`)
 
 // acCommandFlagsRemoved answers a clause asking for command-and-flag spans to
 // be gone from the files it names (#4357). A line that still holds one,
@@ -2137,6 +2269,47 @@ func acCommandFlagsRemoved(spans []string, c acClause, d *ACDiff) (acResult, boo
 	}
 	return acAnswer(ACMet, fmt.Sprintf("the diff removed %s from `%s`; no line there holds it, with or without arguments in between",
 		acList(spans, 3), strings.Join(acUniq(from), "`, `")), c.Paths...), true
+}
+
+// acOtherSpansHeld answers a "no longer uses" clause whose spans are not all one
+// command word and flags, such as `git add -A` (#4431). A named file that still
+// holds such a span literally is unmet. Everything else gets no decision, never
+// met: the words may describe behaviour, and the presence rules would answer a
+// removal inverted. A list that also holds a command-and-flag span, a glob, a
+// heading (it narrows the claim to a section) and a clause naming no file get
+// no decision either. Only the subject files are read (acNoLongerSubjects). The
+// match is the span as written, not acSpanMatcher: that one reads the
+// declaration `func foo(x int)` as a use of `foo()`. It reports false when there is no span or every span is a command and flags.
+func acOtherSpansHeld(spans, subjects []string, c acClause, d *ACDiff) (acResult, bool) {
+	other := func(s string) bool { return acCommandFlagMatcher(s) == nil }
+	if !slices.ContainsFunc(spans, other) {
+		return acResult{}, false
+	}
+	if len(c.Globs) > 0 || len(c.Headings) > 0 ||
+		slices.ContainsFunc(spans, func(s string) bool { return s == "" || !other(s) }) {
+		return acResult{}, true
+	}
+	for _, p := range subjects {
+		if f := d.Files[p]; f != nil && f.Status == "deleted" {
+			continue
+		}
+		lines, ok := d.lines(p)
+		if !ok && !strings.Contains(p, "/") {
+			// A bare name stands for the one diffed file with that base name.
+			hits := acBareMatches(p, d)
+			if len(hits) != 1 || d.Files[hits[0]].Status == "deleted" {
+				continue
+			}
+			p = hits[0]
+			lines, _ = d.lines(p)
+		}
+		for _, span := range spans {
+			if i := slices.IndexFunc(lines, acHoldsLiteral(span)); i >= 0 {
+				return acAnswer(ACUnmet, fmt.Sprintf("`%s` still present at `%s:%d`", span, p, i+1), p), true
+			}
+		}
+	}
+	return acResult{}, true
 }
 
 var (
