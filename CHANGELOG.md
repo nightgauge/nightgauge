@@ -67,6 +67,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A stage with its own adapter gets the stored provider key it was promised.** With
+  `ui.core.adapter: codex` and a `claude` entry in `pipeline.stage_adapters`, a plan
+  limit left the repository dispatching on the stored key, but the extension asked for
+  the key as `codex`, got none and ran the Claude stage on the exhausted plan. It now
+  asks with the adapter the stage runs on (#4427).
 - **The `on_plan_exhausted: ask` card appears when the plan pause starts.** A
   plan rejection pauses autonomous dispatch, but only a stage start raised the
   card, so with nothing running nobody was asked and the fleet waited for the

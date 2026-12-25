@@ -212,6 +212,7 @@ import {
   type PipelineModelOverride,
   getPrCICheckConfig,
 } from "../utils/nightgaugeConfig";
+import { resolveStageAdapter } from "../utils/resolvers/adapterResolver";
 
 /** Go's `DefaultAutoFixMaxAttempts`, used when the configured value is not positive. */
 const DEFAULT_PR_MERGE_AUTO_FIX_MAX_ATTEMPTS = 2;
@@ -17146,7 +17147,15 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             repo,
             issueNumber,
             stage,
-            getExecutionAdapter(this.getWorkingDirectory())
+            // #4427: the adapter configured for this stage, not the global one,
+            // because the daemon's coverage check resolves per stage too. The
+            // auto-router and the fallback walk are not predicted here: if one
+            // moves the stage off this adapter, the spawner withholds the key.
+            this.requestedPin?.adapter ??
+              resolveStageAdapter(
+                stage,
+                pinnedWorkspaceRoot ?? this.pinnedWorkspaceRoot ?? this.getWorkingDirectory()
+              ).adapter
           );
           if (acquired.halt && acquired.reason?.includes(BLOCKED_DEPENDENCY_MARKER)) {
             // #4245: the stage waits for the operator's funding decision. It

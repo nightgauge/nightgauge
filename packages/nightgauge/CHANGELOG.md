@@ -24,6 +24,9 @@ and this project adheres to
 
 ### Fixed
 
+- A stage whose adapter is set in `pipeline.stage_adapters` now asks for the stored
+  provider key with that adapter instead of the global one, so a Claude stage in a Codex
+  workspace no longer runs on an exhausted plan (#4427).
 - The Action Center card that asks for a funding source now appears as soon as the plan
   limit pauses autonomous mode, also when nothing is running, and names the paused
   repositories (#4425).

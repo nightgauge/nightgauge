@@ -26,6 +26,10 @@
  * @see services/SkillRunner.ts — the Go scheduler's own providerEnvFile use
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import * as fs from "fs";
+import * as fsp from "fs/promises";
+import * as os from "os";
+import * as path from "path";
 import { HeadlessOrchestrator } from "../../src/services/HeadlessOrchestrator";
 import type { PipelineStateService, PipelineState } from "../../src/services/PipelineStateService";
 import type { Logger } from "../../src/utils/logger";
@@ -541,5 +545,89 @@ describe("HeadlessOrchestrator provider-key grant (#4227)", () => {
     expect(ipc.providerKeyAcquire).not.toHaveBeenCalled();
     expect(ipc.providerKeySettle).not.toHaveBeenCalled();
     expect(deliveredProviderEnv()).toBeUndefined();
+  });
+
+  describe("the adapter named in the acquire request (#4427)", () => {
+    const STAGE_ENV = "NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_FEATURE_DEV";
+
+    beforeEach(() => {
+      vi.stubEnv("NIGHTGAUGE_UI_CORE_ADAPTER", "codex");
+      vi.stubEnv(STAGE_ENV, "");
+      mockSpawn();
+    });
+
+    const acquiredAdapter = () => {
+      const [, , , , adapter] = ipc.providerKeyAcquire.mock.calls[0] ?? [];
+      return adapter;
+    };
+
+    it("is the stage's own adapter when it overrides the global one", async () => {
+      vi.stubEnv(STAGE_ENV, "claude");
+
+      await makeOrchestrator(createMockStateService()).runStage("feature-dev", ISSUE);
+
+      expect(acquiredAdapter()).toBe("claude");
+    });
+
+    it("is the global adapter when the stage has no override", async () => {
+      await makeOrchestrator(createMockStateService()).runStage("feature-dev", ISSUE);
+
+      expect(acquiredAdapter()).toBe("codex");
+    });
+
+    it("comes from the config of the workspace the stage is spawned in", async () => {
+      vi.stubEnv("NIGHTGAUGE_UI_CORE_ADAPTER", "");
+      const root = await fsp.mkdtemp(path.join(os.tmpdir(), "acquire-adapter-"));
+      const config = path.join(root, ".nightgauge", "config.yaml");
+      const yaml =
+        "ui:\n  core:\n    adapter: codex\npipeline:\n  stage_adapters:\n    feature-dev: gemini\n";
+      await fsp.mkdir(path.dirname(config));
+      await fsp.writeFile(config, yaml);
+      const read = vi.mocked(fs.readFileSync);
+      const stubbed = read.getMockImplementation()!;
+      read.mockImplementation(((file: fs.PathOrFileDescriptor) =>
+        file === config ? yaml : "{}") as unknown as typeof fs.readFileSync);
+      try {
+        // The working directory (/tmp/ws) has no adapter configured.
+        const orch = makeOrchestrator(createMockStateService());
+        fakeCloneLayout(root);
+        (orch as unknown as { pinnedWorkspaceRoot: string }).pinnedWorkspaceRoot = root;
+
+        await orch.runStage("feature-dev", ISSUE);
+
+        expect(acquiredAdapter()).toBe("gemini");
+      } finally {
+        read.mockImplementation(stubbed);
+        await fsp.rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it("is a remote run request's pin before any stage override", async () => {
+      vi.stubEnv(STAGE_ENV, "claude");
+      const orch = makeOrchestrator(createMockStateService());
+      (orch as unknown as { requestedPin: { adapter: string } }).requestedPin = {
+        adapter: "gemini",
+      };
+
+      await orch.runStage("feature-dev", ISSUE);
+
+      expect(acquiredAdapter()).toBe("gemini");
+    });
+
+    it("does not block the stage when its configured adapter was retired", async () => {
+      vi.stubEnv(STAGE_ENV, "lm-studio");
+      const orch = makeOrchestrator(createMockStateService());
+      const { logger } = orch as unknown as { logger: Logger };
+
+      await orch.runStage("feature-dev", ISSUE);
+
+      expect(ipc.providerKeyAcquire).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("providerKey.acquire failed"),
+        expect.objectContaining({ stage: "feature-dev" })
+      );
+      // The spawner owns the config error, so the stage still reaches it.
+      expect(runStageSkillHeadless).toHaveBeenCalledTimes(1);
+    });
   });
 });
