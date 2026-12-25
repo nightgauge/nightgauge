@@ -125,7 +125,7 @@ The work commit leaves these files out, and so do `feature-validate`'s commit an
 `feature-dev`'s checkpoint commit. The extension's budget-stop and guard-kill
 WIP commits and the recovery commit (`nightgauge worktree recover`) leave them
 out too, so a tracked knowledge file is not committed
-before its scan. The `pr-merge` auto-fix commit leaves out everything
+before its scan. The `pr-merge` auto-fix and review-fix commits leave out everything
 under `.nightgauge/knowledge`, so files a finding held back stay out of later fix
 commits too. A new PR's push carries the commit. When the PR is
 already open, the runner pushes the branch, also on a retry after an earlier

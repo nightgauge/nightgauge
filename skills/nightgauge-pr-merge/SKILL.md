@@ -314,10 +314,41 @@ While a round is open nothing may enqueue, so `end` only after the push:
 ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
 : "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
 "${NIGHTGAUGE_BIN:-nightgauge}" pr-stage review-round begin "$ISSUE_NUMBER" || exit 1
-# Fix the `hold` findings, stage, commit with
-# `fix(#$ISSUE_NUMBER): address review feedback`, and push.
+```
+
+Fix the `hold` findings, and do not commit yet. Then stage, commit, push and
+close the round with this block. Never stage knowledge files here: `pr-create`
+may have left them uncommitted because its secret scan flagged them, and nothing
+scans this commit.
+
+```bash
+ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
+: "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
+# The same staging as skills/_shared/AUTO_FIX_LOOP.md Step 4 (#4430).
+FIX_ROOT="$(git rev-parse --show-toplevel)"
+if ! (
+  set -o pipefail
+  git reset -q -- ':(top).nightgauge/knowledge' &&
+    git -C "$FIX_ROOT" ls-files -z -m -d -o --exclude-standard -- . ':(exclude).nightgauge/knowledge' |
+    git -C "$FIX_ROOT" --literal-pathspecs add -f --pathspec-from-file=- --pathspec-file-nul
+); then
+  echo "[review-fix] staging-failed: refusing to commit an index that may hold knowledge files."
+  exit 1
+fi
+if git diff --cached --quiet; then
+  echo "[review-fix] empty-fix: nothing outside .nightgauge/knowledge changed."
+  exit 1
+fi
+git commit -m "fix(#$ISSUE_NUMBER): address review feedback" || exit 1
+"${NIGHTGAUGE_BIN:-nightgauge}" git push-branch || exit 1
 "${NIGHTGAUGE_BIN:-nightgauge}" pr-stage review-round end "$ISSUE_NUMBER"
 ```
+
+If the block exits non-zero, report what it printed (`staging-failed`,
+`empty-fix`, or the commit or push error) and stop the stage. Do not commit
+another way, merge, or run `end`: the gate treats the findings of an ended round
+as answered, so it would merge the PR unfixed. The one exception is `end` itself
+failing after the push succeeded: retry `end` once.
 
 Run one round, then wait for CI to re-run on the new head and continue to the
 next phase. Never loop back to Phase 3.

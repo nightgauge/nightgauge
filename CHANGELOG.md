@@ -78,6 +78,10 @@ changelog, and the release workflow refuses a tag that does not.
   uncommitted when gitleaks flags them, but the `pr-merge` auto-fix loop then staged the
   whole tree and pushed them. It now leaves out everything under `.nightgauge/knowledge`,
   and stops as an empty fix when nothing else changed (#4419).
+- **The `pr-merge` review-fix commit no longer picks up knowledge files.** Step 5.4 told the
+  agent to stage and commit without saying what, so staging the whole tree could push
+  knowledge files `pr-create` had left out after its secret scan. It now stages everything
+  except `.nightgauge/knowledge`, and stops without merging when staging fails (#4430).
 - **In a repository that tracks its knowledge base, a run now writes its knowledge in
   its own worktree.** Pickup, the `nightgauge knowledge` commands and the directory
   handed to each stage used the main checkout, where the files stayed untracked and

@@ -438,6 +438,8 @@ enqueue, so a killed stage cannot wedge the PR, but it still counts.
 
 A hold finding in a comment older than the last round's end is one that round
 answered, so the new head enqueues without waiting for the review to catch up.
+A round whose fix was not pushed is therefore left open: ending it would merge
+the PR with the finding unfixed.
 
 Open `file` findings are filed before the merge call, through the same machinery
 as `followup materialize` and under the same
