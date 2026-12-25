@@ -8786,7 +8786,8 @@ function runStageSkillHeadlessImpl(
           `[wip-preserved] Stage ${stage} was terminated with uncommitted work — ${wip.detail}. ` +
             `The work is committed, not discarded. (Issue #128)\n`
         );
-      } else if (wip.outcome !== "clean") {
+      } else if (wip.outcome !== "clean" || wip.filesChanged) {
+        // "clean" with changed files means only left-out files changed (#4423).
         callbacks?.onStderr?.(
           `[wip-preserve-skipped] Stage ${stage}: ${wip.detail}. (Issue #128)\n`
         );

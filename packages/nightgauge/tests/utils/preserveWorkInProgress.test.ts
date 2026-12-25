@@ -15,7 +15,7 @@
  * mocked git would prove nothing about that.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
@@ -26,6 +26,7 @@ import {
   WIP_COMMIT_TRAILER,
   WIP_REF_NAMESPACE,
 } from "../../src/utils/preserveWorkInProgress";
+import { failGitReset } from "../helpers/failGitReset";
 
 let repo: string;
 
@@ -66,6 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   fs.rmSync(repo, { recursive: true, force: true });
 });
 
@@ -203,6 +205,121 @@ describe("preserveWorkInProgress (#128)", () => {
 
     const missing = await preserveWorkInProgress({ cwd: "", ...killOpts });
     expect(missing.outcome).toBe("not-a-repo");
+  });
+});
+
+/**
+ * #4423: pr-create commits an issue's knowledge files only after a secret scan,
+ * and scans only uncommitted ones, so a WIP commit must leave them out.
+ */
+describe("preserveWorkInProgress leaves knowledge files uncommitted (#4423)", () => {
+  const DECISIONS = ".nightgauge/knowledge/features/128-runaway/decisions.md";
+  const OTHER = ".nightgauge/knowledge/features/1280-other/decisions.md";
+
+  function write(rel: string, content: string): void {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), content);
+  }
+
+  function committedFiles(): string[] {
+    return git(["show", "--name-only", "--format=", "HEAD"]).trim().split("\n").sort();
+  }
+
+  /** The stage branch with both knowledge files tracked. */
+  function initTrackedKnowledge(): void {
+    initRepo();
+    write(DECISIONS, "old\n");
+    write(OTHER, "old\n");
+    git(["add", "-A"]);
+    git(["commit", "--quiet", "-m", "track knowledge"]);
+  }
+
+  it("commits the source change and not a modified tracked decisions.md", async () => {
+    initTrackedKnowledge();
+    write(DECISIONS, "unscanned\n");
+    write("src/a.ts", "export {};\n");
+
+    const result = await preserveWorkInProgress({ cwd: repo, ...killOpts });
+
+    expect(result.outcome).toBe("committed");
+    expect(result.filesChanged).toBe(1);
+    expect(result.detail).toContain("committed 1 changed path(s)");
+    expect(committedFiles()).toEqual(["src/a.ts"]);
+    expect(git(["show", `HEAD:${DECISIONS}`])).toBe("old\n");
+    expect(git(["status", "--porcelain"])).toBe(` M ${DECISIONS}\n`);
+    expect(fs.readFileSync(path.join(repo, DECISIONS), "utf-8")).toBe("unscanned\n");
+  });
+
+  it("leaves out new and already staged knowledge files", async () => {
+    initTrackedKnowledge();
+    write(DECISIONS, "staged by the agent\n");
+    git(["add", DECISIONS]);
+    write(".nightgauge/knowledge/features/128-runaway/notes/new.md", "new\n");
+    write("src/a.ts", "export {};\n");
+
+    await preserveWorkInProgress({ cwd: repo, ...killOpts });
+
+    expect(committedFiles()).toEqual(["src/a.ts"]);
+  });
+
+  it("makes no commit when only knowledge files changed", async () => {
+    initTrackedKnowledge();
+    write(DECISIONS, "unscanned\n");
+    const head = git(["rev-parse", "HEAD"]);
+
+    const result = await preserveWorkInProgress({ cwd: repo, ...killOpts });
+
+    expect(result.outcome).toBe("clean");
+    expect(result.filesChanged).toBe(1);
+    expect(result.detail).toContain("left uncommitted");
+    expect(git(["rev-parse", "HEAD"])).toBe(head);
+    expect(git(["for-each-ref", WIP_REF_NAMESPACE])).toBe("");
+    expect(git(["status", "--porcelain"])).toBe(` M ${DECISIONS}\n`);
+  });
+
+  it("still commits another issue's knowledge, which pr-create would not pick up", async () => {
+    initTrackedKnowledge();
+    write(DECISIONS, "unscanned\n");
+    write(OTHER, "changed\n");
+
+    await preserveWorkInProgress({ cwd: repo, ...killOpts });
+
+    expect(committedFiles()).toEqual([OTHER]);
+  });
+
+  it("leaves out all knowledge when the issue is unknown", async () => {
+    initTrackedKnowledge();
+    write(DECISIONS, "unscanned\n");
+    write(OTHER, "changed\n");
+    write("src/a.ts", "export {};\n");
+
+    await preserveWorkInProgress({ cwd: repo, ...killOpts, issueNumber: undefined });
+
+    expect(committedFiles()).toEqual(["src/a.ts"]);
+  });
+
+  it("makes no commit when the unstage fails", async () => {
+    initTrackedKnowledge();
+    write(DECISIONS, "unscanned\n");
+    write("src/a.ts", "export {};\n");
+    const head = git(["rev-parse", "HEAD"]);
+    failGitReset(path.join(repo, ".git", "shim"));
+
+    const result = await preserveWorkInProgress({ cwd: repo, ...killOpts });
+
+    expect(result.outcome).toBe("failed");
+    expect(git(["rev-parse", "HEAD"])).toBe(head);
+  });
+
+  it("still commits source where the knowledge base is ignored", async () => {
+    initRepo();
+    write(".gitignore", ".nightgauge/knowledge/\n");
+    write(DECISIONS, "ignored\n");
+
+    const result = await preserveWorkInProgress({ cwd: repo, ...killOpts });
+
+    expect(result.outcome).toBe("committed");
+    expect(committedFiles()).toEqual([".gitignore"]);
   });
 });
 

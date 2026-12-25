@@ -2339,7 +2339,8 @@ instead of requiring the operator to open the worktree.
 
 The same classifier gates `nightgauge worktree recover`: a rescue commits
 tracked bookkeeping changes (they are the deliverable) and never publishes
-untracked exhaust (#202).
+untracked exhaust (#202). The issue's knowledge files stay uncommitted for
+`pr-create`, which scans them for secrets first (#4423).
 
 #### A Pipeline Worktree on the Default Branch (Issue #332)
 

@@ -303,6 +303,11 @@ and the worktree is dirty. It:
 
 - commits the worktree to the stage branch with `--no-verify` and
   `commit.gpgsign=false`, so no hook or pinentry prompt can block a kill path;
+- leaves the issue's knowledge files uncommitted in the worktree, because
+  [`pr-create`](PR_CREATE_STAGE.md) commits them after a secret scan. They are
+  in neither the commit nor the anchor ref, so they last only as long as the
+  worktree. The budget-stop WIP commit and the Go recovery commit, which are
+  also pushed, do the same. A tree with only knowledge changes gets no commit;
 - refuses on `main` / `master` and on a detached HEAD, leaving the work in place
   rather than committing it somewhere dangerous or unreachable;
 - writes a durable anchor ref under `refs/nightgauge/wip/`. Re-dispatch
@@ -320,7 +325,7 @@ triage. Only work the pipeline destroyed is work the pipeline preserves.
 
 This is the safety net that makes the whole class of guard kill non-destructive
 regardless of how the guards are tuned — a mis-tuned kill costs a retry, never
-the work.
+the work, apart from the knowledge files above.
 
 ### Resumed Worktree Base Refresh (Issue #2897)
 

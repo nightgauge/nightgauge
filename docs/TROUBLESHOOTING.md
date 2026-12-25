@@ -915,6 +915,10 @@ Look for `[wip-preserved]` in the stage log to confirm the commit was written,
 or `[wip-preserve-skipped]` with the reason it was not (clean tree, protected
 branch, detached HEAD, or a git error such as a stale `index.lock`).
 
+The issue's knowledge files (`.nightgauge/knowledge/features/<N>-*/`) are not in
+this commit: `pr-create` commits them after a secret scan. Look for them in the
+worktree, if it still exists.
+
 **Note (#134):** as of #134, `feature-validate` itself no longer reports a
 false "no implementation work" in the mid-kill case where `feature-dev` wrote
 its changes but was killed before writing `dev-{N}.json`. Its own Phase 0

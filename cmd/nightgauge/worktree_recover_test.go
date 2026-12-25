@@ -307,3 +307,77 @@ func TestWorktreeRecover_ReportsWithheldDeletions(t *testing.T) {
 		t.Errorf("HEAD lost gena.g.txt; the withheld deletion was published:\n%s", got)
 	}
 }
+
+// The recovery commit is pushed, so the issue's knowledge files must stay out
+// of it until pr-create has scanned them for secrets (#4423).
+func TestWorktreeRecover_LeavesKnowledgeForPRCreate(t *testing.T) {
+	const decisions = ".nightgauge/knowledge/features/221-x/decisions.md"
+	setup := func(t *testing.T) (dir, origin string) {
+		t.Helper()
+		dir = recoverRepo(t)
+		origin = t.TempDir()
+		gitLines(t, origin, "init", "--bare")
+		gitLines(t, dir, "remote", "add", "origin", origin)
+		writeRecoverFile(t, dir, decisions, "old\n")
+		gitLines(t, dir, "add", "-A")
+		gitLines(t, dir, "commit", "-m", "track knowledge")
+		gitLines(t, dir, "push", "origin", "HEAD")
+		writeRecoverFile(t, dir, decisions, "unscanned\n")
+		return dir, origin
+	}
+
+	t.Run("with other work", func(t *testing.T) {
+		dir, origin := setup(t)
+		writeRecoverFile(t, dir, "impl.go", "package main\n")
+
+		if out, err := runRecover(t, "--worktree", dir, "--issue", "221", "--stage", "feature-dev"); err != nil {
+			t.Fatalf("recover: %v (%s)", err, out)
+		}
+		if got := gitLines(t, origin, "show", "--name-only", "--format=", "fix/test-run"); got != "impl.go\n" {
+			t.Errorf("pushed recovery commit holds %q, want only impl.go", got)
+		}
+		if got := gitLines(t, dir, "status", "--porcelain"); got != " M "+decisions+"\n" {
+			t.Errorf("status = %q, want the knowledge edit left uncommitted", got)
+		}
+	})
+
+	alone := func(t *testing.T, dir, origin string) {
+		t.Helper()
+		head := gitLines(t, dir, "rev-parse", "HEAD")
+
+		out, err := runRecover(t, "--worktree", dir, "--issue", "221", "--stage", "feature-dev", "--json")
+		if err != nil {
+			t.Fatalf("recover: %v (%s)", err, out)
+		}
+		if !strings.Contains(out, `"recovered":false`) {
+			t.Errorf("output = %s, want recovered=false", out)
+		}
+		if gitLines(t, dir, "rev-parse", "HEAD") != head || gitLines(t, origin, "rev-parse", "fix/test-run") != head {
+			t.Error("a knowledge-only tree was committed or pushed")
+		}
+	}
+
+	t.Run("alone", func(t *testing.T) {
+		dir, origin := setup(t)
+		alone(t, dir, origin)
+	})
+
+	// Removing the generated steering empties the index after the knowledge
+	// files are already out of it.
+	t.Run("with only generated steering", func(t *testing.T) {
+		dir, origin := setup(t)
+		writeRecoverFile(t, dir, "AGENTS.md", "<!-- BEGIN NIGHTGAUGE MANAGED STEERING -->\ngenerated\n<!-- END NIGHTGAUGE MANAGED STEERING -->\n")
+		alone(t, dir, origin)
+	})
+}
+
+func writeRecoverFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	full := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}

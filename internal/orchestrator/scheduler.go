@@ -5361,6 +5361,11 @@ type RecoveryOutcome struct {
 	WithheldReason string
 }
 
+// ErrOnlyKnowledgeUncommitted reports that a rescue made no commit: the only
+// changes are the issue's knowledge files or generated steering, which stay
+// uncommitted (#4423).
+var ErrOnlyKnowledgeUncommitted = errors.New("only the issue's knowledge files or generated steering changed; pr-create commits knowledge files after a secret scan")
+
 // RecoverUncommittedWork stages all changes, creates a recovery commit, and
 // pushes it to origin. Best-effort and non-fatal: a failed push logs a warning
 // but the local recovery commit is still preserved on the worktree. Returns an
@@ -5370,6 +5375,10 @@ type RecoveryOutcome struct {
 // The returned RecoveryOutcome names anything the coherence guard held back
 // (#1108); a nil error with a non-empty WithheldReason is a PARTIAL rescue and
 // callers are expected to report it rather than announce a plain success.
+//
+// The issue's knowledge files are never committed here, because this commit is
+// pushed and they have not been scanned for secrets (#4423). When nothing else
+// is staged it returns ErrOnlyKnowledgeUncommitted.
 //
 // Exported for `nightgauge worktree recover` (#223). Until then this lived only
 // on the Go scheduler's failure path, so a run driven by the extension's
@@ -5438,11 +5447,22 @@ func RecoverUncommittedWork(worktreePath string, issueNumber int, stage string) 
 			log.Printf("#%d: unstaging pipeline exhaust before recovery commit failed (non-fatal): %v", issueNumber, err)
 		}
 	}
+	// Knowledge files wait for pr-create's secret scan (#4423). A modified
+	// tracked one is not exhaust, so the reset above leaves it staged.
+	if issueNumber > 0 {
+		if err := unstagePaths(worktreePath, []string{pmstages.KnowledgePathspec(issueNumber)}); err != nil {
+			return outcome, fmt.Errorf("refusing a recovery commit that could publish unscanned knowledge files: %w", err)
+		}
+	}
 	// Generated Codex steering is exhaust too, but it lives INSIDE a tracked
 	// file, so unstaging the path would also drop the user's own AGENTS.md
 	// edits. Stage AGENTS.md without the managed block instead (issue 1675).
 	if _, err := codexprovision.SanitizeStagedAgentsMd(context.Background(), worktreePath); err != nil {
 		return outcome, fmt.Errorf("refusing a recovery commit that would publish generated steering: %w", err)
+	}
+	// Checked after both unstages: either one can empty the index (#4423).
+	if exec.Command("git", "-C", worktreePath, "diff", "--cached", "--quiet").Run() == nil {
+		return outcome, ErrOnlyKnowledgeUncommitted
 	}
 	// Withhold the DELETIONS from a tree that is mostly the deletion of tracked
 	// files (#1053, narrowed by #1108). A stage that removes generated output
