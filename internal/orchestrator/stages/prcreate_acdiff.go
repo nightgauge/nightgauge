@@ -654,6 +654,9 @@ type acClause struct {
 	// NamesDoc reports that the criterion, in this clause or another, names a
 	// `.md` file, so a Markdown line may be what it keeps (#4346).
 	NamesDoc bool
+	// NamesUses reports that the criterion, in this clause or another, speaks
+	// of a symbol's uses, so its definition alone may not decide it (#4416).
+	NamesUses bool
 }
 
 // acBound is one "<op> value" comparison a criterion states.
@@ -869,10 +872,11 @@ func splitACClauses(text string) []string {
 func parseACClauses(text string) []acClause {
 	var out []acClause
 	namesDoc := acNamesMarkdownRE.MatchString(text)
+	namesUses := acGoUseRE.MatchString(acStripCodeSpans(text))
 	pos, afterAnd := 0, false
 	for _, raw := range splitACClauses(text) {
 		c := parseACClause(raw)
-		c.AfterAnd, c.NamesDoc = afterAnd, namesDoc
+		c.AfterAnd, c.NamesDoc, c.NamesUses = afterAnd, namesDoc, namesUses
 		out = append(out, c)
 		pos += len(raw)
 		sep := acClauseSplitRE.FindString(text[pos:])
@@ -906,6 +910,7 @@ func acRevisionCtx(raw, h string) bool {
 
 func parseACClause(raw string) acClause {
 	c := acClause{Raw: raw, Prose: acStripCodeSpans(raw), NamesDoc: acNamesMarkdownRE.MatchString(raw)}
+	c.NamesUses = acGoUseRE.MatchString(c.Prose)
 	var hexes []string
 	seen := map[string]bool{}
 	add := func(dst *[]string, s string) {
@@ -3963,7 +3968,8 @@ func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 // When testsPassed, a test file's added lines, and its removed lines the same
 // file re-adds the span on, are not changes to the span: a test that gains
 // assertions about a kept span under a passing gate does not break it (#4219).
-// Nor is a Markdown line about a span acMarkdownExempt returns (#4346).
+// Nor is a Markdown line about a span acMarkdownExempt returns (#4346). "`X` is
+// unchanged" for a Go symbol follows its definition instead (#4416).
 //
 // A command-and-flag span is judged by acKeptCommand instead. One unmet span
 // decides the clause, then one undecided span leaves it undecided.
@@ -4063,19 +4069,33 @@ func acKeptCommand(tok string, c acClause, d *ACDiff) acResult {
 	return acAnswer(ACUnmet, fmt.Sprintf("`%s` is not on the branch, so nothing keeps it", tok), c.Paths...)
 }
 
-// acPreservedText is acPreservedStrict for spans matched as text.
+// acPreservedText is acPreservedStrict for spans matched as text. A clause
+// that says a Go symbol is unchanged is judged on its definition where
+// acGoDefinitions has an answer.
 func acPreservedText(tokens []string, c acClause, d *ACDiff, testsPassed bool) acResult {
 	check := acChangedLine
 	if testsPassed {
 		check = acChangedNonTestLine
 	}
 	exempt := acMarkdownExempt(tokens, c, d)
-	if r := check(tokens, exempt, d); r.ok {
-		return r
-	}
 	mentioned := ""
 	if len(exempt) > 0 {
 		mentioned = "; Markdown lines that mention it do not count"
+	}
+	r := check(tokens, exempt, d)
+	def := acGoDefinitions(tokens, c, r.ok, d)
+	switch {
+	case r.ok && len(def.kept) > 0:
+		// Go lines that only use the symbol do not change it (#4416).
+		if r = check(tokens, exempt, acWithoutGo(d)); !r.ok {
+			return acAnswer(ACMet, "the changed Go lines only refer to "+acList(tokens, 5)+
+				mentioned+"; definition byte-identical: "+strings.Join(def.kept, ", "))
+		}
+	case !r.ok && def.changed != "":
+		r = acAnswer(ACUnmet, def.changed, def.path)
+	}
+	if r.ok {
+		return r
 	}
 	var ev []string
 	for _, tok := range tokens {
