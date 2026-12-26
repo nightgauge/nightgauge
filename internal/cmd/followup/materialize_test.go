@@ -52,8 +52,16 @@ type fakeFiler struct {
 	// counts its calls (#3712).
 	untrusted  map[int]bool
 	trustCalls int
-	// appendErr, when set, fails AppendPart.
+	// appendErr, when set, fails AppendParts; appends records each call's
+	// record count by issue number (#4314).
 	appendErr error
+	appends   map[int][]int
+	// appendErrOn fails AppendParts for those issues only; commentErr, when
+	// set, fails AddComment.
+	appendErrOn map[int]error
+	commentErr  error
+	// full are ids of records AppendParts has no room for (#4314).
+	full map[string]bool
 	// labels are issue labels by number; parentCalls counts
 	// ParentAcceptsParts calls (#3992).
 	labels      map[int][]string
@@ -67,7 +75,7 @@ func (f *fakeFiler) ParentAcceptsParts(_ context.Context, n int) bool {
 }
 
 func newFake() *fakeFiler {
-	return &fakeFiler{bodies: map[int]string{}, titles: map[string]int{}, openTitles: map[string]int{}, comments: map[int][]string{}, untrusted: map[int]bool{}, next: 100}
+	return &fakeFiler{bodies: map[int]string{}, titles: map[string]int{}, openTitles: map[string]int{}, comments: map[int][]string{}, untrusted: map[int]bool{}, appends: map[int][]int{}, next: 100}
 }
 
 func (f *fakeFiler) FindByMarker(_ context.Context, marker string) (Found, error) {
@@ -135,6 +143,9 @@ func (f *fakeFiler) HasComment(_ context.Context, n int, marker string) (bool, e
 
 func (f *fakeFiler) AddComment(_ context.Context, n int, body string) error {
 	f.calls++
+	if f.commentErr != nil {
+		return f.commentErr
+	}
 	f.comments[n] = append(f.comments[n], body)
 	return nil
 }
@@ -165,14 +176,24 @@ func (f *fakeFiler) FindOpenInSubsystem(_ context.Context, parent int, files []s
 	return n, url, nil
 }
 
-func (f *fakeFiler) AppendPart(_ context.Context, n int, rec discoveredwork.Record) (string, error) {
+func (f *fakeFiler) AppendParts(_ context.Context, n int, recs []discoveredwork.Record) ([]AppendedPart, error) {
 	f.calls++
+	f.appends[n] = append(f.appends[n], len(recs))
 	if f.appendErr != nil {
-		return "", f.appendErr
+		return nil, f.appendErr
 	}
-	body, label, _ := AppendPartToBody(f.bodies[n], rec)
-	f.bodies[n] = body
-	return label, nil
+	if err := f.appendErrOn[n]; err != nil {
+		return nil, err
+	}
+	parts := make([]AppendedPart, len(recs))
+	for i, rec := range recs {
+		if f.full[rec.ID] {
+			parts[i].Full = true
+			continue
+		}
+		f.bodies[n], parts[i].Label, _ = AppendPartToBody(f.bodies[n], rec)
+	}
+	return parts, nil
 }
 
 var fileGate = filing.Gate{Mode: filing.ModeFile, Cap: 10}
