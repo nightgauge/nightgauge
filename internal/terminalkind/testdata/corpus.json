@@ -2339,6 +2339,123 @@
       "source": "synthetic",
       "producer": "internal/execution/claude_plugin_gate.go and claudePluginGate.ts (#2723)",
       "rationale": "A contributor's no-bundle warning sits in the stderr of whatever the stage later fails on. It must never name the failure, or a real crash on a local run would park as a plugin fault."
+    },
+    {
+      "id": "partial-delivery-unmet",
+      "input": "[partial-delivery] partial-delivery: PR #3980 left criteria unmet",
+      "expected": "not_pipeline_actionable",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts partial-delivery stop (#4471)",
+      "rationale": "Planning found nothing to build while a partial delivery is still open. Nothing crashed, so it must not take the crash fallback."
+    },
+    {
+      "id": "partial-delivery-unmet-other-pr",
+      "input": "[partial-delivery] partial-delivery: PR #4403 left criteria unmet",
+      "expected": "not_pipeline_actionable",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts partial-delivery stop (#4471)",
+      "rationale": "A second recorded shape with another PR number: the marker alone decides the kind, so the number must not matter."
+    },
+    {
+      "id": "partial-delivery-check-unavailable",
+      "input": "[partial-delivery] partial-delivery: remainder check could not run",
+      "expected": "not_pipeline_actionable",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts partial-delivery stop (#4471)",
+      "rationale": "The second text behind the marker. The run is refused at the same point rather than close the issue over a possible partial delivery; no subagent crashed."
+    },
+    {
+      "id": "auto-fix-exhausted-ci-wait-timeout",
+      "input": "pr-merge failed: auto-fix-exhausted: ci-wait-timeout (required checks: build, lint) (after 1 of 3 fix attempts)",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go / HeadlessOrchestrator.ts auto-fix-exhausted stop (#4471)",
+      "rationale": "The checks did not finish in time and the PR is still open. That is an unmerged PR, not a crash."
+    },
+    {
+      "id": "auto-fix-exhausted-ci-wait-timeout-quoted-names",
+      "input": "pr-merge failed: auto-fix-exhausted: ci-wait-timeout (required checks: e2e timeout, network smoke, hard cap guard, http 403, cloudflare deploy) (after 2 of 2 fix attempts)",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go / HeadlessOrchestrator.ts auto-fix-exhausted stop (#4471)",
+      "rationale": "Quoted check names hold words that lower rules key on. `403` with `cloudflare` would match api-cloudflare-challenge, so this row also pins the rule's position."
+    },
+    {
+      "id": "auto-fix-exhausted-dirty-merge-state",
+      "input": "pr-merge failed: auto-fix-exhausted: dirty-merge-state: BEHIND (after 1 of 3 fix attempts)",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "auto-fix-exhausted stop before #4362; older records only (#4471)",
+      "rationale": "The branch was still behind its base after a fix hand-back and the PR is open. Current producers write BEHIND without the prefix."
+    },
+    {
+      "id": "auto-fix-exhausted-dirty-merge-state-blocked",
+      "input": "pr-merge failed: auto-fix-exhausted: dirty-merge-state: BLOCKED (after 1 of 2 fix attempts)",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go / HeadlessOrchestrator.ts auto-fix-exhausted stop (#4471)",
+      "rationale": "The shape current producers write. The clause ends at the reason head, so any merge state after it gives the same kind."
+    },
+    {
+      "id": "dirty-merge-state-behind-unprefixed-negative",
+      "input": "pr-merge failed: dirty-merge-state: BEHIND",
+      "expected": "",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go / HeadlessOrchestrator.ts behind stop since #4362",
+      "rationale": "Negative control: without `auto-fix-exhausted:` this matches no rule today. Widening the clause to a bare `dirty-merge-state` must be a decision, not an accident."
+    },
+    {
+      "id": "pr-merge-refused-issue-closed",
+      "input": "deterministic pr-merge refused: issue-closed",
+      "expected": "issue_closed",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts deterministic stage refusal (#4471)",
+      "rationale": "The issue was already closed when pr-merge ran: the same skip as at pickup, worded without the pipeline-start-failure wrapper."
+    },
+    {
+      "id": "pre-merge-conflict",
+      "input": "[pre-merge-conflict] PR #4254 branch has a true merge conflict against origin/main. Conflicting files: CHANGELOG.md",
+      "expected": "merge_conflict",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "removed extension pre-merge guard (#4362); older records only (#4471)",
+      "rationale": "The operator has to resolve the named files, as for `[merge-conflict]`."
+    },
+    {
+      "id": "pre-merge-conflict-quoted-names",
+      "input": "[pre-merge-conflict] PR #4035 branch has a true merge conflict against origin/main. Conflicting files: internal/timeout.go, src/network.ts, src/cloudflare.ts",
+      "expected": "merge_conflict",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "removed extension pre-merge guard (#4362); older records only (#4471)",
+      "rationale": "File names must not change the kind. The PR number holds `403` and a file holds `cloudflare`, so this row fails if the rule moves below api-cloudflare-challenge."
+    },
+    {
+      "id": "auto-fix-exhausted-other-reason-negative",
+      "input": "exit 1: pr-merge failed: auto-fix-exhausted: failed-ci-checks: lint (after 2 of 2 fix attempts)",
+      "expected": "subagent_crash",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go / HeadlessOrchestrator.ts auto-fix-exhausted stop (#4471)",
+      "rationale": "Negative control: only ci-wait-timeout and dirty-merge-state are listed. Another reason keeps the answer it had, here through `exit `."
+    },
+    {
+      "id": "pr-merge-failed-no-rule-negative",
+      "input": "pr-merge failed: the runner went away",
+      "expected": "",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "unrecognised pr-merge failure text (#4471)",
+      "rationale": "Negative control: `pr-merge failed:` alone matches no rule, so the caller still falls back to subagent_crash."
     }
   ]
 }
