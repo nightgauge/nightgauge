@@ -1805,7 +1805,7 @@
     "date-fns": "^4.4.0",
     "dompurify": "^3.5.2",
     "js-yaml": "^5.6.1",
-    "marked": "^18.4.2",
+    "marked": "^18.4.4",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
