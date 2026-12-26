@@ -294,6 +294,14 @@ changelog, and the release workflow refuses a tag that does not.
   result written that way lost its criterion. A zero exit status beside the count
   may be written `exit 0`, `exit code: 0` or `exited with code 0` (#4414, #4455).
 
+### Fixed
+
+- The N-times stall escalation (`nx-stall-multiple`) in `skillRunner` now
+  defers while `ProgressMonitor.isBackgroundWorkLive()` is true, regardless of
+  whether the stage has booked cost above `min_cost_to_activate_usd`, and logs
+  a one-shot `[runaway-nx-background-gate]` notice when deferral applies
+  (#4332).
+
 ## [0.8.14] - 2026-12-21
 
 ### Added
