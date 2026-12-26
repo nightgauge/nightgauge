@@ -492,6 +492,40 @@ func TestSurvivalDetector_InconclusiveFailuresStayErrors(t *testing.T) {
 	}
 }
 
+// The sweep reports Observe's error text (#4323), so it must carry the API answer
+// from either path, not only gh's "exit status 1".
+func TestSurvivalDetector_ErrorCarriesGhStderr(t *testing.T) {
+	forbidden := ghHTTPError(403, "API rate limit exceeded")
+	direct := ghScenario{errs: map[string]error{"list:main": forbidden}}
+	fallback := deletedBase()
+	fallback.errs["compare"] = forbidden
+
+	for _, tc := range []struct {
+		name, base, call string
+		sc               ghScenario
+	}{
+		{"record's own base", "main", "list commits", direct},
+		{"default branch fallback", epicBase, "compare", fallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installGhStub(t, tc.sc)
+			_, err := NewSurvivalDetector().Observe(context.Background(), goneRec(tc.base))
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			for _, want := range []string{tc.call, "gh: API rate limit exceeded (HTTP 403)"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				t.Errorf("error %q no longer wraps the gh exit error", err)
+			}
+		})
+	}
+}
+
 // The fallback must cost nothing when the base branch resolves.
 func TestSurvivalDetector_NormalPathMakesNoFallbackCalls(t *testing.T) {
 	var calls []string

@@ -5731,6 +5731,12 @@ nightgauge survival list                  # show captured records (JSON)
 nightgauge survival list --verdict pending
 ```
 
+`survival sweep` prints one JSON object. When `errors` is above zero, `errorDetails`
+has one string per failed record, `<step> <owner/repo>#<pr> (<merge SHA>): <error>`,
+where the step is `observe` or `finalize`. The record stays pending, the next sweep
+retries it, and the exit code is still `0`. The autonomous sweep logs the same
+entries; the post-merge hook does not report them.
+
 **Capture** appends a `pending` survival record keyed on the merge commit SHA
 (the #4133 breadcrumb) for every **single-issue squash merge** — epic-umbrella
 PRs are skipped (ambiguous N→1 attribution). The record is written to

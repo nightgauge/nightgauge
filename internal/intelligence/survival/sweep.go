@@ -26,7 +26,11 @@ type SweepResult struct {
 	Due       int             `json:"due"`       // records whose window had elapsed
 	Finalized int             `json:"finalized"` // records transitioned to terminal
 	ByVerdict map[Verdict]int `json:"byVerdict"` // terminal verdict histogram
-	Errors    int             `json:"errors"`    // detection errors (record left pending)
+	Errors    int             `json:"errors"`    // observe or finalize errors (record left pending)
+
+	// ErrorDetails holds one entry per counted error, naming the failed step, the
+	// record and the underlying error text (#4323). Written only by recordError.
+	ErrorDetails []string `json:"errorDetails,omitempty"`
 
 	// FinalizedRecords holds the actual records that transitioned to a
 	// terminal verdict during this sweep (#4152/#4153). It exists so a caller
@@ -37,10 +41,19 @@ type SweepResult struct {
 	FinalizedRecords []Record `json:"-"`
 }
 
+// recordError counts one failed record and keeps its error text, so Errors and
+// ErrorDetails stay in step. step is the call that failed: "observe" or "finalize".
+func (r *SweepResult) recordError(step string, rec Record, err error) {
+	r.Errors++
+	r.ErrorDetails = append(r.ErrorDetails,
+		fmt.Sprintf("%s %s#%d (%s): %v", step, rec.Repo, rec.PRNumber, rec.MergeCommitSHA, err))
+}
+
 // Sweep finalizes due pending survival records. For each pending record whose
 // observation window has elapsed it runs detection, applies DecideVerdict, and
 // appends the terminal line on a transition. It is best-effort and non-fatal:
-// a detection error leaves that record pending for the next sweep. Records not
+// an observe or finalize error leaves that record pending for the next sweep and
+// is reported in SweepResult.ErrorDetails, not as the returned error. Records not
 // yet due are skipped untouched (no API spend).
 //
 // This is invoked from the autonomous reconcile sweep (poll-on-reconcile; no new
@@ -66,7 +79,7 @@ func Sweep(ctx context.Context, store *Store, det Detector, now time.Time, windo
 		obs, obsErr := det.Observe(ctx, rec)
 		if obsErr != nil {
 			// Leave the record pending; the next reconcile sweep retries.
-			res.Errors++
+			res.recordError("observe", rec, obsErr)
 			continue
 		}
 
@@ -75,7 +88,7 @@ func Sweep(ctx context.Context, store *Store, det Detector, now time.Time, windo
 			continue
 		}
 		if finErr := store.Finalize(updated); finErr != nil {
-			res.Errors++
+			res.recordError("finalize", rec, finErr)
 			continue
 		}
 		res.Finalized++

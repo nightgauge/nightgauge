@@ -76,4 +76,7 @@ func (as *AutonomousScheduler) sweepSurvivalRecords(ctx context.Context) {
 		log.Printf("autonomous: survival sweep: scanned=%d due=%d finalized=%d errors=%d verdicts=%v",
 			res.Scanned, res.Due, res.Finalized, res.Errors, res.ByVerdict)
 	}
+	for _, detail := range res.ErrorDetails {
+		log.Printf("autonomous: survival sweep: %s", detail)
+	}
 }
