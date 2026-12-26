@@ -605,8 +605,9 @@ subsystem folding. Three rules shape what it files (#3992, #4314):
   feature-planning out-of-scope entry is never appended to its own parent.
 - **One edit per issue.** All the parts a run adds to one issue, parent or
   subsystem, are written in a single body edit. If that edit fails, none of
-  those records is decided: they stay in the capture and each reports the
-  error.
+  those records is decided: they stay in the capture and the error
+  names them all. A record that would push the body past GitHub's 65,536-character
+  limit is left out of the edit and filed with the run's unmatched records.
 - **A run's records are filed together.** Two or more unmatched records from
   one run become one issue, at most six records each; records past the sixth
   start another. A record with no run id is filed on its own. The most urgent

@@ -5284,8 +5284,8 @@ open issue filed from discovered work (it carries the marker) in the last 14
 days, by a trusted author, whose title is at least 0.7 similar (token Jaccard;
 issue references, backticks and punctuation ignored) and whose first candidate
 file is the record's (or neither names one), gets a provenance comment
-(`deduped`). A record duplicating an earlier record of the same batch by that
-rule is `deduped` onto the issue the first one files (detail
+(`deduped`). A record duplicating another record of the same batch by that
+rule is `deduped` onto the issue the other one files (detail
 `duplicates <id> in this batch`), or `refused` with it when the cap refused it.
 Otherwise an open issue by a trusted author whose normalized title equals the
 record's, with or without the marker and of any age, also gets a provenance
@@ -5361,8 +5361,10 @@ existing, reported, tracked and duplicate records are removed from the capture;
 refused, invalid and undecided ones stay.
 
 All the parts one run adds to an issue are written in one body edit (#4314). If
-that edit fails, every record in it stays undecided with the error as its
-detail, and the run stops before it creates any issue (exit `1`).
+that edit fails, every record in it stays undecided and in the capture, the
+error names them all, and the run stops before it creates any issue (exit `1`). A record that
+would push the body past GitHub's 65,536-character limit is left out of the edit
+and filed like an unmatched one, so it counts against the per-run cap.
 
 Exit `0` on success, including a silent no-op when the capture is absent or
 empty; exit `3` when the per-run cap refused records (`refused: K of T`);

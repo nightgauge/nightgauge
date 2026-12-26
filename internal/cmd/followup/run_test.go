@@ -105,6 +105,28 @@ func TestMaterializeOnRunEnd_FailureLogsAndKeepsRecords(t *testing.T) {
 	}
 }
 
+// #4314: a failed append to one issue leaves its records in the capture file
+// and drops those already written to another.
+func TestRunMaterialize_FailedAppendKeepsOnlyUndecidedRecords(t *testing.T) {
+	runDir := t.TempDir()
+	appendRecord(t, runDir, "producer:security-audit", "Waiter ignores the configured ceiling")
+	appendRecord(t, runDir, "feature-dev", "Rename the flag")
+	fake := newFake()
+	fake.open = []SubsystemCandidate{{Number: 60, Labels: []string{"component:cli", "component:sdk"}}}
+	fake.components = []string{"component:cli", "component:sdk"}
+	fake.appendErrOn = map[int]error{60: errors.New("edit refused")}
+	if _, err := RunMaterialize(context.Background(), runDir, 42, fileGate, factoryOf(fake), false); err == nil {
+		t.Fatal("want the append error")
+	}
+	c, err := discoveredwork.Load(runDir, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c == nil || len(c.Records) != 1 || c.Records[0].Summary != "Rename the flag" {
+		t.Fatalf("capture = %+v, want only the record whose edit failed", c)
+	}
+}
+
 func countOutcomeIn(res *Result, outcome string) int {
 	n := 0
 	for _, it := range res.Items {

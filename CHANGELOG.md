@@ -68,15 +68,11 @@ changelog, and the release workflow refuses a tag that does not.
 - The Linux amd64 release CLI compiles Nightgauge's own packages without inlining,
   which makes it about 2.4 MB smaller stripped. It had been less than 20 KB under
   its 30 MiB limit, so an ordinary Go change could fail CI on size alone (#4369).
-- `nightgauge followup materialize` files a run's unmatched follow-ups as one
-  issue, up to six records each, with every further record as its own part;
-  the filing cap counts that issue once. A review finding whose parent issue
-  is still open, and not an epic, blocked or owner-action, is appended to the
-  parent instead of filed. Feature-planning now names candidate files for its
-  out-of-scope follow-ups (#3992).
 - `nightgauge followup materialize` appends all of a run's findings for one
   issue in a single read and body edit instead of one of each per finding. If
-  that edit fails, all of them stay in the capture and report the error (#4314).
+  that edit fails, all of them stay in the capture and the error names them. Findings
+  that would push the issue past GitHub's 65,536-character body limit are filed
+  as a new issue instead of failing the edit on every retry (#4314).
 
 ### Fixed
 

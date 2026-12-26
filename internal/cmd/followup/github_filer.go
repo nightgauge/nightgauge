@@ -196,8 +196,8 @@ var markerIssueRe = regexp.MustCompile(`issue=#(\d+)`)
 // first (the parent may already carry its own record), then searches open and
 // closed issues for the record id and confirms the whole marker is in the
 // body. Reading the parent directly does not depend on the search index. That
-// read may come from the run's memo, which is current for this run's own
-// folds because AppendParts writes its edit back into it.
+// read may come from the run's memo. Materialize writes its folds after every
+// lookup, and AppendParts keeps the memo consistent with its edit.
 func (g *GitHubFiler) FindByMarker(ctx context.Context, marker string) (Found, error) {
 	if m := markerIssueRe.FindStringSubmatch(marker); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
@@ -539,25 +539,32 @@ func sameRepo(full, owner, repo string) bool {
 
 // AppendParts appends each of recs to issue number as a new part, with one
 // read and at most one edit (#4314). A record whose marker the body already
-// carries adds nothing and gets the label "". It reads the body fresh, never
+// carries adds nothing and gets the label "". A record that would push the body
+// past maxIssueBody is left out and marked Full, and a later, smaller one may
+// still fit: GitHub would reject the whole edit. It reads the body fresh, never
 // from the run's memo, so the edit never starts from a stale body, and stores
-// the result in the memo, so a later FindByMarker on number sees the new
-// markers.
-func (g *GitHubFiler) AppendParts(ctx context.Context, number int, recs []discoveredwork.Record) ([]string, error) {
+// the result in the memo, which so never holds a body older than the edit.
+func (g *GitHubFiler) AppendParts(ctx context.Context, number int, recs []discoveredwork.Record) ([]AppendedPart, error) {
 	is, err := g.fetchIssue(ctx, number)
 	if err != nil {
 		return nil, fmt.Errorf("read #%d: %w", number, err)
 	}
 	g.issues[number] = is
 	body, changed := is.Body, false
-	labels := make([]string, len(recs))
+	parts := make([]AppendedPart, len(recs))
 	for i, rec := range recs {
-		var added bool
-		body, labels[i], added = AppendPartToBody(body, rec)
-		changed = changed || added
+		next, label, added := AppendPartToBody(body, rec)
+		if !added {
+			continue
+		}
+		if len(next) > maxIssueBody {
+			parts[i].Full = true
+			continue
+		}
+		body, parts[i].Label, changed = next, label, true
 	}
 	if !changed {
-		return labels, nil
+		return parts, nil
 	}
 	if err := g.editIssue(ctx, is.NodeID, body); err != nil {
 		return nil, fmt.Errorf("edit #%d: %w", number, err)
@@ -565,5 +572,5 @@ func (g *GitHubFiler) AppendParts(ctx context.Context, number int, recs []discov
 	edited := *is
 	edited.Body = body
 	g.issues[number] = &edited
-	return labels, nil
+	return parts, nil
 }

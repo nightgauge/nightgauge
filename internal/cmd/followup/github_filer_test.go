@@ -165,12 +165,12 @@ func TestGitHubFiler_AppendPartsRefreshesTheMemo(t *testing.T) {
 	}
 	issues[7].Body = "# Parent\n\nedited by a human\n" // changes after the memo
 	rec := partRecord("dw-new", 7)
-	labels, err := f.AppendParts(ctx, 7, []discoveredwork.Record{rec})
+	parts, err := f.AppendParts(ctx, 7, []discoveredwork.Record{rec})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(labels) != 1 || labels[0] == "" {
-		t.Fatalf("want a part appended, got labels %q", labels)
+	if len(parts) != 1 || parts[0].Label == "" {
+		t.Fatalf("want a part appended, got %+v", parts)
 	}
 	if !strings.Contains(issues[7].Body, "edited by a human") {
 		t.Fatalf("AppendParts edited a stale body: %q", issues[7].Body)
@@ -223,9 +223,9 @@ func TestGitHubFiler_FailedEditKeepsTheFreshBody(t *testing.T) {
 	f := newCountingFiler(issues)
 	f.editErr = errors.New("forbidden")
 	recs := []discoveredwork.Record{partRecord("dw-new", 7), partRecord("dw-other", 7)}
-	labels, err := f.AppendParts(context.Background(), 7, recs)
-	if err == nil || !strings.Contains(err.Error(), "#7") || labels != nil {
-		t.Fatalf("want an edit error naming #7 and no labels, got %v, %q", err, labels)
+	parts, err := f.AppendParts(context.Background(), 7, recs)
+	if err == nil || !strings.Contains(err.Error(), "#7") || parts != nil {
+		t.Fatalf("want an edit error naming #7 and no parts, got %v, %+v", err, parts)
 	}
 	for _, rec := range recs {
 		if strings.Contains(f.issues[7].Body, Marker(rec)) {
@@ -240,13 +240,13 @@ func TestGitHubFiler_FailedEditKeepsTheFreshBody(t *testing.T) {
 func TestGitHubFiler_AppendPartsReadsAndEditsOnce(t *testing.T) {
 	a, b, c := partRecord("dw-a", 7), partRecord("dw-b", 7), partRecord("dw-c", 7)
 	for name, tc := range map[string]struct {
-		body   string
-		labels []string
-		edits  int
+		body  string
+		parts []AppendedPart
+		edits int
 	}{
-		"all new":     {"# Parent\n", []string{"B", "C", "D"}, 1},
-		"one carried": {"# Parent\n\n" + Marker(b) + "\n", []string{"B", "", "C"}, 1},
-		"all carried": {Marker(a) + "\n" + Marker(b) + "\n" + Marker(c) + "\n", []string{"", "", ""}, 0},
+		"all new":     {"# Parent\n", []AppendedPart{{Label: "B"}, {Label: "C"}, {Label: "D"}}, 1},
+		"one carried": {"# Parent\n\n" + Marker(b) + "\n", []AppendedPart{{Label: "B"}, {}, {Label: "C"}}, 1},
+		"all carried": {Marker(a) + "\n" + Marker(b) + "\n" + Marker(c) + "\n", make([]AppendedPart, 3), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			issues := map[int]*types.Issue{7: {Number: 7, NodeID: "N7", State: issueOpen, Body: tc.body}}
@@ -256,12 +256,12 @@ func TestGitHubFiler_AppendPartsReadsAndEditsOnce(t *testing.T) {
 			for _, rec := range []discoveredwork.Record{a, b, c} {
 				want, _, _ = AppendPartToBody(want, rec)
 			}
-			labels, err := f.AppendParts(context.Background(), 7, []discoveredwork.Record{a, b, c})
+			parts, err := f.AppendParts(context.Background(), 7, []discoveredwork.Record{a, b, c})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(labels, tc.labels) {
-				t.Errorf("labels = %q, want %q", labels, tc.labels)
+			if !slices.Equal(parts, tc.parts) {
+				t.Errorf("parts = %+v, want %+v", parts, tc.parts)
 			}
 			if f.issueReads[7] != 1 || f.edits[7] != tc.edits {
 				t.Errorf("reads %d edits %d, want 1 and %d", f.issueReads[7], f.edits[7], tc.edits)
@@ -273,12 +273,77 @@ func TestGitHubFiler_AppendPartsReadsAndEditsOnce(t *testing.T) {
 	}
 }
 
+// TestGitHubFiler_AppendPartsBoundsTheBody: a record that would push the body
+// past GitHub's limit is left out as Full, and the rest are still written in
+// one edit (#4314).
+func TestGitHubFiler_AppendPartsBoundsTheBody(t *testing.T) {
+	big := func(id string) discoveredwork.Record {
+		rec := partRecord(id, 7)
+		rec.Evidence = []string{strings.Repeat("e", maxEvidenceRender)}
+		return rec
+	}
+	small := partRecord("dw-small", 7)
+	partSize := func(rec discoveredwork.Record) int {
+		body, _, _ := AppendPartToBody("x", rec)
+		return len(body) - 1
+	}
+	bigSize := partSize(big("dw-1"))
+	if partSize(small) >= bigSize {
+		t.Fatal("the small record must be smaller than a big one")
+	}
+	// fill is a body that leaves room bytes under the limit.
+	fill := func(room int) string { return strings.Repeat("x", maxIssueBody-room) }
+	full := AppendedPart{Full: true}
+
+	for name, tc := range map[string]struct {
+		body  string
+		recs  []discoveredwork.Record
+		parts []AppendedPart
+		edits int
+	}{
+		"a part that just fits": {fill(bigSize), []discoveredwork.Record{big("dw-1")}, []AppendedPart{{Label: "B"}}, 1},
+		"one byte short":        {fill(bigSize - 1), []discoveredwork.Record{big("dw-1")}, []AppendedPart{full}, 0},
+		"a later smaller record fits": {fill(bigSize + partSize(small)),
+			[]discoveredwork.Record{big("dw-1"), big("dw-2"), small},
+			[]AppendedPart{{Label: "B"}, full, {Label: "C"}}, 1},
+		"a carried record on an over-limit body": {fill(0) + Marker(small),
+			[]discoveredwork.Record{small, big("dw-1")}, []AppendedPart{{}, full}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issues := map[int]*types.Issue{7: {Number: 7, NodeID: "N7", State: issueOpen, Body: tc.body}}
+			f := newCountingFiler(issues)
+			parts, err := f.AppendParts(context.Background(), 7, tc.recs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(parts, tc.parts) {
+				t.Errorf("parts = %+v, want %+v", parts, tc.parts)
+			}
+			if f.issueReads[7] != 1 || f.edits[7] != tc.edits {
+				t.Errorf("reads %d edits %d, want 1 and %d", f.issueReads[7], f.edits[7], tc.edits)
+			}
+			got := issues[7].Body
+			if tc.edits == 0 && got != tc.body {
+				t.Error("the body changed without an edit")
+			}
+			if tc.edits > 0 && len(got) > maxIssueBody {
+				t.Errorf("body is %d bytes, over the %d limit", len(got), maxIssueBody)
+			}
+			for i, rec := range tc.recs {
+				if strings.Contains(got, Marker(rec)) == tc.parts[i].Full {
+					t.Errorf("record %s: Full=%v disagrees with its marker in the body", rec.ID, tc.parts[i].Full)
+				}
+			}
+		})
+	}
+}
+
 // TestGitHubFiler_AppendPartsReadError: an unreadable issue is never edited.
 func TestGitHubFiler_AppendPartsReadError(t *testing.T) {
 	f := newCountingFiler(map[int]*types.Issue{})
-	labels, err := f.AppendParts(context.Background(), 5, []discoveredwork.Record{partRecord("dw-a", 5)})
-	if err == nil || !strings.Contains(err.Error(), "read #5") || labels != nil || len(f.edits) != 0 {
-		t.Fatalf("err=%v labels=%q edits=%v, want a read error naming #5 and no edit", err, labels, f.edits)
+	parts, err := f.AppendParts(context.Background(), 5, []discoveredwork.Record{partRecord("dw-a", 5)})
+	if err == nil || !strings.Contains(err.Error(), "read #5") || parts != nil || len(f.edits) != 0 {
+		t.Fatalf("err=%v parts=%+v edits=%v, want a read error naming #5 and no edit", err, parts, f.edits)
 	}
 }
 

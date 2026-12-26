@@ -55,6 +55,7 @@ the same issue and run (duplicate); both are reported. Report-only and
 A review producer's record (producer:*) whose parent is open and is not an
 epic, blocked or owner-action is appended to the parent as a new part; any
 other record with an open issue in its subsystem is appended to that issue.
+A record that would push that issue past GitHub's body limit is filed instead.
 A run's remaining records are filed together, at most six per issue, each
 further record a part reported as folded; the cap counts each issue once.
 Filed, folded, deduped, reported, tracked and duplicate records are removed

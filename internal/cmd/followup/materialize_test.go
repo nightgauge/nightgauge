@@ -60,6 +60,8 @@ type fakeFiler struct {
 	// set, fails AddComment.
 	appendErrOn map[int]error
 	commentErr  error
+	// full are ids of records AppendParts has no room for (#4314).
+	full map[string]bool
 	// labels are issue labels by number; parentCalls counts
 	// ParentAcceptsParts calls (#3992).
 	labels      map[int][]string
@@ -174,7 +176,7 @@ func (f *fakeFiler) FindOpenInSubsystem(_ context.Context, parent int, files []s
 	return n, url, nil
 }
 
-func (f *fakeFiler) AppendParts(_ context.Context, n int, recs []discoveredwork.Record) ([]string, error) {
+func (f *fakeFiler) AppendParts(_ context.Context, n int, recs []discoveredwork.Record) ([]AppendedPart, error) {
 	f.calls++
 	f.appends[n] = append(f.appends[n], len(recs))
 	if f.appendErr != nil {
@@ -183,11 +185,15 @@ func (f *fakeFiler) AppendParts(_ context.Context, n int, recs []discoveredwork.
 	if err := f.appendErrOn[n]; err != nil {
 		return nil, err
 	}
-	labels := make([]string, len(recs))
+	parts := make([]AppendedPart, len(recs))
 	for i, rec := range recs {
-		f.bodies[n], labels[i], _ = AppendPartToBody(f.bodies[n], rec)
+		if f.full[rec.ID] {
+			parts[i].Full = true
+			continue
+		}
+		f.bodies[n], parts[i].Label, _ = AppendPartToBody(f.bodies[n], rec)
 	}
-	return labels, nil
+	return parts, nil
 }
 
 var fileGate = filing.Gate{Mode: filing.ModeFile, Cap: 10}
