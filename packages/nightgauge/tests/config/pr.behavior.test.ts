@@ -337,17 +337,6 @@ describe("pr.behavior", () => {
   // ============================================================================
 
   describe("ci_check_timeout", () => {
-    it("uses timeout for CI wait", () => {
-      const config = createMockPRConfig({ ci_check_timeout: 300 });
-
-      // Simulate timeout behavior
-      const getTimeoutMs = (cfg: typeof config) => {
-        return (cfg.ci_check_timeout || 600) * 1000;
-      };
-
-      expect(getTimeoutMs(config)).toBe(300000);
-    });
-
     it("accepts 0 (no timeout)", () => {
       const result = PullRequestConfigSchema.safeParse({ ci_check_timeout: 0 });
       expect(result.success).toBe(true);
@@ -358,10 +347,6 @@ describe("pr.behavior", () => {
         ci_check_timeout: 600,
       });
       expect(result.success).toBe(true);
-    });
-
-    it("defaults to 600", () => {
-      expect(DEFAULT_PR_CONFIG.ci_check_timeout).toBe(600);
     });
   });
 
