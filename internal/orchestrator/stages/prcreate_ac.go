@@ -313,8 +313,10 @@ var acPRDestinationRE = regexp.MustCompile(`(?i)\b(?:in|into|to|under)\s+(?:the|
 var acResultEvidenceRE = regexp.MustCompile(`(?i)\bexit(?:ed|s)?\s*(?:code\s*|status\s*)?(?:=\s*)?0\b|\bok\s+\S+/\S+|--- PASS:|\b[1-9]\d*\s+passed\b`)
 
 // acFailureEvidenceRE matches evidence that records a failure. Evidence that
-// carries one is never promoted, whatever result shape it also holds.
-var acFailureEvidenceRE = regexp.MustCompile(`(?i)\bFAIL(?:ED|S|URE)?\b|\bdid not\b|\bnot (?:pass|succeed)|\bexit(?:ed|s)?\s*(?:code\s*|status\s*)?(?:=\s*)?[1-9]\d*\b|\b[1-9]\d*\s+failed\b`)
+// carries one is never promoted, whatever result shape it also holds. Exit
+// statuses match as "exit 1", "exit=1", "exited with code 1", "exit code: 1"
+// and "exit code was 1" (#4411), but not as "exit_code=1" or "exit code is 1".
+var acFailureEvidenceRE = regexp.MustCompile(`(?i)\bFAIL(?:ED|S|URE)?\b|\bdid not\b|\bnot (?:pass|succeed)|\bexit(?:ed|s)?\s*(?:with\s*)?(?:code\s*|status\s*)?(?:[:=]\s*|was\s*)?[1-9]\d*\b|\b[1-9]\d*\s+failed\b`)
 
 // acZeroFailureItemRE matches a zero failure count that is a whole item of the
 // evidence: "0 failed", "0 tests failed" or "failed: 0" between the start or a
@@ -326,7 +328,7 @@ var acZeroFailureItemRE = regexp.MustCompile(`(?i)(^|[,;\r\n]) *(?:0 failed|0 te
 // acDropZeroFailures removes the zero failure counts acZeroFailureItemRE
 // matches, so that acFailureEvidenceRE does not read them as failures (#4408).
 // It removes nothing when "exit" appears outside a zero exit status that
-// acResultEvidenceRE matches: "33 passed, 0 failed, exit code: 1" records a
+// acResultEvidenceRE matches: "33 passed, 0 failed, exit_code=1" records a
 // failure that acFailureEvidenceRE does not match by itself. Zero statuses that
 // acResultEvidenceRE does not match, such as "exit code: 0", also block it.
 func acDropZeroFailures(evidence string) string {
