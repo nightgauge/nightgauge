@@ -135,8 +135,8 @@ changelog, and the release workflow refuses a tag that does not.
 - **A clean test summary no longer makes a met PR-body criterion unmet.** `pr-create`
   read "0 failed", "0 tests failed" and "failed: 0" in the evidence as failures, so the
   PR said `Refs` and the issue stayed open. Each is now ignored when it is an item of
-  its own, unless the evidence also mentions an exit in any form but a plain zero
-  status such as "exit 0" or "exit code 0" (#4408).
+  its own, unless the evidence also mentions an exit in any form but a zero status
+  such as "exit 0", "exit code: 0" or "exited with code 0" (#4408, #4455).
 - **The Claude usage meter no longer drops to 0% when nothing was reset.** A
   `rate_limit_event` without a percentage was stored as 0% over the known one. It now
   leaves the stored percentage alone, and rate-limit messages omit a percentage that
@@ -283,13 +283,16 @@ changelog, and the release workflow refuses a tag that does not.
   directory (#4339).
 - pr-create no longer reports a criterion about the pull request body as met
   when its evidence records a non-zero exit status in a spelling such as
-  "exited with code 1" or "exit code: 1", so the pull request does not close an
-  unfinished issue (#4411).
+  "exited with code 1", "exit code: 1", "exit_code=1", "exit code is 1",
+  "exit status code 1" or "exit -1", so the pull request does not close an
+  unfinished issue (#4411, #4455). A zero status in the same spellings, such as
+  "exit code: 0" or "exited with code 0", now counts as a command result on its
+  own, as "exit 0" already did (#4455).
 - feature-validate is now told to write a zero failure count as its own item in
   command evidence, as in `exit 0, 33 passed, 0 failed`. pr-create reports a
   parenthesised count such as `exit 0 (33 passed, 0 failed)` unmet, so a passing
   result written that way lost its criterion. A zero exit status beside the count
-  is written `exit 0` or `exit code 0` (#4414).
+  may be written `exit 0`, `exit code: 0` or `exited with code 0` (#4414, #4455).
 
 ## [0.8.14] - 2026-12-21
 

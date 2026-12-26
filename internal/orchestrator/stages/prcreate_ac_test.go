@@ -841,6 +841,11 @@ func TestACPRBodyVerdict_ZeroFailureCount(t *testing.T) {
 		"5 passed, 0 failed. Done",
 		"5 passed, 0 failed , exit 0",
 		"Exit 0, 5 passed, 0 failed",
+		// Every zero exit spelling is allowed beside the count (#4455).
+		"exit code: 0, 5 passed, 0 failed",
+		"exit code 0, 5 passed, 0 failed",
+		"exited with code 0, 5 passed, 0 failed",
+		"exit_code=0, 5 passed, 0 failed",
 	}
 	unmet := []string{
 		"exit 0, 5 passed, 10 failed",
@@ -868,6 +873,10 @@ func TestACPRBodyVerdict_ZeroFailureCount(t *testing.T) {
 		"ok a/b;exited with code 1, 0 failed",
 		"5 passed, skipped: 0\nFAILED tests/a.py::t",
 		"0 failed",
+		// A non-zero status beside a zero count (#4455).
+		"exit code is 1, 5 passed, 0 failed",
+		"exit -1, 5 passed, 0 failed",
+		"exit code: 0, 5 passed, 0 failed, exit_code=1",
 	}
 	check := func(evidence, wantStatus, wantEvidence string) {
 		t.Helper()
@@ -887,7 +896,7 @@ func TestACPRBodyVerdict_ZeroFailureCount(t *testing.T) {
 	}
 }
 
-// #4411: evidence that records a non-zero exit status in one of these spellings
+// #4411, #4455: evidence that records a non-zero exit status in one of these spellings
 // is refused. A zero status keeps its verdict.
 func TestACPRBodyVerdict_ExitStatus(t *testing.T) {
 	for _, tc := range []struct{ evidence, want string }{
@@ -902,10 +911,17 @@ func TestACPRBodyVerdict_ExitStatus(t *testing.T) {
 		{"5 passed, exit status 1", ACUnmet},
 		{"5 passed, exit code 1", ACUnmet},
 		{"5 passed, exit=1", ACUnmet},
+		{"5 passed, exit_code=1", ACUnmet},
+		{"5 passed, exit code is 1", ACUnmet},
+		{"5 passed, exit status code 1", ACUnmet},
+		{"5 passed, exit -1", ACUnmet},
+		{"5 passed, exit code: -1", ACUnmet},
 		{"5 passed, exit 0", ACMet},
 		{"5 passed, exited with code 0", ACMet},
 		{"5 passed, exit code: 0", ACMet},
 		{"exit 0, 5 passed", ACMet},
+		{"exit code: 0", ACMet},
+		{"exited with code 0", ACMet},
 	} {
 		wantEvidence := tc.evidence
 		if tc.want == ACUnmet {

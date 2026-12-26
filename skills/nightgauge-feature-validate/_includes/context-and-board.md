@@ -72,11 +72,11 @@ verdict with no command and result is reported unmet with "feature-validate
 recorded no pr_note or command result for this criterion" (#2941). Do not write
 that the result "will be in the PR body" in place of the result.
 A `0 failed` count is accepted as evidence only when it is its own comma-,
-semicolon- or line-break-separated item, and a zero exit status beside it is
-written `exit 0` or `exit code 0`; record a non-zero status as it is. Write
-`exit 0, 33 passed, 0 failed`; `exit 0 (33 passed, 0 failed)` is reported unmet,
-and so is a `0 failed` count beside `exit code: 0` or `exited with code 0`
-(#4414).
+semicolon- or line-break-separated item. A zero exit status beside it may be
+written `exit 0`, `exit code 0`, `exit code: 0`, `exit_code=0` or
+`exited with code 0`; record a non-zero status as it is. Write
+`exit 0, 33 passed, 0 failed`; `exit 0 (33 passed, 0 failed)` is reported unmet
+(#4414, #4455).
 
 A criterion that asks for PR-description content ("the PR description lists",
 "the PR records the cause", "the PR names") is answered by `pr_note`: write the
