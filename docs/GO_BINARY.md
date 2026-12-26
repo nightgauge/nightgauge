@@ -5348,6 +5348,8 @@ the PR says Refs`), or an unchecked `- [ ]` criterion in the parent issue's
   summary does not suppress the record. One `followup materialize` run reads
   each issue and board placement once and reuses it across records; only an
   append reads its issue again, so the edit never starts from a stale body.
+  Near-duplicates of the records appended to one issue share a single read of
+  its comments (#4468).
 - `duplicate` (detail `duplicates <id>`): a `producer:independent-review` record
   whose issue and run id match a valid record from another source stage, which
   shares a candidate file, and shares at least one

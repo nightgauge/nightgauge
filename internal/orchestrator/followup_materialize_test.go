@@ -29,8 +29,8 @@ func (f *runEndFiler) CandidateTrusted(context.Context, int) bool { return true 
 func (f *runEndFiler) FindOpenByTitle(context.Context, string) (int, string, error) {
 	return 0, "", nil
 }
-func (f *runEndFiler) HasComment(context.Context, int, string) (bool, error) { return false, nil }
-func (f *runEndFiler) AddComment(context.Context, int, string) error         { return nil }
+func (f *runEndFiler) CommentBodies(context.Context, int) ([]string, error) { return nil, nil }
+func (f *runEndFiler) AddComment(context.Context, int, string) error        { return nil }
 func (f *runEndFiler) CreateIssue(context.Context, string, string, string, string, string) (int, string, error) {
 	f.created++
 	return 1000 + f.created, "", nil
