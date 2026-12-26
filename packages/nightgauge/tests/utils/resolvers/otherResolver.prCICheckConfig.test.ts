@@ -3,6 +3,7 @@
  *
  * Tests for `getPrCICheckConfig` (Issue #4325). `pr.ci_check_timeout` is read
  * by the Go layer only, so its env var must not affect the auto-fix settings.
+ * Each auto-fix env var overrides its own key and leaves the other to the file.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +55,31 @@ describe("getPrCICheckConfig", () => {
   it("lets NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS override the config file", () => {
     vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS", "5");
     writeConfig(PR_CONFIG);
-    expect(getPrCICheckConfig(tmp).autoFixMaxAttempts).toBe(5);
+    expect(getPrCICheckConfig(tmp)).toEqual({ autoFixCI: false, autoFixMaxAttempts: 5 });
+  });
+
+  it("lets NIGHTGAUGE_PR_AUTO_FIX_CI override the config file", () => {
+    vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_CI", "true");
+    writeConfig(PR_CONFIG);
+    expect(getPrCICheckConfig(tmp)).toEqual({ autoFixCI: true, autoFixMaxAttempts: 4 });
+  });
+
+  it("applies both overrides over the config file", () => {
+    vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_CI", "true");
+    vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS", "5");
+    writeConfig(PR_CONFIG);
+    expect(getPrCICheckConfig(tmp)).toEqual({ autoFixCI: true, autoFixMaxAttempts: 5 });
+  });
+
+  it("keeps the config file's attempt count when the override is not a number", () => {
+    vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS", "nope");
+    writeConfig(PR_CONFIG);
+    expect(getPrCICheckConfig(tmp)).toEqual({ autoFixCI: false, autoFixMaxAttempts: 4 });
+  });
+
+  it("applies both overrides when there is no config file", () => {
+    vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_CI", "false");
+    vi.stubEnv("NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS", "5");
+    expect(getPrCICheckConfig(tmp)).toEqual({ autoFixCI: false, autoFixMaxAttempts: 5 });
   });
 });

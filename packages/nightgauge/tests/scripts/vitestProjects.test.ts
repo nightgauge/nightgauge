@@ -18,9 +18,11 @@ const PACKAGE_DIR = resolve(__dirname, "../..");
 // A separate copy on purpose: comparing against the config's own array would
 // pass when a file is dropped from it.
 const GIT_FIXTURE_TESTS = [
+  "tests/arrival/dashboardDiscoveryTab.test.ts",
   "tests/orchestrator/context/ContextAssembler.devBaseRef.test.ts",
   "tests/services/HeadlessOrchestrator.budgetStopWip.test.ts",
   "tests/services/HeadlessOrchestrator.validateCommitContract.test.ts",
+  "tests/services/OpenCodeSetupService.test.ts",
   "tests/utils/preserveWorkInProgress.test.ts",
   "tests/utils/preservedWip.test.ts",
   "tests/utils/skillRunner.worktreeContainment.test.ts",

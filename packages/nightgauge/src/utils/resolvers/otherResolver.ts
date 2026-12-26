@@ -408,7 +408,7 @@ export function getRetryConfig(workspaceRoot?: string): RetryConfig {
  * with environment variable overrides.
  * Returns default configuration if file doesn't exist or section is missing.
  *
- * Environment overrides (setting either one skips the config file for both):
+ * Environment overrides (each one overrides only its own key):
  * - NIGHTGAUGE_PR_AUTO_FIX_CI
  * - NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS
  *
@@ -426,9 +426,8 @@ export function getRetryConfig(workspaceRoot?: string): RetryConfig {
  * ```
  */
 export function getPrCICheckConfig(workspaceRoot?: string): PrCICheckConfig {
-  const config: PrCICheckConfig = { ...DEFAULT_PR_CI_CHECK_CONFIG };
+  const config = readPrCICheckFileConfig(workspaceRoot);
 
-  // Check environment variable overrides first
   if (process.env.NIGHTGAUGE_PR_AUTO_FIX_CI !== undefined) {
     config.autoFixCI = process.env.NIGHTGAUGE_PR_AUTO_FIX_CI === "true";
   }
@@ -439,13 +438,12 @@ export function getPrCICheckConfig(workspaceRoot?: string): PrCICheckConfig {
     }
   }
 
-  // If env vars are set, return early (skip file reading)
-  if (
-    process.env.NIGHTGAUGE_PR_AUTO_FIX_CI !== undefined ||
-    process.env.NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS
-  ) {
-    return config;
-  }
+  return config;
+}
+
+/** Read the PR CI check keys from the config file, with defaults for missing ones. */
+function readPrCICheckFileConfig(workspaceRoot?: string): PrCICheckConfig {
+  const config: PrCICheckConfig = { ...DEFAULT_PR_CI_CHECK_CONFIG };
 
   // Get workspace root
   const root = workspaceRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
