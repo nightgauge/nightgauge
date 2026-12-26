@@ -31,6 +31,22 @@ func seedPending(t *testing.T, s *Store, sha string, mergedAt string) {
 	}
 }
 
+// assertErrorDetails checks that the count and the list agree, and that the only
+// entry names the step and the record and carries the underlying error text.
+func assertErrorDetails(t *testing.T, res SweepResult, step, sha, text string) {
+	t.Helper()
+	if res.Errors != 1 || len(res.ErrorDetails) != 1 {
+		t.Fatalf("errors=%d errorDetails=%q, want one of each", res.Errors, res.ErrorDetails)
+	}
+	// seedPending uses PR 2.
+	if want := step + " nightgauge/nightgauge#2 (" + sha + "): "; !strings.HasPrefix(res.ErrorDetails[0], want) {
+		t.Errorf("error detail %q does not start with %q", res.ErrorDetails[0], want)
+	}
+	if !strings.Contains(res.ErrorDetails[0], text) {
+		t.Errorf("error detail %q does not contain %q", res.ErrorDetails[0], text)
+	}
+}
+
 func TestSweep_FinalizesDueRecords(t *testing.T) {
 	s := newTestStore(t)
 	merged := mergedAtTime(t)
@@ -71,6 +87,10 @@ func TestSweep_FinalizesDueRecords(t *testing.T) {
 		t.Errorf("verdict histogram = %v, want 1 reverted + 1 survived", res.ByVerdict)
 	}
 
+	if res.Errors != 0 || len(res.ErrorDetails) != 0 {
+		t.Errorf("clean sweep: errors=%d errorDetails=%q, want none", res.Errors, res.ErrorDetails)
+	}
+
 	// FinalizedRecords (#4152/#4153) must carry exactly the records that
 	// transitioned this sweep, with their terminal verdicts, so a calibration
 	// caller can act on them without a second full-journal scan.
@@ -97,23 +117,87 @@ func TestSweep_FinalizesDueRecords(t *testing.T) {
 
 func TestSweep_DetectorErrorLeavesPending(t *testing.T) {
 	s := newTestStore(t)
-	seedPending(t, s, "boom", testMergedAt)
-	det := &mockDetector{errOn: "boom"}
+	seedPending(t, s, "sha-fails", testMergedAt)
+	det := &mockDetector{errOn: "sha-fails"}
 	now := mergedAtTime(t).Add(8 * 24 * time.Hour)
 
 	res, err := Sweep(context.Background(), s, det, now, 7)
 	if err != nil {
 		t.Fatalf("sweep should not hard-error on a detection failure: %v", err)
 	}
-	if res.Errors != 1 {
-		t.Errorf("errors = %d, want 1", res.Errors)
-	}
+	assertErrorDetails(t, res, "observe", "sha-fails", "boom")
 	if res.Finalized != 0 {
 		t.Errorf("finalized = %d, want 0", res.Finalized)
 	}
 	pend, _ := s.Pending()
 	if len(pend) != 1 {
 		t.Errorf("expected record to remain pending after detection error, got %d pending", len(pend))
+	}
+}
+
+// journalBreaker points the store at a directory while observing, so the append
+// in the following Finalize fails for every user, root included.
+type journalBreaker struct {
+	store *Store
+	dir   string
+}
+
+func (b *journalBreaker) Observe(context.Context, Record) (Observation, error) {
+	b.store.path = b.dir
+	return Observation{}, nil
+}
+
+func TestSweep_FinalizeErrorIsRecorded(t *testing.T) {
+	s := newTestStore(t)
+	seedPending(t, s, "sha-unwritable", testMergedAt)
+	journal := s.path
+	now := mergedAtTime(t).Add(8 * 24 * time.Hour)
+
+	res, err := Sweep(context.Background(), s, &journalBreaker{store: s, dir: t.TempDir()}, now, 7)
+	if err != nil {
+		t.Fatalf("sweep should not hard-error on a finalize failure: %v", err)
+	}
+	assertErrorDetails(t, res, "finalize", "sha-unwritable", "open store")
+	if res.Finalized != 0 || len(res.FinalizedRecords) != 0 {
+		t.Errorf("finalized=%d records=%d, want 0/0", res.Finalized, len(res.FinalizedRecords))
+	}
+
+	s.path = journal
+	pend, err := s.Pending()
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if len(pend) != 1 {
+		t.Errorf("expected record to remain pending after finalize error, got %d pending", len(pend))
+	}
+}
+
+// failingDetector fails every record with an error naming its SHA.
+type failingDetector struct{}
+
+func (failingDetector) Observe(_ context.Context, rec Record) (Observation, error) {
+	return Observation{}, errors.New("cannot observe " + rec.MergeCommitSHA)
+}
+
+func TestSweep_EveryFailedRecordHasItsOwnDetail(t *testing.T) {
+	s := newTestStore(t)
+	shas := []string{"sha-one", "sha-two"}
+	for _, sha := range shas {
+		seedPending(t, s, sha, testMergedAt)
+	}
+	now := mergedAtTime(t).Add(8 * 24 * time.Hour)
+
+	res, err := Sweep(context.Background(), s, failingDetector{}, now, 7)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if res.Errors != len(shas) || len(res.ErrorDetails) != len(shas) {
+		t.Fatalf("errors=%d errorDetails=%q, want %d of each", res.Errors, res.ErrorDetails, len(shas))
+	}
+	for i, sha := range shas {
+		if !strings.Contains(res.ErrorDetails[i], "cannot observe "+sha) {
+			t.Errorf("error detail %d = %q, want the error for %s", i, res.ErrorDetails[i], sha)
+		}
 	}
 }
 
@@ -186,6 +270,7 @@ func TestSweep_UnresolvableFinalizesTransientStaysPending(t *testing.T) {
 	if res.Finalized != 1 || res.Errors != 1 || res.ByVerdict[Unobserved] != 1 {
 		t.Errorf("finalized=%d errors=%d byVerdict=%v, want 1/1/1 unobserved", res.Finalized, res.Errors, res.ByVerdict)
 	}
+	assertErrorDetails(t, res, "observe", "transient", "boom")
 
 	recs, err := s.Load()
 	if err != nil {

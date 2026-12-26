@@ -76,6 +76,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`nightgauge survival sweep` says which record failed and why.** It printed only an
+  `errors` count. The output now has an `errorDetails` list with the step, repository, PR,
+  merge commit and error text of each failed record, and the autonomous sweep logs the same
+  entries. (#4323)
 - **The pr-merge skill refreshes the knowledge index after a merge.** It called a
   command that does not exist, and only when the merge had changed knowledge
   files, so it never worked. It now runs `nightgauge knowledge index` whatever

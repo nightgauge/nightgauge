@@ -3,9 +3,12 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/intelligence/survival"
 
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
@@ -133,5 +136,30 @@ func TestSweepSurvivalRecords_NoPendingCostsNothing(t *testing.T) {
 
 	if pendingCount(t, root) != 0 {
 		t.Error("an empty store gained records")
+	}
+}
+
+// TestSweepSurvivalRecords_LogsEachErrorDetail is #4323: a count alone does not
+// say which record failed.
+//
+// Serial: swaps package var finalizeDueSurvivalRecords and the global logger.
+func TestSweepSurvivalRecords_LogsEachErrorDetail(t *testing.T) {
+	details := []string{"observe o/r#1 (sha1): boom", "finalize o/r#2 (sha2): bang"}
+	stubSurvivalSweep(t, func(context.Context, string, time.Time, int) (gh.FinalizeResult, error) {
+		return gh.FinalizeResult{SweepResult: survival.SweepResult{Errors: 2, ErrorDetails: details}}, nil
+	})
+	var logs strings.Builder
+	oldOut, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(oldOut); log.SetFlags(oldFlags) })
+
+	as := NewAutonomousScheduler(nil, nil, nil, nil, DefaultAutonomousConfig(), layouttest.Repo(t))
+	as.sweepSurvivalRecords(context.Background())
+
+	for _, detail := range details {
+		if !strings.Contains(logs.String(), detail) {
+			t.Errorf("log does not contain %q, got:\n%s", detail, logs.String())
+		}
 	}
 }

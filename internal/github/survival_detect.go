@@ -59,9 +59,23 @@ func (d *SurvivalDetector) Observe(ctx context.Context, rec survival.Record) (su
 	obs, err := d.observeOn(ctx, owner, repo, base, rec)
 	var missing *refMissingError
 	if errors.As(err, &missing) {
-		return d.observeWithoutBase(ctx, owner, repo, base, rec, missing)
+		obs, err = d.observeWithoutBase(ctx, owner, repo, base, rec, missing)
 	}
-	return obs, err
+	return obs, withGhStderr(err)
+}
+
+// withGhStderr adds what a failed `gh` printed, on one line, to err: its Error()
+// says only "exit status 1" (#4323). Other errors, and nil, are returned unchanged.
+func withGhStderr(err error) error {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return err
+	}
+	stderr := strings.Join(strings.Fields(string(ee.Stderr)), " ")
+	if stderr == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, stderr)
 }
 
 // refMissingError marks a 404/422 on a lookup of the record's own base branch or
