@@ -80,7 +80,10 @@ changelog, and the release workflow refuses a tag that does not.
   line, while a file the criterion names still holds the text. Otherwise the
   feature-validate verdict stands. This holds for more wordings ("uses or calls",
   "is no longer using", "uses a blanket"), for a criterion that also asks for
-  something else, and for one that names a heading or a glob beside the file (#4431).
+  something else, and for one that names a heading or a glob beside the file. A clause
+  with a code span after the words "no longer" is not passed to the rules that look for
+  that text in the change: when no earlier rule decides the clause, the
+  feature-validate verdict stands (#4431).
 - **A stage with its own adapter gets the stored provider key it was promised.** With
   `ui.core.adapter: codex` and a `claude` entry in `pipeline.stage_adapters`, a plan
   limit left the repository dispatching on the stored key, but the extension asked for

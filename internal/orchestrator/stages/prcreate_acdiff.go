@@ -1098,6 +1098,34 @@ func acInheritedPaths(prior []string, d *ACDiff) []string {
 	return nil
 }
 
+// acAnySpace is the content of a character class for any whitespace: \s omits
+// the vertical tab, and \pZ omits it and U+0085.
+const acAnySpace = `\s\v\x{85}\pZ`
+
+// acNoLongerWordsRE matches the words "no longer" across any whitespace, with
+// "*" or "_" emphasis marks around or between them. "\b" would miss
+// "_no longer_", because "_" is a word character. Group 1 is the words.
+var acNoLongerWordsRE = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])` +
+	`(no[*_` + acAnySpace + `]*[` + acAnySpace + `][*_` + acAnySpace + `]*longer)(?:$|[^\pL\pN])`)
+
+// acSpanAfterNoLonger reports whether a code span comes after the words "no
+// longer" in raw. The words count only outside code spans, so each span is
+// masked, which keeps the offsets.
+func acSpanAfterNoLonger(raw string) bool {
+	spans := acCodeSpans(raw)
+	if len(spans) == 0 {
+		return false
+	}
+	masked := []byte(raw)
+	for _, sp := range spans {
+		for i := sp[0]; i < sp[1]; i++ {
+			masked[i] = '`'
+		}
+	}
+	m := acNoLongerWordsRE.FindSubmatchIndex(masked)
+	return m != nil && spans[len(spans)-1][0] >= m[3]
+}
+
 // verifyACClause routes a clause to its rule. A verdict drawn from inherited
 // files may only add met: the criterion never named those files, so their
 // failing to carry its tokens is no evidence against it (#2669).
@@ -1177,6 +1205,10 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 	}
 	if name, re, ok := acTestName(c); ok {
 		return acTest(name, re, d, tests)
+	}
+	if acSpanAfterNoLonger(c.Raw) {
+		// The presence rules below would answer "no longer" inverted (#4431).
+		return acResult{}
 	}
 	named := acDiffedPaths(c, d)
 	var globRes acResult
