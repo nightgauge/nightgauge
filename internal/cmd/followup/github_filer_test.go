@@ -3,6 +3,8 @@ package followup
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -629,5 +631,46 @@ func TestGitHubFiler_ParentAcceptsParts(t *testing.T) {
 	f.ParentAcceptsParts(ctx, 1)
 	if f.issueReads[1] != 1 {
 		t.Errorf("parent read %d times, want once (memo)", f.issueReads[1])
+	}
+}
+
+// #4468: CommentBodies returns the issue's comment bodies in order and
+// HasComment looks for the marker in them; a failed read is an error in both.
+func TestGitHubFiler_CommentBodies(t *testing.T) {
+	status := http.StatusOK
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = w.Write([]byte(`[{"body":"first"},{"body":"has <!-- m1 --> inside"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	}))
+	t.Cleanup(srv.Close)
+	g := &GitHubFiler{owner: "o", repo: "r", trustF: gh.NewTrustForge(gh.NewClientWithURL("ghp_test", srv.URL+"/graphql"))}
+	ctx := context.Background()
+
+	bodies, err := g.CommentBodies(ctx, 7)
+	if err != nil || !slices.Equal(bodies, []string{"first", "has <!-- m1 --> inside"}) {
+		t.Fatalf("bodies=%q err=%v", bodies, err)
+	}
+	if path != "/repos/o/r/issues/7/comments" {
+		t.Errorf("path = %q", path)
+	}
+	for marker, want := range map[string]bool{"<!-- m1 -->": true, "<!-- m2 -->": false} {
+		if got, err := g.HasComment(ctx, 7, marker); err != nil || got != want {
+			t.Errorf("HasComment(%q) = %v, %v, want %v", marker, got, err, want)
+		}
+	}
+
+	status = http.StatusNotFound
+	if _, err := g.CommentBodies(ctx, 7); err == nil {
+		t.Error("CommentBodies: want the read error")
+	}
+	if _, err := g.HasComment(ctx, 7, "<!-- m1 -->"); err == nil {
+		t.Error("HasComment: want the read error")
 	}
 }

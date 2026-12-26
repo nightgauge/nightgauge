@@ -517,7 +517,7 @@ func TestMaterialize_FailedAppendKeepsEarlierTargets(t *testing.T) {
 func TestMaterialize_FailedDuplicateCommentKeepsTheWrittenPart(t *testing.T) {
 	f := newFake()
 	f.commentErr = errors.New("comment refused")
-	c := reviewCapture(t, reviewProducer, "Waiter ignores the ceiling", "waiter ignores the ceiling")
+	c := reviewCapture(t, reviewProducer, "Waiter ignores the ceiling", "waiter ignores the ceiling", "Waiter ignores the ceiling.")
 	res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
 	if err == nil || !strings.Contains(err.Error(), "comment refused") {
 		t.Fatalf("err = %v, want the comment error", err)
@@ -528,6 +528,109 @@ func TestMaterialize_FailedDuplicateCommentKeepsTheWrittenPart(t *testing.T) {
 	}
 	if res.Consumed(dup.ID) || !strings.Contains(dup.Detail, "comment refused") {
 		t.Errorf("near-duplicate = %+v, want undecided with the error", dup)
+	}
+	if later := res.Items[2]; later.Outcome != "" || later.Detail != "" || res.Consumed(later.ID) {
+		t.Errorf("later near-duplicate = %+v, want no outcome", later)
+	}
+}
+
+// nearDups is one finding, then three near-duplicates of it.
+var nearDups = []string{"Waiter ignores the ceiling", "waiter ignores the ceiling", "Waiter ignores the ceiling.", "WAITER ignores the ceiling"}
+
+// #4468: a group's near-duplicates share one read of the issue's comments, and
+// one whose marker is already in a comment gets no second.
+func TestMaterialize_ReadsCommentsOncePerGroup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		summaries       []string
+		commented       int // index of a record already commented on, 0 for none
+		reads, comments int
+	}{
+		"three near-duplicates": {summaries: nearDups, reads: 1, comments: 3},
+		"one already commented": {summaries: nearDups, commented: 2, reads: 1, comments: 3},
+		"no near-duplicate":     {summaries: []string{"Waiter ignores the ceiling", "Lock leaks on panic"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			c := reviewCapture(t, reviewProducer, tc.summaries...)
+			if tc.commented > 0 {
+				f.comments[42] = []string{CommentBody(c.Records[tc.commented])}
+			}
+			res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.commentReads != tc.reads || len(f.comments[42]) != tc.comments {
+				t.Errorf("reads=%d comments=%d, want %d and %d", f.commentReads, len(f.comments[42]), tc.reads, tc.comments)
+			}
+			if tc.reads == 0 {
+				return
+			}
+			for i, it := range res.Items[1:] {
+				if it.Outcome != OutcomeDeduped || it.IssueNumber != 42 || !res.Consumed(it.ID) {
+					t.Errorf("near-duplicate %d = %+v, want deduped on #42", i+1, it)
+				}
+				if n := strings.Count(strings.Join(f.comments[42], "\n"), Marker(c.Records[i+1])); n != 1 {
+					t.Errorf("near-duplicate %d has %d comments, want 1", i+1, n)
+				}
+			}
+		})
+	}
+}
+
+// #4468: near-duplicates whose original has no room are the caller's to settle,
+// so the group reads no comments for them.
+func TestSettle_FullOriginalReadsNoComments(t *testing.T) {
+	f := newFake()
+	c := reviewCapture(t, reviewProducer, nearDups[:2]...)
+	f.full = map[string]bool{c.Records[0].ID: true}
+	res := &Result{Items: []Item{{ID: c.Records[0].ID}, {ID: c.Records[1].ID}}}
+	g := &foldGroup{num: 42, what: "#42", idxs: []int{0}, dups: []foldDup{{idx: 1, orig: 0}}}
+	full, err := g.settle(context.Background(), f, res, map[int]discoveredwork.Record{0: c.Records[0], 1: c.Records[1]})
+	if err != nil || !slices.Equal(full, []int{0}) {
+		t.Fatalf("full=%v err=%v, want item 0", full, err)
+	}
+	if f.commentReads != 0 || len(f.comments[42]) != 0 || res.Items[1].Outcome != "" {
+		t.Errorf("reads=%d comments=%d item=%+v, want nothing done", f.commentReads, len(f.comments[42]), res.Items[1])
+	}
+}
+
+// #4468: the shared list includes the comments the group posts, so one marker
+// is commented once.
+func TestSettle_SameMarkerIsCommentedOnce(t *testing.T) {
+	f := newFake()
+	c := reviewCapture(t, reviewProducer, nearDups[:2]...)
+	orig, dup := c.Records[0], c.Records[1]
+	res := &Result{Items: []Item{{ID: orig.ID}, {ID: dup.ID}, {ID: dup.ID}}}
+	g := &foldGroup{num: 42, what: "#42", idxs: []int{0}, dups: []foldDup{{idx: 1, orig: 0}, {idx: 2, orig: 0}}}
+	if _, err := g.settle(context.Background(), f, res, map[int]discoveredwork.Record{0: orig, 1: dup, 2: dup}); err != nil {
+		t.Fatal(err)
+	}
+	if f.commentReads != 1 || len(f.comments[42]) != 1 {
+		t.Errorf("reads=%d comments=%d, want 1 and 1", f.commentReads, len(f.comments[42]))
+	}
+	for _, it := range res.Items[1:] {
+		if it.Outcome != OutcomeDeduped {
+			t.Errorf("item = %+v, want deduped", it)
+		}
+	}
+}
+
+// #4468: a failed comment read posts nothing and decides no near-duplicate; the
+// part already written stays.
+func TestMaterialize_FailedCommentReadKeepsTheNearDuplicates(t *testing.T) {
+	f := newFake()
+	f.commentReadErr = errors.New("comments unreadable")
+	res, err := Materialize(context.Background(), reviewCapture(t, reviewProducer, nearDups...), fileGate, true, Tracking{}, f)
+	if !errors.Is(err, f.commentReadErr) {
+		t.Fatalf("err = %v, want the read error", err)
+	}
+	if len(f.comments[42]) != 0 || res.Items[0].Outcome != OutcomeFolded {
+		t.Errorf("comments=%d original=%+v, want none and folded", len(f.comments[42]), res.Items[0])
+	}
+	for i, it := range res.Items[1:] {
+		if it.Outcome != "" || res.Consumed(it.ID) || strings.Contains(it.Detail, "comments unreadable") != (i == 0) {
+			t.Errorf("near-duplicate %d = %+v, want undecided, the error on the first only", i+1, it)
+		}
 	}
 }
 
