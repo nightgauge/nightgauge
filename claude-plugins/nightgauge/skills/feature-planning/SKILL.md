@@ -678,9 +678,11 @@ Minimal required skeleton:
   contains it, not because the stage writes it.
 - `knowledge_path`: Copied from `issue-{N}.json` when knowledge scaffolding is
   enabled. Omit (or `null`) when absent. Written by Phase 5.5. Always an
-  ABSOLUTE path into the main checkout's `.nightgauge/knowledge` (the stage's
-  cwd is a worktree; `$NIGHTGAUGE_KNOWLEDGE_DIR` names the same knowledge
-  base), so writes through it survive the worktree's removal.
+  ABSOLUTE path, kept as the issue context gives it: into the run worktree's
+  `.nightgauge/knowledge` in a repository that commits its knowledge base, where
+  writes last only once `pr-create` commits them, and into the main checkout's
+  otherwise, where they survive the worktree's removal.
+  `$NIGHTGAUGE_KNOWLEDGE_DIR` names the same knowledge base.
 - `knowledge_entries`: Array of `.md` filenames in the knowledge directory.
   Written by Phase 5.5. `[]` when knowledge is not enabled.
 - `cross_repo_knowledge`: Array populated by Phase 3.5.1 when sibling repos with
