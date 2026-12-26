@@ -59,3 +59,6 @@ github.com/nightgauge/nightgauge/cmd/release-dwarf-check TestVSIXPayloadCheckRej
 github.com/nightgauge/nightgauge/internal/skillrender TestBundleShipsEverySkillFile
 github.com/nightgauge/nightgauge/internal/skillrender TestBundledSkillsExistOnDisk
 github.com/nightgauge/nightgauge/internal/skillrender TestEverySkillPathInABundleRenderExists
+
+# go build compiles cmd/nightgauge, whose sources the package does not import.
+github.com/nightgauge/nightgauge/internal/skillrender TestPostMergeKnowledgeIndex_RealBinary

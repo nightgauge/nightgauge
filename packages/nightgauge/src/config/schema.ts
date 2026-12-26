@@ -2997,7 +2997,7 @@ export const KnowledgeConfigSchema = z.object({
   auto_scaffold: z.boolean().optional(),
   /** Enable wiki-link resolution in knowledge documents */
   wiki_links: z.boolean().optional(),
-  /** Auto-regenerate .nightgauge/knowledge/index.md and log.md after a successful merge that touched knowledge files (default: true) */
+  /** Refresh .nightgauge/knowledge/index.md and log.md in the primary checkout, without committing, in the pr-merge skill's post-merge phase (default: true) */
   auto_index: z.boolean().optional(),
   /** Prune boilerplate-only knowledge directories after a successful merge (default: true). Read by the pr-merge stage; it was absent from this schema, so Zod stripped it from any config that set it (#1517). */
   auto_prune_on_merge: z.boolean().optional(),
