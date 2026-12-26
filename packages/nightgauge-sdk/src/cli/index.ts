@@ -28,15 +28,13 @@
  */
 
 import cac from "cac";
+import { SDK_VERSION } from "../clientHeaders.js";
 import { loadConfigFromEnv, validateConfig, ConfigValidationError } from "./config.js";
 import { registerRunCommand, EXIT_CODES } from "./commands/run.js";
 import { registerStageCommand } from "./commands/stage.js";
 import { registerStatusCommand } from "./commands/status.js";
 import { registerQueryCommand } from "./commands/query.js";
 import { registerPreflightCommand } from "./commands/preflight.js";
-
-// Package version (will be replaced during build)
-const VERSION = "0.2.0";
 
 /**
  * Main CLI entry point
@@ -67,7 +65,7 @@ async function main(): Promise<void> {
   registerPreflightCommand(cli);
 
   // Global options
-  cli.version(VERSION);
+  cli.version(SDK_VERSION);
   cli.help();
 
   // Handle unknown commands. cac 7 dropped its EventEmitter base for

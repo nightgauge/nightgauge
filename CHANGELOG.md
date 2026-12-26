@@ -71,6 +71,8 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- `nightgauge-sdk --version` prints the version in the SDK's `package.json`, which
+  releases do not stamp, instead of a fixed `0.2.0` (#4447).
 - Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
   longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
   (#4325).
