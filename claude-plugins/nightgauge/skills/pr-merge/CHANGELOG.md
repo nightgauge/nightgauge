@@ -10,6 +10,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Step 7.2.6 refreshes the knowledge index with `nightgauge knowledge index`
+  whatever the merge changed, from a worktree too. It commits nothing and
+  honours `false` for `knowledge.auto_index` and `knowledge.enabled` (#4396).
 - The auto-fix commit leaves out `.nightgauge/knowledge`, so it cannot publish
   knowledge files `pr-create` refused after its secret scan (#4419).
 - Step 5.4 gives the review-fix round explicit staging that leaves out

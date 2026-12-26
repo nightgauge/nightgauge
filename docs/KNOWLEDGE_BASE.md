@@ -1301,12 +1301,12 @@ when scripting bulk graduation reviews.
 
 The knowledge base is controlled by flags in `.nightgauge/config.yaml`:
 
-| Key                             | Type    | Default | Description                                                                                                         |
-| ------------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `knowledge.enabled`             | boolean | `true`  | Master switch. **Absent means on.** Set `false` to opt out — see below.                                             |
-| `knowledge.auto_scaffold`       | boolean | `true`  | When `true`, scaffold automatically on issue pickup. Requires `enabled: true`.                                      |
-| `knowledge.auto_index`          | boolean | `true`  | When `true`, regenerate `.nightgauge/knowledge/index.md` (and `log.md`) after a merge that touched knowledge files. |
-| `knowledge.auto_prune_on_merge` | boolean | `true`  | When `true`, prune boilerplate-only knowledge directories after a successful merge.                                 |
+| Key                             | Type    | Default | Description                                                                                                          |
+| ------------------------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `knowledge.enabled`             | boolean | `true`  | Master switch. **Absent means on.** Set `false` to opt out — see below.                                              |
+| `knowledge.auto_scaffold`       | boolean | `true`  | When `true`, scaffold automatically on issue pickup. Requires `enabled: true`.                                       |
+| `knowledge.auto_index`          | boolean | `true`  | When `true`, the pr-merge skill refreshes `index.md` and `log.md` in the primary checkout after a merge. No commits. |
+| `knowledge.auto_prune_on_merge` | boolean | `true`  | When `true`, prune boilerplate-only knowledge directories after a successful merge.                                  |
 
 `auto_index` and `auto_prune_on_merge` have no effect when git
 [tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
@@ -1808,19 +1808,16 @@ the merge is not affected. It is skipped when git
 
 ### Auto-Index on Merge
 
-When `knowledge.auto_index: true` (the default), the pr-merge skill
-automatically regenerates `.nightgauge/knowledge/index.md` after a PR is
-successfully merged that touched any knowledge files. The step is
-skipped when git tracks the knowledge base (see below).
+When `knowledge.auto_index: true` (the default), the post-merge phase of the
+pr-merge skill runs `nightgauge knowledge index`, whatever the merge changed. It
+refreshes `index.md` and `log.md` under `.nightgauge/knowledge/` in the primary
+checkout, also when the run used a worktree, and commits nothing. It does
+nothing when that directory does not exist or `knowledge.enabled` is `false`.
+[The bundle index](#the-bundle-index-indexmd-and-logmd) describes both files.
 
-The README index includes for each entry:
-
-| Column        | Source                                                        |
-| ------------- | ------------------------------------------------------------- |
-| Issue         | Directory name (`{N}-{slug}` → `#N` with link)                |
-| Type          | Category directory (`epics` → `epic`, `features` → `feature`) |
-| Title         | First H1 heading in `PRD.md` (falls back to slug)             |
-| Last Modified | Most-recent `.md` file modification date (ISO date)           |
+A merge that the [deterministic runner](PR_MERGE_STAGE.md) completes skips the
+skill, so it does not refresh the index. Run `nightgauge knowledge index` by hand
+to refresh it then.
 
 To disable auto-indexing:
 
@@ -1830,8 +1827,8 @@ knowledge:
   auto_index: false
 ```
 
-The auto-index step is **non-blocking** — if regeneration fails, a warning is
-logged but the merge is not rolled back. It is skipped when git
+The auto-index step is **non-blocking**: if the command fails, the step prints a
+warning with its error output and the merge flow continues. It is skipped when git
 [tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository):
 refresh the index by hand there.
 

@@ -7946,7 +7946,7 @@ knowledge:
 | `enabled`                          | boolean | `true`              | Master switch. **Absent means on** (ADR-020). When `false`, all knowledge operations are disabled           |
 | `auto_scaffold`                    | boolean | `true`              | Automatically create knowledge directory during issue-pickup (requires `enabled: true`)                     |
 | `wiki_links`                       | boolean | `true`              | Enable `[[wiki-link]]` resolution in knowledge documents                                                    |
-| `auto_index`                       | boolean | `true`              | Regenerate `index.md` and `log.md` after a merge that touched knowledge files (read by the pr-merge stage)  |
+| `auto_index`                       | boolean | `true`              | The pr-merge skill refreshes `index.md` and `log.md` in the primary checkout after a merge; never committed |
 | `auto_prune_on_merge`              | boolean | `true`              | Remove knowledge directories that contain only boilerplate content after a PR is merged                     |
 | `telemetry.enabled`                | boolean | _follows `enabled`_ | Emit `knowledge-events.jsonl`. Unset follows `knowledge.enabled` (ADR-005); always off when the KB is off   |
 | `require_decisions`                | boolean | `true`              | Gate planning completion when the plan carries tradeoff signals and `decisions.md` has no ADR block         |
