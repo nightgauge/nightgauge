@@ -887,6 +887,40 @@ func TestACPRBodyVerdict_ZeroFailureCount(t *testing.T) {
 	}
 }
 
+// #4411: evidence that records a non-zero exit status in one of these spellings
+// is refused. A zero status keeps its verdict.
+func TestACPRBodyVerdict_ExitStatus(t *testing.T) {
+	for _, tc := range []struct{ evidence, want string }{
+		{"5 passed, exited with code 1", ACUnmet},
+		{"5 passed, exited with code 137", ACUnmet},
+		{"5 passed, exited with 1", ACUnmet},
+		{"5 passed, exit code: 1", ACUnmet},
+		{"5 passed, exit status: 2", ACUnmet},
+		{"5 passed, exit: 1", ACUnmet},
+		{"5 passed, exit code was 1", ACUnmet},
+		{"5 passed, exit 1", ACUnmet},
+		{"5 passed, exit status 1", ACUnmet},
+		{"5 passed, exit code 1", ACUnmet},
+		{"5 passed, exit=1", ACUnmet},
+		{"5 passed, exit 0", ACMet},
+		{"5 passed, exited with code 0", ACMet},
+		{"5 passed, exit code: 0", ACMet},
+		{"exit 0, 5 passed", ACMet},
+	} {
+		wantEvidence := tc.evidence
+		if tc.want == ACUnmet {
+			wantEvidence = ACNoPRNote
+		}
+		for _, status := range []string{ACMet, ACNotVerifiable} {
+			got, ok := acPRBodyVerdict(ACVerdict{Status: status, Evidence: tc.evidence}, true)
+			if !ok || got.Status != tc.want || got.Evidence != wantEvidence {
+				t.Errorf("%s with %q: got %q with %q, want %q with %q",
+					status, tc.evidence, got.Status, got.Evidence, tc.want, wantEvidence)
+			}
+		}
+	}
+}
+
 // #3154: the broadened PR-body phrasing.
 func TestACAsksForPRBody(t *testing.T) {
 	for _, s := range []string{

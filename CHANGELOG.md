@@ -279,6 +279,10 @@ changelog, and the release workflow refuses a tag that does not.
   to its own repository when a sibling repository already has a file at that
   path. Such a path is ignored when the issue's repository has its parent
   directory (#4339).
+- pr-create no longer reports a criterion about the pull request body as met
+  when its evidence records a non-zero exit status in a spelling such as
+  "exited with code 1" or "exit code: 1", so the pull request does not close an
+  unfinished issue (#4411).
 
 ## [0.8.14] - 2026-12-21
 
