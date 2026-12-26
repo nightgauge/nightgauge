@@ -10,6 +10,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Zero failure counts are written as their own item (#4414).** Command evidence
+  uses `exit 0, 33 passed, 0 failed`; `pr-create` reports the parenthesised
+  `exit 0 (33 passed, 0 failed)` unmet. A zero exit status beside the count
+  is written `exit 0` or `exit code 0`.
 - **The stage commit leaves the issue's knowledge files uncommitted (#4276).** In a
   repository that tracks its knowledge base they are in the run's worktree, and
   `pr-create` commits them after its secret scan.
