@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 // Files seen to time out under full-suite load because their fixtures start real
-// `git` processes (#4299). They run in the `git-fixtures` project below and
+// `git` or `bash` processes (#4299). They run in the `git-fixtures` project below and
 // nowhere else. Other tests that start `git` stay in `unit` unless they time out
 // too. tests/scripts/vitestProjects.test.ts checks what vitest really collects.
 const GIT_FIXTURE_TESTS = [
@@ -11,6 +11,8 @@ const GIT_FIXTURE_TESTS = [
   "tests/services/HeadlessOrchestrator.budgetStopWip.test.ts",
   "tests/services/HeadlessOrchestrator.validateCommitContract.test.ts",
   "tests/orchestrator/context/ContextAssembler.devBaseRef.test.ts",
+  "tests/arrival/dashboardDiscoveryTab.test.ts",
+  "tests/services/OpenCodeSetupService.test.ts",
 ];
 
 export default defineConfig({

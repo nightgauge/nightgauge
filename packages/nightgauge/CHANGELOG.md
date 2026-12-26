@@ -24,8 +24,9 @@ and this project adheres to
 
 ### Fixed
 
-- Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` no longer makes the extension ignore
-  `pr.auto_fix_max_attempts` from the config file (#4325).
+- Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
+  longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
+  (#4325).
 - A stage whose adapter is set in `pipeline.stage_adapters` now asks for the stored
   provider key with that adapter instead of the global one, so a Claude stage in a Codex
   workspace no longer runs on an exhausted plan (#4427).

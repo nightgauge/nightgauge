@@ -832,7 +832,7 @@ shapes are exercised by `packages/nightgauge/scripts/test-check-test-runner-cove
 
 `packages/nightgauge/vitest.config.ts` has a second project, `git-fixtures`, for
 test files seen to time out under full-suite load because their fixtures start
-real `git` processes (Issue #4299). Other tests that start `git` stay in `unit`
+real `git` or `bash` processes (Issue #4299). Other tests that start `git` stay in `unit`
 unless they time out for the same reason. `git-fixtures` runs after `unit`, two
 files at a time, with 60-second hook and test limits; `unit` keeps the 15-second
 test limit.

@@ -71,8 +71,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
-- Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` no longer makes the extension ignore
-  `pr.auto_fix_max_attempts` from the config file (#4325).
+- Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
+  longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
+  (#4325).
 - **A "no longer uses `git add -A`" criterion is no longer judged by whether the diff
   adds the text.** `pr-create` reported a complete removal as unmet, and reported the
   criterion met when another file added the text. It is now unmet, with the file and
