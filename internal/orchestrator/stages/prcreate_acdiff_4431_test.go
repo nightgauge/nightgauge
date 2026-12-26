@@ -53,9 +53,9 @@ func TestVerifyACAgainstDiff_Issue4431NoLongerUses(t *testing.T) {
 		{"bold phrase, removed", "`scripts/a.sh` **no longer uses** `git add -A`", held, gone, "", ""},
 		{"bold phrase, added elsewhere", "`scripts/a.sh` **no longer** uses `git add -A`", held, two("a\n", add), "", ""},
 		{"bold phrase, still there", "`scripts/a.sh` **no longer uses** `git add -A`", held, edited, ACUnmet, "scripts/a.sh:2"},
-		// A span the phrase does not govern is still judged by the presence rules.
-		{"not governed, added", "`scripts/a.sh` no longer runs twice and logs `newFlag`", held, script4357("a\nnewFlag\n"), ACMet, "newFlag"},
-		{"not governed, absent", "`scripts/a.sh` no longer runs twice and logs `newFlag`", held, gone, ACUnmet, "newFlag"},
+		// A span the phrase does not govern gets no decision either: it comes after "no longer".
+		{"not governed, added", "`scripts/a.sh` no longer runs twice and logs `newFlag`", held, script4357("a\nnewFlag\n"), "", ""},
+		{"not governed, absent", "`scripts/a.sh` no longer runs twice and logs `newFlag`", held, gone, "", ""},
 		{"part of a longer word", "`scripts/a.sh` no longer runs `sed`", held, script4357("# used\nsed-x\n"), "", ""},
 		{"whole word", "`scripts/a.sh` no longer runs `sed`", held, script4357("used\n/usr/bin/sed x\n"), ACUnmet, "scripts/a.sh:2"},
 		{"longer flag", "`scripts/a.sh` no longer uses `git add -A`", held, script4357("git add -All\n"), "", ""},
@@ -207,10 +207,10 @@ func TestVerifyACAgainstDiff_Issue4431Wordings(t *testing.T) {
 		case4357{"two heading levels, held", "`docs/a.md` no longer uses `git add -A` under `## Setup` and `### Sub`", doc(add, "a\n"),
 			doc("b\n\n### Sub\n\n"+add, "a\n"), ACUnmet, "docs/a.md:7"},
 		case4357{"heading in a fence", setup, doc(add, "a\n"), doc("```\n## Other\n```\n"+add, "a\n"), ACUnmet, "docs/a.md:6"},
-		// Text the phrase does not govern, still judged by the presence rules.
-		case4357{"new part after and", "`scripts/a.sh` no longer uses temp files and `newFlag` is logged", base, script4357(body), ACMet, "newFlag"},
-		case4357{"condition before the span", "`scripts/a.sh` no longer runs when `newFlag` is set", base, script4357(body), ACMet, "newFlag"},
-		case4357{"next sentence", "`scripts/a.sh` no longer uses temp files. It logs `newFlag`", base, script4357(body), ACMet, "newFlag"},
+		// Text the phrase does not govern, but after "no longer": no decision.
+		case4357{"new part after and", "`scripts/a.sh` no longer uses temp files and `newFlag` is logged", base, script4357(body), "", ""},
+		case4357{"condition before the span", "`scripts/a.sh` no longer runs when `newFlag` is set", base, script4357(body), "", ""},
+		case4357{"next sentence", "`scripts/a.sh` no longer uses temp files. It logs `newFlag`", base, script4357(body), "", ""},
 		case4357{"phrase in a code span", "`scripts/a.sh` logs `no longer uses x` and `newFlag`", base,
 			script4357("no longer uses x\nnewFlag\n"), ACMet, "newFlag"},
 		case4357{"names a test", "`TestFoo` asserts `scripts/a.sh` no longer uses `git add -A`", base, script4357(body + add), ACUnmet, "`TestFoo` is not defined"},
@@ -219,6 +219,74 @@ func TestVerifyACAgainstDiff_Issue4431Wordings(t *testing.T) {
 		case4357{"unclosed backtick", "`scripts/a.sh` no longer uses `git add -A", base, script4357(body + add), "", ""},
 		case4357{"empty span", "`scripts/a.sh` no longer uses ``", base, script4357(body + add), "", ""},
 	))
+}
+
+// #4431: a wording the "no longer uses" rule does not read never reaches the
+// presence rules, which would judge it by what the diff adds.
+func TestVerifyACAgainstDiff_Issue4431SpanAfterNoLonger(t *testing.T) {
+	const a, b, add = "scripts/a.sh", "scripts/b.sh", "git add -A\n"
+	base := map[string]string{a: "a\n" + add, b: "a\n"}
+	var cases []case4357
+	for _, crit := range []string{
+		"`scripts/a.sh` no longer uses temp files or runs `git add -A`",
+		"`scripts/a.sh` no longer uses temp files: it stages paths or runs `git add -A`",
+		"`scripts/a.sh` no longer uses blanket staging when committing `git add -A`",
+		"`scripts/a.sh` no longer _uses_ `git add -A`",
+		"`scripts/a.sh` no longer makes use of `git add -A`",
+		"`scripts/a.sh` no longer needs to use `git add -A`",
+		"`scripts/a.sh` no  longer uses `git add -A`",
+	} {
+		cases = append(cases,
+			case4357{crit + ": gone", crit, base, script4357("a\n"), "", ""},
+			case4357{crit + ": added elsewhere", crit, base, map[string]string{a: "a\n", b: add}, "", ""},
+		)
+		t.Run(crit+": held", func(t *testing.T) {
+			dir := repo3042(t, base)
+			// The diff adds the text again, which the presence rules would read as met.
+			writeFile(t, dir, a, "a\n"+add+"b\n"+add)
+			got, _ := VerifyACAgainstDiff(crit, nil, collect(t, dir), ACTestState{})
+			if got.Status == ACMet {
+				t.Errorf("met while the file still holds the text: %+v", got)
+			}
+		})
+	}
+	// The glob and section rules are skipped too.
+	const page = "docs/a.md"
+	run4357(t, append(cases,
+		case4357{"glob", "The stage no longer needs to update `lib/*.sh`", base, script4357("b\n"), "", ""},
+		case4357{"heading", "`docs/a.md` no longer needs to use `git add -A` under `## Setup`",
+			map[string]string{page: "## Setup\n\na\n"}, map[string]string{page: "## Setup\n\na\n" + add}, "", ""},
+	))
+}
+
+func TestACSpanAfterNoLonger(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"it no longer uses `x`", true},
+		{"No\nLonger uses `x`", true},
+		{"NO\tLONGER uses `x`", true},
+		{"no\u00a0longer uses `x`", true},
+		{"no\vlonger uses `x`", true},
+		{"no\u0085longer uses `x`", true},
+		{"it _no longer_ uses `x`", true},
+		{"it **no** *longer* uses `x`", true},
+		{"`y` no longer uses temp files or `x`", true},
+		{"`no longer` is dropped and it no longer uses `x`", true},
+		{"`x` is no longer used", false},
+		{"it no longer uses x", false},
+		{"it logs `no longer` and `x`", false},
+		{"no `x` longer `y`", false},
+		{"no_longer `x`", false},
+		{"casino longer `x`", false},
+		{"no longerish `x`", false},
+		{"", false},
+	} {
+		if got := acSpanAfterNoLonger(tc.raw); got != tc.want {
+			t.Errorf("acSpanAfterNoLonger(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
 }
 
 // #4431: a phrase inside quotation marks is quoted text, not a claim.

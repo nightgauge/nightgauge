@@ -463,10 +463,13 @@ Removal and kept-text criteria use the same rule (#4357):
   calls `X`"), "the output of `X`", a preposition before the span ("a command that
   stages everything (`X`)"), text that may name the replacement ("temp files, only `X`"),
   and words after an article that may be a second action ("no longer runs the check and
-  logs `X`"). Without the article ("no longer
-  runs twice and logs `X`") the phrase does not govern the span, and the presence
-  rules judge it. A clause that names a test is
+  logs `X`"). A clause that names a test is
   judged on that test.
+- **A code span after the words "no longer"**: the clause is not passed to the
+  presence rules (glob, section and token/file). When no earlier rule, such as the
+  changelog rule, decides it, there is no verdict, so the feature-validate verdict
+  stands ("no longer runs twice and logs `X`"). The words match outside code spans, in any letter case, across any
+  whitespace, and with `*` or `_` marks around or between them (#4431).
 - **Kept text** ("keeps `unzip -d`"): `unmet` when the diff removes the last line
   that holds the span, `met` when one is left and the diff changed none, and no
   verdict when it changed one and another is left. Changed comment lines do not
