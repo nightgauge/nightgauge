@@ -949,6 +949,9 @@ func resolveTargetFlags(cmd *cobra.Command, cfg *config.Config, workdir string) 
 }
 
 func rootCmd() *cobra.Command {
+	// Every platform client this process builds reports this version (#4318).
+	platform.SetClientVersion(effectiveVersion())
+
 	root := &cobra.Command{
 		Use:   "nightgauge",
 		Short: "Nightgauge CLI — AI-powered SDLC pipeline",
@@ -12385,7 +12388,14 @@ func liveAutonomousStatusJSON(res orchestrator.AutonomousState, summary ipc.Runn
 	if runs == nil {
 		runs = []ipc.RunningPipelineInfo{}
 	}
+	covered := res.QuotaCooldownCoveredRepos
+	if covered == nil {
+		covered = []string{}
+	}
 	return map[string]any{
+		"quotaCooldownUntil":         res.QuotaCooldownUntil,
+		"quotaCooldownReason":        res.QuotaCooldownReason,
+		"quotaCooldownCoveredRepos":  covered,
 		"daemon":                     true,
 		"status":                     res.Status,
 		"cycles":                     res.CyclesRun,
@@ -12412,6 +12422,20 @@ func sleepAssertionLine(sa *orchestrator.SleepAssertionStatus) string {
 		return "Sleep assertion: not held — " + sa.Reason
 	default:
 		return "Sleep assertion: not held"
+	}
+}
+
+// printQuotaCooldown reports an active dispatch cooldown and the repositories
+// that keep running on the stored key during it (#4387). An elapsed deadline
+// prints nothing: the scheduler clears it on its next cycle.
+func printQuotaCooldown(w io.Writer, st *orchestrator.AutonomousState, now time.Time) {
+	until, err := time.Parse(time.RFC3339, st.QuotaCooldownUntil)
+	if err != nil || !now.Before(until) {
+		return
+	}
+	fmt.Fprintf(w, "Dispatch paused until %s: %s\n", st.QuotaCooldownUntil, st.QuotaCooldownReason)
+	if len(st.QuotaCooldownCoveredRepos) > 0 {
+		fmt.Fprintf(w, "  Running on the stored key: %s\n", strings.Join(st.QuotaCooldownCoveredRepos, ", "))
 	}
 }
 
@@ -12447,6 +12471,7 @@ func autonomousStatusCmd() *cobra.Command {
 					fmt.Printf("Source: live daemon\n%s\nCycles: %d\n",
 						liveAutonomousModeLine(res.Status, len(halted), summary, known), res.CyclesRun)
 					fmt.Println(sleepAssertionLine(res.SleepAssertion))
+					printQuotaCooldown(os.Stdout, &res, time.Now())
 					printHaltedRepos(os.Stdout, halted, "")
 					printArchitectureParked(os.Stdout, orchestrator.ArchitectureApprovalParked(&res), "")
 					if len(res.Running) > 0 {
@@ -12577,6 +12602,8 @@ func autonomousStatusCmd() *cobra.Command {
 					fmt.Printf("  Reason: %s\n", state.PauseReason)
 				}
 			}
+
+			printQuotaCooldown(os.Stdout, &state, time.Now())
 
 			if state.StartedAt != "" {
 				elapsed := formatElapsedSince(state.StartedAt)
@@ -12945,7 +12972,7 @@ func autonomousClearCooldownCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "clear-cooldown",
-		Short: "Clear the global quota cooldown that suspends every dispatch",
+		Short: "Clear the global quota cooldown that suspends dispatch",
 		Long: "Removes the global dispatch cooldown the scheduler applies after a quota failure, " +
 			"so the next cycle dispatches without waiting for the recorded deadline.",
 		Example:      "  nightgauge autonomous clear-cooldown\n  nightgauge autonomous clear-cooldown --json",
@@ -15374,6 +15401,9 @@ func writeAdapterAuth(w io.Writer, a *doctor.AdapterAuth) {
 		line += " · stored key " + a.Reason
 	}
 	fmt.Fprintf(w, "        auth: %s\n", line)
+	if a.Prefer != "" {
+		fmt.Fprintf(w, "        funding: prefer %s · on_plan_exhausted %s\n", a.Prefer, a.OnPlanExhausted)
+	}
 	if b := a.Budget; b != nil {
 		expires := b.Expires
 		if expires == "" {
@@ -15385,5 +15415,9 @@ func writeAdapterAuth(w io.Writer, a *doctor.AdapterAuth) {
 		}
 		fmt.Fprintf(w, "        budget: $%.2f of $%.2f spent, $%.2f left · expires %s · scope %s · on_exhausted %s\n",
 			b.SpentUSD, b.CapUSD, b.RemainingUSD, expires, scope, b.OnExhausted)
+		if e := b.PlanEpisode; e != nil {
+			fmt.Fprintf(w, "        plan: bucket %s at its limit until %s; the key has $%.2f of $%.2f left\n",
+				e.Bucket, e.ResetsAt, e.RemainingUSD, b.CapUSD)
+		}
 	}
 }

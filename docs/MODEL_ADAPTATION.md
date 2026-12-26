@@ -69,10 +69,10 @@ skill-specific fragments; no whole-file override exists. All land at the
 | `hosts/opencode`    | OpenCode as execution host: lowercase tool ids, silent-reject-don't-retry, no `AskUserQuestion`, never edit `opencode.json`/`.opencode/`. |
 | `anthropic`         | Every Claude model: run the named `nightgauge` primitive, carry out each step explicitly, including implied ones.                         |
 | `openai`            | GPT models: inline fallback for Claude-only tools, host edit tool, read exit codes, the context file (not markers) ends the stage.        |
-| `claude-opus-5-5`   | Countermands `anthropic`: no extra verify pass or subagents, tight bodies, latitude to skip a step already satisfied.                     |
-| `claude-sonnet-5-5` | As `claude-opus-5-5`, without the delegation line.                                                                                        |
+| `claude-opus-5-6`   | Countermands `anthropic`: no extra verify pass or subagents, tight bodies, latitude to skip a step already satisfied.                     |
+| `claude-sonnet-5-6` | As `claude-opus-5-6`, without the delegation line.                                                                                        |
 | `grok-4.6`          | Drop redundant verify-your-work scaffolding and extra review subagents; one thorough pass.                                                |
-| `claude-fable-5-1`  | The Fable 5.1 behavioral shifts (#1276), one named block each — see below. Composes after `anthropic`.                                    |
+| `claude-fable-5-2`  | The Fable behavioral shifts (#1276, carried from 5.1), one named block each — see below. Composes after `anthropic`.                      |
 
 `anthropic` is the conservative default Haiku renders with; the frontier ids
 countermand it by name. It says nothing about verification, so it never fights
@@ -80,24 +80,24 @@ Fable's "keep the verification" block. There are no band files (they cannot
 resolve) and no fragments for deprecated ids; the gate in §8 fails both. Each
 fragment holds to 4608 bytes.
 
-Both skill-specific fragments are keyed `claude-fable-5-1`, and each carries the
+Both skill-specific fragments are keyed `claude-fable-5-2`, and each carries the
 batching-nudge block and nothing else:
 
 | Path                                                               | Applies to         |
 | ------------------------------------------------------------------ | ------------------ |
-| `skills/nightgauge-feature-dev/_overlays/claude-fable-5-1.md`      | `feature-dev`      |
-| `skills/nightgauge-feature-validate/_overlays/claude-fable-5-1.md` | `feature-validate` |
+| `skills/nightgauge-feature-dev/_overlays/claude-fable-5-2.md`      | `feature-dev`      |
+| `skills/nightgauge-feature-validate/_overlays/claude-fable-5-2.md` | `feature-validate` |
 
-`_shared/_overlays/claude-fable-5-1.md` carries five named blocks, in this
+`_shared/_overlays/claude-fable-5-2.md` carries five named blocks, in this
 order:
 
-| Block                     | What it does                                                                                  |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `Targeted edits`          | Surgical edits over whole-file rewrites, which 5.1 reaches for more readily than Fable 5.     |
-| `Scope and test coverage` | No unrequested fixes; scratch checks stay out of the repo; commit tests only where asked.     |
-| `Operating autonomously`  | The unattended-run block. Reinforces `_shared/AUTONOMY_CONTRACT.md` rather than replacing it. |
-| `Holding the scope`       | Don't narrow, widen, or swap the deliverable; a decided step is run, not announced.           |
-| `Progress updates`        | Opening line, updates while working, standalone closing recap; plus the hidden-output note.   |
+| Block                     | What it does                                                                                    |
+| ------------------------- | ----------------------------------------------------------------------------------------------- |
+| `Targeted edits`          | Surgical edits over whole-file rewrites, which Fable 5.1 reached for more readily than Fable 5. |
+| `Scope and test coverage` | No unrequested fixes; scratch checks stay out of the repo; commit tests only where asked.       |
+| `Operating autonomously`  | The unattended-run block. Reinforces `_shared/AUTONOMY_CONTRACT.md` rather than replacing it.   |
+| `Holding the scope`       | Don't narrow, widen, or swap the deliverable; a decided step is run, not announced.             |
+| `Progress updates`        | Opening line, updates while working, standalone closing recap; plus the hidden-output note.     |
 
 A sixth block, `Batching tool requests`, is the one-response batching nudge. It
 ships in the two skill-specific fragments above rather than in the shared file,
@@ -242,7 +242,9 @@ that expansion would otherwise have erased.
 1. Add the descriptor to `packages/nightgauge-sdk/src/eval/model-registry.json`
    and mirror it into `internal/models/model-registry.json` with
    `scripts/sync-model-registry.sh`. The Go binary reads the embedded mirror, so
-   an unsynced registry adapts nothing.
+   an unsynced registry adapts nothing. If the vendor publishes a second price
+   row for long prompts, transcribe it in full as `prompt_length_tier`; the
+   model-watch patch does not include it.
 2. Fill in the `behavior` block with the facts overlays reason about —
    `thinking_default`, `effort_default`, `thinking_disable_max_effort`
    (which also accepts `never`, for a model that rejects disabled thinking at

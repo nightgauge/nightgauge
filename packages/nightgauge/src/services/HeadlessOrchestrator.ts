@@ -51,13 +51,18 @@ const BASE_REFRESH_SET_ASIDE = "set_aside";
 const BASE_REFRESH_TIMEOUT_MS = 120_000;
 /** Budget for `pr-stage recheck-blocker`: up to 10 forge reads plus a base refresh (#3618). */
 const BLOCKER_RECHECK_TIMEOUT_MS = BASE_REFRESH_TIMEOUT_MS + 60_000;
-const BASE_REFRESH_SKIPPED = "Base refresh skipped — continuing on the tree as found";
+/** The terminal kind of a base-refresh stop reason; mirrors Go's refreshStopKind (#4345). */
+export function baseRefreshStopKind(reason: string): "environment_halt" | "merge_conflict" {
+  return reason.startsWith("[environment-halt]") ? "environment_halt" : "merge_conflict";
+}
+const BASE_REFRESH_SKIPPED = "Base refresh skipped — continuing on the tree as it is";
 import { BinaryResolver } from "./BinaryResolver";
 import {
   clearStalePrMergeFixMarker,
   consumePrMergeFixMarker,
   prMergeFixMarkerPath,
 } from "./prMergeFixMarker";
+import { clientHeaders } from "../platform/clientHeaders";
 import { moveToInReviewIfPRBacked } from "../utils/inReviewGuard";
 import { describeStageCapKill, isStageCapCeiling } from "../utils/killCeiling";
 import { IpcClient } from "./IpcClient";
@@ -159,6 +164,7 @@ import type {
   PipelineMeta,
 } from "./PipelineStateService";
 import { isOrdinaryBacktrack } from "./PipelineStateService";
+import { unstageKnowledge } from "../utils/knowledgeStaging";
 import { countFailedStages } from "../utils/failedStages";
 import { createDeterministicPhaseReporter } from "../utils/deterministicPhases";
 import { SUCCESS_OUTCOMES } from "../utils/telemetryEventBuilder";
@@ -206,11 +212,21 @@ import {
   type PipelineModelOverride,
   getPrCICheckConfig,
 } from "../utils/nightgaugeConfig";
+import { resolveStageAdapter } from "../utils/resolvers/adapterResolver";
 
 /** Go's `DefaultAutoFixMaxAttempts`, used when the configured value is not positive. */
 const DEFAULT_PR_MERGE_AUTO_FIX_MAX_ATTEMPTS = 2;
 /** Go's `ReasonFailedChecks` punt prefix (internal/orchestrator/stages/prmerge.go). */
 const PR_MERGE_REASON_FAILED_CHECKS = "failed-ci-checks";
+/**
+ * Punt reasons that only say the PR is behind its base, never a failed fix
+ * (#4362). Go: `IsBehindPunt` in internal/orchestrator/stages.
+ */
+const PR_MERGE_REASONS_BEHIND = [
+  "base-kept-moving",
+  "branch-update-failed",
+  "dirty-merge-state: BEHIND",
+];
 
 /** A deterministic pr-stage outcome the stage loop settles without the skill result. */
 type PrStageSettledOutcome =
@@ -239,6 +255,7 @@ import {
 import { ContextBudgetEnforcer } from "../utils/contextBudgetEnforcer";
 import {
   ARCHITECTURE_APPROVAL_REQUIRED_MARKER,
+  BLOCKED_DEPENDENCY_MARKER,
   postBlockedFindingComment,
 } from "../utils/failureComment";
 import {
@@ -541,6 +558,8 @@ interface AutoStartedQueueItem {
   /** runPipeline took the issue: its end completes the item, never puts it back. */
   started: boolean;
   released: boolean;
+  /** Its run was held for a funding decision (#4245): the item goes back to pending. */
+  held?: boolean;
 }
 
 /**
@@ -591,14 +610,21 @@ export interface PipelineRunResult {
   startRefusal?: PipelineStartRefusal;
   /**
    * True when pickup DEFERRED because the issue's native blockedBy
-   * dependencies are still open (#189/#305). A deferral is NOT a failure:
+   * dependencies are still open (#189/#305), or when a stage waits on a
+   * provider-key funding decision (#4245). A deferral is NOT a failure:
    * `success` is false but `failedStage`/`error` are unset, and the run is
    * booked with outcome="cancelled" + outcome_type="deferred" and NO
    * terminal_failure_kind. Consumers must route this away from the failure
    * path (no failure notification, no autonomous pause) and keep the issue
-   * eligible — the Go blocker-close requeue re-dispatches it later.
+   * eligible — the Go blocker-close requeue, or the released funding hold,
+   * re-dispatches it later.
    */
   deferred?: boolean;
+  /**
+   * Set with `deferred` when a stage waits on a provider-key funding decision
+   * (#4245): the daemon's hold reason. A queued issue then goes back to pending.
+   */
+  fundingHold?: string;
   totalDurationMs: number;
   /** Pipeline outcome classification for cost tracking (Issue #709) */
   outcomeType?: PipelineOutcomeType;
@@ -1572,6 +1598,11 @@ export class HeadlessOrchestrator implements vscode.Disposable {
   /** Per-run pr-merge -> feature-dev conflict rewinds (#2841); restored on resume (#2845). */
   private conflictRedispatchCount = 0;
   /**
+   * Branch updates the runner has made in the current pr-merge stage run
+   * (#4362). Each pass is a new process, so the count is handed back to it.
+   */
+  private prMergeBranchUpdates = 0;
+  /**
    * Stages a rewind must re-run although state still reads `complete`: nothing
    * resets their status, so the resume check would skip them and the rewind
    * would replay nothing (#2841).
@@ -2356,7 +2387,11 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * This preserves work-in-progress on the branch so it isn't lost when the
    * worktree is cleaned up after pipeline failure.
    *
+   * The commit is pushed, so it leaves out the issue's knowledge files:
+   * pr-create commits those after its secret scan.
+   *
    * @see Issue #1935 - Budget-pause: save work before stopping
+   * @see Issue #4423 - Knowledge files stay out of the WIP commit
    */
   private async autoCommitWorktreeWIP(issueNumber: number, stage: string): Promise<void> {
     const workDir = this.getWorkingDirectory();
@@ -2380,6 +2415,15 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       await execAsync("git add -A", { cwd: workDir, timeout: 10_000 });
       // Never publish the ephemeral Codex steering block (issue 1675).
       await sanitizeStagedAgentsMd(workDir);
+      const staged = await unstageKnowledge(workDir, issueNumber);
+      if (staged.length === 0) {
+        this.logger.info("No WIP to commit: only knowledge files or generated steering changed", {
+          issueNumber,
+          stage,
+          workDir,
+        });
+        return;
+      }
       const commitMsg =
         `WIP: budget-exceeded checkpoint for #${issueNumber} (${stage})\n\n` +
         `Auto-committed by pipeline budget-pause (Issue #1935).\n` +
@@ -5177,6 +5221,12 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     if (repo.includes("/")) {
       args.push("--repo", repo);
     }
+    if (stage === "pr-merge") {
+      if (!opts.afterSkillSession) this.prMergeBranchUpdates = 0; // a new stage run
+      if (this.prMergeBranchUpdates > 0) {
+        args.push("--branch-updates-used", String(this.prMergeBranchUpdates));
+      }
+    }
     // pr-merge can wait out CI and then a merge queue, so the binary derives its
     // limit from pipeline.merge_queue.wait_timeout (#2730). pr-create is fast.
     let timeoutMs = 3 * 60_000;
@@ -5222,6 +5272,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       reason?: string;
       rate_limited?: boolean;
       duration_ms?: number;
+      branch_updates?: number;
       phases?: PrStagePhaseTransition[];
       // #3012: set on a no-diff-against-base punt the verb already settled.
       settled?: boolean;
@@ -5260,6 +5311,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       });
       this.stageExecutionPaths.set(stage, { path: "llm", puntReason: "runner-error" });
       return { kind: "llm" };
+    }
+
+    if (stage === "pr-merge" && typeof parsed.branch_updates === "number") {
+      this.prMergeBranchUpdates = parsed.branch_updates;
     }
 
     // The array is the durable authority and the fallback. When the stream
@@ -5505,7 +5560,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * and the PR stayed unmerged. On a marker this re-enters the deterministic
    * runner, which owns the CI wait and the merge. A runner that punts on
    * failed checks again re-runs the skill, up to `pr.auto_fix_max_attempts`
-   * sessions; any other punt, or the last one, fails the stage.
+   * sessions; any other punt, or the last one, fails the stage. The runner
+   * updates a PR that is only behind its base; that is not a fix attempt, and a
+   * PR that still ends behind is not reported as an exhausted auto-fix (#4362).
    *
    * Returns the stage result, or a deferred/refused/conflict-rewind outcome
    * for the stage loop's existing handling.
@@ -5574,9 +5631,12 @@ export class HeadlessOrchestrator implements vscode.Disposable {
 
       const reason = puntReason ?? "unknown";
       if (reason.startsWith(PR_MERGE_REASON_FAILED_CHECKS) && attempt < maxAttempts) continue;
+      const behind = PR_MERGE_REASONS_BEHIND.some((prefix) => reason.startsWith(prefix));
       const error = new Error(
-        `pr-merge failed: auto-fix-exhausted: ${reason} ` +
-          `(after ${attempt} of ${maxAttempts} fix attempts)`
+        behind
+          ? `pr-merge failed: ${reason}`
+          : `pr-merge failed: auto-fix-exhausted: ${reason} ` +
+              `(after ${attempt} of ${maxAttempts} fix attempts)`
       );
       await this.stateService?.failStage("pr-merge", error.message).catch(() => {});
       // A refusal, not a failed result: the stage loop's retry path would
@@ -5836,130 +5896,6 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       });
       return null;
     }
-  }
-
-  /**
-   * Issue #3782: Pre-merge branch-behind guard.
-   *
-   * Mirrors Go's `BranchOutOfDate` recovery action but runs PRE-STAGE so no
-   * LLM tokens are wasted on a BEHIND branch.
-   *
-   * Returns:
-   *   { status: "clean" }            — branch was already up-to-date, no-op
-   *   { status: "rebased" }          — branch was behind, successfully rebased
-   *   { status: "conflict", files }  — true merge conflict; aborted; surface to operator
-   *   { status: "error", message }   — unexpected git failure; caller falls through to skill
-   */
-  private async checkAndRebaseBehindBranch(
-    prNumber: number,
-    issueNumber: number,
-    cwd: string
-  ): Promise<
-    | { status: "clean" | "rebased" }
-    | { status: "conflict"; files: string[] }
-    | { status: "error"; message: string }
-  > {
-    let mergeStateStatus: string;
-    try {
-      const { stdout } = await execFileAsync(
-        "gh",
-        ["pr", "view", String(prNumber), "--json", "mergeStateStatus", "-q", ".mergeStateStatus"],
-        { encoding: "utf-8", cwd, timeout: 20_000 }
-      );
-      mergeStateStatus = stdout.trim().toUpperCase();
-    } catch (err) {
-      this.logger.warn("[pre-merge guard] gh pr view failed — skipping branch-behind check", {
-        issueNumber,
-        prNumber,
-        err: err instanceof Error ? err.message : String(err),
-      });
-      return { status: "error", message: err instanceof Error ? err.message : String(err) };
-    }
-
-    if (mergeStateStatus !== "BEHIND") {
-      this.logger.debug("[pre-merge guard] branch not BEHIND — no-op", {
-        issueNumber,
-        prNumber,
-        mergeStateStatus,
-      });
-      return { status: "clean" };
-    }
-
-    this.logger.info("[pre-merge guard] branch is BEHIND origin/main — rebasing", {
-      issueNumber,
-      prNumber,
-    });
-
-    try {
-      await execFileAsync("git", ["fetch", "origin", "main"], {
-        encoding: "utf-8",
-        cwd,
-        timeout: 60_000,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.warn("[pre-merge guard] git fetch failed", { issueNumber, prNumber, err: msg });
-      return { status: "error", message: `git fetch origin main: ${msg}` };
-    }
-
-    try {
-      await execFileAsync("git", ["rebase", "origin/main"], {
-        encoding: "utf-8",
-        cwd,
-        timeout: 120_000,
-      });
-    } catch {
-      let conflictFiles: string[] = [];
-      try {
-        const { stdout: statusOut } = await execFileAsync(
-          "git",
-          // -z: without it git C-quotes non-ASCII paths ("caf\303\251.txt"), and
-          // trimming would corrupt names with edge whitespace (#3393).
-          ["diff", "--name-only", "-z", "--diff-filter=U"],
-          { encoding: "utf-8", cwd, timeout: 10_000 }
-        );
-        conflictFiles = statusOut.split("\0").filter((f) => f.length > 0);
-      } catch {
-        // Best-effort — proceed with empty list
-      }
-      try {
-        await execFileAsync("git", ["rebase", "--abort"], {
-          encoding: "utf-8",
-          cwd,
-          timeout: 30_000,
-        });
-      } catch {
-        // Ignore abort errors — same as Go implementation
-      }
-      this.logger.warn("[pre-merge guard] rebase conflict detected — aborted", {
-        issueNumber,
-        prNumber,
-        conflictFiles,
-      });
-      return { status: "conflict", files: conflictFiles };
-    }
-
-    try {
-      await execFileAsync("git", ["push", "--force-with-lease"], {
-        encoding: "utf-8",
-        cwd,
-        timeout: GIT_PUSH_TIMEOUT_MS,
-      });
-    } catch (pushErr) {
-      const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
-      this.logger.warn("[pre-merge guard] push --force-with-lease failed", {
-        issueNumber,
-        prNumber,
-        err: msg,
-      });
-      return { status: "error", message: `git push --force-with-lease: ${msg}` };
-    }
-
-    this.logger.info("[pre-merge guard] rebased and pushed — pr-merge may proceed", {
-      issueNumber,
-      prNumber,
-    });
-    return { status: "rebased" };
   }
 
   /**
@@ -6604,9 +6540,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * Merge origin/<base> into a resumed worktree through
    * `nightgauge pr-stage refresh-base` (#2962), so a blocker that merged since
    * the worktree was made is visible. The git logic lives in Go
-   * (`stages.RefreshResumedBase`). Returns the `[merge-conflict]` stop reason,
+   * (`stages.RefreshResumedBase`). Returns the stop reason (`[merge-conflict]`,
+   * or `[environment-halt]` when the tree is half updated),
    * or null to continue: no worktree, a pr-merge resume (that stage brings the
-   * PR up to date), or a refresh that could not be attempted.
+   * PR up to date), or a refresh that could not be done.
    */
   private async refreshResumedBase(issueNumber: number): Promise<string | null> {
     if (!this.worktreeOverride || this.resumedAtPrMerge) return null;
@@ -6672,7 +6609,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * The closed-named-blocker re-check (#2897 ADR-003) for a stage-declared
    * blocked verdict, through `pr-stage recheck-blocker` (#3618). At most once
    * per run. `rerun`: the base advanced, so the stage runs again. `stop`: the
-   * refresh conflicted and the run ends merge_conflict. `book`: the verdict
+   * refresh stopped the run, which ends as `baseRefreshStopKind` says. `book`: the verdict
    * stands, with `note` appended when the re-check ran. Any failure to run the
    * CLI books the verdict unchanged.
    */
@@ -11655,6 +11592,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       "--reason",
       reason,
       ...(runId ? ["--run-id", runId] : []),
+      // A recovery that re-runs the merge draws on the same limit (#4362).
+      ...(this.prMergeBranchUpdates > 0
+        ? ["--branch-updates-used", String(this.prMergeBranchUpdates)]
+        : []),
       "--workdir",
       workdir,
       "--json",
@@ -11953,8 +11894,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
   }
 
   /**
-   * Terminate the run as a pickup DEFERRAL — the one implementation, for both
-   * conditions that defer at pickup (#189/#305, #1147).
+   * Terminate the run as a DEFERRAL — the one implementation, for both
+   * conditions that defer at pickup (#189/#305, #1147) and for a stage held for
+   * a provider-key funding decision (#4245).
    *
    * A deferral is NOT a failure: `success` is false but `failedStage` and
    * `error` stay unset, the stage is booked `deferred` (never `failStage`, which
@@ -11962,8 +11904,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * stderr line carries the `[blocked-dependency]` marker the slot manager and
    * the Go scheduler key off to route the completion away from the failure
    * path. Getting any one of those wrong pauses autonomous and pollutes
-   * failure-rate telemetry for a run in which nothing crashed and nothing was
-   * spent.
+   * failure-rate telemetry for a run in which nothing crashed.
    *
    * Extracted (#1147) rather than copied for the second caller. Seven separate
    * side effects have to be right for a deferral to book correctly, and only
@@ -11972,7 +11913,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * then drift the moment either the marker or the result shape moved, which is
    * the `dual-path-drift` class this repo names.
    */
-  private async finishAsDeferredPickup(opts: {
+  private async finishAsDeferred(opts: {
     stage: PipelineStage;
     issueNumber: number;
     startTime: number;
@@ -11982,12 +11923,14 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     skipReason: string;
     /** The `[blocked-dependency]`-marked stderr line, newline included. */
     stderrLine: string;
+    /** The funding hold's reason (#4245); its stage is already booked deferred. */
+    fundingHold?: string;
   }): Promise<PipelineRunResult> {
     const { stage, issueNumber, startTime, completedStages, skippedStages } = opts;
 
     if (this.stateService) {
       try {
-        await this.stateService.deferStage(stage);
+        if (!opts.fundingHold) await this.stateService.deferStage(stage);
         await this.stateService.setOutcomeType("deferred");
       } catch {
         // Non-critical — the return below still halts the pipeline.
@@ -12008,10 +11951,14 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       // No failedStage / error — a deferral is not a failure.
       totalDurationMs: Date.now() - startTime,
       outcomeType: "deferred",
+      ...(opts.fundingHold ? { fundingHold: opts.fundingHold } : {}),
     };
 
     this.firePipelineComplete(deferredResult, issueNumber);
     if (this.queueService) {
+      if (opts.fundingHold && this.autoStartedQueueItem?.issueNumber === issueNumber) {
+        this.autoStartedQueueItem.held = true;
+      }
       this.handleQueueAutoStart(deferredResult.success, issueNumber);
     }
     this.isRunning = false;
@@ -12419,7 +12366,10 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     // ===================================================================
     const auditConfig = getAuditConfig(this.getWorkingDirectory());
     if (auditConfig.enabled) {
-      this.auditClient = new AuditEventClient(auditConfig);
+      this.auditClient = new AuditEventClient({
+        ...auditConfig,
+        extraHeaders: clientHeaders(),
+      });
     }
     this.auditCorrelationId = crypto.randomUUID();
     this.blockedTerminalState = null;
@@ -13549,7 +13499,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
                 recordedAt: recordedFinding.recorded_at,
               }
             );
-            return this.finishAsDeferredPickup({
+            return this.finishAsDeferred({
               stage,
               issueNumber,
               startTime,
@@ -13604,7 +13554,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               issueNumber,
               blockedBy: deterministicGenerated.blockedBy.map((d) => d.number),
             });
-            return this.finishAsDeferredPickup({
+            return this.finishAsDeferred({
               stage,
               issueNumber,
               startTime,
@@ -13711,53 +13661,6 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             "issue-pickup: deterministic context generation failed — falling back to LLM",
             { issueNumber }
           );
-        }
-
-        // ===================================================================
-        // PRE-MERGE BRANCH-BEHIND GUARD (Issue #3782)
-        //
-        // Before spawning the pr-merge LLM skill, check if the PR branch is
-        // behind origin/main. If it is, auto-rebase (mirrors Go BranchOutOfDate
-        // recovery). On rebase conflict, surface the conflicting files immediately
-        // rather than wasting a full pr-merge skill invocation.
-        // ===================================================================
-        if (stage === "pr-merge") {
-          const prContextPath = this.getContextPath("pr", issueNumber);
-          let prNumber: number | undefined;
-          try {
-            if (fs.existsSync(prContextPath)) {
-              const raw = fs.readFileSync(prContextPath, "utf-8");
-              const parsed = JSON.parse(raw) as { pr_number?: unknown };
-              if (typeof parsed.pr_number === "number") prNumber = parsed.pr_number;
-            }
-          } catch {
-            // Fall through — no prNumber, guard is best-effort
-          }
-
-          if (prNumber !== undefined) {
-            const cwd = this.pinnedWorkspaceRoot ?? this.getWorkingDirectory();
-            const guardResult = await this.checkAndRebaseBehindBranch(prNumber, issueNumber, cwd);
-
-            if (guardResult.status === "rebased") {
-              this.eventDispatcher.onStderr(
-                "pr-merge",
-                `[pre-merge guard] Branch was behind origin/main — rebased and pushed. PR #${prNumber} is now up-to-date.\n`
-              );
-            } else if (guardResult.status === "conflict") {
-              const fileList =
-                guardResult.files.length > 0
-                  ? guardResult.files.map(escapeControlChars).join(", ")
-                  : "(could not determine conflicting files)";
-              failedStage = stage;
-              error = new Error(
-                `[pre-merge-conflict] PR #${prNumber} branch has a true merge conflict against origin/main. ` +
-                  `Rebase aborted. Conflicting files: ${fileList}. ` +
-                  `Resolve conflicts manually, push, and resume the pipeline.`
-              );
-              break;
-            }
-            // status === "clean" or "error" → fall through to normal skill execution
-          }
         }
 
         // Run the skill-based stage.
@@ -13892,6 +13795,19 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           this.userModelOverride && stageModelOverride === this.userModelOverride
             ? ("user-override" as const)
             : undefined;
+        // #4245: a stage the key gate holds for the operator's funding
+        // decision never started, so the run defers whichever attempt met it.
+        const deferHeldStage = (reason: string): Promise<PipelineRunResult> =>
+          this.finishAsDeferred({
+            stage,
+            issueNumber,
+            startTime,
+            completedStages,
+            skippedStages,
+            skipReason: `Deferred: ${reason.replace(BLOCKED_DEPENDENCY_MARKER, "").trim()}`,
+            stderrLine: `${reason}\n`,
+            fundingHold: reason,
+          });
         let result: StageRunResult;
         if (detOutcome.kind === "handled") {
           result = detOutcome.result;
@@ -13919,6 +13835,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             stageModelSource
           );
         }
+        if (result.deferredReason) return deferHeldStage(result.deferredReason);
 
         if (!result.success) {
           // #3666 follow-up: shipped-partially is a recoverable budget kill,
@@ -14018,6 +13935,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               "opus",
               this.pinnedWorkspaceRoot
             );
+            if (opusRetry.deferredReason) return deferHeldStage(opusRetry.deferredReason);
             void this.recordStageExitDiagnostic(stage, issueNumber, opusRetry, stageStartTime);
             if (opusRetry.success) {
               if (this.stateService) {
@@ -14268,7 +14186,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             error = validateVerdictError;
             // #2874: carry the verdict's kind so the halt card is not unclassified.
             gateTerminalKind =
-              blockerStop !== null ? "merge_conflict" : validateVerdict.terminalKind;
+              blockerStop !== null
+                ? baseRefreshStopKind(blockerStop)
+                : validateVerdict.terminalKind;
             break;
           }
 
@@ -14476,6 +14396,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
                 this.pinnedWorkspaceRoot
               );
 
+              if (retryResult.deferredReason) return deferHeldStage(retryResult.deferredReason);
               if (retryResult.success) {
                 // Verify again after retry
                 const retryVerifyError = await this.verifyPostMergeState(issueNumber, 2, 2);
@@ -14664,7 +14585,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               }
               if (recheck.action === "stop") {
                 gateBlockerStop = true;
-                gateKind = "merge_conflict";
+                gateKind = baseRefreshStopKind(recheck.reason);
                 gateError = new Error(recheck.reason);
               } else if (recheck.note) {
                 gateDisposition.signal.rationale = `${gateDisposition.signal.rationale ?? ""}${recheck.note}`;
@@ -14890,6 +14811,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
                   undefined,
                   this.pinnedWorkspaceRoot
                 );
+                if (retryResult.deferredReason) {
+                  return deferHeldStage(retryResult.deferredReason);
+                }
                 if (!retryResult.success) {
                   failedStage = stage;
                   error =
@@ -16274,7 +16198,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       this.autoStartedQueueItem = null;
     }
     try {
-      await this.queueService?.complete(item.repo, item.issueNumber);
+      await (item.held
+        ? this.queueService?.complete(item.repo, item.issueNumber, true)
+        : this.queueService?.complete(item.repo, item.issueNumber));
       let returned = false;
       if (!item.started && this.queueService) {
         const queued = await this.queueService.enqueue(
@@ -17221,8 +17147,37 @@ export class HeadlessOrchestrator implements vscode.Disposable {
             repo,
             issueNumber,
             stage,
-            getExecutionAdapter(this.getWorkingDirectory())
+            // #4427: the adapter configured for this stage, not the global one,
+            // because the daemon's coverage check resolves per stage too. The
+            // auto-router and the fallback walk are not predicted here: if one
+            // moves the stage off this adapter, the spawner withholds the key.
+            this.requestedPin?.adapter ??
+              resolveStageAdapter(
+                stage,
+                pinnedWorkspaceRoot ?? this.pinnedWorkspaceRoot ?? this.getWorkingDirectory()
+              ).adapter
           );
+          if (acquired.halt && acquired.reason?.includes(BLOCKED_DEPENDENCY_MARKER)) {
+            // #4245: the stage waits for the operator's funding decision. It
+            // did not start, so it is deferred and never failed.
+            this.logger.info("providerKey.acquire holds the stage for a funding decision", {
+              stage,
+              issueNumber,
+              reason: acquired.reason,
+            });
+            try {
+              await this.stateService?.deferStage(stage);
+            } catch (err) {
+              this.logger.warn("Failed to update state on a held stage", { stage, err });
+            }
+            return {
+              success: false,
+              stage,
+              durationMs: Date.now() - startTime,
+              error: new Error(acquired.reason),
+              deferredReason: acquired.reason,
+            };
+          }
           if (acquired.halt) {
             // The daemon's own path halts the scope here; the stage must not
             // run and must not charge a lifetime attempt for it.
@@ -17308,11 +17263,11 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           : { ...exitTelemetry };
         // #4227: settle the provider-key grant on EVERY exit path — clean
         // exit, budget kill, stall kill, zombie watchdog, auto-retry, throw.
-        // The cost is the stage's BOOKED total — the same figure the resolved
-        // result carries (this attempt's accumulator, plus the nested retry's
-        // when one ran). A billing-rejected stage is the one signal that
-        // marks the stored key exhausted daemon-side.
-        settleProviderGrant(mergedTelemetry.tokenUsage?.costUsd ?? 0);
+        // The cost is this attempt's OWN booked cost, never the merged total:
+        // a nested auto-retry acquired and settled its own grant, so the sum
+        // would book its cost twice (#4239). A billing-rejected stage is the
+        // one signal that marks the stored key exhausted daemon-side.
+        settleProviderGrant(exitTelemetry.tokenUsage?.costUsd ?? 0);
         resolveStage({ ...result, exitTelemetry: mergedTelemetry });
       };
 

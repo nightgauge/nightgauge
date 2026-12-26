@@ -1508,6 +1508,11 @@ type QueueItem struct {
 	// was added with once this machine's row replaces the cloud row. Empty on
 	// every other item.
 	RequestedPriority string `json:"requestedPriority,omitempty"`
+	// FundingHeld is true once a run of the item was held for a funding
+	// decision (#4245). Its stage met the key gate, so the item waits while a
+	// decision is open even where config predicts an adapter without the key
+	// (a pinned adapter, or one the extension chose).
+	FundingHeld bool `json:"fundingHeld,omitempty"`
 }
 
 // QueuePausedReason explains why a queue item is paused.
@@ -1975,7 +1980,32 @@ func newPRMergeRunner(client *gh.Client, cfg *config.Config, resolve followup.Cl
 	}
 	r.SetMergeQueueWaitTimeout(p.ResolveMergeQueueWaitTimeout())
 	r.SetCIWaitTimeout(pr.ResolveCICheckTimeout())
+	r.SetBranchUpdater(repoBranchUpdater{client: client, resolve: resolve})
 	return r
+}
+
+// repoBranchUpdater merges a PR's base into it with the client configured for
+// the PR's repository, or the scheduler's own when there is none (#4362).
+type repoBranchUpdater struct {
+	client  *gh.Client
+	resolve followup.ClientResolver
+}
+
+func (u repoBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
+	client := u.client
+	if u.resolve != nil {
+		scoped, err := u.resolve(ctx, owner, repo)
+		if err != nil {
+			return fmt.Errorf("resolve GitHub client for %s/%s: %w", owner, repo, err)
+		}
+		if scoped != nil {
+			client = scoped
+		}
+	}
+	if client == nil {
+		return fmt.Errorf("no GitHub client for %s/%s", owner, repo)
+	}
+	return gh.NewPRService(client).UpdatePRBranch(ctx, owner, repo, number)
 }
 
 func launchRepoSlug(cfg *config.Config) string {
@@ -2723,7 +2753,10 @@ func (s *Scheduler) PickNext(ctx context.Context) (*types.BoardItem, error) {
 		}
 	}
 
-	// Filter out blocked items and items in repos at capacity
+	// Filter out blocked items, items in repos at capacity, and items whose
+	// repo waits on a funding decision (#4245), asked once per repo.
+	keyHeld := map[string]string{}
+	keyChecked := map[string]bool{}
 	var candidates []types.BoardItem
 	for _, item := range items {
 		// Board-driven autonomous pickup does not dispatch PR-shaped items,
@@ -2765,6 +2798,17 @@ func (s *Scheduler) PickNext(ctx context.Context) (*types.BoardItem, error) {
 		// closed, because a scheduler that picks up a PR it cannot drive books a
 		// failure every scan instead of doing nothing.
 		if item.IsPR {
+			continue
+		}
+
+		if !keyChecked[item.Repo] {
+			keyChecked[item.Repo] = true
+			if held, why := s.ProviderKeyHeld(item.Repo); held {
+				keyHeld[item.Repo] = why
+			}
+		}
+		if why := keyHeld[item.Repo]; why != "" {
+			log.Printf("%s#%d: skipping — %s", item.Repo, item.Number, why)
 			continue
 		}
 
@@ -2945,23 +2989,31 @@ func (s *Scheduler) RunAuto(ctx context.Context, pollInterval time.Duration) err
 		default:
 		}
 
-		if s.throttleHoldsDispatch() {
-			log.Printf("auto-scheduler: the workspace throttle holds dispatch; waiting")
-		} else if item, err := s.PickNext(ctx); err != nil {
-			log.Printf("scheduler error: %v", err)
-		} else if item != nil && s.throttleHoldsDispatch() {
-			// The throttle changed while the board was read.
-			log.Printf("auto-scheduler: the workspace throttle holds dispatch; #%d waits", item.Number)
-		} else if item != nil {
-			log.Printf("dispatching #%d: %s (%s)", item.Number, item.Title, item.Repo)
-			go s.dispatchItem(ctx, *item)
-		}
+		s.autoPoll(ctx)
 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(pollInterval):
 		}
+	}
+}
+
+// autoPoll is one RunAuto poll. It settles the funding-decision cards first,
+// whatever the throttle says: a decision nobody needs must not stay open
+// because dispatch is held (#4245).
+func (s *Scheduler) autoPoll(ctx context.Context) {
+	s.CheckProviderKeyHolds()
+	if s.throttleHoldsDispatch() {
+		log.Printf("auto-scheduler: the workspace throttle holds dispatch; waiting")
+	} else if item, err := s.PickNext(ctx); err != nil {
+		log.Printf("scheduler error: %v", err)
+	} else if item != nil && s.throttleHoldsDispatch() {
+		// The throttle changed while the board was read.
+		log.Printf("auto-scheduler: the workspace throttle holds dispatch; #%d waits", item.Number)
+	} else if item != nil {
+		log.Printf("dispatching #%d: %s (%s)", item.Number, item.Title, item.Repo)
+		go s.dispatchItem(ctx, *item)
 	}
 }
 
@@ -3057,6 +3109,7 @@ func (s *Scheduler) RunQueue(ctx context.Context) (QueueRunSummary, error) {
 	s.mu.Unlock()
 
 	summary := QueueRunSummary{}
+	ran := false // whether the current entry entered the pipeline
 	s.resetTrustCycle()
 	s.resetAffinityCycle()
 	record := func(entry QueueItem, kind QueueOutcomeKind, terminalKind, detail string) {
@@ -3066,6 +3119,7 @@ func (s *Scheduler) RunQueue(ctx context.Context) (QueueRunSummary, error) {
 			Kind:         kind,
 			TerminalKind: terminalKind,
 			Detail:       detail,
+			Ran:          ran,
 		})
 		// An item the queue took off its list without running it is kept as
 		// dropped, with the reason, instead of vanishing (#3278).
@@ -3081,6 +3135,7 @@ func (s *Scheduler) RunQueue(ctx context.Context) (QueueRunSummary, error) {
 		default:
 		}
 
+		ran = false
 		log.Printf("processing queue: #%d (%s)", entry.IssueNumber, entry.Repo)
 
 		// One board ITEM, not the whole board (#908). This used to page the
@@ -3153,6 +3208,12 @@ func (s *Scheduler) RunQueue(ctx context.Context) (QueueRunSummary, error) {
 			continue
 		}
 
+		if held, why := s.providerKeyHeld(item.Repo, entry.RequestedAdapter, false); held {
+			log.Printf("queue: skipping #%d — %s", entry.IssueNumber, why)
+			record(entry, QueueOutcomeBlocked, "", why)
+			continue
+		}
+
 		// Pre-dispatch repo affinity (#139).
 		if v := s.repoAffinity(ctx, item.Repo, item.Number, item.Title); v.Refused() {
 			log.Printf("queue: skipping #%d — %s", entry.IssueNumber, v.Reason)
@@ -3163,10 +3224,18 @@ func (s *Scheduler) RunQueue(ctx context.Context) (QueueRunSummary, error) {
 		item.OpenPRNumber = entry.OpenPRNumber
 		// The entry left s.queue above, so the run takes its identity, pin and
 		// visibility from the entry itself rather than a queue lookup (#3605).
+		ran = true
 		ok, terminalKind := s.runPipelineSeeded(ctx, *item, seedFromQueueItem(entry))
-		if ok {
+		switch {
+		case ok:
 			record(entry, QueueOutcomeCompleted, "", "")
-		} else {
+		case terminalKind == TerminalKindBlockedDependency:
+			why := "deferred: the run waits on an open blocker"
+			if held, hold := s.providerKeyHeld(item.Repo, entry.RequestedAdapter, false); held {
+				why = hold
+			}
+			record(entry, QueueOutcomeBlocked, "", why)
+		default:
 			record(entry, QueueOutcomeFailed, terminalKind, "")
 		}
 	}
@@ -3795,6 +3864,9 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 	// Pre-dispatch repo affinity (#139), decided before the lock for the same
 	// reason: it reads the forge and git.
 	affinity := s.queueAffinity(ctx, verdicts)
+	// Items waiting on a funding decision (#4245), read before the lock because
+	// it reads files. They stay pending.
+	keyHeld := s.providerKeyHeldItems(s.QueuePendingItems())
 
 	s.mu.Lock()
 	// A window that closed while this dequeue read blockers has dropped or
@@ -3805,7 +3877,7 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 		log.Printf("queue: dequeue refused — the window this daemon serves handed its queue back (#2396)")
 		return nil
 	}
-	dequeued, undecided := s.dequeueRoundLocked(dispatch, maxSlots, running, verdicts, affinity)
+	dequeued, undecided := s.dequeueRoundLocked(dispatch, maxSlots, running, verdicts, affinity, keyHeld)
 	s.mu.Unlock()
 	if undecided == 0 || len(dequeued) >= maxSlots {
 		return dequeued
@@ -3815,6 +3887,7 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 	// once, instead of leaving them for a pass nothing schedules.
 	verdicts = s.queueEligibility(ctx)
 	affinity = s.queueAffinity(ctx, verdicts)
+	keyHeld = s.providerKeyHeldItems(s.QueuePendingItems())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dispatchEnded.Load() {
@@ -3822,7 +3895,7 @@ func (s *Scheduler) DequeueIndependentFor(ctx context.Context, dispatch string, 
 		return dequeued
 	}
 	seen := append(append([]RunningItem(nil), running...), runningItemsOf(dequeued)...)
-	more, undecided := s.dequeueRoundLocked(dispatch, maxSlots-len(dequeued), seen, verdicts, affinity)
+	more, undecided := s.dequeueRoundLocked(dispatch, maxSlots-len(dequeued), seen, verdicts, affinity, keyHeld)
 	dequeued = append(dequeued, more...)
 	if undecided > 0 {
 		// Still undecided: wake the extension so a later pass takes it.
@@ -3854,7 +3927,7 @@ func (s *Scheduler) NotifyPendingWake() {
 // verdicts. It returns the items it marked processing and how many pending
 // items had no verdict (queued after the gate ran). Caller must hold s.mu.
 func (s *Scheduler) dequeueRoundLocked(dispatch string, maxSlots int, running []RunningItem,
-	verdicts map[string]trust.Decision, affinity map[string]affinityVerdict) (dequeued []QueueItem, undecided int) {
+	verdicts map[string]trust.Decision, affinity map[string]affinityVerdict, keyHeld map[string]string) (dequeued []QueueItem, undecided int) {
 
 	// Issues already in flight (for the blockedBy guard) and per-repo
 	// in-flight counts (for the per-repo cap). Seeded from the caller's
@@ -3924,6 +3997,13 @@ func (s *Scheduler) dequeueRoundLocked(dispatch string, maxSlots int, running []
 		// Skip them here so a later DequeueIndependent call doesn't
 		// re-dispatch a run that is already executing.
 		if item.Status == "processing" || item.Status == QueueStatusDropped {
+			continue
+		}
+
+		// #4245: the repository waits on a funding decision. The item stays
+		// pending; CheckProviderKeyHolds wakes a dequeue on release.
+		if why := keyHeld[repoIssueKey(item.Repo, item.IssueNumber)]; why != "" {
+			log.Printf("DequeueIndependent: holding %s#%d — %s", item.Repo, item.IssueNumber, why)
 			continue
 		}
 
@@ -4124,6 +4204,39 @@ func (s *Scheduler) CompleteQueueItem(repo string, issueNumber int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.completeQueueItemLocked(repo, issueNumber)
+}
+
+// ReleaseHeldQueueItem returns a dequeued item to pending when its run was held
+// for a funding decision (#4245), with its pin, visibility and open PR, so the
+// queue runs it again once the hold ends. The held run already ended under its
+// own identity, so the item drops its run ids and the next run mints one. An
+// item queued again for the issue meanwhile takes its place.
+func (s *Scheduler) ReleaseHeldQueueItem(repo string, issueNumber int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := -1
+	for i, item := range s.queue {
+		if item.IssueNumber != issueNumber || item.Repo != repo {
+			continue
+		}
+		switch item.Status {
+		case "processing":
+			at = i
+		case "pending", "ready", "paused":
+			s.completeQueueItemLocked(repo, issueNumber)
+			return
+		}
+	}
+	if at < 0 {
+		return
+	}
+	delete(s.dequeuedBy, repoIssueKey(repo, issueNumber))
+	item := &s.queue[at]
+	item.Status = "pending"
+	item.RunID, item.RemoteRunID, item.RemoteRunAttached = "", "", false
+	item.FundingHeld = true
+	s.persistQueue()
+	s.emitQueueChangedUnlocked() // the answer may have landed already
 }
 
 // ExcludeLabels returns the resolved set of human-only labels (#317) this
@@ -5248,6 +5361,11 @@ type RecoveryOutcome struct {
 	WithheldReason string
 }
 
+// ErrOnlyKnowledgeUncommitted reports that a rescue made no commit: the only
+// changes are the issue's knowledge files or generated steering, which stay
+// uncommitted (#4423).
+var ErrOnlyKnowledgeUncommitted = errors.New("only the issue's knowledge files or generated steering changed; pr-create commits knowledge files after a secret scan")
+
 // RecoverUncommittedWork stages all changes, creates a recovery commit, and
 // pushes it to origin. Best-effort and non-fatal: a failed push logs a warning
 // but the local recovery commit is still preserved on the worktree. Returns an
@@ -5257,6 +5375,10 @@ type RecoveryOutcome struct {
 // The returned RecoveryOutcome names anything the coherence guard held back
 // (#1108); a nil error with a non-empty WithheldReason is a PARTIAL rescue and
 // callers are expected to report it rather than announce a plain success.
+//
+// The issue's knowledge files are never committed here, because this commit is
+// pushed and they have not been scanned for secrets (#4423). When nothing else
+// is staged it returns ErrOnlyKnowledgeUncommitted.
 //
 // Exported for `nightgauge worktree recover` (#223). Until then this lived only
 // on the Go scheduler's failure path, so a run driven by the extension's
@@ -5325,11 +5447,22 @@ func RecoverUncommittedWork(worktreePath string, issueNumber int, stage string) 
 			log.Printf("#%d: unstaging pipeline exhaust before recovery commit failed (non-fatal): %v", issueNumber, err)
 		}
 	}
+	// Knowledge files wait for pr-create's secret scan (#4423). A modified
+	// tracked one is not exhaust, so the reset above leaves it staged.
+	if issueNumber > 0 {
+		if err := unstagePaths(worktreePath, []string{pmstages.KnowledgePathspec(issueNumber)}); err != nil {
+			return outcome, fmt.Errorf("refusing a recovery commit that could publish unscanned knowledge files: %w", err)
+		}
+	}
 	// Generated Codex steering is exhaust too, but it lives INSIDE a tracked
 	// file, so unstaging the path would also drop the user's own AGENTS.md
 	// edits. Stage AGENTS.md without the managed block instead (issue 1675).
 	if _, err := codexprovision.SanitizeStagedAgentsMd(context.Background(), worktreePath); err != nil {
 		return outcome, fmt.Errorf("refusing a recovery commit that would publish generated steering: %w", err)
+	}
+	// Checked after both unstages: either one can empty the index (#4423).
+	if exec.Command("git", "-C", worktreePath, "diff", "--cached", "--quiet").Run() == nil {
+		return outcome, ErrOnlyKnowledgeUncommitted
 	}
 	// Withhold the DELETIONS from a tree that is mostly the deletion of tracked
 	// files (#1053, narrowed by #1108). A stage that removes generated output
@@ -5462,10 +5595,11 @@ func dirtyPaths(worktreePath string) []string {
 // path-independent. That is the same one-corpus-one-meaning rule the outcome
 // recorder states for `success` and `costUsd`.
 //
-// A DEFERRAL IS "cancelled", NOT "failed". blocked_dependency means no AI
-// stage ran and nothing was attempted — the scheduler already excludes it from
-// outcome recording for exactly this reason, and the extension path maps its
-// Deferred flag to "cancelled" rather than to a failure.
+// A DEFERRAL IS "cancelled", NOT "failed". blocked_dependency means the run
+// waits on something outside it — an open blocker at pickup, or a funding
+// decision before any stage (#4245) — and nothing went wrong. The scheduler
+// excludes it from outcome recording for this reason, and the extension path
+// maps its Deferred flag to "cancelled" rather than to a failure.
 //
 // A PARTIAL-DELIVERY NO-OP IS "cancelled" too (#3487), as both run-record
 // writers book it. It is keyed on the booking's flag, never on the kind.
@@ -5756,9 +5890,10 @@ var newRunID = runstate.NewRunID
 
 // failurePausesQueue reports whether a failed run pauses the queued items. A held
 // kind stops one issue, for a person, so pausing would turn it back into a
-// repository stop (#2865).
+// repository stop (#2865). A deferral is not a failure (#305).
 func failurePausesQueue(terminalFailureKind, mode string) bool {
-	return mode == FailureModeHalt && HoldForTerminalKind(terminalFailureKind) == HoldNone
+	return mode == FailureModeHalt && terminalFailureKind != TerminalKindBlockedDependency &&
+		HoldForTerminalKind(terminalFailureKind) == HoldNone
 }
 
 // shouldSkipBoardRevert decides whether a failed run's board Status write
@@ -6137,6 +6272,15 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		success = pipelineSuccess
 		terminalKind = terminalFailureKind
 	}()
+	// Read by the completion callback in the defer below, then done with (#4245).
+	// The held item goes back to pending last, once the run's bookkeeping and
+	// worktree have settled, so a dequeue it wakes meets a finished run.
+	defer func() {
+		if _, held := s.providerKeyDeferrals.LoadAndDelete(runtime.RunID); held {
+			s.ReleaseHeldQueueItem(item.Repo, item.Number)
+		}
+	}()
+
 	// terminal-parity:begin runPipeline-terminal-defer (#257 — this region is
 	// content-pinned by testdata/terminal_behaviors.json; any edit fails
 	// terminal_parity_test.go until the manifest is updated, which is the
@@ -6208,7 +6352,12 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		if partialNoOp {
 			s.HoldNoOpSuccessors(item.Repo, item.Number)
 		}
-		s.CompleteQueueItem(item.Repo, item.Number)
+		// A run held for a funding decision (#4245) keeps its item: the defer
+		// above returns it to pending.
+		hold := s.providerKeyHoldOf(runtime.RunID)
+		if hold == "" {
+			s.CompleteQueueItem(item.Repo, item.Number)
+		}
 
 		if s.onPipelineComplete != nil {
 			s.onPipelineComplete(item.Repo, item.Number, snap, pipelineSuccess)
@@ -6217,8 +6366,10 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			// Total run duration + outcome so the platform transitions the live
 			// row from 'running' to complete/failed (#1047). Copy the bool so the
 			// pointer doesn't alias the loop/closure variable.
-			// An approval hold (#2756) or a partial no-op (#3487) is never a red row.
-			doneSuccess := pipelineSuccess || partialNoOp || IsNonFailureTerminalKind(terminalFailureKind)
+			// An approval hold (#2756), a partial no-op (#3487) or a deferral
+			// (#4245) is never a red row.
+			doneSuccess := pipelineSuccess || partialNoOp || IsNonFailureTerminalKind(terminalFailureKind) ||
+				terminalFailureKind == TerminalKindBlockedDependency
 			totalDurationMs := 0
 			if !snap.StartedAt.IsZero() {
 				totalDurationMs = int(time.Since(snap.StartedAt).Milliseconds())
@@ -6309,8 +6460,11 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		//   its flag rather than a kind: every reader of the corpus counts a
 		//   success:false row as a failure.
 		//
-		//   blocked_dependency (#305) — a deferral is not a failure and did no
-		//   work: no AI stage ran, so the row would book success:false at ~$0.
+		//   blocked_dependency (#305) — a deferral is not a failure, and at
+		//   pickup it did no work: no AI stage ran, so the row would book
+		//   success:false at ~$0. A run held for a funding decision (#4245) can
+		//   have run earlier stages; it is unfinished, and the run that resumes
+		//   it books the outcome.
 		//   Left in, five such deferrals in the recent half of a 20-run corpus
 		//   flip the cost-optimization loop to `closing` ("cost per run
 		//   decreasing") and the reliability loop to `degrading` ("failure rate
@@ -6400,7 +6554,8 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// still needs to inspect is never silently destroyed here.
 		//
 		// Except a run paused by cancellation (#2258): run-state resumes it at
-		// the interrupted stage, and that stage's inputs live in this worktree.
+		// the interrupted stage, and that stage's inputs live in this worktree. A
+		// run held for a funding decision (#4245) resumes the same way.
 		// A branch_forked run's verified tip would survive cleanup only as an
 		// unreferenced object (#2699). Pin it outside refs/heads/ first, then
 		// raise the one Action Center card naming the ref and the SHA — for
@@ -6410,7 +6565,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		}
 
 		if s.execMgr != nil {
-			if !pipelineSuccess && ctx.Err() != nil {
+			if !pipelineSuccess && (ctx.Err() != nil || hold != "") {
 				log.Printf("#%d: run paused — keeping its worktree for the resume", item.Number)
 			} else if err := s.execMgr.CleanupWorktree(item.Repo, item.Number); err != nil {
 				log.Printf("#%d: worktree cleanup failed: %v", item.Number, err)
@@ -6771,10 +6926,11 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 	// and renders current skills.
 	resetSkillSnapshotForRun(workspaceRoot, item.Number, runtime.RunID, lifecycle.resumed)
 	defer func() {
-		lifecycle.finish(ctx, pipelineSuccess)
+		hold := s.providerKeyHoldOf(runtime.RunID)
+		lifecycle.finish(ctx, pipelineSuccess, hold)
 		// A run that will not resume no longer needs its skill snapshot (#2813);
-		// an interrupted (paused) run keeps it for the resume to adopt.
-		if pipelineSuccess || ctx.Err() == nil {
+		// an interrupted or held (paused) run keeps it for the resume to adopt.
+		if pipelineSuccess || ctx.Err() == nil && hold == "" {
 			dropSkillSnapshot(workspaceRoot, item.Number)
 		}
 	}()
@@ -6838,7 +6994,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		if _, reason := refreshRunBase(ctx, item.Number, runtime.WorktreeDir); reason != "" {
 			_, workRecovered = s.refusePreDispatch(item, runtime, workspaceRoot, stages[stageIdx], tracer,
 				"base-refresh", reason)
-			terminalFailureKind = TerminalKindMergeConflict
+			terminalFailureKind = refreshStopKind(reason)
 			return
 		}
 	}
@@ -6855,7 +7011,8 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 
 	// One billing-fallback retry per run (#4232): a stored key the provider
 	// rejected for billing is exhausted, and on_exhausted: fallback re-runs
-	// the stage once on the default login. The second rejection — on the
+	// the stage once on the default login (under ask, #4245, the re-run meets
+	// the key gate, which holds it for the operator). The second rejection — on the
 	// default login, with no key to fall back from — parks like any other.
 	providerBillingRetried := false
 
@@ -7973,7 +8130,15 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			return routing.NewRouter(nil, workspaceRoot).Route(ctx, string(stage), complexity.Score{Value: complexityScore}).EstimatedCost
 		})
 		if pkGate != nil {
-			if halt, reason := s.applyProviderKeyGrant(pkGrant, pkScope, item, runtime, stage); halt {
+			halt, reason := s.applyProviderKeyGrant(pkGrant, pkScope, item, runtime, stage)
+			if halt && pkGrant.Holds() {
+				// #4245: the stage waits for the operator's funding decision.
+				// The run is deferred, not failed, and no stage error is set.
+				s.providerKeyDeferrals.Store(runtime.RunID, reason)
+				terminalFailureKind = TerminalKindBlockedDependency
+				return
+			}
+			if halt {
 				log.Printf("#%d: stopping before %s — %s (on_exhausted: halt)", item.Number, stage, reason)
 				runtime.BeginStage(stage)
 				runtime.SetStageError(stage, reason)
@@ -8012,7 +8177,13 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// adapterResolveErr was produced by the hoisted per-stage adapter
 		// resolution above (#79) — the render needs the adapter, so the
 		// re-point runs there and only its outcome is consumed here.
-		deterministicMerged, detMergePRState, mergeRateLimited, mergeRefusal := s.tryDeterministicPRMerge(ctx, stage, runtime, item, workspaceRoot)
+		// Both pr-merge passes, before and after a fix hand-back, draw on one
+		// branch-update limit (#4362).
+		dispatchCtx := ctx
+		if stage == state.StagePRMerge {
+			dispatchCtx = pmstages.WithBranchUpdateBudget(ctx, 0)
+		}
+		deterministicMerged, detMergePRState, mergeRateLimited, mergeRefusal := s.tryDeterministicPRMerge(dispatchCtx, stage, runtime, item, workspaceRoot)
 		deterministicCreated := false
 		createRateLimited := false
 		var createRefusal error
@@ -8057,7 +8228,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			// Wrap the stage context so CancelAllForNetworkOutage can abort
 			// this LLM subprocess directly when the TS watchdog detects an
 			// extended connectivity outage (Issue #3296).
-			stageCtx, cancelStage := context.WithCancelCause(ctx)
+			stageCtx, cancelStage := context.WithCancelCause(dispatchCtx)
 			s.registerActiveStage(runtime.RunID, item.Repo, item.Number, cancelStage)
 			if stage == state.StageFeatureDev {
 				// Bounded sub-sessions when ADR-023 Q7 enables them (#1651).
@@ -9156,7 +9327,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 								item.Number, btErr)
 						} else if decision.ShouldBacktrack {
 							s.retryEngine.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType)
-							runtime.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType, decision.Rationale, time.Now()) // durable (#3081)
+							recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, decision.TargetStage, decision.SignalType, decision.Rationale) // durable (#3081, #2844)
 							stallRetryCount++
 							tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 								FromStage:   string(stage),
@@ -9293,7 +9464,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 					failure.Reason = gateRes.Reason
 					failure.Evidence = gateRes.Evidence
 				}
-				if result, matched := s.recoveryRegistry.TryRecover(ctx, failure, recoveryAttemptsThisRun); matched {
+				// dispatchCtx: a recovery that re-runs the merge runner draws on
+				// the stage run's branch-update limit too (#4362).
+				if result, matched := s.recoveryRegistry.TryRecover(dispatchCtx, failure, recoveryAttemptsThisRun); matched {
 					// Cap-exempt actions (conflict-recovery) carry their own
 					// per-edge bound and must not draw from the global per-run
 					// pool, or an unrelated earlier recovery would silently
@@ -9366,7 +9539,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 						// bounded loop.
 						targetStage := state.PipelineStage(result.BacktrackTargetStage)
 						s.retryEngine.RecordBacktrack(string(stage), result.BacktrackTargetStage, result.Action)
-						runtime.RecordBacktrack(string(stage), result.BacktrackTargetStage, result.Action, "", time.Now()) // durable (#3081)
+						recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, targetStage, result.Action, "") // durable (#3081, #2844)
 						tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 							FromStage:   string(stage),
 							TargetStage: result.BacktrackTargetStage,
@@ -9410,7 +9583,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 								item.Number, result.Action, btErr)
 						} else if decision.ShouldBacktrack {
 							s.retryEngine.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType)
-							runtime.RecordBacktrack(string(stage), string(decision.TargetStage), decision.SignalType, decision.Rationale, time.Now()) // durable (#3081)
+							recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, decision.TargetStage, decision.SignalType, decision.Rationale) // durable (#3081, #2844)
 							tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 								FromStage:   string(stage),
 								TargetStage: string(decision.TargetStage),
@@ -9476,8 +9649,8 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				if recheck.ConflictReason != "" {
 					runtime.SetStageError(stage, recheck.ConflictReason)
 					s.emitStateChanged(item.Repo, item.Number, runtime)
-					log.Printf("#%d: stage %s blocked, and the base refresh conflicts: %s", item.Number, stage, recheck.ConflictReason)
-					terminalFailureKind = TerminalKindMergeConflict
+					log.Printf("#%d: stage %s blocked, and the base refresh stopped the run: %s", item.Number, stage, recheck.ConflictReason)
+					terminalFailureKind = refreshStopKind(recheck.ConflictReason)
 					return
 				}
 				if recheck.Rerun {
@@ -9520,15 +9693,16 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				// the key, so this retry's BeforeStage resolves
 				// AuthFallbackSubscription and the stage re-runs without it;
 				// later stages skip the key the same way while the mark
-				// stands. halt keeps today's semantics — the card,
+				// stands. Under ask (#4245) the retry's gate raises the card
+				// and defers the run. halt keeps today's semantics — the card,
 				// the park, the halt at the next stage. A rejection that ran
 				// on the default login (no grant) is never retried here:
 				// there is no key to fall back from.
 				if pkGrant.Granted() && pkGrant.Decision.OnExhausted != config.OnExhaustedHalt && !providerBillingRetried {
 					providerBillingRetried = true
 					terminalFailureKind = ""
-					log.Printf("#%d: stage %s — the provider rejected the stored %s key %s for billing; on_exhausted: fallback — retrying once on the adapter's default login",
-						item.Number, stage, pkGrant.Provider, pkGrant.Fingerprint)
+					log.Printf("#%d: stage %s — the provider rejected the stored %s key %s for billing; on_exhausted: %s — asking the key gate once more",
+						item.Number, stage, pkGrant.Provider, pkGrant.Fingerprint, pkGrant.Decision.OnExhausted)
 					continue // Retry same stage (stageIdx not incremented)
 				}
 				s.raiseProviderBilling(item.Repo, item.Number, runtime.RunID, string(stage), failText)
@@ -9638,6 +9812,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				// it, because that says nothing about the account's quota.
 				log.Printf("#%d: stage %s — %s", item.Number, stage, capDecision.Why)
 				terminalFailureKind = capDecision.EffectiveKind
+				runtime.RecordQuotaOnPlan(rejectedOnPlan(keyAdapter, capDecision.Provider))
 			}
 
 			// Stage failed — evaluate model escalation before giving up.
@@ -10007,7 +10182,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 				log.Printf("#%d: backtracking from %s to %s — %s",
 					item.Number, stage, backtrack.TargetStage, backtrack.Rationale)
 				s.retryEngine.RecordBacktrack(string(stage), string(backtrack.TargetStage), backtrack.SignalType)
-				runtime.RecordBacktrack(string(stage), string(backtrack.TargetStage), backtrack.SignalType, backtrack.Rationale, time.Now()) // durable (#3081)
+				recordRunBacktrack(runtime, workspaceRoot, item.Number, stage, backtrack.TargetStage, backtrack.SignalType, backtrack.Rationale) // durable (#3081, #2844)
 				tracer.Emit(trace.KindBacktrack, string(stage), trace.BacktrackPayload{
 					FromStage:   string(stage),
 					TargetStage: string(backtrack.TargetStage),
@@ -11221,15 +11396,21 @@ func loadFeatureBranch(workspaceRoot string, issueNumber int) string {
 // prediction it was supposed to repair — and would have made reRouteContext
 // write a SECOND context file at the root, diverging from the one the stages
 // actually read (#994).
-// scaffoldKnowledgeAtPickup creates the issue's knowledge base at the CANONICAL
-// workspace root and stamps knowledge_path into the run's context file.
+// scaffoldKnowledgeAtPickup creates the issue's knowledge directory under
+// config.RunKnowledgeRoot and stamps knowledge_path into the run's context file.
 //
-// Root-anchoring is the whole point: a scaffold written relative to the stage's
-// cwd is written into the worktree, and a worktree is reclaimed after merge
-// (#1205). The path written into the context file is ABSOLUTE, because it is
-// read from two different cwds — the stages run in the worktree, the sidebar
-// and retro read from the root — and only an absolute path is correct from
-// both. Both TypeScript readers already accept either form.
+// A worktree that commits its knowledge base gets the directory itself, and
+// pr-create commits it to the issue's branch (#4276). Otherwise the directory
+// goes to the main checkout: git ignores it, so in the worktree it would be
+// deleted when the worktree is reclaimed (#1205).
+//
+// In the first case a draft written before pickup is an untracked file in the
+// main checkout. It moves into the worktree before the scaffold runs (#4393).
+//
+// The path written into the context file is ABSOLUTE, because it is read from
+// two different cwds — the stages run in the worktree, the sidebar and retro
+// read from the root — and only an absolute path is correct from both. Both
+// TypeScript readers already accept either form.
 //
 // Non-fatal throughout. The knowledge base is an enrichment; a pickup that
 // otherwise succeeded must not fail because a directory could not be written.
@@ -11249,11 +11430,18 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 	if err != nil || cfg == nil {
 		return
 	}
+	// False with knowledge off too. Either way a draft stays where it is.
 	if !cfg.Knowledge.IsAutoScaffold() {
 		return
 	}
 
-	result, err := knowledge.ScaffoldWithConfig(root, item.Number, item.Title, nil,
+	knowledgeRoot := config.RunKnowledgeRoot(workspaceRoot, worktreeDir)
+	if primary := config.MainCheckoutRoot(knowledgeRoot); primary != "" && primary != knowledgeRoot {
+		if err := knowledge.CarryDraft(primary, knowledgeRoot, item.Number); err != nil {
+			log.Printf("#%d: knowledge draft not carried over cleanly (non-fatal): %v", item.Number, err)
+		}
+	}
+	result, err := knowledge.ScaffoldWithConfig(knowledgeRoot, item.Number, item.Title, nil,
 		cfg.Knowledge.IsEnabled(), cfg.Knowledge.IsWorkspaceScoped())
 	if err != nil {
 		log.Printf("#%d: knowledge scaffold failed (non-fatal): %v", item.Number, err)
@@ -11264,7 +11452,7 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 	}
 	// A skipped result is still a usable path — an idempotent rerun returns the
 	// directory that already exists, and the context file still needs it.
-	absPath := filepath.Join(root, result.KnowledgePath)
+	absPath := filepath.Join(knowledgeRoot, result.KnowledgePath)
 	if err := stampKnowledgePath(workspaceRoot, worktreeDir, item, absPath); err != nil {
 		log.Printf("#%d: knowledge scaffolded at %s but knowledge_path was not "+
 			"stamped into the context file (non-fatal): %v", item.Number, absPath, err)
@@ -11284,6 +11472,13 @@ func (s *Scheduler) scaffoldKnowledgeAtPickup(workspaceRoot, worktreeDir string,
 	}
 	wsRoot, err := kbworkspace.DetectWorkspaceRoot(root)
 	if err != nil {
+		return
+	}
+	// Seeding a tree git tracks would leave that checkout dirty (#4401). Ask
+	// about wsRoot, where InitTree writes: it can lie outside this repository.
+	if config.KnowledgeTracked(wsRoot) {
+		log.Printf("#%d: workspace knowledge tree at %s not seeded: git tracks the knowledge base "+
+			"there; run `nightgauge knowledge workspace-init` by hand", item.Number, wsRoot)
 		return
 	}
 	if _, err := kbworkspace.InitTree(kbworkspace.InitTreeInput{WorkspaceRoot: wsRoot}); err != nil {
@@ -13045,7 +13240,10 @@ func addStageRunUsage(total, next *StageRunResult) *StageRunResult {
 // deterministic runner, which waits for CI and merges or enqueues (#2504).
 // A fresh failed-ci-checks punt re-runs the skill while fewer than
 // pr.auto_fix_max_attempts sessions have run; every other outcome ends the
-// stage. Without a marker the skill's own result stands.
+// stage. A PR that is only behind its base is updated by the runner, which is
+// not a fix attempt; if it still ends behind, the stage fails with that reason
+// and not as an exhausted auto-fix (#4362). Without a marker the skill's own
+// result stands.
 func (s *Scheduler) runPRMergeSkillWithFixHandback(
 	ctx context.Context,
 	params StageRunParams,
@@ -13105,6 +13303,9 @@ func (s *Scheduler) runPRMergeSkillWithFixHandback(
 			return fail(total, refusal)
 		}
 		reason := runtime.StagePuntReason(state.StagePRMerge)
+		if pmstages.IsBehindPunt(reason) {
+			return fail(total, errors.New(reason))
+		}
 		if !strings.HasPrefix(reason, pmstages.ReasonFailedChecks) || attempt >= maxAttempts {
 			return fail(total, fmt.Errorf("auto-fix-exhausted: %s (after %d of %d fix attempts)", reason, attempt, maxAttempts))
 		}

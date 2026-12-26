@@ -79,7 +79,8 @@ conflict is refused rather than having its conflict markers committed (the
 #301 reasoning `RecoverUncommittedWork` records).
 
 What lands in the commit is `reclaim.ClassifyStatus`'s **blocking** set —
-deliverables plus TRACKED bookkeeping changes (#237/#332). The pipeline's own
+deliverables plus TRACKED bookkeeping changes (#237/#332), less the issue's
+knowledge files where those are tracked ([The knowledge commit](#the-knowledge-commit)). The pipeline's own
 UNTRACKED exhaust is unstaged after `git add -A` (never excluded via pathspec,
 which exits 1 on gitignored paths). The message is
 `stages.CommitMessage(snapshot)`: the same conventional-commit subject
@@ -92,6 +93,44 @@ CommitSHA / CommitReason`, a scheduler log line, `commit_owner` /
 `commit_made` / `commit_sha` / `commit_reason` on `nightgauge pr-stage create
 --json`. A refusal or a git failure is recorded and non-fatal — it never turns
 an empty PR into a crashed stage.
+
+## The knowledge commit
+
+In a repository that tracks its knowledge base (`!/knowledge/` in
+`.nightgauge/.gitignore`), the issue's knowledge files belong in its PR.
+`DeterministicPRCreateRunner.commitKnowledge` runs straight after the commit
+owner and commits every uncommitted file under
+`.nightgauge/knowledge/features/<N>-*/`, and no other path, as
+`docs(#N): record knowledge for issue #N`. The directory is found by issue
+number, never by title.
+
+It makes no commit when:
+
+- the run's own worktree does not track knowledge
+  (`nightgauge knowledge tracked`), whatever the main checkout answers;
+- the worktree holds no uncommitted knowledge file for the issue. A run in an
+  opted-in worktree writes its knowledge there
+  ([One knowledge base per run](KNOWLEDGE_BASE.md#overview)); files in the main
+  checkout are not picked up;
+- the branch has no commit ahead of its base, so knowledge alone never opens a
+  PR;
+- HEAD is not the issue's branch, or the files have merge conflicts;
+- gitleaks reports a finding in any of the files, or fails to run, or the
+  branch changes `.gitleaks.toml`, a file it extends by relative path, or
+  `.gitleaksignore`. One finding holds back
+  all of them. When gitleaks is not installed, the files are committed and the
+  log says they were not scanned.
+
+The work commit leaves these files out, and so do `feature-validate`'s commit and
+`feature-dev`'s checkpoint commit. The extension's budget-stop and guard-kill
+WIP commits and the recovery commit (`nightgauge worktree recover`) leave them
+out too, so a tracked knowledge file is not committed
+before its scan. The `pr-merge` auto-fix and review-fix commits leave out everything
+under `.nightgauge/knowledge`, so files a finding held back stay out of later fix
+commits too. A new PR's push carries the commit. When the PR is
+already open, the runner pushes the branch, also on a retry after an earlier
+push failed. No refusal or failure stops the stage. When files
+are waiting in an opted-in worktree, the log says why they were left.
 
 ## When the deterministic path runs
 
@@ -118,7 +157,8 @@ When the rule says "create," the runner:
 
 1. Calls `prClient.ListOpenPRsForBranch` for idempotency. If an open PR
    already exists for the branch, the runner returns `created` with
-   `reason=pr-already-exists` (no second push, no second create call).
+   `reason=pr-already-exists` (no second create call, and no push unless there
+   is a [knowledge commit](#the-knowledge-commit) to publish).
 2. Pushes the feature branch (`git push -u origin <branch>`). Before pushing
    it removes generated Codex steering from a committed `AGENTS.md` in one
    repair commit, so the pull request's tree never carries it (issue 1675). If the push is
@@ -268,20 +308,20 @@ Otherwise it splits the criterion at `, and` and `;` and gives each clause to
 the first rule that reads it. A clause no rule reads is skipped. The worst
 clause decides.
 
-| Rule         | Reads                                                                                                                                                                                                                                                                                                                                                                               | `met` when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| scope        | "no file other than `X`", "only `X` changes"                                                                                                                                                                                                                                                                                                                                        | every changed file is a named path, or under a named `dir/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| preservation | a preservation verb ("keeps", "remains", "stays", "still passes", "unchanged", "is not modified", "does not change") governing a code span that is not a path, with no heading (not when the clause asks for a removal or an absence, including a negated "no `X` remains" clause, or names a test `TestX`/`test_x` or a `go test -run` pattern, which keep the test and run rules) | every governed span is on the branch and no non-comment line the diff adds or removes contains it; unmet with `file:line` when one does, or when the span is nowhere on the branch. "Keep `X` and add `Y`" is judged on `Y` alone. When the stage's tests passed (feature-validate, else a clean feature-dev run) and no span is test-scoped, a test file's added lines, and its removed lines matched one for one by lines the same file re-adds the span on, do not count (`test_` and `test-` prefixed names are test files); the merged-diff judge stays strict. Comments are keyed on the file extension: in Markdown a `* ` bullet or `# ` heading is content |
-| unchanged    | "unchanged", "not modified"                                                                                                                                                                                                                                                                                                                                                         | a named path is not in the diff; for named headings, the diff deletes nothing and adds nothing under any heading not qualified by "existing"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| changelog    | "changelog" plus a `## …` heading, no path                                                                                                                                                                                                                                                                                                                                          | `CHANGELOG.md` is in the diff and an added line sits beneath the heading; unmet when `CHANGELOG.md` is not in the diff                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| removal      | a removal verb governing a code span, for example "`X` is removed", "Delete `X`", "`X` no longer exists", "`X` is no longer defined", or a negated subject "no `X` call remains" (also after "Ensure", "Verify that", "so that") (not when the prose says "covers", "passes", "asserts") plus `TestX`, `test_x`, or a bare `` `name` `` with no path or heading                     | the diff removes the definition (`Name*` is a prefix) and none remains on the branch, for every span the removal verb lists ("`A`, `B`, and `C` are deleted"); unmet with `file:line` while one remains; skipped when the diff never held one                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| absence      | "no longer contains/grants/allows/admits/permits/carries/lists/declares/defines", "does not contain/grant/allow/admit/permit", "returns no match" plus code spans                                                                                                                                                                                                                   | every span after the negative phrase is absent from each named file on the branch (a span before it, such as `tools:`, is the subject; with none after, every span); a deleted file holds nothing; with no path, a `git grep` span finds no match; unmet with `file:line` while one remains                                                                                                                                                                                                                                                                                                                                                                         |
-| run          | `go test -run 'P'` (quoted or not)                                                                                                                                                                                                                                                                                                                                                  | `P`'s top-level element matches a Go test defined on the branch and the test run passed; a name also given outside `-run` uses the test rule instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| test         | `TestX`, `test_x`, `` `it("…")` ``                                                                                                                                                                                                                                                                                                                                                  | the test is defined on the branch and the stage's test run passed (feature-validate, else a clean feature-dev run); evidence cites the test and `file:line`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| section      | a diffed path plus backticked `## …` headings                                                                                                                                                                                                                                                                                                                                       | an added line in that file sits beneath the headings and carries the clause's code spans and `#NNN` refs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| token/file   | code spans and `#NNN` refs                                                                                                                                                                                                                                                                                                                                                          | every one appears in the added lines or the post-change file (of the named diffed file, when one is named), and at least one is in the added lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Rule         | Reads                                                                                                                                                                                                                                                                                                                                                                               | `met` when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| scope        | "no file other than `X`", "only `X` changes"                                                                                                                                                                                                                                                                                                                                        | every changed file is a named path, or under a named `dir/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| preservation | a preservation verb ("keeps", "remains", "stays", "still passes", "unchanged", "is not modified", "does not change") governing a code span that is not a path, with no heading (not when the clause asks for a removal or an absence, including a negated "no `X` remains" clause, or names a test `TestX`/`test_x` or a `go test -run` pattern, which keep the test and run rules) | every governed span is on the branch and no non-comment line the diff adds or removes contains it; unmet with `file:line` when one does, or when the span is nowhere on the branch. "Keep `X` and add `Y`" is judged on `Y` alone. When the stage's tests passed (feature-validate, else a clean feature-dev run) and no span is test-scoped, a test file's added lines, and its removed lines matched one for one by lines the same file re-adds the span on, do not count (`test_` and `test-` prefixed names are test files); the merged-diff judge stays strict. Comments are keyed on the file extension: in Markdown a `* ` bullet or `# ` heading is content. A `.md` line that mentions the span does not count when the span is also outside `.md` files, unless the criterion names a `.md` file, a glob in the clause matches a changed one, or the clause is about documentation ("docs", "changelog", "spec") (#4346); "as the spec requires" and "documented behaviour" do not make it so, and `foo()` is not found in `foobar` (#4357). A command-and-flag span follows the kept-text rule below instead, and "`X` is unchanged" for a Go symbol the definition rule below (#4416) |
+| unchanged    | "unchanged", "not modified" (not inside double quotation marks, which is quoted text, #4346)                                                                                                                                                                                                                                                                                        | a named path is not in the diff; for named headings, the diff deletes nothing and adds nothing under any heading not qualified by "existing"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| changelog    | "changelog" plus a `## …` heading, no path                                                                                                                                                                                                                                                                                                                                          | `CHANGELOG.md` is in the diff and an added line sits beneath the heading; unmet when `CHANGELOG.md` is not in the diff                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| removal      | a removal verb governing a code span, for example "`X` is removed", "Delete `X`", "`X` no longer exists", "`X` is no longer defined", or a negated subject "no `X` call remains" (also after "Ensure", "Verify that", "so that") (not when the prose says "covers", "passes", "asserts") plus `TestX`, `test_x`, or a bare `` `name` `` with no path or heading                     | the diff removes the definition (`Name*` is a prefix) and none remains on the branch, for every span the removal verb lists ("`A`, `B`, and `C` are deleted"); unmet with `file:line` while one remains; skipped when the diff never held one                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| absence      | "no longer contains/grants/allows/admits/permits/carries/lists/declares/defines", "does not contain/grant/allow/admit/permit", "returns no match" plus code spans                                                                                                                                                                                                                   | every span after the negative phrase is absent from each named file on the branch (a span before it, such as `tools:`, is the subject; with none after, every span); a deleted file holds nothing; with no path, a `git grep` span finds no match; unmet with `file:line` while one remains                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| run          | `go test -run 'P'` (quoted or not)                                                                                                                                                                                                                                                                                                                                                  | `P`'s top-level element matches a Go test defined on the branch and the test run passed; a name also given outside `-run` uses the test rule instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| test         | `TestX`, `test_x`, `` `it("…")` ``                                                                                                                                                                                                                                                                                                                                                  | the test is defined on the branch and the stage's test run passed (feature-validate, else a clean feature-dev run); evidence cites the test and `file:line`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| section      | a diffed path plus backticked `## …` headings                                                                                                                                                                                                                                                                                                                                       | an added line in that file sits beneath the headings and carries the clause's code spans and `#NNN` refs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| token/file   | code spans and `#NNN` refs                                                                                                                                                                                                                                                                                                                                                          | every one appears in the added lines or the post-change file (of the named diffed file, when one is named), and at least one is in the added lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-The preservation row has one narrower reading, for a clause that keeps a span's
+The preservation row has a narrower reading for a clause that keeps a span's
 tests (#3501). Its governing rule: **the test scope may turn a strict `unmet`
 into `met` only when the span's tests are the one thing the clause preserves.
 Whenever that is not certain, the clause keeps today's strict verdict.** The
@@ -358,9 +398,114 @@ Three rules bound that judgement:
    `met` when none is touched. An `unmet` from another verdict, such as a
    failing test run, still outranks that `met`.
 
+"`X` is unchanged" for a Go symbol is judged on its definition (#4416). The clause
+must open with a whole sentence of that wording: one or more backticked Go names,
+then "is", "remains" or "stays" with "unchanged", "untouched", "unmodified",
+"intact" or "not modified/changed/touched/edited". "The", "both", "existing", a
+kind noun ("pattern", "function"), "definition of" and "in `path`" may be added; a
+named path limits which definition counts. The reading is ruled out when any part of
+the criterion speaks of uses ("its callers", "no call site") or a later sentence of the
+clause names the symbol again. The definitions at the diff's base and on the branch are parsed
+and compared:
+
+- `met` when every definition is byte-identical, a doc comment aside, and the diff
+  changes no other place that binds or sets the name (an assignment, a local
+  declaration, a field, `&X`). Changed Go lines then only use the symbol. A changed
+  line in another language still counts.
+- A `//go:` directive above a definition, such as `//go:embed`, is part of it. A
+  constant that omits its value is defined by the expression it repeats, and one
+  whose expression uses `iota` also by its place in the group.
+- `unmet` when no definition of the name survives, comments and layout aside, also
+  when the edited line does not hold the name.
+- Otherwise the strict line check decides: a merged diff, a file that cannot be read
+  or parsed, no Go definition, or other wording ("keeps `X`", "calls to `X` are
+  unchanged", "the behaviour of `X` is unchanged").
+
 A missing token is `unmet` only when the clause names a diffed file. With no
 diffed file named, the clause is skipped, because it may be about something
 the diff does not hold.
+
+A span made of one command word and one or more flags (`unzip -d`) is also
+matched with arguments in between (#3901): `unzip -o /tmp/a.zip -d dir` holds
+it, because the command word and, later on the same line, each flag appear as
+separate words, in any flag order. A flag written with a value counts
+(`--depth=1` holds `git --depth`). A `|`, `;` or `&&` ends the command, so
+`unzip a.zip && tar -d x` does not hold it. The rule reads words, not shell
+syntax: a comment that holds the words counts. A separator inside a quoted
+argument does not end the command, so `unzip "$(ls | head -1)" -d dir` holds
+`unzip -d` (#4346). For a presence check the rule is tried only after
+the literal match fails. A span with two command words (`git grep -l`) is always
+matched literally.
+
+Removal and kept-text criteria use the same rule (#4357):
+
+- **Removal** ("no longer contains", "no longer runs", "is removed from"): a line
+  of a named file that holds the span, literally or with arguments in between, is
+  `unmet` with its `file:line`. "No longer runs" (also "uses", "calls", "invokes",
+  "executes", and "is no longer using") and "is removed from" are `met` only when no such line is left and
+  the diff removed one. They get no verdict when the diff removed none, when a file
+  cannot be read, or when the clause also names another span or asks for anything
+  besides the removal ("and exits 1"). The merged-diff judge searches for "is removed" the same way.
+- **"No longer uses" any other span** (`git add -A`, with the same verbs, joined or
+  in the "using" form): `unmet` with its `file:line` while a file the phrase speaks
+  about still holds the span as written (`foo()` is not found in `foo(x)`, nor `sed`
+  in `used`). Otherwise there is no verdict, so the feature-validate verdict stands.
+  It is never `met`, and what the diff adds never decides it. The rule runs before
+  every other rule except the one for the PR's own description. The files are those
+  the clause opens with ("`a.sh` logs `Y` and no longer uses `X`"), else those in
+  "in `a.sh`" after the span, not "and calls `b.sh` instead". A clause with a
+  heading is judged on the lines under it, unless a verb such as "adds" takes the
+  heading as its object. These get no verdict even while the span
+  is held (#4431): a list that also names a command and its flags, a glob with no
+  file beside it, a clause that names no file, an unclear subject ("`a.sh` exits 1
+  and the stage no longer uses `X`"), a file that reports it ("`a.md` says the stage
+  no longer uses `X`"), an adverb before the verb ("no longer directly
+  calls `X`"), "the output of `X`", a preposition before the span ("a command that
+  stages everything (`X`)"), text that may name the replacement ("temp files, only `X`"),
+  and words after an article that may be a second action ("no longer runs the check and
+  logs `X`"). A clause that names a test is
+  judged on that test.
+- **A code span after the words "no longer"**: the clause is not passed to the
+  presence rules (glob, section and token/file). When no earlier rule, such as the
+  changelog rule, decides it, there is no verdict, so the feature-validate verdict
+  stands ("no longer runs twice and logs `X`"). The words match outside code spans, in any letter case, across any
+  whitespace, and with `*` or `_` marks around or between them (#4431).
+- **Kept text** ("keeps `unzip -d`"): `unmet` when the diff removes the last line
+  that holds the span, `met` when one is left and the diff changed none, and no
+  verdict when it changed one and another is left. Changed comment lines do not
+  count as a change. The named files are searched, else the tree outside Markdown;
+  a span held only in Markdown, a clause with a glob, and a clause that names no
+  file and whose span the tree never held get no verdict. "Keeps
+  `unzip -d` and adds `Y`" is `unmet` when either is missing. A clause about what a command does
+  ("`tsc --noEmit` stays clean") is not kept text.
+
+A span directly after "instead of" or "rather than", or after a "not" that
+contrasts it with the span before, is not required once neither the scope nor the
+rest of the diff holds it. One still held is never evidence for `met`: held literally it gives no verdict,
+held only with arguments in between it is `unmet`. A negated command-and-flag
+span in wording the removal rule does not read ("does not run `unzip -d`") is
+treated the same way: while it is still held the clause is not `met`, and once
+it is gone the diff need not add it, so the clause gets no verdict.
+
+Spans in a double-quoted sentence with a preservation
+verb ("corrects the sentence "The `X` field is unchanged"") are quoted text: they
+are neither preserved nor required, and the clause is not `met` from them (#4357).
+
+In a presence check, a span that a negative word (such as "no", "not", "never",
+"without", "stops", "instead of") may govern is matched only literally. A negative word does not govern
+the span when it (#4346):
+
+- comes after the span as "without", "instead of", "rather than", "free of" or
+  "with no", or as "not" directly before another code span: "runs `unzip -d`
+  without prompting";
+- is "not", "never" or "cannot" opening a second action: "runs `unzip -d` and
+  does not prompt", but not when the span is the subject ("`unzip -d` is
+  deprecated and does not run");
+- is cut off from the span by a sentence end, or, before the span, by "but" or a
+  closed parenthesis.
+
+Any other wording, and one that may refer back to the span ("It is not used"),
+counts as negated.
 
 A `name: value` span on a Go file is also matched as a composite-literal
 field (#3424): it is met when an added line sets field `name` to `value`,
@@ -370,17 +515,19 @@ the elided element types of slice, array and map literals, and named types
 declared in the same file resolve. When a positional literal on an added line
 has a type declared elsewhere, or the file cannot be read or parsed, the span
 is `❔ not verifiable`, never `❌ unmet`. A resolved field set to another value
-stays unmet. A YAML file keeps its key-path rule. Any other file (Markdown,
-JSON, TypeScript) is matched as text and carries no field order, so a span
-only such files could answer is `❔ not verifiable` when the text is absent,
-never `❌ unmet`. Only the files the criterion names decide this: an
-unrelated changed Go file never turns it into `❌ unmet`, and a file the diff
-deletes counts as deciding, since it cannot set the field. A field span is a Go
-identifier, a colon, whitespace, then a value: a span containing `://` or a
-colon with no whitespace after it (`https://x.io/a`, `localhost:8080`) is no
-field span and keeps the text-match verdict, so a missing one stays unmet. A
-span the Go matcher does not read as one literal value (`On: a:b`) is judged
-in a named Go file by its text.
+stays unmet. A YAML file keeps its key-path rule: a dotted key
+(`pr.ci_check_timeout: 3600`) is resolved as nested mapping keys, the first at
+any depth and each later one directly under it, and a key that itself contains
+dots still matches (#4340). Any other file (Markdown, JSON, TypeScript) is
+matched as text and carries no field order, so a span only such files could
+answer is `❔ not verifiable` when the text is absent, never `❌ unmet`. Only the
+files the criterion names decide this: an unrelated changed Go file never turns
+it into `❌ unmet`, and a file the diff deletes counts as deciding, since it
+cannot set the field. A field span is a Go identifier, a colon, whitespace,
+then a value: a span containing `://` or a colon with no whitespace after it
+(`https://x.io/a`, `localhost:8080`) is no field span and keeps the text-match
+verdict, so a missing one stays unmet. A span the Go matcher does not read as
+one literal value (`On: a:b`) is judged in a named Go file by its text.
 
 A criterion naming a CI check (`` `integration-tests` passes ``) cannot be
 decided here, because the check runs only once the PR exists. pr-merge judges
@@ -425,8 +572,9 @@ for the issue, the hook skips the close, the Done sync, the epic rollup, the
 survival record and the validation marker (`reason: partial_delivery`). It
 joins the issue's criteria (checkboxes, plus numbered and plain items under an
 `Acceptance criteria` heading, except items after a prose lead-in such as
-`Closed file list:` that follows a criterion, and anything inside a `<details>`
-archive) with the PR's verdicts: it ticks each issue
+`Closed file list:` that follows a criterion, or a line ending in `:` that
+precedes the first one in a heading block holding a checkbox, and anything
+inside a `<details>` archive) with the PR's verdicts: it ticks each issue
 checkbox the PR reported `✅ met`, keeps every criterion the PR left open even
 if ticked, and comments the remainder on the issue. The row returns to Ready,
 unless every remaining criterion is not verifiable or reserved to the

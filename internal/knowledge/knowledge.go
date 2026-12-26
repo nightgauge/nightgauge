@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/issueslug"
 	"github.com/nightgauge/nightgauge/internal/knowledge/okf"
 	"github.com/nightgauge/nightgauge/internal/knowledge/telemetry"
@@ -167,6 +168,9 @@ type ScaffoldResult struct {
 // Scaffold creates the knowledge directory and template files for an issue.
 // Idempotent — safe to call multiple times; returns Skipped=true on repeat calls.
 //
+// The issue number identifies the directory: one that exists under features/ or
+// epics/ is reused, whatever its slug, so a retitled issue keeps one directory.
+//
 // Templates match the TypeScript generatePRD / generateDecisionsTemplate output
 // verbatim so both layers produce identical files.
 //
@@ -177,9 +181,14 @@ func Scaffold(workspaceRoot string, issueNumber int, title string, acceptanceCri
 	if len(eventWriter) > 0 {
 		w = eventWriter[0]
 	}
-	slug := issueslug.Of(title)
-	dirName := fmt.Sprintf("%d-%s", issueNumber, slug)
-	knowledgePath := filepath.Join(workspaceRoot, ".nightgauge", "knowledge", "features", dirName)
+	knowledgePath, err := findIssueDir(workspaceRoot, issueNumber)
+	if err != nil {
+		return ScaffoldResult{}, fmt.Errorf("look up knowledge directory: %w", err)
+	}
+	if knowledgePath == "" {
+		dirName := fmt.Sprintf("%d-%s", issueNumber, issueslug.Of(title))
+		knowledgePath = filepath.Join(workspaceRoot, knowledgeRel, issueCategories[0], dirName)
+	}
 
 	// Idempotent: detect existing directory before creating.
 	_, statErr := os.Stat(knowledgePath)
@@ -1065,6 +1074,23 @@ type workspaceRepo struct {
 // workspaceConfig is the minimal subset of .vscode/nightgauge-workspace.yaml.
 type workspaceConfig struct {
 	Repositories []workspaceRepo `json:"repositories"`
+}
+
+// SharedRoot is the checkout that siblings and workspace-level entries are
+// found from when the knowledge base is read at root (#4276): the main checkout
+// when root is a linked worktree, because the workspace manifest's relative
+// paths, and files git does not track, exist only there. Any other root, such as
+// a plain directory or a subdirectory of a repository, is returned unchanged.
+func SharedRoot(root string) string {
+	// Only a linked worktree, a submodule or a separate git dir has a .git file,
+	// so the usual case costs no git process.
+	if info, err := os.Lstat(filepath.Join(root, ".git")); err != nil || !info.Mode().IsRegular() {
+		return root
+	}
+	if main := config.MainCheckoutRoot(root); main != "" {
+		return main
+	}
+	return root
 }
 
 // ScanCrossRepoKnowledge reads .vscode/nightgauge-workspace.yaml from

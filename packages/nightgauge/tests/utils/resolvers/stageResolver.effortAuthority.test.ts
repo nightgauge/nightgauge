@@ -30,16 +30,15 @@ import {
 const LOCAL_MODEL = "qwen3-coder:32b";
 
 describe("effort axis — the registry declares it (#336)", () => {
-  it("haiku declares an EMPTY effort axis, not a set of levels", () => {
+  it("Haiku 4.5 declares an EMPTY effort axis, not a set of levels", () => {
     // The load-bearing data assertion. `[]` is a positive declaration ("this
     // model has no effort axis"), distinct from the field being absent.
-    const haiku = getModelDescriptor("haiku");
-    expect(haiku?.id).toBe("claude-haiku-4-5-20251001");
+    const haiku = getModelDescriptor("claude-haiku-4-5-20251001");
     expect(haiku?.supported_efforts).toEqual([]);
   });
 
   it("the effort-bearing bands declare non-empty ladders", () => {
-    for (const band of ["sonnet", "opus", "fable"] as const) {
+    for (const band of ["haiku", "sonnet", "opus", "fable"] as const) {
       expect(supportedEffortsFor(band)?.length).toBeGreaterThan(0);
     }
   });
@@ -58,21 +57,20 @@ describe("effort axis — the registry declares it (#336)", () => {
 });
 
 describe("modelSupportsEffort — emission gate, fails CLOSED (#336)", () => {
-  // Behavior preservation: every member of the deleted EFFORT_SUPPORTING_MODELS
-  // set, plus the band it deliberately excluded, must decide exactly as before.
+  // Every live band takes an effort since Haiku 5.5; Haiku 4.5 does not.
   it.each([
     ["sonnet", true],
     ["opus", true],
     ["fable", true],
-    ["haiku", false],
-  ] as const)("%s -> %s (same decision the band set made)", (band, expected) => {
+    ["haiku", true],
+    ["claude-haiku-4-5-20251001", false],
+  ] as const)("%s -> %s", (band, expected) => {
     expect(modelSupportsEffort(band)).toBe(expected);
   });
 
-  it("suppresses --effort for haiku because the REGISTRY says so", () => {
+  it("suppresses --effort for Haiku 4.5 because the REGISTRY says so", () => {
     // This is the test that fails on a tree where the gate is registry-routed
-    // but haiku still declares ["low","medium","high"].
-    expect(modelSupportsEffort("haiku")).toBe(false);
+    // but Haiku 4.5 declares ["low","medium","high"].
     expect(modelSupportsEffort("claude-haiku-4-5-20251001")).toBe(false);
   });
 
@@ -89,7 +87,11 @@ describe("assertEffortSupported — level validation, fails OPEN (#336)", () => 
     // Opposite fail direction from the emission gate, on the same input: a
     // stage must never be blocked because the metadata is missing or empty.
     expect(() =>
-      assertEffortSupported("max", "claude-haiku-4-5-20251001", supportedEffortsFor("haiku"))
+      assertEffortSupported(
+        "max",
+        "claude-haiku-4-5-20251001",
+        supportedEffortsFor("claude-haiku-4-5-20251001")
+      )
     ).not.toThrow();
   });
 

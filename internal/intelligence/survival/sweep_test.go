@@ -3,6 +3,7 @@ package survival
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -159,5 +160,59 @@ func TestSweep_BreakageFinalizesBroke(t *testing.T) {
 	}
 	if res.ByVerdict[Broke] != 1 {
 		t.Errorf("expected 1 broke verdict, got %v", res.ByVerdict)
+	}
+}
+
+// TestSweep_UnresolvableFinalizesTransientStaysPending is #4065: a merge commit
+// that is gone for good must not be retried forever, and a failure a retry can
+// clear must not be finalized.
+func TestSweep_UnresolvableFinalizesTransientStaysPending(t *testing.T) {
+	const gone = "1111111111222222222233333333334444444444"
+	s := newTestStore(t)
+	seedPending(t, s, gone, testMergedAt)
+	seedPending(t, s, "transient", testMergedAt)
+	det := &mockDetector{
+		obs: map[string]Observation{
+			gone: {CommitUnresolvable: true, UnresolvableDetail: "merge commit " + gone + " is gone"},
+		},
+		errOn: "transient",
+	}
+	now := mergedAtTime(t).Add(8 * 24 * time.Hour)
+
+	res, err := Sweep(context.Background(), s, det, now, 7)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if res.Finalized != 1 || res.Errors != 1 || res.ByVerdict[Unobserved] != 1 {
+		t.Errorf("finalized=%d errors=%d byVerdict=%v, want 1/1/1 unobserved", res.Finalized, res.Errors, res.ByVerdict)
+	}
+
+	recs, err := s.Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var stored Record
+	for _, r := range recs {
+		if r.MergeCommitSHA == gone {
+			stored = r // the last line for a SHA is its state
+		}
+	}
+	if stored.Verdict != Unobserved || !strings.Contains(stored.EvidenceDetail, gone) {
+		t.Errorf("stored record = %+v, want unobserved naming %s", stored, gone)
+	}
+	pend, err := s.Pending()
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if len(pend) != 1 || pend[0].MergeCommitSHA != "transient" {
+		t.Errorf("pending = %+v, want only the transient record", pend)
+	}
+
+	det.calls = nil
+	if _, err := Sweep(context.Background(), s, det, now, 7); err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	if len(det.calls) != 1 || det.calls[0] != "transient" {
+		t.Errorf("second sweep observed %v, want only the transient record", det.calls)
 	}
 }

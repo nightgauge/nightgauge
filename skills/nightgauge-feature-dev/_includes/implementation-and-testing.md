@@ -46,6 +46,8 @@ if [ -f "$CHECKPOINT_SIGNAL" ]; then
   BRANCH=$(git branch --show-current)
   COST=$(jq -r '.current_cost_usd // "unknown"' "$CHECKPOINT_SIGNAL" 2>/dev/null || echo "unknown")
   git add -A
+  # Knowledge files are pr-create's to commit, after its secret scan (#4276).
+  git reset -q -- ':(top,glob).nightgauge/knowledge/features/'"${ISSUE_NUMBER}"'-*/**'
   git commit -m "chore(#${ISSUE_NUMBER}): WIP checkpoint — feature-dev in progress ($COST)" 2>/dev/null || \
     echo "Nothing to checkpoint (worktree clean) — continuing."
   git push origin "$BRANCH" 2>/dev/null || \

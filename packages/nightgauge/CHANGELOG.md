@@ -9,13 +9,77 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Every request the extension sends directly to the platform now carries its
+  version in `X-Nightgauge-Client-Version` and `vscode` in
+  `X-Nightgauge-Client-Kind` (#4329, #4330).
+- When a stored provider key's scope is set to `ask`, the Action Center shows a
+  card to choose the funding source once the plan limit is reached or the key is
+  spent. A run that reaches a held stage is shown as deferred, not failed
+  (#4245).
+- While a stored provider key keeps some repositories running through a plan
+  limit, the status bar shows autonomous mode as running instead of in cooldown,
+  and the start prompt names those repositories (#4387).
+
 ### Fixed
 
-- The VS Code extension no longer sends a merge-queue removal into conflict
-  recovery when only a quoted check, job or step name mentions a merge
-  conflict. It now reads the refusal head, as the Go classifier does (#4296).
+- Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
+  longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
+  (#4325).
+- A stage whose adapter is set in `pipeline.stage_adapters` now asks for the stored
+  provider key with that adapter instead of the global one, so a Claude stage in a Codex
+  workspace no longer runs on an exhausted plan (#4427).
+- The Action Center card that asks for a funding source now appears as soon as the plan
+  limit pauses autonomous mode, also when nothing is running, and names the paused
+  repositories (#4425).
+- **A stopped stage's work-in-progress commit no longer includes the issue's knowledge
+  files.** In a repository that tracks its knowledge base, a budget stop committed and
+  pushed them before `pr-create` had scanned them for secrets. They now stay uncommitted in the
+  worktree, also when a guard kills a stage (#4423).
+- In a repository that tracks its knowledge base (`!/knowledge/` in
+  `.nightgauge/.gitignore`), stages now read and write the knowledge base in the
+  run's worktree, so it reaches the issue's pull request. It used to stay untracked
+  in the main checkout (#4276).
+- In such a repository, a knowledge draft written before an issue is picked up now moves
+  from the main checkout into the run's worktree, so the run starts from it and it
+  reaches the pull request. A copy is kept for retries (#4393).
+- **The Claude usage meter no longer drops to 0% when nothing was reset.** A
+  `rate_limit_event` without a percentage was stored as 0% over the known one. It now
+  leaves the stored percentage alone, and rate-limit messages omit a percentage that
+  the event did not carry (#4398).
+- The architecture-approval check before development now reads the issue's
+  `decisions.md`, which it never found before. Trade-off signals recorded there
+  count, so a run that used to go on can now stop and wait for approval (#4390).
+- Resuming a run whose earlier base refresh was killed partway no longer goes on
+  without your uncommitted edits. The issue is parked with a message that says
+  where the edits are and how to recover them (#4382).
+- Resuming a run while another git process briefly holds the worktree's index
+  lock no longer stops it with a merge conflict. The base refresh waits up to 10
+  seconds, then is skipped with a message naming the lock file. It no longer leaves a
+  merge in progress. If the lock kept uncommitted edits from being fully set aside
+  or put back, or an earlier run left a merge unresolved, the issue is parked
+  instead. Refreshing a branch with commits now needs git 2.38 or later, and commit
+  hooks no longer run for that merge (#4345).
+- A green pull request that only fell behind its base is now updated and merged
+  without a model session, up to three updates per run. When the base keeps
+  moving, the stage says that instead of `auto-fix-exhausted` (#4362).
+- A pull request that is already behind when `pr-merge` starts is no longer
+  rebased onto `main` and force-pushed (#4362).
+- After a run goes back to an earlier stage, the stages it will repeat no longer
+  show as complete or running while they wait. A stage that failed still shows
+  as failed (#2844).
+- A stage that the extension retries after an API error no longer counts the
+  retry's cost twice against a stored provider key's budget. Each attempt now
+  books only its own cost (#4239).
 
 ## [0.8.14] - 2026-12-21
+
+### Added
+
+- Costs, efforts and skill guidance now match the models the Claude CLI runs:
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. `excluded_models` also covers
+  the models that replace a listed one (#4315).
 
 ### Changed
 
@@ -38,6 +102,15 @@ and this project adheres to
   When the branch has no commits of its own, the base refresh stashes the
   overlapping uncommitted work (find it with `git stash list`), logs the stash
   and the paths, and the run continues (#3669).
+- **An OpenCode stage can authenticate with the credentials the operator's
+  config references.** The extension no longer strips them before the run
+  config exists; `nightgauge opencode config` decides which credentials the
+  `opencode` child keeps (#3416).
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
 
 ## [0.8.13] - 2026-12-16
 

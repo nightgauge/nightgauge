@@ -1,7 +1,10 @@
 package tokens
 
 import (
+	"math"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/models"
 )
 
 func TestBudget_Record(t *testing.T) {
@@ -322,6 +325,100 @@ func TestCalculateCostForOpenCodeUnstamped(t *testing.T) {
 		cost, stamped := CalculateCostFor("opencode", model, counts)
 		if stamped || cost != 0 {
 			t.Errorf("CalculateCostFor(opencode, %q) = (%v, %v), want (0, false)", model, cost, stamped)
+		}
+	}
+}
+
+// Prompt-length tier (#4403). The SDK tests pin the same figures
+// (modelRegistry.test.ts).
+var (
+	atPromptThreshold   = TokenCounts{Input: 1_000, Output: 2_000, CacheRead: 90_000, CacheCreation5m: 5_000, CacheCreation1h: 4_000}
+	overPromptThreshold = TokenCounts{Input: 1_001, Output: 2_000, CacheRead: 90_000, CacheCreation5m: 5_000, CacheCreation1h: 4_000}
+	bothPromptCounts    = TokenCounts{Input: 2_001, Output: 4_000, CacheRead: 180_000, CacheCreation5m: 10_000, CacheCreation1h: 8_000}
+	longOutputCounts    = TokenCounts{Input: 100_000, Output: 50_000}
+)
+
+func TestCalculateRequestsCostFor(t *testing.T) {
+	const haiku = "claude-haiku-5-5"
+	for _, tc := range []struct {
+		name, adapter, model string
+		requests             []TokenCounts
+		want                 float64
+		stamped              bool
+	}{
+		{"at the threshold", "", haiku, []TokenCounts{atPromptThreshold}, 0.003425, true},
+		{"over the threshold", "", haiku, []TokenCounts{overPromptThreshold}, 0.0171255, true},
+		{"mixed", "claude-headless", haiku, []TokenCounts{atPromptThreshold, overPromptThreshold}, 0.0205505, true},
+		{"short requests", "", haiku, []TokenCounts{atPromptThreshold, atPromptThreshold}, 0.00685, true},
+		{"output is not prompt", "", haiku, []TokenCounts{longOutputCounts}, 0.035, true},
+		{"no requests", "", haiku, nil, 0, true},
+		{"opencode", "opencode", "anthropic/" + haiku, []TokenCounts{overPromptThreshold}, 0.0171255, true},
+		{"local", "opencode", "lmstudio/some-model", []TokenCounts{overPromptThreshold}, 0, true},
+		{"unknown model", "", "no-such-model", []TokenCounts{overPromptThreshold}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, stamped := CalculateRequestsCostFor(tc.adapter, tc.model, tc.requests)
+			if math.Abs(got-tc.want) > 1e-12 || stamped != tc.stamped {
+				t.Errorf("got (%v, %v), want (%v, %v)", got, stamped, tc.want, tc.stamped)
+			}
+		})
+	}
+}
+
+func TestIsAggregateCostFloorFor(t *testing.T) {
+	const haiku = "claude-haiku-5-5"
+	for _, tc := range []struct {
+		name, adapter, model string
+		counts               TokenCounts
+		want                 bool
+	}{
+		{"at the threshold", "", haiku, atPromptThreshold, false},
+		{"over the threshold", "", haiku, overPromptThreshold, true},
+		{"sum over the threshold", "", haiku, bothPromptCounts, true},
+		{"output is not prompt", "", haiku, longOutputCounts, false},
+		{"model without a tier", "", "claude-sonnet-5", overPromptThreshold, false},
+		{"unknown model", "", "no-such-model", overPromptThreshold, false},
+		{"haiku band served by grok", "grok", "haiku", overPromptThreshold, false},
+		{"opencode", "opencode", "anthropic/" + haiku, overPromptThreshold, true},
+		{"local", "opencode", "lmstudio/some-model", overPromptThreshold, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsAggregateCostFloorFor(tc.adapter, tc.model, tc.counts); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAggregatePricingStaysOnTheBaseCard(t *testing.T) {
+	for _, tc := range []struct {
+		counts TokenCounts
+		want   float64
+	}{{overPromptThreshold, 0.0034251}, {bothPromptCounts, 0.0068501}} {
+		if got := CalculateCost("claude-haiku-5-5", tc.counts); math.Abs(got-tc.want) > 1e-12 {
+			t.Errorf("haiku: got %v, want %v", got, tc.want)
+		}
+	}
+	pool := func(tokens int, r *float64) float64 {
+		if r == nil {
+			return 0
+		}
+		return float64(tokens) * *r
+	}
+	c := bothPromptCounts
+	for _, m := range models.All() {
+		want := (float64(c.Input)*m.Rates.Input + float64(c.Output)*m.Rates.Output +
+			pool(c.CacheRead, m.Rates.CacheRead) +
+			pool(c.CacheCreation5m, m.Rates.CacheCreation5m) +
+			pool(c.CacheCreation1h, m.Rates.CacheCreation1h)) / 1_000_000
+		if got := CalculateCost(m.ID, c); math.Abs(got-want) > 1e-12 {
+			t.Errorf("CalculateCost(%s) = %v, want %v", m.ID, got, want)
+		}
+		if m.Provider != "anthropic" {
+			continue
+		}
+		if got, ok := CalculateCostFor("claude-headless", m.ID, c); !ok || math.Abs(got-want) > 1e-12 {
+			t.Errorf("CalculateCostFor(%s) = (%v, %v), want %v", m.ID, got, ok, want)
 		}
 	}
 }

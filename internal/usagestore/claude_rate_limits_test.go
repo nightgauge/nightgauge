@@ -320,3 +320,120 @@ func TestRateLimitsRefusesASymlinkedUsageDir(t *testing.T) {
 		t.Errorf("Readings followed a symlinked store file: %+v", got)
 	}
 }
+
+func TestAtLimit(t *testing.T) {
+	at := now()
+	future, past := at.Add(time.Hour).Unix(), at.Add(-time.Hour).Unix()
+	for _, tc := range []struct {
+		name string
+		r    Reading
+		want bool
+	}{
+		{"limited status", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "limited", Utilization: 40, ResetsAt: future}, true},
+		{"rejected without utilization", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "rejected", ResetsAt: future}, true},
+		{"rejected seven_day", Reading{RateLimitType: "seven_day", ObservedAt: at, Status: "rejected", ResetsAt: future}, true},
+		{"rejected model-scoped bucket", Reading{RateLimitType: "seven_day_overage_included", ObservedAt: at, Status: "rejected", ResetsAt: future}, false},
+		{"rejected, reset passed", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "rejected", ResetsAt: past}, false},
+		{"utilization at 100", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "unknown", Utilization: 100, ResetsAt: future}, true},
+		{"utilization above 100", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "allowed", Utilization: 104, ResetsAt: future}, true},
+		{"below the limit", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "allowed_warning", Utilization: 99.9, ResetsAt: future}, false},
+		{"reset passed", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "limited", Utilization: 100, ResetsAt: past}, false},
+		{"reset now", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "limited", Utilization: 100, ResetsAt: at.Unix()}, false},
+		{"no reset time", Reading{RateLimitType: "five_hour", ObservedAt: at, Status: "limited", Utilization: 100, ResetsAt: 0}, false},
+	} {
+		if got := AtLimit(tc.r, at); got != tc.want {
+			t.Errorf("%s: AtLimit = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A reset later than one bucket window after the reading was observed is
+// malformed, and must not open a plan episode.
+func TestAtLimitBoundsTheResetByTheBucketWindow(t *testing.T) {
+	at := now()
+	const day = 24 * time.Hour
+	yearsOut := at.Add(3 * 365 * day)
+	for _, tc := range []struct {
+		name     string
+		bucket   string
+		observed time.Time
+		resets   time.Time
+		now      time.Time
+		want     bool
+	}{
+		{"five_hour at the bound", "five_hour", at, at.Add(6 * time.Hour), at, true},
+		{"five_hour past the bound", "five_hour", at, at.Add(6*time.Hour + time.Second), at, false},
+		{"daily at the bound", "daily", at, at.Add(day + time.Hour), at, true},
+		{"daily past the bound", "daily", at, at.Add(day + time.Hour + time.Second), at, false},
+		{"seven_day six days out", "seven_day", at, at.Add(6 * day), at, true},
+		{"seven_day past the bound", "seven_day", at, at.Add(7*day + time.Hour + time.Second), at, false},
+		{"unknown bucket at the bound", "new_bucket", at, at.Add(7*day + time.Hour), at, true},
+		{"unknown bucket past the bound", "new_bucket", at, at.Add(7*day + time.Hour + time.Second), at, false},
+		{"years out", "seven_day", at, yearsOut, at, false},
+		{"years out, an hour before it", "seven_day", at, yearsOut, yearsOut.Add(-time.Hour), false},
+		{"observed at the skew bound", "five_hour", at.Add(time.Hour), at.Add(2 * time.Hour), at, true},
+		{"observed past the skew bound", "five_hour", at.Add(time.Hour + time.Second), at.Add(2 * time.Hour), at, false},
+		{"never observed", "five_hour", time.Time{}, at.Add(time.Hour), at, false},
+	} {
+		r := reading(tc.bucket, 100, tc.resets.Unix(), tc.observed)
+		if got := AtLimit(r, tc.now); got != tc.want {
+			t.Errorf("%s: AtLimit = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLimitedBucketsIgnoresAFarFutureReset(t *testing.T) {
+	at := now()
+	store := New(t.TempDir())
+	far := reading("five_hour", 100, at.AddDate(3, 0, 0).Unix(), at)
+	if err := store.Record([]Reading{far}, at); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if got := store.Readings(at); len(got) != 1 {
+		t.Fatalf("Readings = %+v, want the reading stored unchanged", got)
+	}
+	if got := store.LimitedBuckets(at); len(got) != 0 {
+		t.Fatalf("LimitedBuckets = %+v, want none", got)
+	}
+}
+
+func TestLimitedBuckets(t *testing.T) {
+	at := now()
+	store := New(t.TempDir())
+	if got := store.LimitedBuckets(at); len(got) != 0 {
+		t.Fatalf("missing store: LimitedBuckets = %+v, want none", got)
+	}
+	five := reading("five_hour", 100, at.Add(2*time.Hour).Unix(), at)
+	seven := reading("seven_day", 30, at.Add(time.Hour).Unix(), at)
+	seven.Status = "limited"
+	daily := reading("daily", 50, at.Add(time.Hour).Unix(), at)
+	if err := store.Record([]Reading{five, seven, daily}, at); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	got := store.LimitedBuckets(at)
+	if len(got) != 2 || got[0].RateLimitType != "seven_day" || got[1].RateLimitType != "five_hour" {
+		t.Fatalf("LimitedBuckets = %+v, want seven_day then five_hour", got)
+	}
+	tie := reading("aaa_bucket", 100, at.Add(time.Hour).Unix(), at)
+	if err := store.Record([]Reading{tie}, at); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	got = store.LimitedBuckets(at)
+	if len(got) != 3 || got[0].RateLimitType != "aaa_bucket" || got[1].RateLimitType != "seven_day" {
+		t.Fatalf("LimitedBuckets = %+v, want a same-reset tie broken by name", got)
+	}
+	if got := store.LimitedBuckets(at.Add(3 * time.Hour)); len(got) != 0 {
+		t.Fatalf("after every reset: LimitedBuckets = %+v, want none", got)
+	}
+	for name, body := range map[string]string{
+		"garbage":       "{ not json",
+		"wrong version": `{"version":2,"buckets":{"five_hour":{"rateLimitType":"five_hour","utilization":100,"resetsAt":9999999999,"status":"limited","observedAt":"2026-08-19T15:00:00Z"}}}`,
+	} {
+		if err := os.WriteFile(store.Path(), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.LimitedBuckets(at); len(got) != 0 {
+			t.Errorf("%s: LimitedBuckets = %+v, want none", name, got)
+		}
+	}
+}

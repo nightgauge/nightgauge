@@ -39,6 +39,12 @@ type Entry struct {
 	Stage   string    `json:"stage,omitempty"`
 	CostUSD float64   `json:"cost_usd"`
 	At      time.Time `json:"at"`
+	// Unsettled marks an entry booked at the stage's estimate because its
+	// grant ended without a settle (#4240). GrantID is that grant's random id,
+	// kept so a late settle can find the entry; it names no key material.
+	// Neither is set on a normally settled entry.
+	Unsettled bool   `json:"unsettled,omitempty"`
+	GrantID   string `json:"grant_id,omitempty"`
 }
 
 // KeyRecord is the ledger's state for one key fingerprint.
@@ -117,33 +123,40 @@ func (l *Ledger) read() (*ledgerDoc, error) {
 
 func (l *Ledger) write(doc *ledgerDoc) error {
 	doc.SchemaVersion = ledgerSchemaVersion
-	data, err := json.MarshalIndent(doc, "", "  ")
+	return writeJSONAtomic(l.dir, ledgerFile, "ledger", doc)
+}
+
+// writeJSONAtomic replaces dir/name with v as indented JSON, 0600, through a
+// temp file and a rename, so a reader never sees a partial file. what names
+// the file in errors.
+func writeJSONAtomic(dir, name, what string, v any) error {
+	fail := func(err error) error { return fmt.Errorf("providerkey: write %s: %w", what, err) }
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return fmt.Errorf("providerkey: encode ledger: %w", err)
+		return fmt.Errorf("providerkey: encode %s: %w", what, err)
 	}
-	tmp, err := os.CreateTemp(l.dir, ".ledger-*.json")
+	tmp, err := os.CreateTemp(dir, "."+what+"-*.json")
 	if err != nil {
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
-	name := tmp.Name()
-	defer os.Remove(name) // no-op after a successful rename
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		tmp.Close()
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+		return fail(err)
 	}
-	if err := os.Rename(name, l.Path()); err != nil {
-		return fmt.Errorf("providerkey: write ledger: %w", err)
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
+		return fail(err)
 	}
 	return nil
 }
@@ -201,16 +214,52 @@ func (l *Ledger) update(fp string, fn func(rec *KeyRecord, now time.Time)) error
 // Record adds usd spent by one stage to fp's total. A negative, NaN or
 // infinite cost is recorded as zero, so the total stays finite; the entry is kept either way so the run is attributable.
 func (l *Ledger) Record(fp, runID, repo, stage string, usd float64) error {
-	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		usd = 0
-	}
+	return l.book(fp, Entry{RunID: runID, Repo: repo, Stage: stage, CostUSD: usd})
+}
+
+// RecordUnsettled books usd, a stage's estimate, for a grant that ended without
+// a settle, and marks the entry unsettled (#4240).
+func (l *Ledger) RecordUnsettled(fp, grantID, runID, repo, stage string, usd float64) error {
+	return l.book(fp, Entry{RunID: runID, Repo: repo, Stage: stage, CostUSD: usd, Unsettled: true, GrantID: grantID})
+}
+
+// CorrectUnsettled replaces bookedUSD, the estimate RecordUnsettled booked for
+// grantID, with the cost the stage reported late. The total changes by the
+// difference and never falls below zero. The entry, when it is still retained,
+// takes the cost and loses its mark; no entry is ever added.
+func (l *Ledger) CorrectUnsettled(fp, grantID string, costUSD, bookedUSD float64) error {
+	costUSD, bookedUSD = finiteCost(costUSD), finiteCost(bookedUSD)
+	return l.update(fp, func(rec *KeyRecord, _ time.Time) {
+		rec.SpentUSD = max(0, rec.SpentUSD+costUSD-bookedUSD)
+		for i := range rec.Recent {
+			if e := &rec.Recent[i]; e.Unsettled && e.GrantID == grantID {
+				e.CostUSD, e.Unsettled, e.GrantID = costUSD, false, ""
+				return
+			}
+		}
+	})
+}
+
+// book adds e's cost to fp's total and appends e, stamped now, to the bounded
+// history.
+func (l *Ledger) book(fp string, e Entry) error {
+	e.CostUSD = finiteCost(e.CostUSD)
 	return l.update(fp, func(rec *KeyRecord, now time.Time) {
-		rec.SpentUSD += usd
-		rec.Recent = append(rec.Recent, Entry{RunID: runID, Repo: repo, Stage: stage, CostUSD: usd, At: now})
+		e.At = now
+		rec.SpentUSD += e.CostUSD
+		rec.Recent = append(rec.Recent, e)
 		if n := len(rec.Recent); n > maxRecentEntries {
 			rec.Recent = append([]Entry(nil), rec.Recent[n-maxRecentEntries:]...)
 		}
 	})
+}
+
+// finiteCost is usd, or zero when it is negative, NaN or infinite.
+func finiteCost(usd float64) float64 {
+	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return 0
+	}
+	return usd
 }
 
 // MarkExhausted marks fp exhausted for reason, whatever its recorded spend.

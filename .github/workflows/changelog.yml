@@ -1,0 +1,41 @@
+# Changelog ↔ release contract (docs/GIT_WORKFLOW.md § Changelog) as a check of
+# its own, so a ruleset can require it by name. lint.yml runs the same gate as
+# steps of `lint core`, where a failure does not carry the changelog's name.
+#
+# The job name `changelog` is a contract: a ruleset matches it exactly, so
+# renaming it blocks every merge once the check is required.
+name: Changelog
+
+# No path or branch filter: a required check that never starts blocks the merge,
+# and retargeting a pull request to main starts no new run.
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: changelog
+    # Runs code from outside pull requests: hosted runner only, no secrets.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The self-test first proves the gate can still go red.
+      - name: Changelog gate self-test
+        run: bash scripts/test-check-changelog.sh
+      # Tags are fetched because a clone without them would pass vacuously.
+      - name: Changelog names every released tag
+        run: |
+          git fetch --tags --force --quiet origin
+          bash scripts/check-changelog.sh

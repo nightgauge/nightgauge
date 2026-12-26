@@ -51,8 +51,6 @@ export interface PrCICheckConfig {
    * iteration was usually the costliest and rarely produced new progress.
    */
   autoFixMaxAttempts: number;
-  /** Timeout for CI checks in seconds (default: 600) */
-  ciCheckTimeout: number;
 }
 
 /**
@@ -61,7 +59,6 @@ export interface PrCICheckConfig {
 export const DEFAULT_PR_CI_CHECK_CONFIG: PrCICheckConfig = {
   autoFixCI: true,
   autoFixMaxAttempts: 2,
-  ciCheckTimeout: 600,
 };
 
 // ============================================================================
@@ -407,14 +404,13 @@ export function getRetryConfig(workspaceRoot?: string): RetryConfig {
 /**
  * Read PR CI check configuration from nightgauge.yaml
  *
- * Reads pr.auto_fix_ci, pr.auto_fix_max_attempts, and pr.ci_check_timeout
- * from nightgauge.yaml with environment variable overrides.
+ * Reads pr.auto_fix_ci and pr.auto_fix_max_attempts from nightgauge.yaml
+ * with environment variable overrides.
  * Returns default configuration if file doesn't exist or section is missing.
  *
- * Environment overrides:
+ * Environment overrides (each one overrides only its own key):
  * - NIGHTGAUGE_PR_AUTO_FIX_CI
  * - NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS
- * - NIGHTGAUGE_PR_CI_CHECK_TIMEOUT
  *
  * @param workspaceRoot - Workspace root path (optional, auto-detected if not provided)
  * @returns PR CI check configuration
@@ -427,13 +423,11 @@ export function getRetryConfig(workspaceRoot?: string): RetryConfig {
  * pr:
  *   auto_fix_ci: true
  *   auto_fix_max_attempts: 2
- *   ci_check_timeout: 600
  * ```
  */
 export function getPrCICheckConfig(workspaceRoot?: string): PrCICheckConfig {
-  const config: PrCICheckConfig = { ...DEFAULT_PR_CI_CHECK_CONFIG };
+  const config = readPrCICheckFileConfig(workspaceRoot);
 
-  // Check environment variable overrides first
   if (process.env.NIGHTGAUGE_PR_AUTO_FIX_CI !== undefined) {
     config.autoFixCI = process.env.NIGHTGAUGE_PR_AUTO_FIX_CI === "true";
   }
@@ -443,21 +437,13 @@ export function getPrCICheckConfig(workspaceRoot?: string): PrCICheckConfig {
       config.autoFixMaxAttempts = parsed;
     }
   }
-  if (process.env.NIGHTGAUGE_PR_CI_CHECK_TIMEOUT) {
-    const parsed = Number.parseInt(process.env.NIGHTGAUGE_PR_CI_CHECK_TIMEOUT, 10);
-    if (!Number.isNaN(parsed) && parsed > 0) {
-      config.ciCheckTimeout = parsed;
-    }
-  }
 
-  // If env vars are set, return early (skip file reading)
-  if (
-    process.env.NIGHTGAUGE_PR_AUTO_FIX_CI !== undefined ||
-    process.env.NIGHTGAUGE_PR_AUTO_FIX_MAX_ATTEMPTS ||
-    process.env.NIGHTGAUGE_PR_CI_CHECK_TIMEOUT
-  ) {
-    return config;
-  }
+  return config;
+}
+
+/** Read the PR CI check keys from the config file, with defaults for missing ones. */
+function readPrCICheckFileConfig(workspaceRoot?: string): PrCICheckConfig {
+  const config: PrCICheckConfig = { ...DEFAULT_PR_CI_CHECK_CONFIG };
 
   // Get workspace root
   const root = workspaceRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -512,13 +498,6 @@ export function getPrCICheckConfig(workspaceRoot?: string): PrCICheckConfig {
               const parsed = Number.parseInt(value, 10);
               if (!Number.isNaN(parsed) && parsed > 0) {
                 config.autoFixMaxAttempts = parsed;
-              }
-              break;
-            }
-            case "ci_check_timeout": {
-              const parsed = Number.parseInt(value, 10);
-              if (!Number.isNaN(parsed) && parsed > 0) {
-                config.ciCheckTimeout = parsed;
               }
               break;
             }

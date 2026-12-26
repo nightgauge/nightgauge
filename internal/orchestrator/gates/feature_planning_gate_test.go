@@ -1,15 +1,18 @@
 package gates
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
+	"github.com/nightgauge/nightgauge/internal/terminalkind"
 )
 
 func TestFeaturePlanningGate_Pass_AbsolutePath(t *testing.T) {
@@ -384,5 +387,163 @@ func TestFeaturePlanningGate_MissingIssueContext(t *testing.T) {
 	}
 	if gr := (FeaturePlanningGate{}).Verify(context.Background(), 42, ws); !gr.Passed {
 		t.Errorf("no issue size must not fire the mismatch arm: %q", gr.Reason)
+	}
+}
+
+// plannedPaths is n paths under dir.
+func plannedPaths(dir string, n int) []string {
+	paths := make([]string, n)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("%s/f%d.go", dir, i)
+	}
+	return paths
+}
+
+// verifyPlannedPaths runs the gate in ws over a plan of size planSize for a
+// size:S issue. The planned files do not exist. It returns the captured log.
+func verifyPlannedPaths(t *testing.T, ws, planSize string, create, modify []string) (GateResult, string) {
+	t.Helper()
+	planFile := filepath.Join(layouttest.MkPlansDir(t, ws), "42-thing.md")
+	writeFile(t, planFile, "# plan\n")
+	writeJSON(t, filepath.Join(layouttest.PipelineDir(t, ws), "planning-42.json"), map[string]any{
+		"plan_file": planFile, "approach": "x", "files_to_create": create, "files_to_modify": modify,
+		"complexity_assessment": map[string]any{"size_label": planSize},
+	})
+	writeJSON(t, filepath.Join(layouttest.PipelineDir(t, ws), "issue-42.json"), map[string]any{
+		"labels": []string{"size:S"},
+	})
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+	gr := FeaturePlanningGate{}.Verify(context.Background(), 42, ws)
+	return gr, buf.String()
+}
+
+// Planned files git marks linguist-generated do not count against
+// max_planned_files; every other planned file does (#4348).
+func TestFeaturePlanningGate_GeneratedFilesNotCounted(t *testing.T) {
+	const (
+		genTrue = "gen/** linguist-generated=true\n"
+		failLog = "git check-attr failed, counting every planned file: exit status 128: fatal:"
+	)
+	cases := []struct {
+		name       string
+		attributes string
+		planSize   string
+		create     []string
+		modify     []string
+		counted    int // planned_files on a stop; -1 when the plan passes
+		reason     string
+		log        string
+	}{
+		{name: "3 hand-written and 56 generated", attributes: genTrue, planSize: "S",
+			create: plannedPaths("gen", 56), modify: plannedPaths("src", 3), counted: -1},
+		{name: "bare attribute", attributes: "gen/** linguist-generated\n", planSize: "S",
+			create: plannedPaths("gen", 56), modify: plannedPaths("src", 3), counted: -1},
+		{name: "26 hand-written and 1 generated", attributes: genTrue, planSize: "S",
+			create: plannedPaths("gen", 1), modify: plannedPaths("src", 26), counted: 26,
+			reason: "; 1 generated file not counted; counted files: " + strings.Join(plannedPaths("src", 26), ", ")},
+		{name: "attribute unset", attributes: "src/** -linguist-generated\n", planSize: "S",
+			modify: plannedPaths("src", 26), counted: 26,
+			reason: "=25; counted files: " + strings.Join(plannedPaths("src", 26), ", ")},
+		{name: "attribute false", attributes: "src/** linguist-generated=false\n", planSize: "S",
+			modify: plannedPaths("src", 26), counted: 26,
+			reason: "=25; counted files: " + strings.Join(plannedPaths("src", 26), ", ")},
+		{name: "no .gitattributes", planSize: "S",
+			create: plannedPaths("gen", 23), modify: plannedPaths("src", 3), counted: 26,
+			reason: "=25; counted files: " + strings.Join(append(plannedPaths("gen", 23), plannedPaths("src", 3)...), ", ")},
+		// git refuses the whole call for a path outside the repository.
+		{name: "check-attr fails", attributes: genTrue, planSize: "S",
+			create: plannedPaths("gen", 56), modify: append(plannedPaths("src", 3), "../x"), counted: 60,
+			reason: "=25; counted files: " + strings.Join(append(append(plannedPaths("gen", 56), plannedPaths("src", 3)...), "../x"), ", "),
+			log:    failLog},
+		{name: "all generated, size arm", attributes: genTrue, planSize: "L",
+			create: plannedPaths("gen", 2), counted: 0,
+			reason: "; 2 generated files not counted; counted files: none"},
+		{name: "path that names another terminal kind", planSize: "L",
+			modify: []string{"src/gate_plugin_missing.go"}, counted: 1,
+			reason: "the issue is labelled size:S", log: "counted files left out of the reason"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := gitRepo(t)
+			if tc.attributes != "" {
+				writeFile(t, filepath.Join(ws, ".gitattributes"), tc.attributes)
+			}
+			gr, logged := verifyPlannedPaths(t, ws, tc.planSize, tc.create, tc.modify)
+			if tc.log == "" && logged != "" || !strings.Contains(logged, tc.log) {
+				t.Errorf("log = %q, want %q", logged, tc.log)
+			}
+			if tc.counted < 0 {
+				if !gr.Passed {
+					t.Fatalf("expected pass; reason=%q evidence=%v", gr.Reason, gr.Evidence)
+				}
+				return
+			}
+			if gr.Passed || gr.TerminalKind != TerminalKindNeedsDecomposition {
+				t.Fatalf("passed=%v kind=%q, want a needs_decomposition stop", gr.Passed, gr.TerminalKind)
+			}
+			if want := fmt.Sprintf("planned_files=%d", tc.counted); gr.Evidence[0] != want {
+				t.Errorf("evidence = %v, want first %q", gr.Evidence, want)
+			}
+			if !strings.HasSuffix(gr.Reason, tc.reason) {
+				t.Errorf("reason = %q, want suffix %q", gr.Reason, tc.reason)
+			}
+			if got := terminalkind.Classify(gr.Reason); got != TerminalKindNeedsDecomposition {
+				t.Errorf("reason %q classifies as %q", gr.Reason, got)
+			}
+		})
+	}
+}
+
+// The publication check still sees a generated path.
+func TestFeaturePlanningGate_PublicationChecksGeneratedPaths(t *testing.T) {
+	ws := publicationWorkspace(t, map[string]any{})
+	writeFile(t, filepath.Join(ws, ".gitattributes"), "gen/** linguist-generated=true\n")
+	gr, _ := verifyPlannedPaths(t, ws, "S", []string{"gen/a.go"}, nil)
+	if gr.Passed || gr.TerminalKind != TerminalKindNotPipelineActionable {
+		t.Fatalf("passed=%v kind=%q, want a not_pipeline_actionable stop", gr.Passed, gr.TerminalKind)
+	}
+	if len(gr.Evidence) == 0 || !strings.HasPrefix(gr.Evidence[0], "gen/a.go: denied") {
+		t.Fatalf("evidence %v does not name the generated path as denied", gr.Evidence)
+	}
+}
+
+// Output that is not one answer per path counts every path.
+func TestParseGenerated_MalformedOutputCountsEverything(t *testing.T) {
+	paths := []string{"gen/a.go", "gen/b.go"}
+	one := "gen/a.go\x00linguist-generated\x00true\x00"
+	for _, out := range []string{"", one} {
+		if counted, generated := parseGenerated(out, paths); len(counted) != 2 || generated != 0 {
+			t.Errorf("output %q: counted=%v generated=%d, want both counted", out, counted, generated)
+		}
+	}
+	if counted, generated := parseGenerated(one, paths[:1]); len(counted) != 0 || generated != 1 {
+		t.Errorf("well-formed output: counted=%v generated=%d, want the path left out", counted, generated)
+	}
+}
+
+// Planner-written paths stay on one bounded line of the reason, which says how
+// many it leaves out.
+func TestOversizedPlanReason_OneBoundedLine(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+	got := oversizedPlanReason("too large", append([]string{"src/a\nb.go"}, plannedPaths("src", 2000)...), 0)
+	if strings.Contains(got, "\n") || len([]rune(got)) > maxCountedFilesText+100 {
+		t.Errorf("reason is not one bounded line: %d runes", len([]rune(got)))
+	}
+	var omitted int
+	tail := got[strings.LastIndex(got, " and "):]
+	if _, err := fmt.Sscanf(tail, " and %d more", &omitted); err != nil {
+		t.Fatalf("reason does not say how many files it leaves out: %q", tail)
+	}
+	if named := strings.Count(got, "src/"); named+omitted != 2001 {
+		t.Errorf("%d named + %d omitted, want 2001", named, omitted)
+	}
+	if !strings.Contains(buf.String(), "src/f1999.go") {
+		t.Error("the log does not carry the full list")
 	}
 }

@@ -118,6 +118,12 @@ export interface StageRunResult {
    * @see Issue #109
    */
   exitTelemetry?: StageExitTelemetry;
+  /**
+   * Set when the stage never started because it waits on something outside the
+   * run: the operator's provider-key funding decision (#4245). The stage loop
+   * ends the run as a deferral, never as a failure.
+   */
+  deferredReason?: string;
 }
 
 /**

@@ -102,10 +102,6 @@ describe("pr.behavior", () => {
         expect(result.success).toBe(true);
       });
     });
-
-    it("defaults to squash", () => {
-      expect(DEFAULT_PR_CONFIG.merge_strategy).toBe("squash");
-    });
   });
 
   // ============================================================================
@@ -140,10 +136,6 @@ describe("pr.behavior", () => {
 
       expect(buildMergeCommand(config)).not.toContain("--delete-branch");
     });
-
-    it("defaults to true", () => {
-      expect(DEFAULT_PR_CONFIG.delete_branch).toBe(true);
-    });
   });
 
   // ============================================================================
@@ -177,10 +169,6 @@ describe("pr.behavior", () => {
       };
 
       expect(buildCreateCommand(config)).not.toContain("--draft");
-    });
-
-    it("defaults to false", () => {
-      expect(DEFAULT_PR_CONFIG.draft_by_default).toBe(false);
     });
   });
 
@@ -218,10 +206,6 @@ describe("pr.behavior", () => {
 
       expect(buildCreateCommand(config)).not.toContain("--reviewer");
     });
-
-    it("defaults to empty array", () => {
-      expect(DEFAULT_PR_CONFIG.reviewers).toEqual([]);
-    });
   });
 
   // ============================================================================
@@ -249,10 +233,6 @@ describe("pr.behavior", () => {
 
       expect(shouldEnableAutoMerge(config)).toBe(false);
     });
-
-    it("defaults to true", () => {
-      expect(DEFAULT_PR_CONFIG.auto_merge).toBe(true);
-    });
   });
 
   // ============================================================================
@@ -279,10 +259,6 @@ describe("pr.behavior", () => {
       };
 
       expect(shouldRetryOnCIFailure(config)).toBe(false);
-    });
-
-    it("defaults to true", () => {
-      expect(DEFAULT_PR_CONFIG.auto_fix_ci).toBe(true);
     });
   });
 
@@ -326,10 +302,6 @@ describe("pr.behavior", () => {
       });
       expect(result.success).toBe(true);
     });
-
-    it("defaults to 2", () => {
-      expect(DEFAULT_PR_CONFIG.auto_fix_max_attempts).toBe(2);
-    });
   });
 
   // ============================================================================
@@ -337,31 +309,28 @@ describe("pr.behavior", () => {
   // ============================================================================
 
   describe("ci_check_timeout", () => {
-    it("uses timeout for CI wait", () => {
-      const config = createMockPRConfig({ ci_check_timeout: 300 });
-
-      // Simulate timeout behavior
-      const getTimeoutMs = (cfg: typeof config) => {
-        return (cfg.ci_check_timeout || 600) * 1000;
-      };
-
-      expect(getTimeoutMs(config)).toBe(300000);
-    });
-
-    it("accepts 0 (no timeout)", () => {
+    it("accepts 0 (keeps the built-in wait)", () => {
       const result = PullRequestConfigSchema.safeParse({ ci_check_timeout: 0 });
       expect(result.success).toBe(true);
+      expect(result.data?.ci_check_timeout).toBe(0);
     });
 
-    it("accepts boundary value 600", () => {
+    it("accepts a positive integer", () => {
       const result = PullRequestConfigSchema.safeParse({
         ci_check_timeout: 600,
       });
       expect(result.success).toBe(true);
+      expect(result.data?.ci_check_timeout).toBe(600);
     });
 
-    it("defaults to 600", () => {
-      expect(DEFAULT_PR_CONFIG.ci_check_timeout).toBe(600);
+    it("rejects negative values", () => {
+      const result = PullRequestConfigSchema.safeParse({ ci_check_timeout: -1 });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejects non-integer values", () => {
+      const result = PullRequestConfigSchema.safeParse({ ci_check_timeout: 1.5 });
+      expect(result.success).toBe(false);
     });
   });
 

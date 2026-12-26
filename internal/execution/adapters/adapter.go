@@ -43,9 +43,10 @@ type RunOptions struct {
 	WorktreeDir string // Working directory for the execution
 	ContextFile string // Path to context JSON from previous stage
 	OutputFile  string // Path for output context JSON
-	// KnowledgeDir is the run's canonical knowledge base: the main
-	// checkout's absolute .nightgauge/knowledge (config.KnowledgeBaseDir,
-	// #2194), never the worktree's. Adapters make it reachable for read and
+	// KnowledgeDir is the run's knowledge base, an absolute
+	// .nightgauge/knowledge (config.RunKnowledgeDir): the worktree's own when
+	// that worktree commits its knowledge base (#4276), else the main
+	// checkout's (#2194). Adapters make it reachable for read and
 	// write (OpenCode's external_directory allow-list, Claude's --add-dir)
 	// and export it as NIGHTGAUGE_KNOWLEDGE_DIR. "" when unknown.
 	KnowledgeDir string

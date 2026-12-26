@@ -108,6 +108,60 @@ func TestScaffold_Idempotent(t *testing.T) {
 	}
 }
 
+// The issue number identifies the directory, not the title (#4393).
+func TestScaffold_ReusesTheIssueDirectory(t *testing.T) {
+	for _, category := range []string{"features", "epics"} {
+		t.Run(category, func(t *testing.T) {
+			root := mkTempRoot(t)
+			base := filepath.Join(root, ".nightgauge", "knowledge")
+			for _, dir := range []string{category + "/42-old-title", "features/421-other"} {
+				if err := os.MkdirAll(filepath.Join(base, dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := knowledge.Scaffold(root, 42, "New title", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := filepath.Join(".nightgauge", "knowledge", category, "42-old-title")
+			if !got.Skipped || got.KnowledgePath != want {
+				t.Errorf("Scaffold = %q (skipped=%v), want %q reused", got.KnowledgePath, got.Skipped, want)
+			}
+			if dirs, _ := filepath.Glob(filepath.Join(base, "*", "42-*")); len(dirs) != 1 {
+				t.Errorf("directories for #42 = %v, want one", dirs)
+			}
+		})
+	}
+	t.Run("features before epics", func(t *testing.T) {
+		root := mkTempRoot(t)
+		for _, dir := range []string{"epics/42-z", "features/42-a"} {
+			if err := os.MkdirAll(filepath.Join(root, ".nightgauge", "knowledge", dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := knowledge.Scaffold(root, 42, "New title", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(got.KnowledgePath) != "42-a" {
+			t.Errorf("Scaffold = %q, want features/42-a", got.KnowledgePath)
+		}
+	})
+	t.Run("another issue's prefix", func(t *testing.T) {
+		root := mkTempRoot(t)
+		if err := os.MkdirAll(filepath.Join(root, ".nightgauge", "knowledge", "features", "421-other"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := knowledge.Scaffold(root, 42, "New title", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Skipped || filepath.Base(got.KnowledgePath) != "42-new-title" {
+			t.Errorf("Scaffold = %q (skipped=%v), want a new 42-new-title", got.KnowledgePath, got.Skipped)
+		}
+	})
+}
+
 func TestPruneEmpty_DeletesEmptyFiles(t *testing.T) {
 	root := mkTempRoot(t)
 

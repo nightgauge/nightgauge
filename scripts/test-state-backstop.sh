@@ -38,7 +38,7 @@
 #  18-22. Pipeline worktree removals (#2701): a worktree the pipeline's cleanup
 #      recorded in worktrees/<hash>/.removed-worktrees during the run → 0,
 #      listed as information; one removed with no ledger line → 1; a ledger
-#      line older than the snapshot → 1; a line naming another worktree → 1;
+#      line far older than the snapshot → 1; a line naming another worktree → 1;
 #      a recorded worktree plus an unrelated STATE path removed → 1, naming
 #      only the unrelated path as failing.
 #  23. A .DS_Store Finder writes into the legacy root or STATE → 0; one beside
@@ -60,6 +60,12 @@
 #      a sibling store removed → 1; the
 #      script's ledger name equals PruneLedgerName in
 #      internal/attention/store.go.
+#  38-44. A removal already under way when the snapshot was taken (#4327),
+#      each epoch counted from the recorded start: a worktree's line 2 or
+#      300 seconds before it, or 1 after → 0, listed; 301 before, or 2 before
+#      naming another worktree → 1; one 2 before with serve claims → 0, the
+#      claims listed; an attention card's line 2 before → 1 (worktrees only).
+#  45. A snapshot with no recorded start excuses no worktree → 1.
 #
 # Run: bash scripts/test-state-backstop.sh
 # Also run by scripts/ci-local.sh.
@@ -248,7 +254,7 @@ h="$(fixture wt-unmarked)"; wt "$h"
 expect "a worktree removed with no ledger line fails, named" 1 \
   "removed: $h/$STATE_REL/worktrees/abc/repo-issue-1" "$h" "rm -rf $STATE_REL/worktrees/abc/repo-issue-1"
 h="$(fixture wt-stale)"; wt "$h"
-expect "a ledger line older than the snapshot fails" 1 \
+expect "a ledger line far older than the snapshot fails" 1 \
   "removed: $h/$STATE_REL/worktrees/abc/repo-issue-1" "$h" \
   "printf '100\\trepo-issue-1\\n' >> $L; rm -rf $STATE_REL/worktrees/abc/repo-issue-1"
 h="$(fixture wt-other)"; wt "$h"
@@ -361,6 +367,40 @@ expect "a daemon's worktree churn during the run passes (#2611)" 0 \
 h="$(fixture wt-claim-unmarked)"; wtc "$h"; k1="$(claim_key "$h" repo-issue-1)"
 expect "a worktree's serve claim removed with no ledger line fails, named" 1 \
   "removed: $h/$STATE_REL/serve/$k1.lock" "$h" "rm $STATE_REL/serve/$k1.lock"
+
+# 38-44 (#4327). The pipeline records a removal, then deletes the checkout,
+# which takes seconds. A snapshot taken in between lists the worktree, so its
+# line may be up to 300 seconds older than the start. The epochs count from
+# the start the snapshot recorded, not the clock, so load cannot move them.
+# ledgered_at <home> <offset> <name> <ledger>: a mutation appending the line.
+ledgered_at() {
+  printf "printf '%%s\\\\t%s\\\\n' \"\$((\$(cat '%s.before/started') + %s))\" >> %s" "$3" "$1" "$2" "$4"
+}
+W1="$STATE_REL/worktrees/abc/repo-issue-1"
+for arm in "-2 0" "-300 0" "-301 1" "1 0"; do
+  off="${arm% *}"
+  want="${arm#* }"
+  verdict="passes, listed"
+  [ "$want" -eq 1 ] && verdict="fails, named"
+  h="$(fixture "wt-window$off")"; wt "$h"
+  expect "a worktree ledgered ${off}s from the start $verdict" "$want" "    removed: $h/$W1" "$h" \
+    "$(ledgered_at "$h" "$off" repo-issue-1 "$L"); rm -rf $W1"
+done
+h="$(fixture wt-window-other)"; wt "$h"
+expect "a line 2s before the start naming another worktree fails, named" 1 "removed: $h/$W1" "$h" \
+  "$(ledgered_at "$h" -2 repo-issue-2 "$L"); rm -rf $W1"
+h="$(fixture wt-window-claims)"; wtc "$h"; k1="$(claim_key "$h" repo-issue-1)"
+expect "the serve claims of a worktree ledgered 2s before the start pass, listed" 0 \
+  "    removed: $h/$STATE_REL/serve/$k1.lock" "$h" \
+  "$(ledgered_at "$h" -2 repo-issue-1 "$L"); rm -rf $W1; rm $STATE_REL/serve/$k1.json $STATE_REL/serve/$k1.lock"
+h="$(fixture att-window)"; card "$h"
+expect "a card ledgered 2s before the start fails, named" 1 "removed: $h/$A/dr_new.json" "$h" \
+  "$(ledgered_at "$h" -2 dr_new.json "$P"); rm $A/dr_new.json"
+
+# 45. With no start to count from, any line ever written would be in the window.
+h="$(fixture wt-no-start)"; wt "$h"
+expect "a ledgered worktree fails when the snapshot recorded no start, named" 1 "removed: $h/$W1" "$h" \
+  "$(ledgered_at "$h" 1 repo-issue-1 "$L"); : > '$h.before/started'; rm -rf $W1"
 
 # 12 (#2360). compare() asked "is this removed path also added?" by piping the
 # added list into grep -q under pipefail. With a list this size, grep matches

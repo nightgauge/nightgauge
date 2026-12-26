@@ -23,8 +23,12 @@ import {
   isLocalProvider,
   parseOpenCodeModel,
   dispatchModelFor,
+  withSuccessors,
   isKnownModel,
   computeCostUsd,
+  computeRequestsCostUsd,
+  isAggregateCostFloor,
+  parseRegistry,
   ratesForProviderTier,
   assertEffortLevelsMatchAuthority,
   assertTransportRatesCarryProvenance,
@@ -49,46 +53,63 @@ describe("model registry — integrity", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("seeds the current Claude Code models including Sonnet 5.5", () => {
+  it("seeds the current Claude Code models including the 5.6 pair, Haiku 5.5 and Fable 5.2", () => {
     const ids = new Set(MODEL_REGISTRY.map((m) => m.id));
     for (const id of [
       "claude-opus-4-8",
       "claude-sonnet-5",
       "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
       "claude-haiku-4-5-20251001",
+      "claude-haiku-5-5",
       "claude-fable-5",
       "claude-fable-5-1",
+      "claude-fable-5-2",
     ]) {
       expect(ids.has(id)).toBe(true);
     }
-    expect(getModelDescriptor("claude-sonnet-5-5")?.deprecated).toBeUndefined();
-    expect(getModelDescriptor("sonnet", "anthropic")?.id).toBe("claude-sonnet-5-5");
-    expect(getModelDescriptor("claude-sonnet-5")?.deprecated).toBe(true);
-    expect(getModelDescriptor("claude-sonnet-5")?.replacement).toBe("claude-sonnet-5-5");
+    for (const band of ["opus", "sonnet"] as const) {
+      const live = `claude-${band}-5-6`;
+      expect(getModelDescriptor(live)?.deprecated).toBeUndefined();
+      expect(getModelDescriptor(band, "anthropic")?.id).toBe(live);
+      for (const old of [`claude-${band}-5`, `claude-${band}-5-5`]) {
+        expect(getModelDescriptor(old)?.deprecated).toBe(true);
+        expect(getModelDescriptor(old)?.replacement).toBe(live);
+      }
+    }
   });
 
-  it("claude-fable-5-1 leads the fable band; 5 is deprecated behind it (#1274)", () => {
+  it("withSuccessors adds the models that replaced an id, and nothing else", () => {
+    expect(withSuccessors(["claude-fable-5-1"])).toEqual(["claude-fable-5-1", "claude-fable-5-2"]);
+    expect(withSuccessors(["claude-fable-5-2"])).toEqual(["claude-fable-5-2"]);
+    expect(withSuccessors(["not-a-model"])).toEqual(["not-a-model"]);
+  });
+
+  it("claude-fable-5-2 leads the fable band; 5.1 and 5 are deprecated behind it (#1274)", () => {
     // The band invariant is a paired edit: the loader rejects two
-    // non-deprecated models on one (provider, band), so registering 5.1
-    // without deprecating 5 throws at load rather than resolving either one.
-    expect(getModelDescriptor("fable", "anthropic")?.id).toBe("claude-fable-5-1");
-    expect(getModelDescriptor("claude-fable-5-1")?.deprecated).toBeUndefined();
-    expect(getModelDescriptor("claude-fable-5")?.deprecated).toBe(true);
-    expect(getModelDescriptor("claude-fable-5")?.replacement).toBe("claude-fable-5-1");
+    // non-deprecated models on one (provider, band), so registering 5.2
+    // without deprecating 5.1 throws at load rather than resolving either one.
+    expect(getModelDescriptor("fable", "anthropic")?.id).toBe("claude-fable-5-2");
+    expect(getModelDescriptor("claude-fable-5-2")?.deprecated).toBeUndefined();
+    for (const old of ["claude-fable-5", "claude-fable-5-1"]) {
+      expect(getModelDescriptor(old)?.deprecated).toBe(true);
+      expect(getModelDescriptor(old)?.replacement).toBe("claude-fable-5-2");
+    }
   });
 
-  it("declares Haiku's empty effort axis rather than inventing levels (#336)", () => {
-    // Haiku has no extended thinking, so it has no effort axis at all. `[]`
+  it("declares Haiku 4.5's empty effort axis rather than inventing levels (#336)", () => {
+    // Haiku 4.5 rejects the effort parameter, so it has no effort axis. `[]`
     // says that; the previous ["low","medium","high"] was dead data that the
     // dispatch path had to contradict with a hardcoded band set.
-    expect(getModelDescriptor("haiku")?.supported_efforts).toEqual([]);
+    expect(getModelDescriptor("claude-haiku-4-5-20251001")?.supported_efforts).toEqual([]);
     // `[]` is the declaration; "unknown" is having no descriptor at all.
     expect(getModelDescriptor("qwen3-coder:32b")).toBeUndefined();
   });
 
-  it("every other non-deprecated Anthropic model declares a usable ladder", () => {
+  it("every non-deprecated Anthropic model declares a usable ladder", () => {
     for (const m of activeModels()) {
-      if (m.provider !== "anthropic" || m.id === "claude-haiku-4-5-20251001") continue;
+      if (m.provider !== "anthropic") continue;
       expect(m.supported_efforts.length, `${m.id} declares no effort levels`).toBeGreaterThan(0);
     }
   });
@@ -348,6 +369,8 @@ describe("model registry — cost computation (parity with prior hardcoded rates
     ["claude-haiku-4-5-20251001", 1.0 + 5.0],
     ["claude-sonnet-5", 2.0 + 10.0],
     ["claude-sonnet-5-5", 2.0 + 10.0],
+    ["claude-sonnet-5-6", 2.0 + 10.0],
+    ["claude-opus-5-6", 4.0 + 20.0],
     ["claude-sonnet-4-6", 3.0 + 15.0],
     ["claude-opus-4-8", 5.0 + 25.0],
     ["claude-fable-5", 10.0 + 50.0],
@@ -392,7 +415,7 @@ describe("model registry — cost computation (parity with prior hardcoded rates
   });
 
   it("prices Fable 5.1 cache reads at its own $0.25/MTok, not the 0.1x line (#1274)", () => {
-    // Every other Anthropic entry reads at 0.1x input. 5.1 reads at 0.025x —
+    // Fable 5 reads at 0.1x input. 5.1 reads at 0.025x —
     // $0.25/MTok on a $10.00 input sticker, a QUARTER of Fable 5's rate. A
     // derivation-by-multiplier would price this pool 4x too high and make a
     // cache-heavy frontier stage look far more expensive than it bills.
@@ -424,15 +447,15 @@ describe("model registry — per-(provider, band) rates (regression guard)", () 
     );
     expect(anthropic).toEqual({
       haiku: {
-        inputPerMillion: 1.0,
-        outputPerMillion: 5.0,
-        cacheReadPerMillion: 0.1,
-        cacheCreationPerMillion: 1.25,
+        inputPerMillion: 0.1,
+        outputPerMillion: 0.5,
+        cacheReadPerMillion: 0.01,
+        cacheCreationPerMillion: 0.125,
       },
       sonnet: {
         inputPerMillion: 2.0,
         outputPerMillion: 10.0,
-        cacheReadPerMillion: 0.2,
+        cacheReadPerMillion: 0.1,
         cacheCreationPerMillion: 2.5,
       },
       opus: {
@@ -442,14 +465,12 @@ describe("model registry — per-(provider, band) rates (regression guard)", () 
         cacheCreationPerMillion: 5.0,
       },
       fable: {
-        inputPerMillion: 10.0,
-        outputPerMillion: 50.0,
-        // 0.025x input, not the 0.1x every other Anthropic band takes: Fable
-        // 5.1 publishes $0.25/MTok cached reads, a quarter of Fable 5's rate
-        // (#1274). This row is the band LEADER's card, so it moved when the
-        // band leader did.
-        cacheReadPerMillion: 0.25,
-        cacheCreationPerMillion: 12.5,
+        inputPerMillion: 8.0,
+        outputPerMillion: 40.0,
+        // 0.025x input: Fable 5.2 publishes $0.20/MTok cached reads. This row
+        // is the band LEADER's card, so it moves when the band leader does.
+        cacheReadPerMillion: 0.2,
+        cacheCreationPerMillion: 10.0,
       },
     });
   });
@@ -680,5 +701,133 @@ describe("model registry — adapter→transport axis (#600)", () => {
 
   it("mustTransportForAdapter throws for an adapter outside the closed-transport-adapter set", () => {
     expect(() => mustTransportForAdapter("claude-headless")).toThrow(/adapter_transports/);
+  });
+});
+
+// The Go tests pin the same figures and reject cases (economics_test.go,
+// registry_axes_test.go).
+describe("model registry — prompt-length tier (#4403)", () => {
+  const HAIKU = "claude-haiku-5-5";
+  const atThreshold = {
+    input: 1_000,
+    output: 2_000,
+    cacheRead: 90_000,
+    cacheCreation5m: 5_000,
+    cacheCreation1h: 4_000,
+  };
+  const overThreshold = { ...atThreshold, input: 1_001 };
+  const both = {
+    input: 2_001,
+    output: 4_000,
+    cacheRead: 180_000,
+    cacheCreation5m: 10_000,
+    cacheCreation1h: 8_000,
+  };
+
+  it("only Haiku 5.5 declares a tier, with the published card", () => {
+    const declared = MODEL_REGISTRY.filter((m) => m.prompt_length_tier);
+    expect(declared.map((m) => m.id)).toEqual([HAIKU]);
+    expect(declared[0].prompt_length_tier).toEqual({
+      over_prompt_tokens: 100_000,
+      rates: {
+        input: 0.5,
+        output: 2.5,
+        cache_read: 0.05,
+        cache_creation_5m: 0.625,
+        cache_creation_1h: 1,
+      },
+    });
+  });
+
+  it("prices each request on the card its own prompt selects", () => {
+    expect(computeRequestsCostUsd(HAIKU, [atThreshold])).toBeCloseTo(0.003425, 12);
+    expect(computeRequestsCostUsd(HAIKU, [overThreshold])).toBeCloseTo(0.0171255, 12);
+    expect(computeRequestsCostUsd(HAIKU, [atThreshold, overThreshold])).toBeCloseTo(0.0205505, 12);
+    expect(computeRequestsCostUsd(HAIKU, [atThreshold, atThreshold])).toBeCloseTo(0.00685, 12);
+    expect(computeRequestsCostUsd(HAIKU, [])).toBe(0);
+    expect(computeRequestsCostUsd("no-such-model", [overThreshold])).toBe(0);
+  });
+
+  it("does not count output as prompt", () => {
+    const longOutput = { input: 100_000, output: 50_000 };
+    expect(computeRequestsCostUsd(HAIKU, [longOutput])).toBeCloseTo(0.035, 12);
+    expect(isAggregateCostFloor(HAIKU, longOutput)).toBe(false);
+  });
+
+  it("keeps aggregate pricing on the base card", () => {
+    expect(computeCostUsd(HAIKU, overThreshold)).toBeCloseTo(0.0034251, 12);
+    expect(computeCostUsd(HAIKU, both)).toBeCloseTo(0.0068501, 12);
+    for (const { id, rates } of MODEL_REGISTRY) {
+      const want =
+        (both.input * rates.input +
+          both.output * rates.output +
+          both.cacheRead * (rates.cache_read ?? 0) +
+          both.cacheCreation5m * (rates.cache_creation_5m ?? 0) +
+          both.cacheCreation1h * (rates.cache_creation_1h ?? 0)) /
+        1_000_000;
+      expect(computeCostUsd(id, both), id).toBe(want);
+    }
+  });
+
+  it("reports an aggregate over the threshold as a floor", () => {
+    expect(isAggregateCostFloor(HAIKU, atThreshold)).toBe(false);
+    expect(isAggregateCostFloor(HAIKU, overThreshold)).toBe(true);
+    expect(isAggregateCostFloor(HAIKU, both)).toBe(true);
+    expect(isAggregateCostFloor("claude-sonnet-5", overThreshold)).toBe(false);
+    expect(isAggregateCostFloor("no-such-model", overThreshold)).toBe(false);
+  });
+
+  const parseWith = (mutate: (haiku: any) => void) => {
+    const raw = JSON.parse(
+      readFileSync(resolve(__dirname, "../../src/eval/model-registry.json"), "utf-8")
+    );
+    mutate(raw.models.find((m: { id: string }) => m.id === HAIKU));
+    return parseRegistry(raw);
+  };
+
+  it("the loader accepts the shipped registry", () => {
+    expect(parseWith(() => {}).models).toEqual(MODEL_REGISTRY);
+  });
+
+  const TIER = "prompt_length_tier";
+  it.each([
+    ["threshold 0", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = 0)],
+    ["threshold -1", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = -1)],
+    ["fractional threshold", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = 100000.5)],
+    ["string threshold", "over_prompt_tokens", (m) => (m[TIER].over_prompt_tokens = "100000")],
+    ["no threshold", "over_prompt_tokens", (m) => delete m[TIER].over_prompt_tokens],
+    ["no rates", `${TIER}.rates`, (m) => delete m[TIER].rates],
+    ["no input", "rates.input", (m) => delete m[TIER].rates.input],
+    ["no output", "rates.output", (m) => delete m[TIER].rates.output],
+    ["no cache_read", "omits cache_read", (m) => delete m[TIER].rates.cache_read],
+    ["no 5m write", "omits cache_creation_5m", (m) => delete m[TIER].rates.cache_creation_5m],
+    ["pool the base lacks", "prices cache_creation_1h", (m) => delete m.rates.cache_creation_1h],
+    ["negative input", "rates.input", (m) => (m[TIER].rates.input = -1)],
+    ["negative output", "rates.output", (m) => (m[TIER].rates.output = -1)],
+    ["negative cache_read", "rates.cache_read", (m) => (m[TIER].rates.cache_read = -1)],
+    [
+      "null pool the base lacks",
+      "rates.cache_read",
+      (m) => {
+        delete m.rates.cache_read;
+        m[TIER].rates.cache_read = null;
+      },
+    ],
+    ["unknown key", "multiplier", (m) => (m[TIER].multiplier = 5)],
+    ["null tier", TIER, (m) => (m[TIER] = null)],
+    ["another field", "context_window", (m) => (m.context_window = "big")],
+    ["duplicate band", "duplicate non-deprecated band", (m) => (m.tiers = ["haiku", "haiku"])],
+  ] as [string, string, (haiku: any) => void][])(
+    "the loader rejects %s, naming the model",
+    (_, reason, mutate) => {
+      expect(() => parseWith(mutate)).toThrow(HAIKU);
+      expect(() => parseWith(mutate)).toThrow(reason);
+    }
+  );
+
+  it("reports an issue that has no model id by its path", () => {
+    expect(() => parseRegistry({ models: [null] })).toThrow("models.0: ");
+    expect(() => parseRegistry({ models: [{}] })).toThrow("models.0.id: ");
+    expect(() => parseRegistry({ models: [] })).toThrow("effort_levels: ");
   });
 });

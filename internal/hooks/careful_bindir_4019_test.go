@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// TestPerlLoopOpts pins #4019's option parsing: -n and -p (and -a and -F,
+// TestPerlOptsLoop pins #4019's option parsing: -n and -p (and -a and -F,
 // which imply -n) make a loop, and an option's value can neither hide nor
 // forge a loop letter.
-func TestPerlLoopOpts(t *testing.T) {
+func TestPerlOptsLoop(t *testing.T) {
 	vals := func(ws ...string) []shVal {
 		out := make([]shVal, len(ws))
 		for i, w := range ws {
@@ -45,24 +45,57 @@ func TestPerlLoopOpts(t *testing.T) {
 		{[]string{"-0a", "-e", "system"}, true, true, nil},
 		{[]string{"-0F,", "-e", "system"}, true, true, nil},
 		{[]string{"-00n", "-e", "system"}, true, true, nil},
-		{[]string{"-0x1Fn", "-e", "system"}, true, true, nil},
+		{[]string{"-0x1F", "-ne", "system"}, true, true, nil},
+		{[]string{"-0x1Fn", "-e", "system"}, false, true, nil}, // -0 -x1Fn
+		{[]string{"-l00000n", "-e", "system"}, true, true, nil},
+		{[]string{"-dne", "system"}, true, false, nil},
+		{[]string{"-dtne", "system"}, true, false, nil},
+		{[]string{"-d:Foon", "-e", "system"}, false, false, nil},
+		{[]string{"-dt=n", "-e", "system"}, false, false, nil},
+		{[]string{"-Dxn", "-e", "system"}, false, false, nil},
+		{[]string{"-i.bak -n", "-e", "system"}, true, false, nil},
+		{[]string{"-l0000n", "-e", "system"}, true, false, nil},
+		{[]string{"-l1110n", "-e", "system"}, true, true, nil},
+		{[]string{"-ne"}, true, false, nil},
+		{[]string{"-Dt -n", "-e", "system"}, true, false, nil},
+		{[]string{"-w fn", "s.pl"}, false, false, []string{"s.pl"}},
+		{[]string{"-Dtn", "-e", "system"}, false, false, nil},
+		{[]string{"-Vne", "system"}, true, false, nil},
+		{[]string{"-V:n", "-e", "1"}, false, false, nil},
+		{[]string{"-w n", "s.pl"}, false, false, []string{"s.pl"}},
+		{[]string{"-w  -n", "s.pl"}, true, false, []string{"s.pl"}},
+		{[]string{"-w I", "s.pl"}, false, false, []string{"s.pl"}},
+		{[]string{"-w ", "s.pl"}, false, false, []string{"s.pl"}},
+		{[]string{"-w \t-e", "-ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-w \t-I", "-ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-w\r-e", "-ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-i.bak\r-e", "-ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-C\n -ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-C\n\n -ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-CS\r\nD -ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-C7\r-e", "-ne", "system", "f"}, true, false, []string{"f"}},
+		{[]string{"-w-e", "s.pl", "f"}, false, false, []string{"s.pl", "f"}},
+		{[]string{"-w-", "-n"}, false, false, []string{"-n"}},
+		{[]string{"-w -- ", "-n"}, false, false, []string{"-n"}},
+		{[]string{"-CI", "-ne", "system", "f"}, true, false, []string{"f"}},
 		{[]string{"-0xaF", "-e", "system"}, false, true, nil},
 		{[]string{"-w", "-e", "system"}, false, false, nil},
 	}
 	for _, c := range cases {
-		loop, seps, inputs := perlLoopOpts(vals(c.args...))
+		o := perlOpts(vals(c.args...))
+		loop, seps, inputs := o.loop, o.seps, o.inputs
 		if loop != c.loop {
-			t.Errorf("perlLoopOpts(%q) loop=%v want %v", c.args, loop, c.loop)
+			t.Errorf("perlOpts(%q) loop=%v want %v", c.args, loop, c.loop)
 		}
 		if got := strings.Contains(seps, "\x00"); got != c.nul {
-			t.Errorf("perlLoopOpts(%q) NUL separator=%v want %v", c.args, got, c.nul)
+			t.Errorf("perlOpts(%q) NUL separator=%v want %v", c.args, got, c.nul)
 		}
 		var got []string
 		for _, in := range inputs {
 			got = append(got, in.val)
 		}
 		if strings.Join(got, " ") != strings.Join(c.inputs, " ") {
-			t.Errorf("perlLoopOpts(%q) inputs=%q want %q", c.args, got, c.inputs)
+			t.Errorf("perlOpts(%q) inputs=%q want %q", c.args, got, c.inputs)
 		}
 	}
 }
@@ -105,7 +138,8 @@ func TestPerlRunsInputRE(t *testing.T) {
 // TestCarefulGateBinDirPerlLoop pins #4019 at the gate: a -n/-p program that
 // runs its input is denied in a command naming binDir or NIGHTGAUGE_BIN, when
 // its stdin is redirected, and over an input file the guard denies; read-only
-// loops and loops over benign input stay allowed.
+// loops and loops over a benign input file stay allowed. A piped loop that runs
+// its input is denied whatever the pipe carries (#4161).
 func TestCarefulGateBinDirPerlLoop(t *testing.T) {
 	bin, cwd := binDirFixture(t)
 	clearArchiveEnv(t)
@@ -160,8 +194,8 @@ func TestCarefulGateBinDirPerlLoop(t *testing.T) {
 		{"perl input inside a sed input", `sed e ` + nestedPerl, "another sed input", true},
 		{"sed input inside a perl input", `perl -ne system ` + nestedSed, "another perl input", true},
 
-		{"piped benign", `printf 'cp x /tmp/y' | perl -ne system`, "", false},
-		{"piped benign stdin operand", `printf 'cp x /tmp/y' | perl -ne system -`, "", false},
+		{"piped benign", `printf 'cp x /tmp/y' | perl -ne system`, scriptTOCTOUReason, true},
+		{"piped benign stdin operand", `printf 'cp x /tmp/y' | perl -ne system -`, scriptTOCTOUReason, true},
 		{"print-only piped", `printf x | perl -ne print`, "", false},
 		{"print-only over binDir", `perl -ne print ` + dir + `/gh`, "", false},
 		{"s/// over a file", `perl -pe s/a/b/ /tmp/f4019`, "", false},
@@ -196,6 +230,14 @@ func TestPerlShebangLoop(t *testing.T) {
 		{"\xEF\xBB\xBF#!/usr/bin/perl -n\n", false, true, false},
 		{"junk\n#!perl -n\n", false, false, false},
 		{"junk\n#!perl -n\n", true, true, false},
+		{"#!/usr/bin/perl -I /tmp -n\n", false, true, false},
+		{"#!/usr/bin/perl -I /tmp -0n\n", false, true, true},
+		{"#!/usr/bin/perl -I/tmp -n\n", false, true, false},
+		{"#!/usr/bin/perl -dn\n", false, true, false},
+		{"#!/usr/bin/perl foo -n\n", false, true, false},
+		{"#!/usr/bin/perl -I a b -n\n", false, true, false},
+		{"#!/usr/bin/perl -0\n", false, false, true},
+		{"#!/usr/bin/perl -I x -0 -n\n", false, true, true},
 	}
 	for _, c := range cases {
 		if loop, nul := perlShebangLoop([]byte(c.body), c.skip); loop != c.loop || nul != c.nul {

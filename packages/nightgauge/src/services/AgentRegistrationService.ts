@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { clientHeaders } from "../platform/clientHeaders";
 import type { ITokenStorage } from "../platform/TokenStorage";
 import type { Logger } from "../utils/logger";
 import type { IOnDemandTokenRefresher } from "../platform/TokenRefreshManager";
@@ -192,6 +193,7 @@ export class AgentRegistrationService implements vscode.Disposable {
     return fetch(`${this.getPlatformUrl()}/v1/agents/register`, {
       method: "POST",
       headers: {
+        ...clientHeaders(),
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
@@ -224,6 +226,7 @@ export class AgentRegistrationService implements vscode.Disposable {
       const response = await fetch(`${this.getPlatformUrl()}/v1/agents/${agentId}${query}`, {
         method: "DELETE",
         headers: {
+          ...clientHeaders(),
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },

@@ -146,6 +146,21 @@ export const TokenRatesSchema = z
   .strict();
 export type TokenRates = z.infer<typeof TokenRatesSchema>;
 
+/**
+ * A second rate card for requests with a long prompt. `rates` is the full
+ * published card, not a multiplier, and it applies to a whole request whose
+ * prompt (input + cache reads + cache writes) is strictly over
+ * `over_prompt_tokens`. The registry loaders require it to price exactly the
+ * pools the base card prices.
+ */
+export const PromptLengthTierSchema = z
+  .object({
+    over_prompt_tokens: z.number().int().positive(),
+    rates: TokenRatesSchema,
+  })
+  .strict();
+export type PromptLengthTier = z.infer<typeof PromptLengthTierSchema>;
+
 // ---------------------------------------------------------------------------
 // Transports + rate provenance (registry-axis-schema, epic #567 / #578)
 // ---------------------------------------------------------------------------
@@ -333,6 +348,8 @@ export const ModelDescriptorSchema = z
     concrete_version: z.string().min(1),
     /** USD/MTok rates — the basis for all eval cost computation. */
     rates: TokenRatesSchema,
+    /** Rate card for requests over a prompt length; absent = none recorded, so `rates` applies. */
+    prompt_length_tier: PromptLengthTierSchema.optional(),
     /**
      * Provenance of the top-level (default) rate card (#578). Optional in
      * this additive phase; populated for every current entry.
@@ -352,8 +369,8 @@ export const ModelDescriptorSchema = z
      *
      * - a **non-empty** array — the model takes an effort parameter, at
      *   exactly these levels;
-     * - **`[]`** — the model has NO effort axis. Haiku has no extended
-     *   thinking, so there is no level to request. This is a declaration, not
+     * - **`[]`** — the model has NO effort axis. Haiku 4.5 rejects the
+     *   parameter, so there is no level to request. This is a declaration, not
      *   missing data, and it is what suppresses `--effort` at the dispatch
      *   boundary.
      *
@@ -372,6 +389,12 @@ export const ModelDescriptorSchema = z
     deprecated: z.boolean().optional(),
     /** For deprecated models, the current id callers should migrate to. */
     replacement: z.string().min(1).optional(),
+    /**
+     * The id a band dispatches through the opencode adapter in this model's
+     * place, while OpenCode's pinned models catalog does not list this one
+     * (ADR-022 § 17). Absent when the catalog lists it.
+     */
+    opencode_fallback: z.string().min(1).optional(),
     /** Provider-recommended default for its strongest band (UI ordering hint). */
     recommended: z.boolean().optional(),
     /** Research-preview model — excluded from default catalog/UI listings. */

@@ -27,7 +27,7 @@ import {
   ClaudeRateLimitUsageProvider,
   readingToWindow,
 } from "../../../src/services/usage/ClaudeRateLimitUsageProvider";
-import type { RateLimitEventData } from "../../../src/utils/tokenParser";
+import { parseStreamJsonLine, type RateLimitEventData } from "../../../src/utils/tokenParser";
 
 /**
  * Anchored to the real clock, not a literal date.
@@ -284,6 +284,202 @@ describe("ClaudeRateLimitStore — persistence across process restarts", () => {
 
     // Coercing "lots" to a number would put a fabricated percentage on screen.
     expect(store.readings(NOW)).toEqual([]);
+  });
+});
+
+describe("ClaudeRateLimitStore — an event without a utilization (#4398)", () => {
+  const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60 * 1000);
+  const RESETS_NEW = RESETS_LATER + 60 * 60;
+
+  async function capturedEvent(): Promise<RateLimitEventData> {
+    const capture = await fs.readFile(
+      path.resolve(
+        process.cwd(),
+        "../../internal/execution/testdata/claude_stream_real_capture.jsonl"
+      ),
+      "utf8"
+    );
+    return parseStreamJsonLine(
+      capture.split("\n").find((line) => line.includes('"type":"rate_limit_event"'))!
+    )!.rateLimitEvent!;
+  }
+
+  /** What another process would read: only what reached the disk. */
+  async function persisted(): Promise<RateLimitReading[]> {
+    const fresh = new ClaudeRateLimitStore(workspace);
+    await fresh.load();
+    return fresh.readings(NOW);
+  }
+
+  const serving: Array<[string, () => Promise<RateLimitEventData>]> = [
+    ["the captured allowed event", capturedEvent],
+    [
+      "allowed_warning",
+      async () =>
+        event({ status: "allowed_warning", utilization: undefined, resetsAt: RESETS_NEW }),
+    ],
+  ];
+
+  it.each(serving)("%s leaves the stored reading unchanged", async (_name, makeEvent) => {
+    const store = new ClaudeRateLimitStore(workspace);
+    await store.record(event(), minutesAgo(5));
+    const before = store.readings(NOW);
+    const fileBefore = await fs.readFile(store.filePath!, "utf8");
+
+    await store.record(await makeEvent(), NOW);
+
+    expect(before[0].utilization).toBe(44);
+    expect(store.readings(NOW)).toEqual(before);
+    expect(await fs.readFile(store.filePath!, "utf8")).toBe(fileBefore);
+  });
+
+  it.each(serving)("%s creates no reading and no file", async (_name, makeEvent) => {
+    const store = new ClaudeRateLimitStore(workspace);
+
+    await store.record(await makeEvent(), NOW);
+
+    expect(store.lastObservedAt()).toBeNull();
+    await expect(fs.access(store.filePath!)).rejects.toThrow();
+  });
+
+  describe.each(["limited", "rejected"])("status %s", (status) => {
+    const refusal = () => event({ status, utilization: undefined, resetsAt: RESETS_NEW });
+
+    it("keeps the percentage and updates status, reset time and observation time", async () => {
+      const store = new ClaudeRateLimitStore(workspace);
+      await store.record(event(), minutesAgo(5));
+
+      await store.record(refusal(), NOW);
+
+      const expected = { utilization: 44, status, resetsAt: RESETS_NEW, observedAt: NOW };
+      expect(store.readings(NOW)).toEqual([expect.objectContaining({ ...expected, live: true })]);
+      expect(await persisted()).toEqual([expect.objectContaining(expected)]);
+    });
+
+    it("stores 0 when nothing is stored", async () => {
+      const store = new ClaudeRateLimitStore(workspace);
+
+      await store.record(refusal(), NOW);
+
+      expect(await persisted()).toEqual([
+        expect.objectContaining({ utilization: 0, status, resetsAt: RESETS_NEW }),
+      ]);
+    });
+  });
+
+  const rejected = () => event({ status: "rejected", utilization: undefined });
+
+  it("keeps a percentage that is only on disk", async () => {
+    await new ClaudeRateLimitStore(workspace).record(event({ utilization: 61 }), minutesAgo(5));
+
+    const store = new ClaudeRateLimitStore(workspace);
+    await store.record(rejected(), NOW);
+
+    const expected = { utilization: 61, status: "rejected", observedAt: NOW };
+    expect(store.readings(NOW)).toEqual([expect.objectContaining(expected)]);
+    expect(await persisted()).toEqual([expect.objectContaining(expected)]);
+  });
+
+  it("keeps the stored reset time when the refusal carries none", async () => {
+    const refusal = event({ status: "rejected", utilization: undefined, resetsAt: 0 });
+    const store = new ClaudeRateLimitStore(workspace);
+    await store.record(event(), minutesAgo(5));
+    const cold = new ClaudeRateLimitStore(workspace);
+
+    const expected = { utilization: 44, status: "rejected", resetsAt: RESETS_LATER };
+
+    // This store learns both the percentage and its reset time from disk.
+    await cold.record(refusal, NOW);
+    expect(cold.readings(NOW)).toEqual([expect.objectContaining(expected)]);
+
+    // This one already holds them in memory, before its write reads the disk.
+    const written = store.record(refusal, NOW);
+    expect(store.readings(NOW)).toEqual([expect.objectContaining(expected)]);
+    await written;
+  });
+
+  it("treats a non-finite utilization as missing", async () => {
+    const store = new ClaudeRateLimitStore(workspace);
+    await store.record(event(), minutesAgo(5));
+
+    await store.record(event({ utilization: Number.POSITIVE_INFINITY }), NOW);
+    expect((await persisted())[0]).toMatchObject({ utilization: 44, observedAt: minutesAgo(5) });
+
+    await store.record(event({ status: "rejected", utilization: Number.NaN }), NOW);
+    expect((await persisted())[0]).toMatchObject({ utilization: 44, status: "rejected" });
+  });
+
+  it("prefers a newer percentage on disk to an older one in memory", async () => {
+    const store = new ClaudeRateLimitStore(workspace);
+    await store.record(event({ utilization: 44 }), minutesAgo(10));
+    await new ClaudeRateLimitStore(workspace).record(event({ utilization: 61 }), minutesAgo(5));
+
+    await store.record(rejected(), NOW);
+
+    expect((await persisted())[0].utilization).toBe(61);
+  });
+
+  it("keeps an in-memory percentage newer than the one on disk", async () => {
+    await new ClaudeRateLimitStore(workspace).record(event({ utilization: 30 }), minutesAgo(10));
+
+    const store = new ClaudeRateLimitStore(workspace);
+    // Not awaited: the disk still holds 30 when the refusal is recorded.
+    void store.record(event({ utilization: 44 }), minutesAgo(5));
+    await store.record(rejected(), NOW);
+
+    expect((await persisted())[0].utilization).toBe(44);
+  });
+
+  it("keeps the percentage across two refusals in a row", async () => {
+    await new ClaudeRateLimitStore(workspace).record(event({ utilization: 61 }), minutesAgo(5));
+
+    const store = new ClaudeRateLimitStore(workspace);
+    // Both are recorded before the first write has read the disk.
+    void store.record(rejected(), minutesAgo(1));
+    await store.record(rejected(), NOW);
+
+    expect(await persisted()).toEqual([
+      expect.objectContaining({ utilization: 61, observedAt: NOW }),
+    ]);
+  });
+
+  it("does not carry a percentage whose window has reset, from memory or disk", async () => {
+    const expired = {
+      version: 1,
+      buckets: {
+        five_hour: {
+          rateLimitType: "five_hour",
+          utilization: 100,
+          resetsAt: RESETS_EARLIER,
+          status: "limited",
+          observedAt: minutesAgo(90).toISOString(),
+        },
+      },
+    };
+    const store = new ClaudeRateLimitStore(workspace);
+    await fs.mkdir(path.dirname(store.filePath!), { recursive: true });
+    await fs.writeFile(store.filePath!, JSON.stringify(expired), "utf8");
+    const hydrated = new ClaudeRateLimitStore(workspace);
+    await hydrated.load();
+
+    await store.record(rejected(), NOW);
+    expect(store.readings(NOW)[0].utilization).toBe(0);
+
+    await fs.writeFile(store.filePath!, JSON.stringify(expired), "utf8");
+    await hydrated.record(rejected(), NOW);
+    expect(hydrated.readings(NOW)[0].utilization).toBe(0);
+  });
+
+  it("stores a reported percentage as before, including 0, after a refusal", async () => {
+    const store = new ClaudeRateLimitStore(workspace);
+    await store.record(event(), minutesAgo(10));
+    await store.record(rejected(), minutesAgo(5));
+
+    await store.record(event({ utilization: 0 }), NOW);
+
+    expect(await persisted()).toEqual([
+      expect.objectContaining({ utilization: 0, status: "allowed", observedAt: NOW }),
+    ]);
   });
 });
 

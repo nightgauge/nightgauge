@@ -1,0 +1,84 @@
+[
+  {
+    "name": "nothing configured",
+    "yaml": "owner: acme\n",
+    "env": {},
+    "want": {
+      "issue-pickup": "claude",
+      "feature-planning": "claude",
+      "feature-dev": "claude",
+      "feature-validate": "claude",
+      "pr-create": "claude",
+      "pr-merge": "claude",
+      "spike-materialize": "claude",
+      "followup-materialize": "claude",
+      "issue-refine": "claude"
+    }
+  },
+  {
+    "name": "global codex",
+    "yaml": "owner: acme\nui:\n  core:\n    adapter: codex\n",
+    "env": {},
+    "want": {
+      "issue-pickup": "codex",
+      "feature-planning": "codex",
+      "feature-dev": "codex",
+      "feature-validate": "codex",
+      "pr-create": "codex",
+      "pr-merge": "codex",
+      "spike-materialize": "codex",
+      "followup-materialize": "codex",
+      "issue-refine": "codex"
+    }
+  },
+  {
+    "name": "global codex, claude feature-dev",
+    "yaml": "owner: acme\nui:\n  core:\n    adapter: codex\npipeline:\n  stage_adapters:\n    feature-dev: claude\n",
+    "env": {},
+    "want": {
+      "issue-pickup": "codex",
+      "feature-planning": "codex",
+      "feature-dev": "claude",
+      "feature-validate": "codex",
+      "pr-create": "codex",
+      "pr-merge": "codex",
+      "spike-materialize": "codex",
+      "followup-materialize": "codex",
+      "issue-refine": "codex"
+    }
+  },
+  {
+    "name": "global claude, codex feature-dev",
+    "yaml": "owner: acme\nui:\n  core:\n    adapter: claude\npipeline:\n  stage_adapters:\n    feature-dev: codex\n",
+    "env": {},
+    "want": {
+      "issue-pickup": "claude",
+      "feature-planning": "claude",
+      "feature-dev": "codex",
+      "feature-validate": "claude",
+      "pr-create": "claude",
+      "pr-merge": "claude",
+      "spike-materialize": "claude",
+      "followup-materialize": "claude",
+      "issue-refine": "claude"
+    }
+  },
+  {
+    "name": "stage env over stage config",
+    "yaml": "owner: acme\nui:\n  core:\n    adapter: codex\npipeline:\n  stage_adapters:\n    feature-dev: claude\n",
+    "env": {
+      "NIGHTGAUGE_PIPELINE_STAGE_ADAPTER_FEATURE_DEV": "gemini"
+    },
+    "want": {
+      "issue-pickup": "codex",
+      "feature-planning": "codex",
+      "feature-dev": "gemini",
+      "feature-validate": "codex",
+      "pr-create": "codex",
+      "pr-merge": "codex",
+      "spike-materialize": "codex",
+      "followup-materialize": "codex",
+      "issue-refine": "codex"
+    }
+  }
+]

@@ -453,6 +453,19 @@ async function runLivenessProbe(logger: Logger): Promise<void> {
 }
 
 /**
+ * The deadline of a cooldown that stops every repository, or null. During a
+ * plan pause the repositories a stored key covers keep dispatching (#4387), so
+ * the fleet is running and the cooldown badge would be wrong.
+ */
+function fleetCooldown(status: {
+  quotaCooldownUntil?: string;
+  quotaCooldownCoveredRepos?: string[];
+}): Date | null {
+  if (status.quotaCooldownCoveredRepos?.length) return null;
+  return parseFutureCooldown(status.quotaCooldownUntil);
+}
+
+/**
  * Reconcile the status-bar badge against the authoritative live status from
  * the Go scheduler (Issue #3251). Used by the liveness probe as a backstop
  * for the `autonomous.statusChanged` event subscription so the badge
@@ -464,6 +477,7 @@ function reconcileAutonomousBadge(
     running?: { length?: number } | unknown[];
     remaining?: number;
     quotaCooldownUntil?: string;
+    quotaCooldownCoveredRepos?: string[];
     pendingRetries?: {
       repo: string;
       number: number;
@@ -486,7 +500,7 @@ function reconcileAutonomousBadge(
       // The scheduler's logical Status is "running" because dispatch will
       // resume automatically when the deadline expires; the UI distinguishes
       // the two states.
-      const cooldownDeadline = parseFutureCooldown(result.quotaCooldownUntil);
+      const cooldownDeadline = fleetCooldown(result);
       if (cooldownDeadline) {
         sb.showAutonomousCooldown(cooldownDeadline);
         break;
@@ -1478,7 +1492,7 @@ export function registerAutonomousCommands(
           void ipc
             .autonomousStatus()
             .then((snapshot) => {
-              const deadline = parseFutureCooldown(snapshot.quotaCooldownUntil);
+              const deadline = fleetCooldown(snapshot);
               if (deadline) {
                 statusBar.showAutonomousCooldown(deadline);
               }
@@ -1625,13 +1639,17 @@ export function registerAutonomousCommands(
         if (cooldownDeadline) {
           const label = formatCooldownLabel(cooldownDeadline);
           const remaining = formatCooldownRemaining(cooldownDeadline);
+          const covered = currentStatus?.quotaCooldownCoveredRepos ?? [];
+          const effect =
+            covered.length > 0
+              ? `Until then, Autonomous dispatches only in the repositories the stored key ` +
+                `covers: ${covered.join(", ")}.`
+              : `Autonomous will not dispatch any issue until then.`;
           const choice = await vscode.window.showWarningMessage(
             "Autonomous quota cooldown active",
             {
               modal: true,
-              detail:
-                `Cooldown active until ${label} (${remaining} remaining). ` +
-                `Autonomous will not dispatch any issue until then.`,
+              detail: `Cooldown active until ${label} (${remaining} remaining). ` + effect,
             },
             "Wait (start anyway)",
             "Override cooldown and start"

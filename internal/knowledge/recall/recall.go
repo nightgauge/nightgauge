@@ -355,19 +355,21 @@ func enumerateDocs(workdir string) []docRef {
 	featuresDir := filepath.Join(workdir, ".nightgauge", "knowledge", "features")
 	refs = append(refs, walkKBPaths(featuresDir, "issue")...)
 
-	// Cross-repo knowledge via workspace config.
-	crossEntries, _ := knowledge.ScanCrossRepoKnowledge(workdir, 200)
+	// Cross-repo knowledge via workspace config. Like the workspace-level KB
+	// below, it is found from the primary checkout.
+	shared := knowledge.SharedRoot(workdir)
+	crossEntries, _ := knowledge.ScanCrossRepoKnowledge(shared, 200)
 	for _, entry := range crossEntries {
-		absPath := filepath.Join(workdir, entry.Path)
+		absPath := filepath.Join(shared, entry.Path)
 		for _, relEntry := range entry.Entries {
 			refs = append(refs, docRef{absPath: filepath.Join(absPath, relEntry), kind: "repo-topic"})
 		}
 	}
 
 	// Workspace-level KB (product/, cross-repo/, architecture/).
-	wsEntries, _ := knowledge.ScanWorkspaceKB(workdir, 200)
+	wsEntries, _ := knowledge.ScanWorkspaceKB(shared, 200)
 	for _, entry := range wsEntries {
-		catDir := filepath.Join(workdir, entry.Path)
+		catDir := filepath.Join(shared, entry.Path)
 		for _, fname := range entry.Entries {
 			refs = append(refs, docRef{absPath: filepath.Join(catDir, fname), kind: "workspace"})
 		}

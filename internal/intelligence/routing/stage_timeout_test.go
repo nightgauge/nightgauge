@@ -1,6 +1,8 @@
 package routing
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -220,5 +222,74 @@ func TestResolveStageTimeoutLocal_DeclaredEndpoint(t *testing.T) {
 				t.Errorf("ResolveStageTimeoutLocal = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// clearStageTimeoutOverrides removes every override the test process inherited.
+func clearStageTimeoutOverrides(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		if key, _, _ := strings.Cut(kv, "="); strings.HasPrefix(key, stageTimeoutEnvPrefix) {
+			t.Setenv(key, "")
+		}
+	}
+}
+
+// TestMaxStageTimeout_BoundsEveryResolvedTimeout: a provider-key grant expires
+// on this bound (#4240), so no adapter and model may resolve above it.
+func TestMaxStageTimeout_BoundsEveryResolvedTimeout(t *testing.T) {
+	clearStageTimeoutOverrides(t)
+	stages := []string{"some-future-stage"}
+	for stage := range stageTimeoutBase {
+		stages = append(stages, stage)
+	}
+	runs := []struct{ adapter, model string }{
+		{"claude", "fable"},
+		{"claude", "opus"},
+		{"claude", "a-model-nobody-knows"},
+		{"opencode", "lmstudio/qwen/qwen3.8-27b"},
+	}
+	for _, stage := range stages {
+		bound, reached := MaxStageTimeout(stage), false
+		for _, r := range runs {
+			got := ResolveStageTimeout(stage, r.adapter, r.model)
+			if got > bound {
+				t.Errorf("%s on %s/%s resolves to %v, above the bound %v", stage, r.adapter, r.model, got, bound)
+			}
+			reached = reached || got == bound
+		}
+		if !reached {
+			t.Errorf("%s: bound %v is not a timeout any run resolves to", stage, bound)
+		}
+	}
+	if got := MaxStageTimeout("feature-dev"); got != 4*time.Hour {
+		t.Errorf("MaxStageTimeout(feature-dev) = %v, want the 4h local cap", got)
+	}
+	if got := MaxStageTimeout("some-future-stage"); got != 90*time.Minute {
+		t.Errorf("MaxStageTimeout(unknown) = %v, want 30m x 3", got)
+	}
+	t.Setenv("NIGHTGAUGE_STAGE_TIMEOUT_FEATURE_DEV", "7")
+	if got := MaxStageTimeout("feature-dev"); got != 7*time.Minute {
+		t.Errorf("MaxStageTimeout with an override = %v, want 7m verbatim", got)
+	}
+	// Large enough to overflow time.Duration once in minutes.
+	t.Setenv("NIGHTGAUGE_STAGE_TIMEOUT_FEATURE_DEV", "200000000")
+	if got := MaxStageTimeout("feature-dev"); got != 365*24*time.Hour {
+		t.Errorf("an overflowing override = %v, want the one-year cap", got)
+	}
+}
+
+func TestLargestStageTimeout(t *testing.T) {
+	clearStageTimeoutOverrides(t)
+	if got := LargestStageTimeout(); got != 4*time.Hour {
+		t.Fatalf("LargestStageTimeout = %v, want 4h", got)
+	}
+	t.Setenv("NIGHTGAUGE_STAGE_TIMEOUT_FEATURE_DEV", "5")
+	if got := LargestStageTimeout(); got != 4*time.Hour {
+		t.Fatalf("a low override lowered the bound to %v", got)
+	}
+	t.Setenv("NIGHTGAUGE_STAGE_TIMEOUT_SOME_FUTURE_STAGE", "600")
+	if got := LargestStageTimeout(); got != 10*time.Hour {
+		t.Fatalf("a high override on an unlisted stage gave %v, want 10h", got)
 	}
 }

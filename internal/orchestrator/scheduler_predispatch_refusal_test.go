@@ -673,10 +673,18 @@ func newRefusalSchedulerWithAdapter(root string, runner StageRunner, adapter ada
 // ≈ 728,415 tokens, i.e. content past 2,913,660 bytes.
 const contextBudgetBigBytes = 3_200_000
 
-// contextBudgetMediumBytes exceeds haiku's window budget (157678 x1.15 ⇒ over
-// past 548,445 bytes) but stays under the 1,000,000-window budget above — the
-// content a successful one-hop re-route needs.
+// contextBudgetMediumBytes exceeds a 200,000-token window's budget (157678
+// x1.15 ⇒ over past 548,445 bytes) but stays under the 1,000,000-window budget
+// above.
 const contextBudgetMediumBytes = 600_000
+
+// contextBudgetCopilotBytes exceeds the issue-pickup budget of the copilot
+// haiku band's 128,000-token window (73358 tokens x1.15 ⇒ past 255,158 bytes)
+// but fits its opus band's 200,000 — the content a successful one-hop re-route
+// needs. Copilot, because every live anthropic
+// band has the same 1,000,000 window, so a Claude stage has no larger model to
+// hop to.
+const contextBudgetCopilotBytes = 300_000
 
 // TestContextBudgetRefusal_NoLargerModelRefusesImmediately starts the dispatch
 // on the anthropic provider's biggest non-deprecated window (claude-sonnet-5,
@@ -728,11 +736,11 @@ func TestContextBudgetRefusal_NoLargerModelRefusesImmediately(t *testing.T) {
 }
 
 // TestContextBudgetRefusal_ReRouteStillFailsRefusesAfterOneHop targets
-// issue-pickup, which routes to haiku (200000 tokens, the smallest
-// non-deprecated anthropic window) with NO override needed — unlike pr-merge,
-// whose "LLM path runs only on deterministic punts" flooring raises haiku to
-// sonnet before this fit check ever runs. Content is sized to fail even after
-// the one re-route hop lands on the provider's biggest window (1,000,000):
+// issue-pickup, which routes to haiku (128,000 tokens on copilot, its smallest
+// window) with NO override needed — unlike pr-merge, whose "LLM path runs only on
+// deterministic punts" flooring raises haiku to sonnet before this fit check
+// ever runs. Content is sized to fail even after
+// the one re-route hop lands on the provider's biggest window (200,000):
 // exactly two Fit evaluations happen — the original and the re-routed
 // candidate's — and the stage is refused after exactly one hop, never a
 // second.
@@ -743,7 +751,7 @@ func TestContextBudgetRefusal_ReRouteStillFailsRefusesAfterOneHop(t *testing.T) 
 	writeBigSkillFile(t, root, "nightgauge-issue-pickup", contextBudgetBigBytes)
 
 	runner := newRefusalCapturingStageRunner()
-	s := newRefusalScheduler(root, runner)
+	s := newRefusalSchedulerWithAdapter(root, runner, adapters.NewCopilotAdapter())
 
 	item := types.BoardItem{Number: 1646, Repo: "nightgauge/nightgauge", ID: "item-1646"}
 	logs := captureLog(t, func() { s.runPipeline(context.Background(), item) })
@@ -763,17 +771,17 @@ func TestContextBudgetRefusal_ReRouteStillFailsRefusesAfterOneHop(t *testing.T) 
 }
 
 // TestContextBudgetRefusal_SuccessfulReRouteDispatches targets issue-pickup
-// (haiku, 200000 tokens by default routing) with content that fails haiku's
+// (haiku, 128,000 tokens on copilot) with content that fails haiku's
 // budget but fits after the one re-route hop to the provider's biggest
 // window — the stage dispatches on the re-routed model, never refused.
 //
 // Serial: redirects the standard logger (via captureLog).
 func TestContextBudgetRefusal_SuccessfulReRouteDispatches(t *testing.T) {
 	root := t.TempDir()
-	writeBigSkillFile(t, root, "nightgauge-issue-pickup", contextBudgetMediumBytes)
+	writeBigSkillFile(t, root, "nightgauge-issue-pickup", contextBudgetCopilotBytes)
 
 	runner := newRefusalCapturingStageRunner()
-	s := newRefusalScheduler(root, runner)
+	s := newRefusalSchedulerWithAdapter(root, runner, adapters.NewCopilotAdapter())
 
 	item := types.BoardItem{Number: 1647, Repo: "nightgauge/nightgauge", ID: "item-1647"}
 	logs := captureLog(t, func() { s.runPipeline(context.Background(), item) })
@@ -943,19 +951,19 @@ func TestCapacityRefusal_SoftRouteDispatchesToTheFallback(t *testing.T) {
 	}
 }
 
-// TestCapacityGate_OnlySizeSensitiveStagesAreCapped: an XL issue on the
-// Claude adapter's default routing is not refused. issue-pickup and
-// pr-create run on haiku (200k, whose cap is L), but they are not
-// size-sensitive; the size-sensitive stages resolve to 1M-window models.
+// TestCapacityGate_OnlySizeSensitiveStagesAreCapped: an L issue on the
+// copilot adapter's default routing is not refused. issue-pickup and pr-create
+// run on haiku (128k, whose cap is M), but they are not size-sensitive; the
+// size-sensitive stages resolve to a 200k-window model.
 //
 // Serial: redirects the standard logger (via captureLog).
 func TestCapacityGate_OnlySizeSensitiveStagesAreCapped(t *testing.T) {
 	root := t.TempDir()
 	seedRefusalRepo(t, root, allRefusalStageSkills)
 	runner := newRefusalCapturingStageRunner()
-	s := newRefusalScheduler(root, runner)
+	s := newRefusalSchedulerWithAdapter(root, runner, adapters.NewCopilotAdapter())
 
-	item := types.BoardItem{Number: 1700, Repo: "nightgauge/nightgauge", ID: "item-1700", Labels: []string{"size:XL"}}
+	item := types.BoardItem{Number: 1700, Repo: "nightgauge/nightgauge", ID: "item-1700", Labels: []string{"size:L"}}
 	logs := captureLog(t, func() { s.runPipeline(context.Background(), item) })
 
 	for _, st := range []state.PipelineStage{state.StageIssuePickup, state.StageFeatureDev, state.StagePRCreate} {
@@ -970,13 +978,13 @@ func TestCapacityGate_OnlySizeSensitiveStagesAreCapped(t *testing.T) {
 		t.Errorf("issue-pickup ran on %q; this test needs the default haiku routing to mean anything", pickupModel)
 	}
 	if strings.Contains(logs, "exceeds the capacity cap") {
-		t.Errorf("an XL issue was capped although every size-sensitive stage has a 1M window:\n%s", logs)
+		t.Errorf("an L issue was capped although every size-sensitive stage has a 200k window:\n%s", logs)
 	}
 }
 
 // TestCapacityRefusal_KnownSizeRefusedAtTheFirstStage: a size known before
 // planning (a size:XL label) against a feature-dev model whose window caps
-// it (haiku, 200k → L) is refused at issue-pickup, before any stage spawns.
+// it (haiku on copilot, 128k → M) is refused at issue-pickup, before any stage spawns.
 //
 // Serial: sets the environment.
 func TestCapacityRefusal_KnownSizeRefusedAtTheFirstStage(t *testing.T) {
@@ -984,7 +992,7 @@ func TestCapacityRefusal_KnownSizeRefusedAtTheFirstStage(t *testing.T) {
 	root := t.TempDir()
 	seedRefusalRepo(t, root, allRefusalStageSkills)
 	runner := newRefusalCapturingStageRunner()
-	s := newRefusalScheduler(root, runner)
+	s := newRefusalSchedulerWithAdapter(root, runner, adapters.NewCopilotAdapter())
 
 	item := types.BoardItem{Number: 1701, Repo: "nightgauge/nightgauge", ID: "item-1701", Labels: []string{"size:XL"}}
 	logs := captureLog(t, func() { s.runPipeline(context.Background(), item) })
@@ -999,7 +1007,7 @@ func TestCapacityRefusal_KnownSizeRefusedAtTheFirstStage(t *testing.T) {
 	if rec.TerminalFailureKind != TerminalKindContextWindowExceeded {
 		t.Errorf("rec.TerminalFailureKind = %q, want %q", rec.TerminalFailureKind, TerminalKindContextWindowExceeded)
 	}
-	for _, want := range []string{"refused at stage issue-pickup", "stage feature-dev on haiku", "size XL", "cap L", "200000"} {
+	for _, want := range []string{"refused at stage issue-pickup", "stage feature-dev on haiku", "size XL", "cap M", "128000"} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("logs missing %q\n%s", want, logs)
 		}

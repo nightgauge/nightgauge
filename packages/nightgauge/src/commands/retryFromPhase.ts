@@ -19,7 +19,11 @@ import type { PipelineStateService } from "../services/PipelineStateService";
 import type { PhaseTreeItem } from "../views/items/PhaseTreeItem";
 import { createStreamOutputHandler } from "../utils/streamOutputHandler";
 import { createPhaseTracker } from "../utils/phaseTracker";
-import { getRetryStatusMessage, isRecoveryShapedError } from "./retry-error-presentation";
+import {
+  getRetryStatusMessage,
+  heldRetryMessage,
+  isRecoveryShapedError,
+} from "./retry-error-presentation";
 import type { RecoveryPresenter } from "../orchestrator/recovery/RecoveryCoordinator";
 import { completeSuccessfulRetry } from "./retry-success";
 
@@ -220,6 +224,17 @@ export function registerRetryFromPhaseCommand(
 
         if (result.success) {
           await finishSuccess(result.durationMs);
+        } else if (result.deferredReason) {
+          logger.info("Retry from phase held", {
+            stage: targetStage,
+            phase: phaseName,
+            issueNumber,
+            reason: result.deferredReason,
+          });
+          statusBar.showIdle();
+          void vscode.window.showInformationMessage(
+            heldRetryMessage(targetStage, result.deferredReason)
+          );
         } else {
           const recoveryShaped = isRecoveryShapedError(result.error);
           if (recoveryShaped && !recoveryPresented) {

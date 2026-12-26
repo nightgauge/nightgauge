@@ -50,8 +50,9 @@ primitives (`ModelTierSchema`, `PIPELINE_SKILLS`, `EvalVerdictSchema`,
 
 - **`ModelDescriptor`** — provider-neutral identity + economics: `provider`,
   optional tier alias, `concrete_version`, **token rates**
-  (input/output/cache-read/cache-creation), supported **effort** levels,
-  context window. The single shape the S2 registry populates and from which
+  (input/output/cache-read/cache-creation), an optional `prompt_length_tier`
+  (a second full rate card for requests over a prompt length), supported
+  **effort** levels, context window. The single shape the S2 registry populates and from which
   cost is computed. (`supported_reasoning` was part of this shape until #395;
   see §8.)
 - **`EvalTask`** — a realistic task: instruction, `job_class`, target

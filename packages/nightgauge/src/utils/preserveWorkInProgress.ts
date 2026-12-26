@@ -27,6 +27,8 @@
  *   - **hook-free** (`--no-verify`) and **signature-free**
  *     (`-c commit.gpgsign=false`) so it cannot hang or fail on a pre-commit
  *     hook or a GPG pinentry prompt at kill time;
+ *   - **without the issue's knowledge files** (#4423) — they stay uncommitted
+ *     in the worktree, because `pr-create` commits them after a secret scan;
  *   - **refused on `main` / `master`** and on a detached HEAD, where a WIP
  *     commit would be either dangerous or unreachable;
  *   - **anchored by a durable ref** under `refs/nightgauge/wip/`. This matters:
@@ -43,12 +45,14 @@
  *
  * This is the safety net that makes the whole class of guard kill
  * non-destructive regardless of how the guards are tuned — a mis-tuned kill
- * costs a retry, never the work.
+ * costs a retry, never the work. The issue's knowledge files are the exception:
+ * they last only as long as the worktree.
  */
 
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { sanitizeStagedAgentsMd } from "@nightgauge/sdk";
+import { unstageKnowledge } from "./knowledgeStaging";
 
 // #2884: never a sync subprocess — this runs on the extension host event loop.
 const execFileAsync = promisify(execFile);
@@ -72,7 +76,7 @@ export const WIP_REF_NAMESPACE = "refs/nightgauge/wip";
 export type PreserveWipOutcome =
   /** A WIP commit was created on the stage branch. */
   | "committed"
-  /** Nothing to preserve — the worktree was clean. */
+  /** Nothing to preserve — the worktree was clean, or held only files a WIP commit leaves out. */
   | "clean"
   /** `cwd` is missing or is not inside a git work tree. */
   | "not-a-repo"
@@ -96,7 +100,7 @@ export interface PreserveWipResult {
   preservedRef?: string;
   /** Branch HEAD pointed at, when it could be resolved. */
   branch?: string;
-  /** Number of dirty paths observed before staging. */
+  /** Number of paths committed, or of dirty paths when nothing was committed. */
   filesChanged?: number;
 }
 
@@ -128,7 +132,7 @@ export interface PreserveWipOptions {
   cwd: string;
   /** Pipeline stage that was terminated, e.g. `feature-dev`. */
   stage: string;
-  /** Issue the run belongs to, when known. */
+  /** Issue the run belongs to. When unknown, all knowledge files are left out of the commit. */
   issueNumber?: number;
   /**
    * Short machine-ish reason the stage was terminated, e.g.
@@ -228,10 +232,22 @@ export async function preserveWorkInProgress(opts: PreserveWipOptions): Promise<
 
   // 4. Stage and commit. `--no-verify` skips hooks (a lint hook must never run
   //    on a kill path) and gpgsign is disabled so no pinentry can block.
+  let committedPaths: string[];
   try {
     await git(cwd, ["add", "-A"]);
     // Never publish the ephemeral Codex steering block (issue 1675).
     await sanitizeStagedAgentsMd(cwd);
+    // Knowledge files wait for pr-create's secret scan (#4423).
+    committedPaths = await unstageKnowledge(cwd, opts.issueNumber);
+    if (committedPaths.length === 0) {
+      // Usual after a budget stop: its own WIP commit already took the rest.
+      return {
+        outcome: "clean",
+        detail: "only knowledge files or generated steering changed — left uncommitted",
+        branch,
+        filesChanged: dirtyPaths.length,
+      };
+    }
     await git(cwd, [
       "-c",
       "commit.gpgsign=false",
@@ -271,13 +287,13 @@ export async function preserveWorkInProgress(opts: PreserveWipOptions): Promise<
   return {
     outcome: "committed",
     detail:
-      `committed ${dirtyPaths.length} changed path(s) to ${branch}` +
+      `committed ${committedPaths.length} changed path(s) to ${branch}` +
       `${commitSha ? ` as ${commitSha.slice(0, 8)}` : ""}` +
       `${preservedRef ? `, anchored at ${preservedRef}` : ""}`,
     commitSha: commitSha || undefined,
     ...(preservedRef ? { preservedRef } : {}),
     branch,
-    filesChanged: dirtyPaths.length,
+    filesChanged: committedPaths.length,
   };
 }
 

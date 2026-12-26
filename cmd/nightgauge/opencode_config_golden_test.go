@@ -122,6 +122,20 @@ func TestOpenCodeConfigGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	servers := `{"mcpServers": {"nightgauge": {"type": "http", "url": "https://mcp.example.test/mcp", "headers": {"Authorization": "Bearer ${NIGHTGAUGE_MCP_FIXTURE_TOKEN}"}}}}`
+	// The verb's env_withhold names every credential in this process's
+	// environment the stage credential rule withholds (#3416). Unset the
+	// machine's own, so the golden does not depend on who runs it; the merge
+	// itself is TestWithStageCredentialWithholdKeepsConfigRefs's.
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if k != "" && adapters.StageWithholdsCredentialEnv("opencode", k, nil, nil) {
+			t.Setenv(k, "")
+			if err := os.Unsetenv(k); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Setenv(adapters.StageEnvAllowVar, "")
 	t.Setenv("NIGHTGAUGE_MCP_FIXTURE_TOKEN", "fake-mcp-credential-1648")
 	t.Cleanup(adapters.SwapOpenCodeMcpForgeForTest(openCodeVerbForge{files: map[string]string{".mcp.json": servers}, mu: &sync.Mutex{}}))
 

@@ -110,7 +110,7 @@ func nthFencedBashAfter(t *testing.T, content, heading string, n int) string {
 func sandboxPath(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, tool := range []string{"bash", "sh", "git", "jq", "mktemp", "cat", "rm", "sed", "head", "dirname", "mkdir", "env", "chmod"} {
+	for _, tool := range []string{"bash", "sh", "git", "jq", "mktemp", "cat", "rm", "sed", "head", "dirname", "mkdir", "env", "chmod", "grep"} {
 		src, err := exec.LookPath(tool)
 		if err != nil {
 			t.Skipf("%s is not on PATH; the skill's shell needs it", tool)

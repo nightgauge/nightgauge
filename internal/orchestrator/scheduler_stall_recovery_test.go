@@ -125,8 +125,17 @@ func TestStallRecovery_FirstStallTriggersRewind(t *testing.T) {
 	}, "feature-dev stall kill threshold reached after 4800s")
 
 	s := buildStallTestScheduler(t, root, runner)
+	var recorded []state.BacktrackEvent
+	s.OnPipelineComplete(func(_ string, _ int, rt *state.RuntimeState, _ bool) {
+		recorded = rt.Snapshot().Backtracks
+	})
 	item := types.BoardItem{Number: 7001, Repo: "nightgauge/test", ID: "item-7001"}
 	s.runPipeline(context.Background(), item)
+
+	// The durable record names the rewind too (#3081, #2844).
+	if len(recorded) != 1 || recorded[0].FromStage != "feature-dev" || recorded[0].ToStage != "feature-planning" {
+		t.Errorf("recorded backtracks = %+v, want one feature-dev to feature-planning", recorded)
+	}
 
 	// feedback-{N}.json must have been written by the synthetic-signal path.
 	feedbackPath := filepath.Join(layouttest.PipelineDir(t, root), "feedback-7001.json")

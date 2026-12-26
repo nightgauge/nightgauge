@@ -23,6 +23,7 @@
  * @see acme-platform POST /v1/analytics/evals (EvalRunRecordSchema)
  */
 
+import { sdkClientHeaders } from "../clientHeaders.js";
 import type { EvalRun } from "./modelEvalSchemas.js";
 
 /** Default production platform base URL (mirrors the Go client default). */
@@ -192,6 +193,7 @@ export async function emitEvalRun(
           Authorization: `Bearer ${config.token}`,
           "Content-Type": "application/json",
           Accept: "application/json",
+          ...sdkClientHeaders(),
         },
         body: JSON.stringify(run),
         signal: controller.signal,

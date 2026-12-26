@@ -52,39 +52,60 @@ When enabled, the pipeline automatically scaffolds a directory for each issue as
 it is picked up. AI agents and developers can then read and update these files
 throughout the lifecycle of an issue.
 
-**Where the scaffold lands, and who creates it.** The scaffold is created by the
-**Go pickup path** — `internal/orchestrator`, immediately after the issue-pickup
-stage completes — at the **canonical workspace root** (the main checkout,
-resolved with `git rev-parse --git-common-dir`), never at the stage's current
-directory. `knowledge_path` is then stamped into the run's issue context file as
-an **absolute** path, wherever `execution.IssueContextCandidates` finds that
-file; on a worktree-isolated run that is inside the worktree, not at the root.
+**Where the scaffold lands, and who creates it.** The **Go pickup path**
+(`internal/orchestrator`) creates the scaffold immediately after the issue-pickup
+stage completes. Where depends on whether the run's worktree commits its knowledge
+base (`nightgauge knowledge tracked`; see
+[Git tracking](#adopting-the-knowledge-base-in-an-existing-repository), step 5):
 
-Absolute is deliberate: the stages read `knowledge_path` from the worktree while
-the sidebar and `/nightgauge:retro` read it from the root, and only an absolute
-path is correct from both.
+| Repository                  | Knowledge base of a run                         |
+| --------------------------- | ----------------------------------------------- |
+| Default (knowledge ignored) | The main checkout's `.nightgauge/knowledge/`    |
+| Opted in (`!/knowledge/`)   | The run worktree's own `.nightgauge/knowledge/` |
 
-This used to be a bash block in the issue-pickup skill that called
-`nightgauge knowledge scaffold` from the stage's cwd. On the scheduler path that
-cwd is the run's worktree, so the PRD and decisions landed in
-`<worktree>/.nightgauge/knowledge/` — deleted with the worktree
-at reclamation. Every later reader then found nothing (#1205). The skill's block
-is gone; there is one path, not two.
+In a default repository git ignores the files, so a copy in the worktree would be
+deleted with it (#1205). In an opted-in one `pr-create` commits them to the
+issue's branch, and the main checkout stays clean (#4276). The worktree's own
+ignore rules decide, not the main checkout's: a worktree whose branch does not
+have the opt-in is a default repository.
 
-`nightgauge knowledge scaffold` remains for manual use and canonicalizes its
-root the same way, so it is safe to run from inside a worktree.
+`knowledge_path` is then stamped into the run's issue context file as an
+**absolute** path, because the file is read from more than one working directory.
+In an opted-in repository that path is valid only while the worktree exists; after
+the merge, the files are in the repository.
 
-**One knowledge base per run (#2194).** Every `nightgauge knowledge` verb
-(recall, scaffold, record-outcome, stamp, render, validate, …) resolves its
-root to the main checkout through `git rev-parse --git-common-dir`, so a verb
-run from a pipeline worktree (under the worktree base outside the checkout,
-[CONFIGURATION.md § Where Nightgauge keeps its data](CONFIGURATION.md#where-nightgauge-keeps-its-data))
-reads and writes the same tree
-the sidebar and retro read, and nothing is lost when the worktree is removed.
+**A draft written before pickup (#4393).** `issue-create --with-knowledge` leaves
+an untracked draft in the main checkout. A default repository uses it there. In an
+opted-in repository pickup moves it into the run's worktree before the scaffold,
+unless `knowledge.auto_scaffold` is `false`:
+
+- The draft is the issue's untracked files under `features/{N}-*/` and
+  `epics/{N}-*/`, found by issue number. Tracked files and other issues' files are
+  not touched, and a file the worktree already has is kept.
+- All of them go into the issue's one directory in the worktree. A new one is
+  created under `features/`, also for a draft from `epics/`, because `pr-create`
+  commits only `features/`.
+- A copy is saved first, in
+  `<git-common-dir>/nightgauge/pipeline/knowledge-drafts/{N}/`, one numbered
+  directory per draft. A retry in a new worktree gets the draft from there. Copies
+  are not removed automatically.
+- The original is deleted only after the copy is saved and the worktree has the
+  files. When a step fails, pickup logs it and continues.
+
+**One knowledge base per run (#2194).** Every `nightgauge knowledge` verb (recall,
+scaffold, record-outcome, stamp, render, validate, …) resolves its root by the
+same rule, so a verb run from a pipeline worktree reads and writes the tree that
+pickup scaffolded. `knowledge tracked` alone judges the checkout it is given.
 `knowledge scaffold --json` reports `knowledge_path`, `prd_path` and
-`decisions_path` as absolute paths for the same reason. A stage is handed the
-directory as `NIGHTGAUGE_KNOWLEDGE_DIR`; the OpenCode adapter allow-lists it
-for read and write and the Claude adapters add it with `--add-dir`.
+`decisions_path` as absolute paths. A stage is handed the directory as
+`NIGHTGAUGE_KNOWLEDGE_DIR`; the OpenCode adapter allow-lists it for read and write
+and the Claude adapters add it with `--add-dir`.
+
+Sibling repositories, the workspace root, configuration and knowledge telemetry
+always resolve from the main checkout, so `knowledge index --cross-repo
+--workspace` lists the same entries from both checkouts. `knowledge graduate
+--auto` checks out the base branch, which git refuses in a worktree while the main
+checkout has it: in an opted-in repository, run it from the main checkout.
 
 **Benefits:**
 
@@ -253,7 +274,9 @@ Each issue gets a single subdirectory named `{issueNumber}-{slug}`:
 ```
 
 The `{slug}` is derived from the issue title using the algorithm described in
-[Naming Conventions](#naming-conventions).
+[Naming Conventions](#naming-conventions). The number identifies the directory:
+pickup and `nightgauge knowledge scaffold` reuse the one an issue has after it is
+retitled.
 
 ---
 
@@ -1054,7 +1077,8 @@ implemented behavior from planned behavior.
 - **IMPLEMENTED** (#2963): Workspace-level KB auto-scaffold — three-category
   tree (`product/`, `cross-repo/`, `architecture/`) seeded via
   `nightgauge knowledge workspace-init`, auto-run at issue-pickup when
-  `knowledge.workspace_scoped=true` (default). Wiki-link namespaces
+  `knowledge.workspace_scoped=true` (default) and git does not track the
+  knowledge base at the workspace root. Wiki-link namespaces
   `[[product:x]]`, `[[cross-repo:x]]`, `[[architecture:x]]` resolve to the
   seeded entries.
 - **NOT YET IMPLEMENTED**: Auto-frontmatter injection in `scaffoldForIssue`
@@ -1277,12 +1301,15 @@ when scripting bulk graduation reviews.
 
 The knowledge base is controlled by flags in `.nightgauge/config.yaml`:
 
-| Key                             | Type    | Default | Description                                                                                                         |
-| ------------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `knowledge.enabled`             | boolean | `true`  | Master switch. **Absent means on.** Set `false` to opt out — see below.                                             |
-| `knowledge.auto_scaffold`       | boolean | `true`  | When `true`, scaffold automatically on issue pickup. Requires `enabled: true`.                                      |
-| `knowledge.auto_index`          | boolean | `true`  | When `true`, regenerate `.nightgauge/knowledge/index.md` (and `log.md`) after a merge that touched knowledge files. |
-| `knowledge.auto_prune_on_merge` | boolean | `true`  | When `true`, prune boilerplate-only knowledge directories after a successful merge.                                 |
+| Key                             | Type    | Default | Description                                                                                                          |
+| ------------------------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `knowledge.enabled`             | boolean | `true`  | Master switch. **Absent means on.** Set `false` to opt out — see below.                                              |
+| `knowledge.auto_scaffold`       | boolean | `true`  | When `true`, scaffold automatically on issue pickup. Requires `enabled: true`.                                       |
+| `knowledge.auto_index`          | boolean | `true`  | When `true`, the pr-merge skill refreshes `index.md` and `log.md` in the primary checkout after a merge. No commits. |
+| `knowledge.auto_prune_on_merge` | boolean | `true`  | When `true`, prune boilerplate-only knowledge directories after a successful merge.                                  |
+
+`auto_index` and `auto_prune_on_merge` have no effect when git
+[tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
 
 **Behavior matrix:**
 
@@ -1344,8 +1371,10 @@ receives the path and may enrich the knowledge directory.
 | `dev-{N}.json`      | v1.5                 | `knowledge_path: string \| null`                                |
 | `pr-{N}.json`       | v1.1                 | `knowledge_path: string \| null`                                |
 
-`knowledge_path` is a path relative to the workspace root (e.g.,
-`.nightgauge/knowledge/features/1673-knowledge-base-schema-doc`).
+`knowledge_path` is the absolute path of the issue's knowledge directory, as the
+Go pickup path stamps it. A reader must also accept a relative path (e.g.,
+`.nightgauge/knowledge/features/1673-knowledge-base-schema-doc`) and resolve it
+against its working directory.
 
 `knowledge_entries` (planning context only) is a list of **basenames only** of
 markdown files in the knowledge directory when planning ran. For example:
@@ -1494,6 +1523,30 @@ personalized and recognizable to teammates.
    Committed knowledge files provide a durable record of decisions even after
    issues are closed. The recall index lives in the cache directory, not under
    `knowledge/`, so the opt-in commits only authored files.
+
+   `nightgauge knowledge tracked` prints whether a checkout has opted in. When
+   the run's worktree has, the run writes its knowledge there and `pr-create`
+   commits the issue's files to its PR, after a secret scan, or unscanned when
+   gitleaks is not installed
+   ([PR_CREATE_STAGE.md](PR_CREATE_STAGE.md#the-knowledge-commit)). The opt-in
+   must be on the remote base branch, which run worktrees are created from.
+
+   Some files need you:
+   - An outcome recorded after the merge (`/nightgauge:retro`,
+     `nightgauge knowledge record-outcome`) is not in the PR. Commit it by hand.
+   - Files that earlier runs left in the main checkout stay there, untracked, until
+     their issue is picked up again: then they move like a
+     [draft](#overview). Commit the ones worth keeping and delete the rest.
+   - A run stopped before `pr-create` commits its knowledge loses it with its
+     worktree. Work-in-progress commits leave it out.
+
+   In an opted-in repository, unattended steps do not rewrite the index, seed the
+   workspace tree or prune after a merge, because those changes can block a
+   `git pull` in the main checkout. Do two things by hand, then commit the result:
+   - refresh the index: `nightgauge knowledge index`
+   - seed the workspace tree: `nightgauge knowledge workspace-init`
+
+   To remove boilerplate-only directories, run `nightgauge knowledge prune`.
 
 ---
 
@@ -1695,6 +1748,9 @@ knowledge:
   `workspace_scoped`.
 - The manual CLI (`nightgauge knowledge workspace-init`) always works,
   regardless of config — anyone can bootstrap the tree on demand.
+- Issue pickup does not seed the tree when git tracks the knowledge base at the
+  workspace root. Seed it by hand: see step 5 of
+  [Adopting the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
 
 ### Git Tracking
 
@@ -1747,24 +1803,21 @@ knowledge:
 ```
 
 The prune step is **non-blocking** — if pruning fails, a warning is logged but
-the merge is not affected.
+the merge is not affected. It is skipped when git
+[tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository).
 
 ### Auto-Index on Merge
 
-When `knowledge.auto_index: true` (the default), the pr-merge skill
-automatically regenerates `.nightgauge/knowledge/index.md` after a PR is
-successfully merged that touched any knowledge files. The regenerated index is
-committed as part of the merge so the table-of-contents stays browseable on
-GitHub without manual maintenance.
+When `knowledge.auto_index: true` (the default), the post-merge phase of the
+pr-merge skill runs `nightgauge knowledge index`, whatever the merge changed. It
+refreshes `index.md` and `log.md` under `.nightgauge/knowledge/` in the primary
+checkout, also when the run used a worktree, and commits nothing. It does
+nothing when that directory does not exist or `knowledge.enabled` is `false`.
+[The bundle index](#the-bundle-index-indexmd-and-logmd) describes both files.
 
-The README index includes for each entry:
-
-| Column        | Source                                                        |
-| ------------- | ------------------------------------------------------------- |
-| Issue         | Directory name (`{N}-{slug}` → `#N` with link)                |
-| Type          | Category directory (`epics` → `epic`, `features` → `feature`) |
-| Title         | First H1 heading in `PRD.md` (falls back to slug)             |
-| Last Modified | Most-recent `.md` file modification date (ISO date)           |
+A merge that the [deterministic runner](PR_MERGE_STAGE.md) completes skips the
+skill, so it does not refresh the index. Run `nightgauge knowledge index` by hand
+to refresh it then.
 
 To disable auto-indexing:
 
@@ -1774,8 +1827,10 @@ knowledge:
   auto_index: false
 ```
 
-The auto-index step is **non-blocking** — if regeneration fails, a warning is
-logged but the merge is not rolled back.
+The auto-index step is **non-blocking**: if the command fails, the step prints a
+warning with its error output and the merge flow continues. It is skipped when git
+[tracks the knowledge base](#adopting-the-knowledge-base-in-an-existing-repository):
+refresh the index by hand there.
 
 ### CLI: Manual Pruning
 

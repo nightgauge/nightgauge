@@ -39,7 +39,10 @@ type RuntimeState struct {
 	// Unexported and unserialized — see PinCapAdapter below for the scope
 	// argument and for why they are not part of the run record.
 	capHopAdapter string
-	capHopTried   map[string]bool
+	// quotaOnPlan is what the scheduler recorded about the rejection that ended
+	// the run; nil when it recorded none (#4387). In memory only, like the pin.
+	quotaOnPlan *bool
+	capHopTried map[string]bool
 
 	// Execution identity
 	Repo        string `json:"repo"`
@@ -152,12 +155,13 @@ type RuntimeState struct {
 	// CompletedStages means "stages whose MOST RECENT attempt completed"
 	// (#556) — the same current-attempt contract #407 gave StageErrors, and
 	// the contract every presence reader already assumed it had. It is stated
-	// HERE, once; BeginStage is the clear site and SupersededStages is where
-	// the displaced attempts go.
+	// HERE, once. There are two clear sites: BeginStage, for the stage it
+	// starts, and RecordBacktrack, for every stage the rewind will repeat
+	// (#2844). SupersededStages is where the displaced attempts go.
 	CompletedStages []StageResult `json:"completedStages"`
-	// SupersededStages holds every completed attempt that a later BeginStage
-	// displaced from CompletedStages — the run's spend ledger for work that
-	// happened and was then re-done.
+	// SupersededStages holds every completed attempt that a later BeginStage or
+	// RecordBacktrack displaced from CompletedStages — the run's spend ledger
+	// for work that happened and was then re-done, or is about to be.
 	//
 	// It exists because "most recent attempt" and "everything the run spent"
 	// are two different questions with one former answer. The durable history
@@ -176,7 +180,8 @@ type RuntimeState struct {
 	//
 	// PhaseHistory carries the CURRENT attempt of every stage, the same
 	// most-recent-attempt contract CompletedStages and StageErrors already
-	// hold. BeginStage is the clear site, exactly as it is for those two, and
+	// hold. BeginStage is its only clear site: RecordBacktrack leaves it alone,
+	// so a rewound stage keeps its old records until it starts again (#2844).
 	// SupersededPhaseHistory is where the displaced records go.
 	//
 	// It did not hold that contract until #1850, and nothing else in the
@@ -981,7 +986,8 @@ func (rs *RuntimeState) AdoptOwnership() (previous int, moved bool) {
 
 // BeginStage marks the start of a new pipeline stage.
 //
-// THE CLEAR SITE for the CompletedStages contract (#556). An entry means "this
+// A CLEAR SITE for the CompletedStages contract (#556); RecordBacktrack is the
+// other, for the whole range a rewind repeats (#2844). An entry means "this
 // stage's MOST RECENT attempt completed", so beginning a stage that is already
 // booked as complete must un-book it: the retry engine rewinds `stageIdx` on a
 // backtrack and re-dispatches an earlier stage, and until this moved, that
@@ -1011,15 +1017,7 @@ func (rs *RuntimeState) BeginStage(stage PipelineStage) {
 	// Un-book any completed attempt of this stage. Almost always zero or one
 	// entry, but the loop is written for N because nothing prevents a run
 	// backtracking through the same stage twice.
-	kept := rs.CompletedStages[:0]
-	for _, sr := range rs.CompletedStages {
-		if sr.Stage == stage {
-			rs.SupersededStages = append(rs.SupersededStages, sr)
-			continue
-		}
-		kept = append(kept, sr)
-	}
-	rs.CompletedStages = kept
+	rs.supersedeCompletedLocked(func(s PipelineStage) bool { return s == stage })
 
 	// Displace the previous attempt's phase records for the same reason and by
 	// the same rule (#1850). Un-booking the StageResult and leaving the phase
@@ -1042,6 +1040,21 @@ func (rs *RuntimeState) BeginStage(stage PipelineStage) {
 		keptPhases = append(keptPhases, p)
 	}
 	rs.PhaseHistory = keptPhases
+}
+
+// supersedeCompletedLocked moves every completed attempt of a stage match
+// accepts from CompletedStages to SupersededStages, keeping order. The caller
+// holds rs.mu.
+func (rs *RuntimeState) supersedeCompletedLocked(match func(PipelineStage) bool) {
+	kept := rs.CompletedStages[:0]
+	for _, sr := range rs.CompletedStages {
+		if match(sr.Stage) {
+			rs.SupersededStages = append(rs.SupersededStages, sr)
+			continue
+		}
+		kept = append(kept, sr)
+	}
+	rs.CompletedStages = kept
 }
 
 // CompleteStage records the completion of the current stage.
@@ -1224,6 +1237,14 @@ func (rs *RuntimeState) completeStageInternalLocked(exitCode, inputTokens, outpu
 	if n := len(rs.CompletedStages); n > 0 {
 		last := rs.CompletedStages[n-1]
 		if last.Stage == rs.Stage && last.StartedAt.Equal(rs.StageStart) {
+			return
+		}
+	}
+	// The same occurrence may already have been moved by RecordBacktrack
+	// (#2844): a late duplicate must not book the rewound stage complete again
+	// or count its cost twice.
+	for _, sr := range rs.SupersededStages {
+		if sr.Stage == rs.Stage && sr.StartedAt.Equal(rs.StageStart) {
 			return
 		}
 	}
@@ -2364,6 +2385,26 @@ func (rs *RuntimeState) PinCapAdapter(adapter string) {
 	rs.capHopTried[adapter] = true
 }
 
+// RecordQuotaOnPlan records whether the usage-cap rejection that ended the run
+// came from a stage on a Claude adapter (#4387). StageAdapter cannot tell: the
+// scheduler records it only on a provider hop.
+func (rs *RuntimeState) RecordQuotaOnPlan(onPlan bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.quotaOnPlan = &onPlan
+}
+
+// QuotaOnPlan returns what RecordQuotaOnPlan recorded; known is false when it
+// recorded nothing.
+func (rs *RuntimeState) QuotaOnPlan() (onPlan, known bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.quotaOnPlan == nil {
+		return false, false
+	}
+	return *rs.quotaOnPlan, true
+}
+
 // CapAdapterPin returns the pinned cap-recovery adapter, or "" when this run has
 // not hopped. "" is the ordinary case and means "nothing pinned": every
 // consumer treats it exactly as it did before the pin existed.
@@ -3409,7 +3450,7 @@ func (rs *RuntimeState) TotalDuration() time.Duration {
 }
 
 // AllStageAttempts returns every completed stage attempt the run booked, in
-// chronological order: the attempts a later BeginStage displaced, then the
+// chronological order: the attempts BeginStage or RecordBacktrack displaced, then the
 // current-attempt entries.
 //
 // THIS IS THE ACCOUNTING VIEW, and every reader that sums tokens, cost or
@@ -3451,7 +3492,7 @@ func (rs *RuntimeState) BookedStage(stage PipelineStage) (StageResult, bool) {
 }
 
 // HasCompletedStage reports whether the run has EVER completed the named stage,
-// counting attempts a later BeginStage superseded.
+// counting attempts BeginStage or RecordBacktrack superseded.
 //
 // The distinction matters for irreversible side effects: "has this run been to
 // pr-create" is a question about history, not about the current attempt, and

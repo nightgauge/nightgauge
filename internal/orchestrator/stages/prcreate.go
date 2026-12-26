@@ -700,7 +700,8 @@ type gitClient interface {
 	// CommitsAhead counts commits on HEAD that base does not have. An error
 	// means "unknown", which makes the commit owner refuse rather than guess.
 	CommitsAhead(ctx context.Context, workdir, base string) (int, error)
-	// CommitAll stages everything, unstages the named pipeline exhaust, and
+	// CommitAll stages everything, unstages the named pathspecs (pipeline
+	// exhaust, and the issue's knowledge files where they are tracked), and
 	// commits with the given message, returning the new commit SHA. Returns
 	// ErrNothingStaged when the exclusion left nothing to commit.
 	CommitAll(ctx context.Context, workdir, message string, exhaust []string) (string, error)
@@ -735,6 +736,9 @@ type DeterministicPRCreateRunner struct {
 	// scannerConfigChanges lists scanner config files that differ from the
 	// merge base of <base> and HEAD, committed or in the working tree.
 	scannerConfigChanges func(ctx context.Context, workdir, base string) ([]string, error)
+	// scanKnowledge counts gitleaks findings in uncommitted knowledge files
+	// (#4400). errGitleaksUnavailable means the scanner is not installed.
+	scanKnowledge func(ctx context.Context, workdir string, files []string) (int, error)
 }
 
 // NewDeterministicPRCreateRunner builds a runner with default file-backed
@@ -756,6 +760,7 @@ func NewDeterministicPRCreateRunner() *DeterministicPRCreateRunner {
 		isAncestor:           defaultIsAncestor,
 		gitleaksScan:         defaultGitleaksScan,
 		scannerConfigChanges: defaultScannerConfigChanges,
+		scanKnowledge:        defaultScanKnowledge,
 	}
 }
 
@@ -803,6 +808,9 @@ func (r *DeterministicPRCreateRunner) Run(ctx context.Context, issueNumber int, 
 	// hands the LLM skill a branch that carries the work, and above the
 	// client-wiring check so a missing GitHub client cannot disable it.
 	commit = r.ensureWorkCommitted(ctx, workdir, snap)
+	// After the work commit, which decides whether there is a PR to add to, and
+	// before the rescan, which judges everything the push will publish (#4400).
+	knowledgeCommitted := r.commitKnowledge(ctx, workdir, snap)
 
 	// A recorded security_scan gate stop is re-judged here, at the current
 	// HEAD, before anything decides to create (#3419): cleared, the create
@@ -847,6 +855,7 @@ func (r *DeterministicPRCreateRunner) Run(ctx context.Context, issueNumber int, 
 	// Re-use existing open PR for this branch if present (idempotency).
 	existing, listErr := r.prClient.ListOpenPRsForBranch(ctx, owner, repoName, snap.Branch)
 	if listErr == nil && len(existing) > 0 {
+		r.pushKnowledge(ctx, workdir, snap, knowledgeCommitted)
 		ph.complete("preflight-checks")
 		ph.skip("create-pr")
 		ph.start("verify-pr-created")
@@ -1533,7 +1542,8 @@ func (g *execGitClient) CommitsAhead(ctx context.Context, workdir, base string) 
 }
 
 // CommitAll stages the whole tree, unstages the pipeline's own untracked
-// exhaust, and commits.
+// exhaust, and commits. exhaust entries are pathspecs; where knowledge is
+// tracked, one of them names the issue's knowledge files (#4400).
 //
 // The exhaust is unstaged AFTER `git add -A` rather than excluded via a
 // pathspec, for the reason RecoverUncommittedWork records: naming a gitignored

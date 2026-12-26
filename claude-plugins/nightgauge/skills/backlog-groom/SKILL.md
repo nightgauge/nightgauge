@@ -233,11 +233,23 @@ Re-rank against this rubric only — never invent intermediate levels:
   stages that exit without their `{stage}-{N}.json` in the clone's pipeline
   state directory (`nightgauge layout path pipeline`) force the orchestrator
   onto a repo-blind deterministic fallback that may misreport state (issue 3114). Do not rely on the fallback.
+- **Scratch files go in the temp directory, never under `~/.nightgauge`.** Create
+  them with `mktemp` or `mktemp -d` under `${TMPDIR:-/tmp}`
+  (`SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/ng-XXXXXX")`), and remove them when the
+  stage is done with them (`rm -r "$SCRATCH"`). Shell variables do not survive
+  to the next call: if a later call needs the files, print the path and set
+  `SCRATCH` to it again there before removing. Put no scratch file or directory
+  anywhere under `~/.nightgauge`, nor in the directories that hold the
+  pipeline's worktrees, wherever those are: the local gate of any concurrent run
+  compares those trees before and after, and fails on scratch it did not make
+  (beside the worktrees, when the scratch is cleaned up). Files the pipeline's
+  own commands write (`nightgauge layout write`, plans, stage context) are not
+  scratch files and are unaffected, there or elsewhere (#4328).
 - **An assertion that cannot go red is decoration.** A test that passes both
   before and after a fix constrains nothing — a regression test written for an
   SSH-push bug asserted "a push succeeds with no auth configured" and passed
   identically on the broken code, because a `file://` remote needs no
-  credentials either way. Prove it: `cp <file> /tmp/<file>.bak`, restore the
+  credentials either way. Prove it: copy the file to a `mktemp` path, restore the
   pre-fix behavior **from the copy**, confirm the new test FAILS, restore, and
   confirm it passes. Never `git checkout -- <file>` to back a fix out — on an
   uncommitted branch that destroys the fix. See

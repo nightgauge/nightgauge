@@ -136,3 +136,30 @@ func dropProcessingHandsBack(t *testing.T, newSched func() *orchestrator.Schedul
 		t.Error("malformed params were accepted")
 	}
 }
+
+// TestQueueComplete_HeldGoesBackToPending: held returns the item a run was
+// deferred on for a funding decision (#4245); without it the item is removed.
+func TestQueueComplete_HeldGoesBackToPending(t *testing.T) {
+	t.Parallel()
+	sched := orchestrator.NewScheduler(nil, orchestrator.SchedulerConfig{})
+	sched.SetTrustGate(permissiveGate())
+	s := NewServer(nil, WithScheduler(sched))
+	s.writer = &bytes.Buffer{}
+	sched.QueueAddItem(orchestrator.QueueItem{Repo: "o/a", IssueNumber: 1, Title: "held"})
+	for _, params := range []string{`{"repo":"o/a","issueNumber":1,"held":true}`, `{"repo":"o/a","issueNumber":1}`} {
+		if taken := sched.DequeueIndependent(context.Background(), 1, nil); len(taken) != 1 {
+			t.Fatalf("before %s: dequeue = %+v, want #1", params, taken)
+		}
+		if _, err := s.methods["queue.complete"](context.Background(), json.RawMessage(params)); err != nil {
+			t.Fatal(err)
+		}
+		items := sched.GetState().Items
+		if strings.Contains(params, "held") {
+			if len(items) != 1 || items[0].Status != "pending" || !items[0].FundingHeld {
+				t.Fatalf("held: queue = %+v, want #1 pending", items)
+			}
+		} else if len(items) != 0 {
+			t.Fatalf("completed: queue = %+v, want it empty", items)
+		}
+	}
+}

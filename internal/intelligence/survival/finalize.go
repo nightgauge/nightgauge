@@ -21,6 +21,13 @@ type Observation struct {
 	// check was GREEN at the merge commit. Detail is a short evidence string.
 	Broke       bool
 	BrokeDetail string
+
+	// CommitUnresolvable is true when the merge commit is permanently out of
+	// reach: its base branch is gone or the forge does not know the SHA, AND it
+	// is not on the default branch (#4065). No later sweep can observe it.
+	// UnresolvableDetail names the commit and where it was looked for.
+	CommitUnresolvable bool
+	UnresolvableDetail string
 }
 
 // IsDue reports whether a pending record's observation window has elapsed and it
@@ -50,7 +57,8 @@ func IsDue(r Record, now time.Time, windowDays int) bool {
 // Precedence (spike #4134 §1.2–§1.4):
 //  1. revert observed            → reverted  (negative, proven; acts immediately)
 //  2. ancestry-CI failure        → broke     (negative, proven; acts immediately)
-//  3. no negative evidence:
+//  3. merge commit unresolvable  → unobserved (terminal, NO signal; acts immediately)
+//  4. no negative evidence:
 //     a. aged past 2×window       → unobserved (terminal, NO signal — never survived)
 //     b. window elapsed (≤2×win)  → survived   (terminal, weak-positive)
 //     c. window not yet elapsed   → stay pending
@@ -75,7 +83,14 @@ func DecideVerdict(r Record, now time.Time, windowDays int, obs Observation) (Re
 		return r.finalize(Broke, EvidenceAncestryCI, now), true
 	}
 
-	// 3 — positive/no-signal path is gated on the window.
+	// 3 — nothing left to observe, now or later: waiting out the window only
+	// repeats the same failed lookup.
+	if obs.CommitUnresolvable {
+		r.EvidenceDetail = obs.UnresolvableDetail
+		return r.finalize(Unobserved, EvidenceCommitUnresolvable, now), true
+	}
+
+	// 4 — positive/no-signal path is gated on the window.
 	merged, ok := r.mergedTime()
 	if !ok {
 		return r, false // cannot determine window → stay pending

@@ -13,6 +13,7 @@ import {
   type EvalEmitConfig,
   type FetchLike,
 } from "../../src/eval/platformEmit.js";
+import { SDK_VERSION } from "../../src/clientHeaders.js";
 import { MODEL_EVAL_SCHEMA_VERSION, type EvalRun } from "../../src/eval/modelEvalSchemas.js";
 
 const RUN: EvalRun = {
@@ -121,6 +122,8 @@ describe("emitEvalRun", () => {
     expect(calls[0].url).toBe("https://api.example.com" + EVAL_INGEST_PATH);
     expect(calls[0].headers.Authorization).toBe("Bearer lk_secret");
     expect(calls[0].headers["Content-Type"]).toBe("application/json");
+    expect(calls[0].headers["X-Nightgauge-Client-Version"]).toBe(SDK_VERSION);
+    expect(calls[0].headers["X-Nightgauge-Client-Kind"]).toBe("sdk");
     // The run is sent as-is (no mapping): body round-trips to the same object.
     expect(JSON.parse(calls[0].body).run_id).toBe("run-1");
     expect(JSON.parse(calls[0].body).cells).toEqual([]);

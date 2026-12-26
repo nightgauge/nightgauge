@@ -1049,11 +1049,11 @@ func TestDeadIncludeFixture_SameStageRendersCleanNow(t *testing.T) {
 // ─── Model overlays over the real corpus ─────────────────────────────────────
 
 // TestFableOverlayReachesTheStagesThatDispatchIt renders the shipped skills
-// against the real overlay corpus and proves the claude-fable-5-1 fragment
+// against the real overlay corpus and proves the claude-fable-5-2 fragment
 // both applies and is scoped (#1276).
 //
 // It is written to be able to go red in both directions. Deleting
-// skills/_shared/_overlays/claude-fable-5-1.md fails the "want" half; moving
+// skills/_shared/_overlays/claude-fable-5-2.md fails the "want" half; moving
 // the same text up into a provider-level `anthropic.md` fragment fails the
 // "not want" half, because claude-opus-5 resolves that same provider key and
 // must still render base-only.
@@ -1069,9 +1069,9 @@ func TestFableOverlayReachesTheStagesThatDispatchIt(t *testing.T) {
 	if _, err := os.Stat(root); err != nil {
 		t.Skipf("skills/ not present: %v", err)
 	}
-	overlay := filepath.Join(root, "_shared", "_overlays", "claude-fable-5-1.md")
+	overlay := filepath.Join(root, "_shared", "_overlays", "claude-fable-5-2.md")
 	if _, err := os.Stat(overlay); err != nil {
-		t.Fatalf("the claude-fable-5-1 overlay must exist: %v", err)
+		t.Fatalf("the claude-fable-5-2 overlay must exist: %v", err)
 	}
 
 	fableText := []string{
@@ -1085,11 +1085,11 @@ func TestFableOverlayReachesTheStagesThatDispatchIt(t *testing.T) {
 		t.Run("fable/"+stage, func(t *testing.T) {
 			res := mustRender(t, Options{
 				Stage:       stage,
-				Model:       "claude-fable-5-1",
+				Model:       "claude-fable-5-2",
 				SkillsRoots: []string{root},
 			})
-			if res.ResolvedModel != "claude-fable-5-1" {
-				t.Fatalf("resolved model = %q, want claude-fable-5-1", res.ResolvedModel)
+			if res.ResolvedModel != "claude-fable-5-2" {
+				t.Fatalf("resolved model = %q, want claude-fable-5-2", res.ResolvedModel)
 			}
 			if len(res.Fragments) == 0 {
 				t.Fatalf("no overlay fragment applied; keys=%v", res.Keys)
@@ -1147,7 +1147,7 @@ func TestFableBatchingNudgeIsStageScoped(t *testing.T) {
 	wantsNudge := map[string]bool{"feature-dev": true, "feature-validate": true}
 
 	for stage, dir := range StageSkillDirs {
-		frag := filepath.Join(root, dir, "_overlays", "claude-fable-5-1.md")
+		frag := filepath.Join(root, dir, "_overlays", "claude-fable-5-2.md")
 		_, err := os.Stat(frag)
 		if wantsNudge[stage] && err != nil {
 			t.Errorf("%s: the skill-specific fragment %s must exist: %v", stage, frag, err)
@@ -1158,7 +1158,7 @@ func TestFableBatchingNudgeIsStageScoped(t *testing.T) {
 
 		res := mustRender(t, Options{
 			Stage:       stage,
-			Model:       "claude-fable-5-1",
+			Model:       "claude-fable-5-2",
 			SkillsRoots: []string{root},
 		})
 		want := 0
@@ -1345,6 +1345,8 @@ func TestGrokAdapterCarriesEverySentenceFromBeforeTheSplit(t *testing.T) {
 // PREFLIGHT.md prose dropping guard.sh's retired VS Code extensions fallback.
 // The pr-merge capture was re-pinned for #4281: the only changed lines are the
 // pr.ci_check_timeout config-table row and env example, now in seconds.
+// The pr-merge capture was re-pinned for #4430: the only changed lines are Step
+// 5.4's explicit staging block and the rule that a failed fix leaves the round open.
 func TestClaudeCodexGeminiRendersUnchanged(t *testing.T) {
 	root := realSkillsRoot(t)
 	// Render resolves _includes paths to their absolute filesystem form, which
@@ -1562,10 +1564,12 @@ func TestSharedOverlayComposition(t *testing.T) {
 		model, adapter string
 		want           []string
 	}{
-		{"claude-opus-5-5", "", []string{"anthropic", "claude-opus-5-5"}},
-		{"claude-sonnet-5-5", "", []string{"anthropic", "claude-sonnet-5-5"}},
-		{"claude-haiku-4-5-20251001", "", []string{"anthropic"}},
-		{"claude-fable-5-1", "", []string{"anthropic", "claude-fable-5-1"}},
+		{"claude-opus-5-6", "", []string{"anthropic", "claude-opus-5-6"}},
+		// Deprecated: its fragment moved to its successor, so provider only.
+		{"claude-opus-5-5", "", []string{"anthropic"}},
+		{"claude-sonnet-5-6", "", []string{"anthropic", "claude-sonnet-5-6"}},
+		{"claude-haiku-5-5", "", []string{"anthropic"}},
+		{"claude-fable-5-2", "", []string{"anthropic", "claude-fable-5-2"}},
 		{"gpt-5.5", "codex", []string{"openai"}},
 		{"some-local-model", "", nil},
 	}

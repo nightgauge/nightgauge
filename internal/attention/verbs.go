@@ -207,6 +207,16 @@ const (
 	// fingerprint. See ExecuteDoctorRecheck.
 	VerbDoctorRecheck Verb = "doctor.recheck"
 
+	// VerbProviderKeyChoose records the operator's funding choice for ONE
+	// episode in which a plan limit or a stored provider key ran out (#4245).
+	//
+	// The argument surface is EMPTY: the episode is the persisted card's
+	// fingerprint and the choice is the declared option's id, so a surface can
+	// name neither. The answer goes to machine state, never to a config file,
+	// and a choice that does not fit the episode is refused. See
+	// orchestrator.ExecuteProviderKeyChoice, the verb's only executor.
+	VerbProviderKeyChoose Verb = "providerKey.choose"
+
 	// VerbNoop is the explicit "do nothing but resolve" choice — the registry
 	// binding for the ADR's leave / keep-paused / wait / halt options, where the
 	// operator deliberately declines to mutate the fleet. Registry-gated like any
@@ -236,6 +246,7 @@ var registry = map[Verb]struct{}{
 	VerbPRUpdateBranch:               {},
 	VerbDoctorApplyRemedy:            {},
 	VerbDoctorRecheck:                {},
+	VerbProviderKeyChoose:            {},
 	VerbNoop:                         {},
 }
 
@@ -261,13 +272,16 @@ func IsRegisteredVerb(v string) bool {
 //
 // The two doctor verbs are here because the remedy engine they drive is the
 // same one `nightgauge doctor --fix` runs in a plain CLI process: it needs the
-// workspace's config and credential, not a daemon.
+// workspace's config and credential, not a daemon. providerKey.choose is here
+// because it writes one machine-state file under a cross-process lock, which a
+// running daemon reads at its next check.
 var cliExecutableVerbs = map[Verb]struct{}{
 	VerbNoop:                   {},
 	VerbBudgetRaiseCeiling:     {},
 	VerbRunRetryWithEscalation: {},
 	VerbDoctorApplyRemedy:      {},
 	VerbDoctorRecheck:          {},
+	VerbProviderKeyChoose:      {},
 }
 
 // IsCLIExecutableVerb reports whether v can be executed by a standalone CLI
@@ -778,6 +792,11 @@ func ExecuteCloseRemainder(ctx context.Context, closer RemainderCloser, req *Dec
 // and the click — an implementation that reported "nothing to update" as a
 // failure would leave an un-resolvable card in front of an operator whose PR is
 // genuinely mergeable.
+//
+// The pr-merge stage runner uses it too (#4362). nil means the forge accepted
+// the update; the head may move later. An implementation wraps
+// github.ErrUpdateBranchConflict for a conflict and forge.ErrRateLimited for a
+// rate limit, because the runner treats each differently from other errors.
 type PullRequestBranchUpdater interface {
 	UpdatePRBranch(ctx context.Context, owner, repo string, number int) error
 }

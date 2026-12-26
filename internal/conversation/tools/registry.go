@@ -54,7 +54,13 @@ type spec struct {
 	schema      map[string]any
 }
 
+// The schema helpers are kept out of line: inlined, each call in registry
+// expands to a whole map build in the package initializer, which counts
+// against the release binary's size limit (docs/RELEASE_BINARIES.md).
+
 // object is a JSON schema for an object with these properties.
+//
+//go:noinline
 func object(required []string, props map[string]any) map[string]any {
 	out := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
 	if len(required) > 0 {
@@ -63,10 +69,15 @@ func object(required []string, props map[string]any) map[string]any {
 	return out
 }
 
+//go:noinline
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+
+//go:noinline
 func integer(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
+
+//go:noinline
 func oneOf(desc string, values ...string) map[string]any {
 	return map[string]any{"type": "string", "enum": values, "description": desc}
 }

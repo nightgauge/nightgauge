@@ -112,6 +112,7 @@ function createStatusBar(): StatusBarManager {
     showRunning: vi.fn(),
     showComplete: vi.fn(),
     showError: vi.fn(),
+    showIdle: vi.fn(),
   } as unknown as StatusBarManager;
 }
 
@@ -405,6 +406,23 @@ describe("registerRetryStageCommand", () => {
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
       "nightgauge.runStage",
       "feature-validate"
+    );
+  });
+
+  it("reports a stage held for a funding decision as a hold, not a failure (#4245)", async () => {
+    vi.mocked(orchestrator.runStage).mockResolvedValueOnce({
+      success: false,
+      stage: "feature-dev",
+      durationMs: 1,
+      error: new Error("[blocked-dependency] provider-key decision pending: choose"),
+      deferredReason: "[blocked-dependency] provider-key decision pending: choose",
+    });
+    await handler(createStageItem());
+    expect(statusBar.showError).not.toHaveBeenCalled();
+    expect(statusBar.showIdle).toHaveBeenCalledOnce();
+    expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    expect(mocks.showInformationMessage).toHaveBeenCalledWith(
+      'Stage "feature-dev" is on hold: provider-key decision pending: choose'
     );
   });
 

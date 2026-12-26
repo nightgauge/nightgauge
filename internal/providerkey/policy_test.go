@@ -18,7 +18,10 @@ const testKey = "sk-ant-test-stored-key-0123456789"
 type fakeKeys struct {
 	value string
 	err   error
-	calls int
+	// unusable is a keychain that could not be used, as keychain.Store reports
+	// it: in the result, with a nil error.
+	unusable error
+	calls    int
 }
 
 func (f *fakeKeys) ResolveProviderKey(keychain.Provider) (keychain.Result, error) {
@@ -27,7 +30,7 @@ func (f *fakeKeys) ResolveProviderKey(keychain.Provider) (keychain.Result, error
 		return keychain.Result{}, f.err
 	}
 	if f.value == "" {
-		return keychain.Result{Source: keychain.SourceNone}, nil
+		return keychain.Result{Source: keychain.SourceNone, KeychainErr: f.unusable}, nil
 	}
 	return keychain.Result{Value: f.value, Source: keychain.SourceKeychain}, nil
 }

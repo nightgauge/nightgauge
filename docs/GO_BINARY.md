@@ -2339,7 +2339,8 @@ instead of requiring the operator to open the worktree.
 
 The same classifier gates `nightgauge worktree recover`: a rescue commits
 tracked bookkeeping changes (they are the deliverable) and never publishes
-untracked exhaust (#202).
+untracked exhaust (#202). The issue's knowledge files stay uncommitted for
+`pr-create`, which scans them for secrets first (#4423).
 
 #### A Pipeline Worktree on the Default Branch (Issue #332)
 
@@ -2703,7 +2704,8 @@ other, and a locking bug stays invisible until the day two processes do the
 thing the lock existed to prevent.
 
 **Clearing the global quota cooldown (#2551).** After a quota failure the
-scheduler suspends every dispatch until `QuotaCooldownUntil`. Run
+scheduler suspends dispatch until `QuotaCooldownUntil`, except in repositories a
+[stored key covers](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key) during a plan pause. Run
 `nightgauge autonomous clear-cooldown` to lift it. Like `clear-failures`, it
 clears the cooldown on the running daemon's scheduler (`autonomous.clearQuotaCooldown`)
 and falls back to the state file when no daemon is up. It reports the
@@ -3355,7 +3357,9 @@ pr-merge runners. See [PR_MERGE_STAGE.md](PR_MERGE_STAGE.md).
 ```bash
 # Run a stage
 nightgauge pr-stage create <issue> --repo owner/name [--workdir W] [--json]
-nightgauge pr-stage merge <issue> [--workdir W] [--json]
+# merge updates a PR that is only BEHIND its base, three times per stage run;
+# --branch-updates-used takes the previous result's branch_updates (#4362)
+nightgauge pr-stage merge <issue> [--branch-updates-used N] [--workdir W] [--json]
 
 # The time budget derived from pipeline.merge_queue.wait_timeout
 nightgauge pr-stage budget [--workdir W] [--json]
@@ -3381,6 +3385,12 @@ nightgauge pr-stage resume-point <issue> [--workdir W]
 # a branch on a merged PR's head is reset to the base, outcome reset_to_base (#4080);
 # a commitless branch's overlapping uncommitted work is stashed, outcome set_aside,
 # naming the entry in stash and the paths in set_aside (#3669);
+# a held index.lock is waited for up to 10 s, then skipped names it, outcome is empty,
+# and stash is set if work was already stashed; edits the lock left partly set aside
+# or not reapplied, or a merge an earlier run left open with unmerged paths or
+# autostashed edits, set stop_reason ([environment-halt]) instead of skipped (#4345),
+# as do edits a killed fast-forward left in MERGE_AUTOSTASH with no merge open (#4382);
+# a branch with commits needs git 2.38 or later, and skipped says so on an older git;
 # exit 0 when it ran, JSON with outcome, merged_pr, stash, set_aside, skipped and stop_reason
 nightgauge pr-stage refresh-base <issue> [--workdir W]
 
@@ -3390,7 +3400,7 @@ nightgauge pr-stage recheck-blocker <issue> --detail TEXT [--repo owner/name] [-
 
 # Run merge-queue recovery (conflict or merge-group code failure) for a refused
 # pr-merge; read `outcome`, not the exit code
-nightgauge pr-stage recover <issue> --reason <text> [--run-id <id>] [--workdir W] [--json]
+nightgauge pr-stage recover <issue> --reason <text> [--run-id <id>] [--branch-updates-used N] [--workdir W] [--json]
 ```
 
 `pr-stage recover` reports one of four outcomes, and `action` names the recovery
@@ -4041,8 +4051,9 @@ resolve` first dials that socket with a short (300ms) timeout:
   `Server.ExecuteVerb`, the same path the VSCode extension's click-to-resolve
   already uses — all registered verbs, not just the CLI's local subset.
 - **Daemon unreachable**: falls back to the CLI's local, file-based
-  `cliVerbExecutor`, which executes only `noop`, `budget.raiseCeiling`, and
-  `run.retryWithEscalation` directly. Any other verb fails with a
+  `cliVerbExecutor`, which executes only `noop`, `budget.raiseCeiling`,
+  `run.retryWithEscalation`, `doctor.applyRemedy`, `doctor.recheck` and
+  `providerKey.choose` directly. Any other verb fails with a
   non-retryable error naming the missing daemon and the exact fix
   (`nightgauge serve`) — retrying the identical command without starting a
   daemon first cannot succeed.
@@ -5467,7 +5478,9 @@ happens to be in. `internal/usagestore` and the extension's
 `ClaudeRateLimitStore` share that one file byte for byte; neither is
 authoritative, so both merge per bucket on `observedAt` (newest wins) and both
 write via temp-file + rename. A blind rewrite from either side would delete
-buckets the other had recorded.
+buckets the other had recorded. The extension makes one exception, for a refusal
+that carried no percentage: see point 3 of the #709 amendment in
+[ADR 018](decisions/018-adapter-usage-quota-model.md).
 
 **It never fails a render.** A malformed payload, an absent `rate_limits` block
 (the normal state for a non-subscriber, and for a subscriber before the
@@ -5796,13 +5809,20 @@ Each due record (window elapsed) is finalized deterministically:
 | `reverted`   | a `This reverts commit <sha>` commit on the base branch                                     | negative (proven)           |
 | `broke`      | an ancestry-correlated main-CI failure (descendant of the merge **and** green at the merge) | negative (proven)           |
 | `survived`   | window elapsed, no revert/breakage observed                                                 | weak-positive               |
-| `unobserved` | never re-observed by `2 × window` (e.g. low-traffic repo)                                   | **none** — never `survived` |
+| `unobserved` | never re-observed by `2 × window` (e.g. low-traffic repo), or merge commit unresolvable     | **none** — never `survived` |
 
 Negative evidence (`reverted`/`broke`) is acted on immediately, regardless of the
 window; the positive path is window-gated and ages out to `unobserved` past
 `2 × window` so unexercised code is never miscounted as survived. Detection never
 treats "main is red" as proof on its own. Window default: 7 days
 (`pipeline.survival.window_days`).
+
+When the forge reports the base branch or the merge commit missing (404/422), the
+sweep checks the default branch instead (#4065). A commit that reached it is
+observed there. One that did not, such as a PR merged into a since-deleted epic
+branch, finalizes `unobserved` at once with `evidence: merge-commit-unresolvable`,
+and `evidence_detail` names the commit. Any other failure, including a repository
+the token cannot read, counts as an error and leaves the record pending.
 
 ### Intelligence Subcommands
 
@@ -9185,7 +9205,7 @@ adapter's warning and notices go to stderr.
 | `schema_version` | Output version (`1.3`); a caller refuses an unknown major version                                         |
 | `config_content` | `OPENCODE_CONFIG_CONTENT`, the per-run OpenCode config                                                    |
 | `env`            | Every variable the spawn sets from the run, the config included; no secret                                |
-| `env_withhold`   | The inherited variables the spawn must not get: every one in `names`, and every one starting with one of `prefixes` that is not in `keep`; remove them before adding `env` |
+| `env_withhold`   | The inherited variables the spawn must not get: every one in `names`, and every one starting with one of `prefixes` that is not in `keep`; remove them before adding `env`. `names` includes every credential in the verb's environment the stage credential allowlist withholds, less those the operator's part of the config (not a repository MCP server) references as `{env:NAME}` and those in `NIGHTGAUGE_STAGE_ENV_ALLOW` |
 | `plugin_dir`     | Where OpenCode loads the run's plugins from                                                               |
 | `run_dir`        | The run's private root                                                                                    |
 | `non_loopback`   | `false` only for a declared model server on this machine; `true` elsewhere and for any hosted provider    |
@@ -9292,6 +9312,7 @@ nightgauge knowledge index [--json]
 nightgauge knowledge index --cross-repo --workspace --limit 20 --json
 nightgauge knowledge index --cross-repo --limit 5 --json
 nightgauge knowledge index --workspace --json
+nightgauge knowledge index --skip-if-tracked --cross-repo --workspace --json
 
 # Render the ## Knowledge section for a PR body
 nightgauge knowledge render-pr-section --issue N [--workdir <path>]
@@ -9304,15 +9325,24 @@ nightgauge knowledge graduate <issue> --auto \
   [--adr-index N] [--dry-run] [--all-candidates] \
   [--base <branch>] [--repo owner/name] [--forge github] [--json]
 nightgauge knowledge graduate <issue> --section <docs#anchor> --adr ADR-NNN [--json]
+
+# Report whether a checkout commits its knowledge base (JSON)
+nightgauge knowledge tracked [--workdir <path>]
 ```
 
 **scaffold** creates `.nightgauge/knowledge/features/{N}-{slug}/` with
 `PRD.md` and `decisions.md` template files. Idempotent — safe to re-run;
-returns `"skipped": true` when the directory already exists. `--criteria` is
-repeatable to inject acceptance criteria into `PRD.md`. The directory is
-always created in the main checkout, even when run from a pipeline worktree,
-and `--json` reports `knowledge_path`, `prd_path` and `decisions_path` as
-absolute paths (#2194). Every `knowledge` verb resolves its root the same way.
+returns `"skipped": true` when the issue already has a directory. That one is
+reused whatever its slug, found by number under `features/` and then `epics/`, so
+a retitled issue keeps its directory (#4393). `--criteria` is
+repeatable to inject acceptance criteria into `PRD.md`. Run from a
+pipeline worktree, it creates the directory in the main checkout, or in the
+worktree itself when that worktree tracks its knowledge base (`knowledge
+tracked`, #4276). `--json` reports `knowledge_path`, `prd_path` and
+`decisions_path` as absolute paths (#2194). Every `knowledge` verb except
+`tracked` resolves its knowledge base the same way; sibling repositories, the
+workspace root with its entries, configuration and telemetry always come from the
+main checkout.
 
 `--knowledge-enabled` defaults to `true`, matching the `knowledge.enabled`
 config default (ADR-020). When `--knowledge-enabled false` is passed, the
@@ -9375,6 +9405,11 @@ knowledge context:
 - `--limit N` (default 20) — maximum entries per repository (for `--cross-repo`)
   or cumulative cap across all categories (for `--workspace`).
 
+`--skip-if-tracked` writes no index when git tracks the knowledge base
+(`knowledge tracked`) in the starting checkout or the main one. The entries are
+still listed, `index_path` is `""`, and the reason goes to stderr. In any other
+repository the flag changes nothing. Unattended steps pass it.
+
 When `--json` is combined with `--cross-repo` or `--workspace`, the output
 includes additional fields:
 
@@ -9397,6 +9432,17 @@ includes additional fields:
 `cross_repo_knowledge` and `workspace_kb` are only present in the output when
 the respective flag is set. Existing callers that do not pass these flags see no
 change in output.
+
+**tracked** prints `{"workdir": "<absolute path>", "tracked": true}` when the
+checkout's `.nightgauge/.gitignore` un-ignores `knowledge/`, and
+`"tracked": false` otherwise, exiting 0 for both. It asks git, so later rules
+that ignore the directory again count. A directory outside git, a repository
+without that managed file and a failed git call all answer `false`. It judges
+the checkout it is given, not the main checkout: a worktree on another branch
+can answer differently. The same check decides `pr-create`'s
+[knowledge commit](PR_CREATE_STAGE.md#the-knowledge-commit), the workspace seed at
+issue pickup, `knowledge index --skip-if-tracked`, and the pr-merge skill's prune
+and index steps.
 
 **render-pr-section** emits the Markdown `## Knowledge` block for the PR body
 of the given issue. Walks `.nightgauge/knowledge/features/{N}-*/` and

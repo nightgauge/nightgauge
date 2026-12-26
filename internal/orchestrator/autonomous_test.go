@@ -4709,7 +4709,7 @@ func TestApplyQuotaCooldownLocked_NeverShortens(t *testing.T) {
 	as.state.QuotaCooldownUntil = farFuture
 	near := time.Now().Add(1 * time.Hour).Unix()
 	failureText := fmt.Sprintf("resetsAt=%d", near)
-	as.applyQuotaCooldownLocked("rate-limit-quota-exhausted", "R#1", failureText)
+	as.applyQuotaCooldownLocked("rate-limit-quota-exhausted", "R#1", failureText, true)
 	if got := as.state.QuotaCooldownUntil; got != farFuture {
 		t.Errorf("cooldown shortened from %s to %s", farFuture, got)
 	}
@@ -6189,7 +6189,7 @@ func TestRunCallback_PartialNoOp(t *testing.T) {
 			if calls != "comment close board" || !strings.EqualFold(forge.synced[0], "done") {
 				t.Fatalf("calls = %q board = %v", calls, forge.synced)
 			}
-			for _, want := range []string{"`octocat` account", "An integration test", "PR #3141"} {
+			for _, want := range []string{"`octocat` account", "- File \\`internal/x/", "PR #3141"} {
 				if !strings.Contains(forge.comments[0], want) {
 					t.Errorf("comment lacks %q: %s", want, forge.comments[0])
 				}

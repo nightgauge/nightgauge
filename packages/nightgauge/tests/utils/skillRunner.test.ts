@@ -594,6 +594,74 @@ describe("skillRunner - File Discovery and Parsing", () => {
       expect(stageKnowledgeDir("/base/repo-issue-1")).toBe("/repo/.nightgauge/knowledge");
     });
 
+    /** A linked worktree whose `nightgauge knowledge tracked` prints `answer`. */
+    const worktreeAnswering =
+      (answer: string | Error) =>
+      (cmd: string, args: string[]): string => {
+        if (isTrackedCall(args)) {
+          if (answer instanceof Error) throw answer;
+          return answer;
+        }
+        return gitDirsFor("/main/.git/worktrees/w", "/main/.git")(cmd, args);
+      };
+    const isTrackedCall = (args: unknown): boolean =>
+      Array.isArray(args) && args[0] === "knowledge" && args[1] === "tracked";
+    const trackedCalls = () =>
+      vi.mocked(execFileSync).mock.calls.filter(([, args]) => isTrackedCall(args));
+
+    it("keeps an opted-in worktree's own knowledge base (#4276)", () => {
+      vi.mocked(execFileSync).mockClear();
+      vi.mocked(execFileSync).mockImplementation(
+        worktreeAnswering('{"workdir":"/base/w","tracked":true}\n') as never
+      );
+      expect(stageKnowledgeDir("/base/w")).toBe("/base/w/.nightgauge/knowledge");
+      expect(trackedCalls().map(([, args]) => args)).toEqual([
+        ["knowledge", "tracked", "--workdir", "/base/w"],
+      ]);
+      // The marker path finds the main checkout without git; the question is the same.
+      expect(stageKnowledgeDir("/repo/.worktrees/issue-1")).toBe(
+        "/repo/.worktrees/issue-1/.nightgauge/knowledge"
+      );
+    });
+
+    it.each([
+      ["not tracked", '{"workdir":"/base/w","tracked":false}\n'],
+      ["a failing binary", new Error("unknown command")],
+      ["output that is not JSON", "Usage: nightgauge"],
+      ["JSON null", "null"],
+      ["a truthy value other than true", '{"tracked":"true"}'],
+    ])("uses the main checkout for %s", (_name, answer) => {
+      vi.mocked(execFileSync).mockImplementation(worktreeAnswering(answer) as never);
+      expect(stageKnowledgeDir("/base/w")).toBe("/main/.nightgauge/knowledge");
+    });
+
+    it("does not ask about a main checkout", () => {
+      vi.mocked(execFileSync).mockClear();
+      vi.mocked(execFileSync).mockImplementation(gitDirsFor("/repo/.git", "/repo/.git") as never);
+      expect(stageKnowledgeDir("/repo")).toBe("/repo/.nightgauge/knowledge");
+      expect(trackedCalls()).toEqual([]);
+    });
+
+    it.each([
+      ["headless", () => runStageSkillHeadless("feature-dev", 42, {})],
+      ["interactive", () => runStageSkillInteractive("feature-dev", 42, {})],
+    ])("hands an opted-in worktree's directory to a %s spawn, asking once", (_name, run) => {
+      vi.mocked(spawn).mockReturnValue(createMockChildProcess());
+      vi.mocked(execFileSync).mockClear();
+      vi.mocked(execFileSync).mockImplementation(worktreeAnswering('{"tracked":true}') as never);
+
+      run();
+
+      const [, argv, opts] = claudeCall();
+      const asked = trackedCalls();
+      expect(asked).toHaveLength(1);
+      const own = `${(asked[0][1] as string[])[3]}/.nightgauge/knowledge`;
+      expect(own).not.toBe("/main/.nightgauge/knowledge");
+      expect(knowledgeFlag(argv as string[])).toBe(own);
+      expect((opts as { env: NodeJS.ProcessEnv }).env.NIGHTGAUGE_KNOWLEDGE_DIR).toBe(own);
+      killAllActiveProcesses();
+    });
+
     it("adds the flag and exports the variable on a headless spawn", () => {
       vi.mocked(spawn).mockReturnValue(createMockChildProcess());
       vi.mocked(execFileSync).mockImplementation(

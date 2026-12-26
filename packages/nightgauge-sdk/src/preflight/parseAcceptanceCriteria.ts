@@ -73,9 +73,10 @@ const LEADING_BOX_RE = /^\[([ xX])\][ \t]+(.+)$/;
 /**
  * ATX Markdown heading: level marks and text. The text capture is greedy and
  * unanchored at the end so no two quantifiers overlap; a closing `#` run is
- * irrelevant to the "acceptance criteria" substring test below.
+ * irrelevant to the "acceptance criteria" substring test below. A trailing `$`
+ * would fail on a line separator `.` cannot match and backtrack quadratically.
  */
-const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
+const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*)/;
 
 /**
  * Plain bullet item (`-`, `*` or `+`) indented at most three spaces. Group 1
@@ -155,9 +156,25 @@ function stripDetailsBlocks(lines: string[]): string[] {
 }
 
 /**
- * Whether a trimmed prose line introduces reference bullets
- * (`Closed file list:`) rather than criteria (#4256, #3947): it ends in a
- * colon and is not HTML or a table row. Mirrors Go `isACLeadIn`.
+ * Whether the block starting at index `from`, just after a heading, holds a
+ * checkbox with text before the next heading, outside code fences (#4265).
+ * Mirrors Go `blockHasCheckbox`.
+ */
+function blockHasCheckbox(lines: string[], from: number): boolean {
+  const fence = new FenceState();
+  for (let i = from; i < lines.length; i++) {
+    if (fence.step(lines[i]) || fence.open) continue;
+    if (HEADING_RE.test(lines[i])) return false;
+    if (CHECKBOX_RE.test(lines[i].trim())) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a trimmed prose line has the shape of one that introduces reference
+ * bullets (`Closed file list:`) rather than criteria (#4256, #3947): it ends in
+ * a colon and is not HTML or a table row. `parseAcceptanceCriteria` decides
+ * whether its position makes it a lead-in. Mirrors Go `isACLeadIn`.
  */
 function isLeadIn(line: string): boolean {
   return line.endsWith(":") && !line.startsWith("<") && !line.startsWith("|");
@@ -185,8 +202,9 @@ function isLeadIn(line: string): boolean {
  * checkbox line's own indent, directly under it (no blank line), is a wrapped
  * continuation and joins the criterion with one space (#3297).
  *
- * A prose line ending in `:` (not HTML or a table row) after the open
- * section's first criterion is a lead-in (#4256): plain and numbered bullets
+ * A prose line ending in `:` (not HTML or a table row) is a lead-in (#4256)
+ * when it follows the open section's first criterion, or precedes it in a
+ * heading block that holds a checkbox (#4265): plain and numbered bullets
  * after it are reference material, not criteria. Checkboxes still count, and
  * only a heading ends the lead-in, not a blank line or later prose.
  *
@@ -212,12 +230,15 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
   // that checkbox line's own leading indent; a continuation is deeper.
   let proseIdx = -1;
   let boxIndent = 0;
-  // leadIn is set by a prose lead-in (`Closed file list:`) after the open
-  // section's first criterion; the plain and numbered bullets under it are
-  // reference material, not criteria (#4256). A heading clears both.
+  // leadIn is set by a prose lead-in (`Closed file list:`) once the open
+  // section has a criterion (sawCriterion) or when its heading block holds a
+  // checkbox (blockHasBox); the plain and numbered bullets under it are
+  // reference material, not criteria (#4256, #4265). A heading resets all.
   let leadIn = false;
   let sawCriterion = false;
-  for (const rawLine of stripDetailsBlocks(body.split(/\r?\n/))) {
+  let blockHasBox = false;
+  const lines = stripDetailsBlocks(body.split(/\r?\n/));
+  for (const [lineIndex, rawLine] of lines.entries()) {
     if (fence.step(rawLine)) {
       joinIdx = -1;
       boxIdx = -1;
@@ -239,6 +260,7 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
       proseIdx = -1;
       leadIn = false;
       sawCriterion = false;
+      blockHasBox = sectionLevel > 0 && blockHasCheckbox(lines, lineIndex + 1);
       continue;
     }
     const line = rawLine.trim();
@@ -320,7 +342,7 @@ export function parseAcceptanceCriteria(body: string): AcceptanceCriterion[] {
         text = lead[2];
       }
     } else {
-      if (sectionLevel > 0 && !checkbox && sawCriterion && isLeadIn(line)) {
+      if (sectionLevel > 0 && !checkbox && (sawCriterion || blockHasBox) && isLeadIn(line)) {
         leadIn = true;
       }
       continue;

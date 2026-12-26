@@ -65,9 +65,9 @@ func relEdit(t *testing.T, wt, file string) string {
 func TestOpenCodePermissionMap_SkillsRootReadOnlyAndKnowledgeBaseWritable(t *testing.T) {
 	main, wt := skillsKBFixture(t)
 	bundle := filepath.Join(filepath.Dir(main), "nightgauge-dogfood", "skills")
-	kb := config.KnowledgeBaseDir(wt)
+	kb := config.RunKnowledgeDir(wt, wt)
 	if want := filepath.Join(main, ".nightgauge", "knowledge"); kb != want {
-		t.Fatalf("KnowledgeBaseDir(worktree) = %q, want the main checkout's %q", kb, want)
+		t.Fatalf("RunKnowledgeDir(worktree) = %q, want the main checkout's %q", kb, want)
 	}
 
 	for _, tc := range []struct {

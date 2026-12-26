@@ -278,8 +278,9 @@ func capACText(s string) string {
 // directly under it (no blank line between) is a wrapped continuation: its
 // text joins the criterion with one space (#3297).
 //
-// A prose line ending in `:` (not HTML or a table row) after the open
-// section's first criterion is a lead-in (#4256): plain and numbered bullets
+// A prose line ending in `:` (not HTML or a table row) is a lead-in (#4256)
+// when it follows the open section's first criterion, or precedes it in a
+// heading block that holds a checkbox (#4265): plain and numbered bullets
 // after it are reference material, not criteria. Checkboxes still count, and
 // only a heading ends the lead-in, not a blank line or later prose.
 func parseACs(body string) []acCriterion {
@@ -295,11 +296,13 @@ func parseACs(body string) []acCriterion {
 	// boxIdx, ended by a blank line, list item, heading or fence. boxIndent is
 	// that checkbox line's own leading indent; a continuation is deeper.
 	proseIdx, boxIndent := -1, 0
-	// leadIn is set by a prose lead-in (`Closed file list:`) after the open
-	// section's first criterion; the plain and numbered bullets under it are
-	// reference material, not criteria (#4256). A heading clears both.
-	leadIn, sawCriterion := false, false
-	for _, line := range stripDetailsBlocks(strings.Split(body, "\n")) {
+	// leadIn is set by a prose lead-in (`Closed file list:`) once the open
+	// section has a criterion (sawCriterion) or when its heading block holds a
+	// checkbox (blockHasBox); the plain and numbered bullets under it are
+	// reference material, not criteria (#4256, #4265). A heading resets all.
+	leadIn, sawCriterion, blockHasBox := false, false, false
+	lines := stripDetailsBlocks(strings.Split(body, "\n"))
+	for i, line := range lines {
 		line = strings.TrimRight(line, "\r")
 		if fence.step(line) {
 			joinIdx, boxIdx, proseIdx = -1, -1, -1
@@ -317,6 +320,7 @@ func parseACs(body string) []acCriterion {
 			}
 			itemCol, joinIdx, boxIdx, proseIdx = 0, -1, -1, -1
 			leadIn, sawCriterion = false, false
+			blockHasBox = sectionLevel > 0 && blockHasCheckbox(lines[i+1:])
 			continue
 		}
 		checkbox := checkboxRE.FindStringSubmatch(line)
@@ -400,7 +404,7 @@ func parseACs(body string) []acCriterion {
 				box, text = b[1], b[2]
 			}
 		} else {
-			if sectionLevel > 0 && checkbox == nil && sawCriterion && isACLeadIn(trimmed) {
+			if sectionLevel > 0 && checkbox == nil && (sawCriterion || blockHasBox) && isACLeadIn(trimmed) {
 				leadIn = true
 			}
 			continue
@@ -442,9 +446,31 @@ func parseACs(body string) []acCriterion {
 	return out
 }
 
-// isACLeadIn reports whether a trimmed prose line introduces reference
-// bullets (`Closed file list:`) rather than criteria (#4256, #3947): it ends
-// in a colon and is not HTML or a table row.
+// blockHasCheckbox reports whether lines, which start just after a heading,
+// hold a checkbox with text before the next heading, outside code fences
+// (#4265). The SDK's blockHasCheckbox mirrors this.
+func blockHasCheckbox(lines []string) bool {
+	var fence acFence
+	for _, line := range lines {
+		line = strings.TrimRight(line, "\r")
+		if fence.step(line) || fence.n > 0 {
+			continue
+		}
+		if headingRE.MatchString(line) {
+			return false
+		}
+		// checkboxRE can match a box followed only by spaces; the SDK's cannot.
+		if m := checkboxRE.FindStringSubmatch(line); m != nil && strings.TrimSpace(m[2]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isACLeadIn reports whether a trimmed prose line has the shape of one that
+// introduces reference bullets (`Closed file list:`) rather than criteria
+// (#4256, #3947): it ends in a colon and is not HTML or a table row. parseACs
+// decides whether its position makes it a lead-in.
 func isACLeadIn(trimmed string) bool {
 	return strings.HasSuffix(trimmed, ":") &&
 		!strings.HasPrefix(trimmed, "<") && !strings.HasPrefix(trimmed, "|")
@@ -632,25 +658,30 @@ func resolveMainSHA(workdir string) string {
 // Rule library (Go port of packages/nightgauge-sdk/src/preflight/ac-rules/).
 // ---------------------------------------------------------------------------
 
-var (
-	acPathRE         = regexp.MustCompile(`([A-Za-z0-9_./-]+\.(?:md|ts|tsx|js|jsx|json|sh|ya?ml|toml|go|py|rs))`)
-	acPresenceVerbRE = regexp.MustCompile(`(?i)\b(exists|created|present|added|new\s+file)\b`)
-	// acClauseSplitRE splits a criterion into clauses: clause punctuation
-	// followed by whitespace or the end (never a bare `.`, so `scripts/x.sh`
-	// survives), and the subordinators that open a new clause. The presence
-	// verb must refer to the path, so both have to sit in one clause (#3269).
-	acClauseSplitRE = regexp.MustCompile(`(?i)[.,;:!?](?:\s+|$)|\b(?:when|if|unless|while|whereas|but)\b`)
-)
+// acFilePathPattern matches one file path, bare or in a matched pair of backticks:
+// group 1 is the backticked path, group 2 the bare one.
+const acFilePathPattern = "(?:`(" + acPathPattern + ")`|(" + acPathPattern + "))"
 
-// fileExistsPath returns the path a presence verb refers to: the first path
-// in the first clause that holds both a presence verb and a path, or "".
+const acPathPattern = `[A-Za-z0-9_./-]+\.(?:md|ts|tsx|js|jsx|json|sh|ya?ml|toml|go|py|rs)`
+
+// acFileStatementREs are the only two whole-criterion forms the file rule
+// accepts (#4265): "[[new] file] P exists/[is] present/[is] created/[is] added" and
+// "[add/create] [a/the] new file P". The list is closed. The SDK's
+// FILE_STATEMENT_RES mirrors it.
+var acFileStatementREs = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)^(?:(?:new[ \t]+)?file[ \t]+)?` + acFilePathPattern +
+		`[ \t]+(?:exists|(?:is[ \t]+)?(?:present|created|added))\.?$`),
+	regexp.MustCompile(`(?i)^(?:(?:adds?|creates?)[ \t]+)?(?:(?:a|the)[ \t]+)?new[ \t]+file[ \t]+` +
+		acFilePathPattern + `\.?$`),
+}
+
+// fileExistsPath returns the path of a criterion that is, as a whole, a plain
+// statement that one file exists or is created (see acFileStatementREs), or
+// "" for any other wording.
 func fileExistsPath(text string) string {
-	for _, clause := range acClauseSplitRE.Split(text, -1) {
-		if !acPresenceVerbRE.MatchString(clause) {
-			continue
-		}
-		if m := acPathRE.FindStringSubmatch(clause); m != nil {
-			return m[1]
+	for _, re := range acFileStatementREs {
+		if m := re.FindStringSubmatch(text); m != nil {
+			return m[1] + m[2] // only one alternative captures
 		}
 	}
 	return ""
@@ -686,7 +717,9 @@ func findFilesByBasename(workdir, base string, limit int) []string {
 	return found
 }
 
-// fileExistsRule checks a file a criterion says exists. Only an exact path
+// fileExistsRule checks a file when the whole criterion is a plain existence
+// or creation statement (see fileExistsPath); every other wording that names
+// a path is left to the model's diff check (#4265). Only an exact path
 // with a directory component that is absent is unsatisfied; a bare basename
 // is resolved by searching the tree, and none or several matches leave the
 // criterion undetectable for the model's diff check (#3269).

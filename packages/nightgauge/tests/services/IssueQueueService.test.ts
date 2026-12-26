@@ -22,6 +22,7 @@ const mockQueueList = vi.fn().mockResolvedValue({
 });
 const mockQueueRemove = vi.fn().mockResolvedValue(undefined);
 const mockQueueRemoveRemoteRun = vi.fn().mockResolvedValue({ removed: true });
+const mockQueueComplete = vi.fn().mockResolvedValue(undefined);
 const mockQueueClear = vi.fn().mockResolvedValue(undefined);
 const mockQueueDropProcessing = vi.fn().mockResolvedValue({ dropped: 2, kept: 1 });
 let mockIpcConnected = true;
@@ -45,6 +46,7 @@ vi.mock("../../src/services/IpcClient", () => ({
       queueRemove: mockQueueRemove,
       queueRemoveRemoteRun: mockQueueRemoveRemoteRun,
       queueClear: mockQueueClear,
+      queueComplete: mockQueueComplete,
       queueDropProcessing: mockQueueDropProcessing,
       queueDequeueIndependent: mockQueueDequeueIndependent,
       queueEnqueueEpic: mockQueueEnqueueEpic,
@@ -642,6 +644,15 @@ describe("IssueQueueService (IPC delegation)", () => {
       expect(mockQueueRemove).toHaveBeenCalledWith(22, "example-org/platform");
       expect(mockQueueRemove).toHaveBeenCalledWith(40, "example-org/app");
       expect(mockQueueRemove).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("complete()", () => {
+    it("forwards a funding hold, and nothing extra without one (#4245)", async () => {
+      await service.complete("o/r", 7, true);
+      expect(mockQueueComplete).toHaveBeenLastCalledWith("o/r", 7, true);
+      await service.complete("o/r", 7);
+      expect(mockQueueComplete).toHaveBeenLastCalledWith("o/r", 7);
     });
   });
 

@@ -17,15 +17,20 @@ scaffolded `PRD.md` to pre-load issue-derived requirements before producing the
 plan. This avoids re-deriving content that issue-pickup already extracted and
 ensures the plan builds on it rather than replacing it.
 
-`knowledge_path` is absolute and names the main checkout's knowledge base,
-not the worktree's (#2194); read it as given, never relative to the cwd.
+`knowledge_path` is absolute, and the issue context decides it: the run
+worktree's knowledge base in a repository that commits its knowledge base, the
+main checkout's otherwise (#2194, #4276; see
+[docs/KNOWLEDGE_BASE.md](../../../docs/KNOWLEDGE_BASE.md)). Read it as given,
+never relative to the cwd.
 
-**A retry finds an earlier attempt's drafts here.** The knowledge base lives
-in the main checkout, so a `PRD.md` filled past its scaffold, or `Proposed`
-ADRs in `decisions.md`, with `status: draft`, may be a failed or unmerged
-earlier run's work. Treat them as a hypothesis: reuse what the code and the
-issue confirm, and where your plan differs, the plan wins and Phase 5.5
-updates the drafts to match it. Do not rework a sound plan to fit them.
+**A retry can find an earlier attempt's drafts here.** In the main checkout they
+outlive the run. In a repository that commits its knowledge base they can come
+with a reused run worktree or with the issue's branch. A `PRD.md` filled past
+its scaffold, or `Proposed` ADRs in `decisions.md`, with `status: draft`, may be
+a failed or unmerged earlier run's work. Treat them as a hypothesis: reuse what
+the code and the issue confirm, and where your plan differs, the plan wins and
+Phase 5.5 updates the drafts to match it. Do not rework a sound plan to fit
+them.
 
 **No-op when `knowledge_path` is null or unset** — silently skip to Phase 4.
 
@@ -53,9 +58,11 @@ fi
 
 Calls the Go binary to enumerate both cross-repo and workspace-level knowledge
 directories in a single deterministic pass. No Python required.
+`--skip-if-tracked` keeps the listing from rewriting `index.md` in a repository
+that commits its knowledge base, which would leave a checkout dirty (#4401).
 
 ```bash
-KNOWLEDGE_JSON=$("${NIGHTGAUGE_BIN:-nightgauge}" knowledge index --cross-repo --workspace --limit 20 --json 2>/dev/null || echo '{}')
+KNOWLEDGE_JSON=$("${NIGHTGAUGE_BIN:-nightgauge}" knowledge index --skip-if-tracked --cross-repo --workspace --limit 20 --json 2>/dev/null || echo '{}')
 CROSS_REPO_ENTRIES_JSON=$(printf '%s\n' "$KNOWLEDGE_JSON" | jq -c '.cross_repo_knowledge // []')
 WORKSPACE_KB_ENTRIES_JSON=$(printf '%s\n' "$KNOWLEDGE_JSON" | jq -c '.workspace_kb // []')
 

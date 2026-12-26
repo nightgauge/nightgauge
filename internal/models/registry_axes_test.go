@@ -216,12 +216,16 @@ func TestTransportAndProvenanceValuesMatchSpikeInventory(t *testing.T) {
 	subscription := want{cli: &yes, provenance: RateProvenanceSubscription}
 
 	wants := map[string]want{
+		"claude-opus-5-6":           declaredBoth,
 		"claude-opus-5-5":           declaredBoth,
 		"claude-opus-5":             declaredBoth,
 		"claude-opus-4-8":           declaredBoth,
+		"claude-sonnet-5-6":         declaredBoth,
 		"claude-sonnet-5-5":         declaredBoth,
 		"claude-sonnet-5":           declaredBoth,
+		"claude-haiku-5-5":          declaredBoth,
 		"claude-haiku-4-5-20251001": declaredBoth,
+		"claude-fable-5-2":          declaredBoth,
 		"claude-fable-5-1":          declaredBoth,
 		"claude-fable-5":            declaredBoth,
 		"claude-sonnet-4-6":         declaredBoth,
@@ -601,5 +605,114 @@ func TestTransportForAdapterPinsTheDecidedMapping(t *testing.T) {
 	}
 	if _, known := TransportForAdapter("carrier-pigeon"); known {
 		t.Error(`TransportForAdapter("carrier-pigeon") known=true, want false for an unknown adapter`)
+	}
+}
+
+// The poison fixture in internal/terminalkind relies on this: an unknown key in
+// an entry must still fail a strict decode of ModelDescriptor.
+func TestModelDescriptorKeepsACallersStrictDecoding(t *testing.T) {
+	dec := json.NewDecoder(strings.NewReader(`[{"id": "a", "bogus_field": 1}]`))
+	dec.DisallowUnknownFields()
+	var got []ModelDescriptor
+	if err := dec.Decode(&got); err == nil || !strings.Contains(err.Error(), "bogus_field") {
+		t.Fatalf("err = %v, want the unknown field rejected", err)
+	}
+}
+
+// The SDK tests pin the same card and reject cases (modelRegistry.test.ts).
+func TestOnlyHaiku55DeclaresAPromptLengthTier(t *testing.T) {
+	p := func(v float64) *float64 { return &v }
+	want := PromptLengthTier{
+		OverPromptTokens: 100_000,
+		Rates: Rates{
+			Input: 0.5, Output: 2.5,
+			CacheRead: p(0.05), CacheCreation5m: p(0.625), CacheCreation1h: p(1),
+		},
+	}
+	found := false
+	for _, m := range All() {
+		if m.PromptLengthTier == nil {
+			continue
+		}
+		if m.ID != "claude-haiku-5-5" {
+			t.Errorf("%s declares a prompt_length_tier", m.ID)
+			continue
+		}
+		found = true
+		if !reflect.DeepEqual(*m.PromptLengthTier, want) {
+			t.Errorf("tier = %+v, want %+v", *m.PromptLengthTier, want)
+		}
+	}
+	if !found {
+		t.Error("claude-haiku-5-5 declares no prompt_length_tier")
+	}
+}
+
+func TestParseRegistryNamesTheModelItRejects(t *testing.T) {
+	const id = "claude-haiku-5-5"
+	type object = map[string]any
+	parseWith := func(t *testing.T, mutate func(model, tier, rates object)) error {
+		t.Helper()
+		var raw object
+		if err := json.Unmarshal(registryJSON, &raw); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range raw["models"].([]any) {
+			if m := entry.(object); m["id"] == id {
+				tier := m["prompt_length_tier"].(object)
+				mutate(m, tier, tier["rates"].(object))
+			}
+		}
+		data, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = parseRegistry(data)
+		return err
+	}
+
+	if err := parseWith(t, func(_, _, _ object) {}); err != nil {
+		t.Fatalf("the shipped registry was rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name, reason string
+		mutate       func(model, tier, rates object)
+	}{
+		{"threshold 0", "over_prompt_tokens 0", func(_, tier, _ object) { tier["over_prompt_tokens"] = 0 }},
+		{"threshold -1", "over_prompt_tokens -1", func(_, tier, _ object) { tier["over_prompt_tokens"] = -1 }},
+		{"fractional threshold", "over_prompt_tokens", func(_, tier, _ object) { tier["over_prompt_tokens"] = 100000.5 }},
+		{"string threshold", "over_prompt_tokens", func(_, tier, _ object) { tier["over_prompt_tokens"] = "100000" }},
+		{"no threshold", "over_prompt_tokens is missing", func(_, tier, _ object) { delete(tier, "over_prompt_tokens") }},
+		{"no rates", "rates is missing", func(_, tier, _ object) { delete(tier, "rates") }},
+		{"no input", "rates.input is missing", func(_, _, r object) { delete(r, "input") }},
+		{"no output", "rates.output is missing", func(_, _, r object) { delete(r, "output") }},
+		{"no cache_read", "omits cache_read", func(_, _, r object) { delete(r, "cache_read") }},
+		{"no cache_creation_5m", "omits cache_creation_5m", func(_, _, r object) { delete(r, "cache_creation_5m") }},
+		{"pool the base card lacks", "prices cache_creation_1h", func(m, _, _ object) {
+			delete(m["rates"].(object), "cache_creation_1h")
+		}},
+		{"negative input", "rates.input -1", func(_, _, r object) { r["input"] = -1 }},
+		{"negative output", "rates.output -1", func(_, _, r object) { r["output"] = -1 }},
+		{"negative cache_read", "rates.cache_read -1", func(_, _, r object) { r["cache_read"] = -1 }},
+		{"null pool the base card lacks", "rates.cache_read is null", func(m, _, r object) {
+			delete(m["rates"].(object), "cache_read")
+			r["cache_read"] = nil
+		}},
+		{"unknown key", "multiplier", func(_, tier, _ object) { tier["multiplier"] = 5 }},
+		{"null tier", "prompt_length_tier", func(m, _, _ object) { m["prompt_length_tier"] = nil }},
+		{"another field", "context_window", func(m, _, _ object) { m["context_window"] = "big" }},
+		{"duplicate band", "duplicate non-deprecated band", func(m, _, _ object) { m["tiers"] = []string{"haiku", "haiku"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := parseWith(t, tc.mutate)
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			for _, want := range []string{id, tc.reason} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
 	}
 }

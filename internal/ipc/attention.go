@@ -25,6 +25,7 @@ import (
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/platform"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/workspacemanifest"
 )
 
@@ -112,13 +113,24 @@ func withAttentionDeadline(ctx context.Context) (context.Context, context.Cancel
 }
 
 // attentionStore returns the shared DecisionRequest store, or nil when no
-// autonomous scheduler is attached (the store lives on it).
-
+// autonomous scheduler is attached (the store lives on it). Producers and sweeps
+// use it, so they stay off in a daemon that does not own the fleet.
 func (s *Server) attentionStore() *attention.Store {
 	if s.autonomousScheduler == nil {
 		return nil
 	}
 	return s.autonomousScheduler.Attention()
+}
+
+// operatorStore is the store the local list, resolve and acknowledge methods
+// work on. A daemon without an autonomous scheduler (another process holds the
+// lease) still holds stages for a funding decision, and `nightgauge attention`
+// asks this daemon first, so it falls back to the workspace's store (#4245).
+func (s *Server) operatorStore() *attention.Store {
+	if store := s.attentionStore(); store != nil {
+		return store
+	}
+	return s.scheduler.DecisionStore()
 }
 
 // handleAttentionList returns open (and optionally terminal) requests, ordered
@@ -130,7 +142,7 @@ func (s *Server) handleAttentionList(_ context.Context, raw json.RawMessage) (in
 			return nil, fmt.Errorf("attention.list: parse params: %w", err)
 		}
 	}
-	store := s.attentionStore()
+	store := s.operatorStore()
 	if store == nil {
 		return AttentionListResult{Requests: []attention.DecisionRequest{}}, nil
 	}
@@ -155,7 +167,7 @@ func (s *Server) handleAttentionResolve(ctx context.Context, raw json.RawMessage
 	if p.ID == "" || p.OptionID == "" {
 		return nil, fmt.Errorf("attention.resolve: id and optionId are required")
 	}
-	store := s.attentionStore()
+	store := s.operatorStore()
 	if store == nil {
 		return nil, fmt.Errorf("attention.resolve: attention store not configured")
 	}
@@ -205,6 +217,11 @@ func (s *Server) handleAttentionResolve(ctx context.Context, raw json.RawMessage
 // defense in depth); an unknown option / unregistered verb returns an error and
 // the request is left untouched.
 //
+// Two answers are refused because the relay cannot tell the operator from a
+// teammate: starting a run a teammate proposed (refuseRelayedRunProposal) and
+// choosing the stored provider key (refuseRelayedStoredKey, which also notes
+// the refusal on the open card).
+//
 // A command naming a card this store does not hold is classified separately and
 // returned as platform.ErrRelayedRequestNotHere — it is a misrouted command, not
 // a rejected one, and this daemon never resolves it on the owner's behalf
@@ -224,6 +241,9 @@ func (s *Server) ApplyRelayedResolve(ctx context.Context, requestID, optionID, a
 	}
 	ctx, cancel := withAttentionDeadline(ctx)
 	defer cancel()
+	if err := refuseRelayedStoredKey(ctx, store, requestID, optionID); err != nil {
+		return platform.AttentionResolveOutcome{}, err
+	}
 	res, err := store.Resolve(ctx, requestID, optionID, ipcAttentionActor(actor, actorSurfacePlatform), steerText, "", s)
 	if err != nil {
 		if errors.Is(err, attention.ErrRequestNotFound) {
@@ -268,6 +288,36 @@ func (s *Server) ApplyRelayedResolve(ctx context.Context, requestID, optionID, a
 	}, nil
 }
 
+// errRelayedStoredKey refuses a relayed answer that would spend the stored key.
+var errRelayedStoredKey = errors.New("the stored key can be chosen only on the machine that holds it")
+
+// refuseRelayedStoredKey keeps a relayed resolution from choosing the stored
+// provider key (#4388): the relay cannot tell the operator from a teammate, and
+// the key spends the machine owner's money. It judges the persisted option. A
+// card or option that is missing, and a card already resolved, are left to
+// Resolve, which reports them. The relay's ack carries no reason, so the refusal
+// is also written on the card, which stays open.
+func refuseRelayedStoredKey(ctx context.Context, store *attention.Store, requestID, optionID string) error {
+	req, ok, err := store.Get(requestID)
+	if err != nil {
+		// Unreadable: refused, never resolved on a guess.
+		return fmt.Errorf("attention_resolve: %w", err)
+	}
+	if !ok || req.Lifecycle.State.IsTerminal() {
+		return nil
+	}
+	opt := req.FindOption(optionID)
+	if opt == nil || opt.Verb != attention.VerbProviderKeyChoose || !providerkey.ChoiceSpendsKey(opt.ID) {
+		return nil
+	}
+	refusal := fmt.Errorf("%w; run `nightgauge attention resolve %s --option %s` there",
+		errRelayedStoredKey, req.ID, opt.ID)
+	if err := store.RecordVerbFailure(ctx, req.ID, opt.ID, opt.Label, refusal.Error()); err != nil {
+		log.Printf("attention_resolve: could not note the refusal on card %s: %v", req.ID, err)
+	}
+	return refusal
+}
+
 // handleAttentionAcknowledge marks a request seen without resolving it.
 func (s *Server) handleAttentionAcknowledge(ctx context.Context, raw json.RawMessage) (interface{}, error) {
 	var p AttentionAcknowledgeParams
@@ -277,7 +327,7 @@ func (s *Server) handleAttentionAcknowledge(ctx context.Context, raw json.RawMes
 	if p.ID == "" {
 		return nil, fmt.Errorf("attention.acknowledge: id is required")
 	}
-	store := s.attentionStore()
+	store := s.operatorStore()
 	if store == nil {
 		return nil, fmt.Errorf("attention.acknowledge: attention store not configured")
 	}
@@ -497,6 +547,20 @@ func (s *Server) ExecuteVerb(ctx context.Context, req *attention.DecisionRequest
 
 	case attention.VerbDoctorRecheck:
 		return attention.ExecuteDoctorRecheck(ctx, sweep.DoctorRemedies{WorkspaceRoot: s.workspaceRootPath()}, req, opt)
+
+	case attention.VerbProviderKeyChoose:
+		if s.scheduler == nil {
+			return errors.New(errSchedulerNotConfigured)
+		}
+		if err := s.scheduler.ChooseProviderKey(req, opt); err != nil {
+			return err
+		}
+		// The held repositories can go on now (#4245).
+		if s.autonomousScheduler != nil {
+			s.autonomousScheduler.TriggerRescan()
+		}
+		s.scheduler.NotifyPendingWake()
+		return nil
 
 	case attention.VerbProjectSyncStatus:
 		// Not producer-emitted in E1; the extension surface (#325) supplies full

@@ -1146,6 +1146,15 @@ describe("HeadlessOrchestrator deterministic-first pr-stage (Issue #300)", () =>
     expect(stages).not.toContain("pr-merge");
   });
 
+  it("hands recovery the branch updates already made (#4362)", async () => {
+    prStageMergeQueue.value = [{ ...refused, branch_updates: 2 }];
+    prStageRecover.value = [{ outcome: "recovered", reason: "merged", conflicting_files: [] }];
+    await run();
+
+    const args = verbs("recover")[0].args;
+    expect(args[args.indexOf("--branch-updates-used") + 1]).toBe("2");
+  });
+
   it("a real conflict rewinds to feature-dev and the replay lands the merge", async () => {
     prStageMergeQueue.value = [refused];
     prStageRecover.value = [rewind];

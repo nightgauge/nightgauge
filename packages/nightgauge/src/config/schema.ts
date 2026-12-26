@@ -18,6 +18,7 @@ import {
   EFFORT_LEVELS,
   MODEL_REGISTRY,
   getModelDescriptor,
+  withSuccessors,
   REASONING_EFFORT_LEVELS,
   TIER_BANDS,
   retiredAdapterMessage,
@@ -2996,7 +2997,7 @@ export const KnowledgeConfigSchema = z.object({
   auto_scaffold: z.boolean().optional(),
   /** Enable wiki-link resolution in knowledge documents */
   wiki_links: z.boolean().optional(),
-  /** Auto-regenerate .nightgauge/knowledge/index.md and log.md after a successful merge that touched knowledge files (default: true) */
+  /** Refresh .nightgauge/knowledge/index.md and log.md in the primary checkout, without committing, in the pr-merge skill's post-merge phase (default: true) */
   auto_index: z.boolean().optional(),
   /** Prune boilerplate-only knowledge directories after a successful merge (default: true). Read by the pr-merge stage; it was absent from this schema, so Zod stripped it from any config that set it (#1517). */
   auto_prune_on_merge: z.boolean().optional(),
@@ -4270,7 +4271,7 @@ export function exclusionPinConflicts(obj: {
   };
 }): Array<{ path: (string | number)[]; message: string }> {
   const out: Array<{ path: (string | number)[]; message: string }> = [];
-  const excludedModels = obj.model_routing?.excluded_models ?? [];
+  const excludedModels = withSuccessors(obj.model_routing?.excluded_models ?? []);
   const excludedEfforts = obj.model_routing?.excluded_efforts ?? [];
   for (const [stage, value] of Object.entries(obj.pipeline?.stage_models ?? {})) {
     const id = getModelDescriptor(value.trim(), "anthropic")?.id;

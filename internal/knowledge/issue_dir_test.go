@@ -104,3 +104,35 @@ func TestResolveIssueDir_MissingCategoryIsNoMatch(t *testing.T) {
 		t.Fatalf("got %q (%v), want no match", got, err)
 	}
 }
+
+// A draft edited after it was saved has no saved copy of the edit (#4393).
+func TestRemoveDraft_KeepsAFileEditedSinceItWasSaved(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, knowledgeRel, "features", "42-t")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"PRD.md", "decisions.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("on disk"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer primary.Close()
+	err = removeDraft(primary, []draftFile{
+		{rel: filepath.Join("features", "42-t", "PRD.md"), data: []byte("as saved")},
+		{rel: filepath.Join("features", "42-t", "decisions.md"), data: []byte("on disk")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "PRD.md changed during pickup") {
+		t.Errorf("removeDraft = %v, want the edited file named", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "PRD.md")); err != nil {
+		t.Errorf("the edited file is gone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "decisions.md")); !os.IsNotExist(err) {
+		t.Errorf("the unchanged file was kept: %v", err)
+	}
+}

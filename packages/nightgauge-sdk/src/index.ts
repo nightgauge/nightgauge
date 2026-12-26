@@ -893,6 +893,7 @@ export {
   REASONING_LEVELS,
   ReasoningLevelSchema,
   TokenRatesSchema,
+  PromptLengthTierSchema,
   ModelDescriptorSchema,
   QUALITY_DIMENSIONS,
   QualityDimensionNameSchema,
@@ -919,6 +920,7 @@ export {
   type EffortLevel,
   type ReasoningLevel,
   type TokenRates,
+  type PromptLengthTier,
   type ModelDescriptor,
   type QualityDimensionName,
   type QualityDimensionScore,
@@ -955,6 +957,7 @@ export {
   assertTransportRatesCarryProvenance,
   activeModels,
   getModelDescriptor,
+  withSuccessors,
   resolveModelForAdapter,
   providerForAdapter,
   providerFor,
@@ -970,6 +973,8 @@ export {
   type DispatchModelResult,
   isKnownModel,
   computeCostUsd,
+  computeRequestsCostUsd,
+  isAggregateCostFloor,
   ratesForProviderTier,
   type TokenCounts,
   // Model-eval matrix runner (#4171)
@@ -1173,6 +1178,7 @@ export {
 // Audit Trail (Issue #1581)
 export {
   AuditEventClient,
+  type AuditEventClientOptions,
   AuditActionSchema,
   AuditEventSchema,
   AuditConfigSchema,

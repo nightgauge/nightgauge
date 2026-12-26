@@ -137,10 +137,15 @@ printf '<!-- phase:start name="address-feedback" index=6 total=13 stage="pr-merg
 
 Ask `nightgauge pr-stage review-gate "$ISSUE_NUMBER" --json` (#2730). Fix only
 the findings it lists under `hold`, in one round wrapped in
-`nightgauge pr-stage review-round begin|end "$ISSUE_NUMBER"`, then push and wait
-for CI. Leave every other finding alone: the gate files each remaining major as
-an issue before the merge. A `hold-at-cap` or `wait-round` verdict, or a `begin`
-that refuses, is terminal: report the reason and stop.
+`nightgauge pr-stage review-round begin|end "$ISSUE_NUMBER"`. **Read
+`skills/nightgauge-pr-merge/SKILL.md` Step 5.4 before committing** and stage,
+commit, push and end the round with its block, never by staging the whole tree:
+it leaves out `.nightgauge/knowledge`, which nothing scans here. If staging, the
+commit or the push fails, report what it printed and stop, without merging or
+running `end`: an ended round marks its findings as answered. After the push,
+wait for CI. Leave every other finding alone: the gate files each remaining major
+as an issue before the merge. A `hold-at-cap` or `wait-round` verdict, or a
+`begin` that refuses, is terminal: report the reason and stop.
 
 ### Phase 5.5: Proactive Freshness Check
 

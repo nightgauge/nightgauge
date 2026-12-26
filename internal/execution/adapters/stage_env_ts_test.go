@@ -175,7 +175,7 @@ func stageEnvDecisionCorpus() []string {
 		"CLAUDE_CODE_MAX_OUTPUT_TOKENS", "GIT_ASKPASS", "KEYCHAIN_PATH",
 		"OPENCODE_CONFIG", "OPENCODE_SERVER_PASSWORD", StageEnvAllowVar,
 		"NIGHTGAUGE_LM_STUDIO_API_KEY", "NIGHTGAUGE_OPENAI_COMPATIBLE_API_KEY",
-		"TOKEN", "KEY", "_", "",
+		"SENTRY_AUTH_TOKEN", "TOKEN", "KEY", "_", "",
 	} {
 		set[k] = true
 	}
@@ -183,7 +183,11 @@ func stageEnvDecisionCorpus() []string {
 }
 
 type stageEnvDecisionCase struct {
-	Adapter    string   `json:"adapter"`
+	Adapter string `json:"adapter"`
+	// Declared is what the adapter declares for the dispatch
+	// (DeclaredCredentialEnv): the operator's {env:NAME} references in
+	// OpenCode's config.
+	Declared   []string `json:"declared"`
 	ExtraAllow []string `json:"extra_allow"`
 	// Kept is every corpus name the stage keeps; the rest are withheld.
 	Kept []string `json:"kept"`
@@ -195,14 +199,22 @@ func renderStageEnvDecisions(t *testing.T) []byte {
 	adaptersList := append(slices.Sorted(maps.Keys(adapterCredentialEnv)), "unlisted-adapter")
 	var cases []stageEnvDecisionCase
 	for _, a := range adaptersList {
-		for _, extra := range [][]string{{}, {"IB_VERIFY_PASSWORD", "OPENAI_API_KEY", "NPM_TOKEN"}} {
-			kept := []string{}
-			for _, k := range corpus {
-				if !StageWithholdsCredentialEnv(a, k, extra) {
-					kept = append(kept, k)
+		declaredSets := [][]string{{}}
+		if a == "opencode" {
+			declaredSets = append(declaredSets, []string{"NIGHTGAUGE_LM_STUDIO_API_KEY", "SENTRY_AUTH_TOKEN"})
+		}
+		for _, declared := range declaredSets {
+			for _, extra := range [][]string{{}, {"IB_VERIFY_PASSWORD", "OPENAI_API_KEY", "NPM_TOKEN"}} {
+				kept := []string{}
+				for _, k := range corpus {
+					if !StageWithholdsCredentialEnv(a, k, declared, extra) {
+						kept = append(kept, k)
+					}
 				}
+				cases = append(cases, stageEnvDecisionCase{
+					Adapter: a, Declared: declared, ExtraAllow: extra, Kept: kept,
+				})
 			}
-			cases = append(cases, stageEnvDecisionCase{Adapter: a, ExtraAllow: extra, Kept: kept})
 		}
 	}
 	out, err := json.MarshalIndent(struct {

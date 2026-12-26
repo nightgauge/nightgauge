@@ -2068,7 +2068,7 @@ export async function initializeServices(
         outputWindow.notifySlotCompleted(slotIndex, "complete", costUsd);
         treeProvider.removeConcurrentSlot(issueNumber, repoSlug);
         notifier!.unsubscribeFromSlot(issueNumber, repoSlug); // Issue #1750, #2408
-        logger.info("Concurrent slot deferred — issue blocked by open dependencies", {
+        logger.info("Concurrent slot deferred — open blocker or pending funding decision", {
           slotIndex,
           issueNumber,
           costUsd,
@@ -2102,7 +2102,8 @@ export async function initializeServices(
               false,
               false,
               "blocked_dependency",
-              result.error?.message ??
+              result.fundingHold ??
+                result.error?.message ??
                 `[blocked-dependency] issue #${issueNumber} deferred — blocked by open dependencies`
             )
             .catch(() => {

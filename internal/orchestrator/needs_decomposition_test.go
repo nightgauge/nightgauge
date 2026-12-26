@@ -2,11 +2,16 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
 	"github.com/nightgauge/nightgauge/internal/state"
 	"github.com/nightgauge/nightgauge/pkg/types"
@@ -307,5 +312,42 @@ func TestRunPipeline_NeedsDecompositionLabelsIssue(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A plan of many long paths still leaves the marker, the verdict and the
+// evidence in the run record, which keeps only the end of the error (#4348).
+func TestNeedsDecomposition_LongPlanFitsRunRecord(t *testing.T) {
+	t.Parallel()
+	ws := layouttest.Repo(t)
+	planFile := filepath.Join(layouttest.MkPlansDir(t, ws), "42-thing.md")
+	if err := os.WriteFile(planFile, []byte("# plan\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 200)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("internal/orchestrator/some_package/a_long_file_name_%d.go", i)
+	}
+	planning, err := json.Marshal(map[string]any{
+		"plan_file": planFile, "approach": "x", "files_to_create": []string{}, "files_to_modify": paths,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(layouttest.MkPipelineDir(t, ws), "planning-42.json"), planning, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := gates.FeaturePlanningGate{}.Verify(context.Background(), 42, ws)
+	if res.TerminalKind != gates.TerminalKindNeedsDecomposition {
+		t.Fatalf("kind = %q, reason = %q", res.TerminalKind, res.Reason)
+	}
+	msg := gateFailureError(res).Error()
+	if n := len([]rune(msg)); n > state.TerminalFailureDetailMax {
+		t.Errorf("error is %d runes, over the run record's %d", n, state.TerminalFailureDetailMax)
+	}
+	for _, want := range []string{gates.NeedsDecompositionMarker, "200 files", paths[0], " more", "planned_files=200"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error lacks %q: %s", want, msg)
+		}
 	}
 }

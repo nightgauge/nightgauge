@@ -168,58 +168,67 @@ fi
 # The epic auto-close banner this block printed is carried by the hook's own
 # JSON, which the orchestrator logs.
 
+# Steps 7.2.5 and 7.2.6 are skipped when git tracks the knowledge base: their
+# writes would leave a checkout dirty (#4401). The run's checkout and the main
+# one can answer differently, so either opt-in skips. An error means "default".
+KB_MAIN=""
+if KB_GIT_DIR=$(git rev-parse --git-common-dir 2>/dev/null); then
+  KB_MAIN="$(cd "$KB_GIT_DIR/.." 2>/dev/null && pwd)"
+fi
+KB_TRACKED=false
+if [ -n "$BINARY" ]; then
+  for KB_CHECKOUT in "$PWD" "$KB_MAIN"; do
+    [ -n "$KB_CHECKOUT" ] || continue
+    KB_ANSWER=$("$BINARY" knowledge tracked --workdir "$KB_CHECKOUT" 2>/dev/null | jq -r '.tracked' 2>/dev/null || true)
+    if [ "$KB_ANSWER" = "true" ]; then
+      KB_TRACKED=true
+      break
+    elif [ "$KB_ANSWER" != "false" ]; then
+      echo "WARNING: could not tell whether git tracks the knowledge base in $KB_CHECKOUT; assuming it does not" >&2
+    fi
+  done
+fi
+
 # Step 7.2.5: Prune empty knowledge directories (post-merge, non-blocking)
 CONFIG_PRUNE_ON_MERGE=$(yq -r '.knowledge.auto_prune_on_merge // true' .nightgauge/config.yaml 2>/dev/null || echo "true")
 if [ "$CONFIG_PRUNE_ON_MERGE" = "true" ] && [ -n "$BINARY" ] && [ "$ISSUE_CLOSED" = "true" ]; then
-  echo "Pruning empty knowledge directories for issue #$ISSUE_NUMBER..."
-  PRUNE_RESULT=$("$BINARY" knowledge prune-empty --issue "$ISSUE_NUMBER" --json 2>/dev/null || echo '{"pruned":[]}')
-  PRUNED_COUNT=$(printf '%s\n' "$PRUNE_RESULT" | jq -r '.pruned | length' 2>/dev/null || echo "0")
-  if [ "$PRUNED_COUNT" -gt 0 ]; then
-    echo "Pruned $PRUNED_COUNT knowledge director(ies) with boilerplate-only content:"
-    printf '%s\n' "$PRUNE_RESULT" | jq -r '.pruned[]' | while read -r dir; do
-      echo "  - $dir"
-    done
+  if [ "$KB_TRACKED" = "true" ]; then
+    echo "Skipping knowledge prune: git tracks the knowledge base in this repository."
   else
-    echo "No boilerplate-only knowledge directories found for issue #$ISSUE_NUMBER."
+    echo "Pruning empty knowledge directories for issue #$ISSUE_NUMBER..."
+    PRUNE_RESULT=$("$BINARY" knowledge prune-empty --issue "$ISSUE_NUMBER" --json 2>/dev/null || echo '{"pruned":[]}')
+    PRUNED_COUNT=$(printf '%s\n' "$PRUNE_RESULT" | jq -r '.pruned | length' 2>/dev/null || echo "0")
+    if [ "$PRUNED_COUNT" -gt 0 ]; then
+      echo "Pruned $PRUNED_COUNT knowledge director(ies) with boilerplate-only content:"
+      printf '%s\n' "$PRUNE_RESULT" | jq -r '.pruned[]' | while read -r dir; do
+        echo "  - $dir"
+      done
+    else
+      echo "No boilerplate-only knowledge directories found for issue #$ISSUE_NUMBER."
+    fi
   fi
 fi
 
-# Step 7.2.6: Regenerate knowledge README.md index (post-merge, non-blocking)
-# Gated by knowledge.auto_index (default: true). Only runs when knowledge files
-# were touched by the merge, ensuring the index stays current on GitHub.
-CONFIG_AUTO_INDEX=$(yq -r '.knowledge.auto_index // true' .nightgauge/config.yaml 2>/dev/null || echo "true")
-KNOWLEDGE_DIR=".nightgauge/knowledge"
-if [ "$CONFIG_AUTO_INDEX" = "true" ] && [ -d "$KNOWLEDGE_DIR" ]; then
-  # Check whether this merge touched any knowledge files
-  KNOWLEDGE_FILES_CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null | grep "^\.nightgauge/knowledge/" || true)
-  if [ -n "$KNOWLEDGE_FILES_CHANGED" ]; then
-    echo "Regenerating knowledge index (.nightgauge/knowledge/index.md)..."
-    if [ -n "$BINARY" ]; then
-      REGEN_RESULT=$("$BINARY" knowledge regenerate-index --json 2>/dev/null || echo '{"ok":false,"error":"binary command not available"}')
-      REGEN_OK=$(printf '%s\n' "$REGEN_RESULT" | jq -r '.ok // false' 2>/dev/null || echo "false")
-      if [ "$REGEN_OK" = "true" ]; then
-        ENTRY_COUNT=$(printf '%s\n' "$REGEN_RESULT" | jq -r '.total_entries // "?"' 2>/dev/null || echo "?")
-        echo "Knowledge index regenerated: $ENTRY_COUNT entries"
-        # Commit the regenerated navigation files if they changed. index.md
-        # and log.md are the OKF bundle's entry points; README.md is listed
-        # only to stage the removal of one a previous binary left behind.
-        for NAV_FILE in "$KNOWLEDGE_DIR/index.md" "$KNOWLEDGE_DIR/log.md" "$KNOWLEDGE_DIR/README.md"; do
-          if ! git diff --quiet "$NAV_FILE" 2>/dev/null; then
-            git add "$NAV_FILE" 2>/dev/null || true
-          fi
-        done
-        if ! git diff --cached --quiet 2>/dev/null; then
-          git commit -m "chore: regenerate knowledge index [skip ci]" --no-verify 2>/dev/null || true
-          echo "Knowledge index committed."
-        fi
-      else
-        echo "WARNING: knowledge regenerate-index failed: $(printf '%s\n' "$REGEN_RESULT" | jq -r '.error // "unknown"')" >&2
-      fi
+# Step 7.2.6: Refresh the knowledge index (post-merge, non-blocking)
+# Gated by knowledge.enabled and knowledge.auto_index (both default to true).
+# The files belong to the main checkout, which `knowledge index` finds from a
+# worktree. Never committed.
+KB_CONFIG=".nightgauge/config.yaml"
+[ -f "$KB_CONFIG" ] || KB_CONFIG="$KB_MAIN/.nightgauge/config.yaml"
+# No `// true`: yq's `//` treats an explicit false as missing (#4396).
+CONFIG_KB_ENABLED=$(yq -r '.knowledge.enabled' "$KB_CONFIG" 2>/dev/null || true)
+CONFIG_AUTO_INDEX=$(yq -r '.knowledge.auto_index' "$KB_CONFIG" 2>/dev/null || true)
+if [ "$CONFIG_KB_ENABLED" != "false" ] && [ "$CONFIG_AUTO_INDEX" != "false" ]; then
+  if [ "$KB_TRACKED" = "true" ]; then
+    echo "Skipping knowledge index: git tracks the knowledge base in this repository. Refresh it by hand with: nightgauge knowledge index"
+  elif [ -n "$KB_MAIN" ] && [ -d "$KB_MAIN/.nightgauge/knowledge" ]; then
+    if [ -z "$BINARY" ]; then
+      echo "WARNING: nightgauge binary not found — skipping knowledge index refresh" >&2
+    elif INDEX_ERR=$("$BINARY" knowledge index --json 2>&1 >/dev/null); then
+      echo "Knowledge index refreshed in $KB_MAIN/.nightgauge/knowledge"
     else
-      echo "WARNING: nightgauge binary not found — skipping knowledge index regeneration" >&2
+      echo "WARNING: knowledge index failed: $INDEX_ERR" >&2
     fi
-  else
-    echo "No knowledge files changed — skipping index regeneration."
   fi
 fi
 

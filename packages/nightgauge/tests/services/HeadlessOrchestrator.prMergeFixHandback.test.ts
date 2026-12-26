@@ -77,7 +77,10 @@ const {
   prStageMergeQueue,
   prForgeState,
   binaryPath,
+  gitCommands,
 } = vi.hoisted(() => ({
+  // #4362: the git subcommands the orchestrator itself ran.
+  gitCommands: { value: [] as string[] },
   // #2878: the forge's answer to the resume's PR-state check.
   prForgeState: { value: "OPEN" },
   binaryPath: { value: "/fake/nightgauge" as string | null },
@@ -147,6 +150,11 @@ vi.mock("child_process", async () => {
   execFileMock[kCustom] = (cmd: string, args: string[]) => {
     const a = args ?? [];
     const isBinary = typeof cmd === "string" && cmd.includes("nightgauge");
+
+    if (cmd === "git") gitCommands.value.push(a.join(" "));
+    if (cmd === "gh" && a.includes(".mergeStateStatus")) {
+      return Promise.resolve({ stdout: "BEHIND", stderr: "" });
+    }
 
     if (cmd === "git" && gitHeadLeaked.value) {
       const g = a[0] === "-C" ? a.slice(2) : a;
@@ -480,6 +488,7 @@ describe("HeadlessOrchestrator pr-merge fix hand-back (#2833)", () => {
     vi.clearAllMocks();
     fakeCloneLayout(WORKTREE);
     prStageCalls.value = [];
+    gitCommands.value = [];
     prStageRecover.value = [];
     prStageMergeQueue.value = [];
     prStagePhaseLines.value = [];
@@ -559,6 +568,64 @@ describe("HeadlessOrchestrator pr-merge fix hand-back (#2833)", () => {
     expect(vi.mocked(state.failStage)).toHaveBeenCalledWith(
       "pr-merge",
       expect.stringContaining("auto-fix-exhausted: dirty-merge-state: BLOCKED (after 1 of 2")
+    );
+  });
+
+  it("leaves a PR that is BEHIND at stage start to the runner (#4362)", async () => {
+    prStageMergeQueue.value = [{ ...merged, branch_updates: 1 }];
+    const { result } = await run();
+    expect(result.success).toBe(true);
+    expect(prStageCalls.value.filter((c) => c.verb === "merge")).toHaveLength(1);
+    expect(gitCommands.value.filter((c) => /\b(rebase|push)\b/.test(c))).toEqual([]);
+  });
+
+  it("hands the branch updates already made to the next pass (#4362)", async () => {
+    prStageMergeQueue.value = [
+      { ...failedChecks, branch_updates: 2 },
+      { ...failedChecks, branch_updates: 3 },
+      merged,
+    ];
+    markerQueue.value = [fixPushed, fixPushed];
+    const { result } = await run();
+    expect(result.success).toBe(true);
+    const used = prStageCalls.value
+      .filter((c) => c.verb === "merge")
+      .map(({ args }) => {
+        const i = args.indexOf("--branch-updates-used");
+        return i < 0 ? null : args[i + 1];
+      });
+    expect(used).toEqual([null, "2", "3"]);
+  });
+
+  it("starts a new stage run with no branch updates used (#4362)", async () => {
+    const orchestrator = new HeadlessOrchestrator(createMockStateService("pr-merge"), mockLogger, {
+      contextFileWaitMs: 0,
+    });
+    orchestrator.setWorktreeOverride(WORKTREE);
+    prStageMergeQueue.value = [
+      { ...merged, branch_updates: 3 },
+      { ...merged, branch_updates: 0 },
+    ];
+    await orchestrator.runPipeline(300);
+    await orchestrator.runPipeline(300);
+    const mergeCalls = prStageCalls.value.filter((c) => c.verb === "merge");
+    expect(mergeCalls).toHaveLength(2);
+    expect(mergeCalls[1].args).not.toContain("--branch-updates-used");
+  });
+
+  it.each([
+    "base-kept-moving: still BEHIND after 3 branch updates",
+    "branch-update-failed: status 403: no",
+    "dirty-merge-state: BEHIND",
+  ])("a PR left behind its base is not an exhausted auto-fix: %s (#4362)", async (reason) => {
+    prStageMergeQueue.value = [failedChecks, { ...failedChecks, reason }];
+    markerQueue.value = [fixPushed];
+    const { result, state, skillRuns } = await run();
+    expect(skillRuns).toBe(1);
+    expect(result.success).toBe(false);
+    expect(vi.mocked(state.failStage)).toHaveBeenCalledWith(
+      "pr-merge",
+      `pr-merge failed: ${reason}`
     );
   });
 

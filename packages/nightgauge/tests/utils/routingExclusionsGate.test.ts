@@ -22,7 +22,7 @@ const auto = (model: string, effort?: ModelDecision["effort"]): ModelDecision =>
 describe("applyRoutingExclusions (#2063)", () => {
   it("lowers an excluded automatic band to the strongest eligible band", () => {
     const got = applyRoutingExclusions(auto("fable"), {
-      models: ["claude-fable-5-1"],
+      models: ["claude-fable-5-2"],
       efforts: [],
     });
     expect(got.model).toBe("opus");
@@ -40,7 +40,7 @@ describe("applyRoutingExclusions (#2063)", () => {
     const d = auto("fable", "max");
     expect(applyRoutingExclusions(d, { models: [], efforts: [] })).toBe(d);
     const pinned: ModelDecision = { model: "fable", source: "config" };
-    expect(applyRoutingExclusions(pinned, { models: ["claude-fable-5-1"], efforts: [] })).toBe(
+    expect(applyRoutingExclusions(pinned, { models: ["claude-fable-5-2"], efforts: [] })).toBe(
       pinned
     );
   });

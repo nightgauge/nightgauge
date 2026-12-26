@@ -10,13 +10,13 @@ package main
 // resolve validates the chosen option against the request's declared set AND
 // the verb registry (ADR 015 §J) before executing via the verb registry. Verbs
 // that need the live scheduler/GitHub are executed by the daemon; the CLI
-// executes the deterministic file-based verbs (budget.raiseCeiling,
-// run.retryWithEscalation) and the no-op choices directly, and records every
-// resolution regardless.
+// executes the deterministic file-based verbs directly
+// (attention.IsCLIExecutableVerb), and records every resolution regardless.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,8 +27,10 @@ import (
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/attention/sweep"
+	"github.com/nightgauge/nightgauge/internal/flock"
 	"github.com/nightgauge/nightgauge/internal/ipc"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
+	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/spf13/cobra"
 )
 
@@ -339,7 +341,7 @@ func attentionResolveCmd() *cobra.Command {
 
 			// Prefer a co-located daemon when reachable (#263): the daemon's
 			// handleAttentionResolve runs the FULL verb executor (all
-			// registered verbs, not just the CLI's 3-verb local subset), the
+			// registered verbs, not just the CLI's local subset), the
 			// same path the VSCode extension's click-to-resolve already uses.
 			// Bounded, not context.Background() (#1539). The dial timeout only
 			// covers connecting: this call used to wait forever for a REPLY,
@@ -428,6 +430,20 @@ type cliVerbExecutor struct {
 	workspaceRoot string
 }
 
+// chooseProviderKey records a funding choice (#4245) in the machine's choice
+// store. A running daemon applies it at its next check.
+func chooseProviderKey(req *attention.DecisionRequest, opt attention.Option) error {
+	dir, err := providerkey.DefaultDir()
+	if err != nil {
+		return err
+	}
+	ledger, err := providerkey.Open(dir)
+	if err != nil {
+		return err
+	}
+	return orchestrator.ExecuteProviderKeyChoice(ledger.Choices(), req, opt, time.Now())
+}
+
 // ExecuteVerb honors ctx before doing anything else: the attention store
 // wraps every ExecuteVerb call in context.WithTimeout(ctx, verbTimeout) to
 // bound how long a verb resolution may hold the store's lock (store.go), and
@@ -474,6 +490,12 @@ func (e cliVerbExecutor) ExecuteVerb(ctx context.Context, req *attention.Decisio
 	case attention.VerbDoctorRecheck:
 		if err := attention.ExecuteDoctorRecheck(ctx, sweep.DoctorRemedies{WorkspaceRoot: e.workspaceRoot}, req, opt); err != nil {
 			return &attention.VerbExecutionError{Verb: opt.Verb, Retryable: true, Err: err}
+		}
+		return nil
+	case attention.VerbProviderKeyChoose:
+		if err := chooseProviderKey(req, opt); err != nil {
+			// A daemon writing the store at the same moment clears by itself.
+			return &attention.VerbExecutionError{Verb: opt.Verb, Retryable: errors.Is(err, flock.ErrWouldBlock), Err: err}
 		}
 		return nil
 	default:

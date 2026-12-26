@@ -12,6 +12,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
 	"github.com/nightgauge/nightgauge/internal/orchestrator/recovery"
+	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/state"
 	"github.com/spf13/cobra"
 )
@@ -46,11 +47,14 @@ func prRecoverDefaultTimeoutSec(workspace string) int {
 // registry call, a seam for tests. runID names the pipeline run: the
 // code-failure rewind is bounded once per check per run (#3198), so a
 // code-failure refusal without one escalates rather than rewinding unbounded.
+// updates is how many branch updates the stage run has already made: a recovery
+// that re-runs the merge draws on the same limit (#4362).
 func runPrStageRecover(
 	ctx context.Context,
 	workspace string,
 	issue, pr int,
 	reason, runID string,
+	updates int,
 	try func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool),
 ) (prRecoverResultJSON, error) {
 	out := prRecoverResultJSON{
@@ -84,7 +88,7 @@ func runPrStageRecover(
 		}
 	}
 
-	res, matched := try(ctx, recovery.StageFailure{
+	res, matched := try(pmstages.WithBranchUpdateBudget(ctx, updates), recovery.StageFailure{
 		RunID:       runID,
 		Stage:       state.StagePRMerge,
 		GateKind:    gates.KindNoOp,
@@ -169,6 +173,7 @@ func prStageRecoverCmd() *cobra.Command {
 		workdir    string
 		outputJSON bool
 		timeoutSec int
+		updates    int
 	)
 	cmd := &cobra.Command{
 		Use:   "recover <issue-number>",
@@ -186,6 +191,9 @@ Exit 0 means a result was produced; the caller reads outcome, not the exit code.
 			if err != nil {
 				return err
 			}
+			if updates < 0 {
+				return fmt.Errorf("--branch-updates-used must not be negative (got %d)", updates)
+			}
 			workspace, err := resolvePrStageWorkspace(workdir)
 			if err != nil {
 				return err
@@ -201,7 +209,7 @@ Exit 0 means a result was produced; the caller reads outcome, not the exit code.
 			try := func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
 				return registry.TryRecover(ctx, f, 0)
 			}
-			out, err := runPrStageRecover(ctx, workspace, issue, readPrNumber(workspace, issue), reason, runID, try)
+			out, err := runPrStageRecover(ctx, workspace, issue, readPrNumber(workspace, issue), reason, runID, updates, try)
 			if err != nil {
 				return err
 			}
@@ -222,6 +230,8 @@ Exit 0 means a result was produced; the caller reads outcome, not the exit code.
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace/worktree root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Emit JSON instead of human output")
 	cmd.Flags().IntVar(&timeoutSec, "timeout", 0, "Overall timeout in seconds (default: derived from the pr-merge budget)")
+	cmd.Flags().IntVar(&updates, "branch-updates-used", 0,
+		"Branch updates this stage run has already made (branch_updates of the refused merge result)")
 	_ = cmd.MarkFlagRequired("reason")
 	return cmd
 }

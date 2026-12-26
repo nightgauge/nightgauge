@@ -14,8 +14,60 @@ changelog, and the release workflow refuses a tag that does not.
 
 ## [Unreleased]
 
+### Added
+
+- **Nightgauge can ask which funding source to use when one runs out.** Set
+  `on_plan_exhausted: ask` (with `prefer: subscription`) or `on_exhausted: ask`
+  in a stored provider key's scope. When the subscription plan reaches its
+  limit, or the key is spent, the scope's stages are held and one Action Center
+  card asks. For a plan limit it offers the stored key or waiting for the reset;
+  for a spent key, the subscription or a halt. `nightgauge run`, `run --auto`,
+  `queue run` and headless triggers raise the card too, and
+  `nightgauge attention resolve` answers it from a terminal. A held issue is not
+  recorded as failed. The choice survives a daemon restart, a plan choice ends at
+  the bucket's reset, and stages that follow it record
+  `provider_key_reason: operator_choice` (#4245).
+- **Only the machine that holds a stored provider key can choose to spend it.**
+  A dashboard answer to a funding card that picks "Use the stored key" is
+  refused: the card stays open and says to run `nightgauge attention resolve` on
+  that machine. The dashboard can still answer wait, use the subscription or
+  halt, and the extension and the command line can give every answer (#4388).
+- **A stored provider key keeps autonomous mode working through a plan limit.**
+  After an account-wide plan rejection, autonomous mode still pauses new dispatch
+  until the plan resets, but no longer in repositories whose Claude stages would
+  all run on the stored key: with `on_plan_exhausted: use_key`, or after you
+  answer the card with "Use the stored key". The key is checked again before each
+  dispatch, so a spent or expired key ends it. Pauses with any other cause are
+  unchanged. `nightgauge autonomous status` now shows the pause and names the
+  repositories that keep running (#4387).
+- The model registry can declare a second rate card for long prompts, and
+  Claude Haiku 5.5 declares one: a request over 100,000 prompt tokens is priced
+  at $0.50 input and $2.50 output per million tokens. The SDK gains
+  `computeRequestsCostUsd`, which prices each request on the card its prompt
+  selects, and `isAggregateCostFloor`, which says when a cost computed from
+  totals may be low. Stage costs do not use the second card yet (#4403).
+- The Go binary names itself on every request its platform client sends:
+  `X-Nightgauge-Client-Version` carries the version `nightgauge --version`
+  prints and `X-Nightgauge-Client-Kind` is `cli` (#4318).
+- The VS Code extension names itself on every platform request it sends
+  directly: `X-Nightgauge-Client-Version` carries the extension's version and
+  `X-Nightgauge-Client-Kind` is `vscode`. Calls that go through the Go binary,
+  normally including the online check, carry the binary's own (#4329, #4330).
+- `nightgauge integration probe-platform` and the SDK's `emitEvalRun` name
+  themselves on their platform requests too. The probe sends the binary's
+  version and `cli`; `emitEvalRun` sends the SDK's package version and `sdk`
+  (#4324).
+- The SDK's `AuditEventClient` takes an `extraHeaders` option: headers to send
+  with each batch. They cannot replace `Authorization` or `Content-Type`
+  (#4330).
+
 ### Changed
 
+- The VS Code host smoke tier now runs VS Code 1.151.1, up from 1.151.0, the
+  latest stable release the weekly pin-drift check reported.
+- The Linux amd64 release CLI compiles Nightgauge's own packages without inlining,
+  which makes it about 2.4 MB smaller stripped. It had been less than 20 KB under
+  its 30 MiB limit, so an ordinary Go change could fail CI on size alone (#4369).
 - `nightgauge followup materialize` files a run's unmatched follow-ups as one
   issue, up to six records each, with every further record as its own part;
   the filing cap counts that issue once. A review finding whose parent issue
@@ -28,9 +80,235 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
-- The VS Code extension no longer sends a merge-queue removal into conflict
-  recovery when only a quoted check, job or step name mentions a merge
-  conflict. It now reads the refusal head, as the Go classifier does (#4296).
+- **The pr-merge skill refreshes the knowledge index after a merge.** It called a
+  command that does not exist, and only when the merge had changed knowledge
+  files, so it never worked. It now runs `nightgauge knowledge index` whatever
+  the merge changed, writes `index.md` and `log.md` in the primary checkout and
+  commits nothing. `knowledge.auto_index: false` now turns it off. A merge that
+  the deterministic runner completes skips the skill, so it does not refresh the
+  index (#4396).
+- `nightgauge-sdk --version` prints the version in the SDK's `package.json`, which
+  releases do not stamp, instead of a fixed `0.2.0` (#4447).
+- Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
+  longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
+  (#4325).
+- **A "no longer uses `git add -A`" criterion is no longer judged by whether the diff
+  adds the text.** `pr-create` reported a complete removal as unmet, and reported the
+  criterion met when another file added the text. It is now unmet, with the file and
+  line, while a file the criterion names still holds the text. Otherwise the
+  feature-validate verdict stands. This holds for more wordings ("uses or calls",
+  "is no longer using", "uses a blanket"), for a criterion that also asks for
+  something else, and for one that names a heading or a glob beside the file. A clause
+  with a code span after the words "no longer" is not passed to the rules that look for
+  that text in the change: when no earlier rule decides the clause, the
+  feature-validate verdict stands (#4431).
+- **A stage with its own adapter gets the stored provider key it was promised.** With
+  `ui.core.adapter: codex` and a `claude` entry in `pipeline.stage_adapters`, a plan
+  limit left the repository dispatching on the stored key, but the extension asked for
+  the key as `codex`, got none and ran the Claude stage on the exhausted plan. It now
+  asks with the adapter the stage runs on (#4427).
+- **The `on_plan_exhausted: ask` card appears when the plan pause starts.** A
+  plan rejection pauses autonomous dispatch, but only a stage start raised the
+  card, so with nothing running nobody was asked and the fleet waited for the
+  reset. The pause now raises the card itself and names the repositories it
+  holds. There is still one card per plan limit (#4425).
+- **A criterion that a Go symbol is unchanged is no longer unmet because a call to it
+  changed.** `pr-create` read any changed line holding the name as a change to the symbol.
+  For "`X` is unchanged" it now compares the Go definition of `X` before and after the
+  change: lines that only use `X` do not count, and an edited definition is unmet even when
+  the edited line does not hold the name. When several definitions share the name, that
+  needs all of them edited. Other wording, other languages and already merged
+  changes keep the line check (#4416).
+- **A stopped stage's work-in-progress commit no longer publishes unscanned knowledge
+  files.** In a repository that tracks its knowledge base, the commit made at a budget
+  stop included the issue's knowledge files and pushed them before `pr-create` had
+  scanned them for secrets. That commit, the local one made when a guard kills a stage,
+  and the pushed recovery commit (`nightgauge worktree recover`) now leave them
+  uncommitted for `pr-create` (#4423).
+- **An auto-fix commit no longer publishes knowledge files the secret scan refused.**
+  In a repository that tracks its knowledge base, `pr-create` leaves knowledge files
+  uncommitted when gitleaks flags them, but the `pr-merge` auto-fix loop then staged the
+  whole tree and pushed them. It now leaves out everything under `.nightgauge/knowledge`,
+  and stops as an empty fix when nothing else changed (#4419).
+- **The `pr-merge` review-fix commit no longer picks up knowledge files.** Step 5.4 told the
+  agent to stage and commit without saying what, so staging the whole tree could push
+  knowledge files `pr-create` had left out after its secret scan. It now stages everything
+  except `.nightgauge/knowledge`, and stops without merging when staging fails (#4430).
+- **A knowledge draft written before pickup now reaches the issue's PR.** In a repository
+  that tracks its knowledge base, the draft from `issue-create --with-knowledge` stayed
+  untracked in the main checkout: the run started from a blank scaffold, and `git pull`
+  later refused to overwrite the draft. Pickup now moves it into the run's worktree and
+  keeps a copy in the clone's pipeline state directory for retries. In every repository,
+  a retitled issue now keeps its knowledge directory instead of getting a second one
+  (#4393).
+- **In a repository that tracks its knowledge base, a run now writes its knowledge in
+  its own worktree.** Pickup, the `nightgauge knowledge` commands and the directory
+  handed to each stage used the main checkout, where the files stayed untracked and
+  never reached the issue's PR. With `!/knowledge/` in `.nightgauge/.gitignore` they
+  now use the worktree, and `pr-create` commits the files. Files that earlier runs left
+  in the main checkout need a one-time cleanup by hand. Other repositories behave as
+  before (#4276).
+- **A clean test summary no longer makes a met PR-body criterion unmet.** `pr-create`
+  read "0 failed", "0 tests failed" and "failed: 0" in the evidence as failures, so the
+  PR said `Refs` and the issue stayed open. Each is now ignored when it is an item of
+  its own, unless the evidence also mentions an exit in any form but a zero status
+  such as "exit 0", "exit code: 0" or "exited with code 0" (#4408, #4455).
+- **The Claude usage meter no longer drops to 0% when nothing was reset.** A
+  `rate_limit_event` without a percentage was stored as 0% over the known one. It now
+  leaves the stored percentage alone, and rate-limit messages omit a percentage that
+  the event did not carry (#4398).
+- **Unattended steps no longer rewrite the index, seed the workspace tree or prune
+  in a knowledge base the repository tracks.** With
+  `!/knowledge/` in `.nightgauge/.gitignore`, issue pickup does not seed the
+  workspace tree, planning lists entries without rewriting the index, and the prune
+  and index steps after a merge are skipped with a message. Such changes could block
+  `git pull --ff-only` in the main checkout. Refresh the index and seed the tree by
+  hand there. `nightgauge knowledge index` has a new `--skip-if-tracked` flag; other
+  repositories behave as before (#4401).
+- **pr-create commits an issue's knowledge files found in the run's worktree when
+  the repository tracks its knowledge base.** With `!/knowledge/` in
+  `.nightgauge/.gitignore`, the uncommitted files under
+  `.nightgauge/knowledge/features/<N>-*/` get their own commit, which is pushed
+  also when the PR is already open. A gitleaks finding, or a scan that fails,
+  leaves all of them uncommitted and the log says why; without gitleaks installed
+  they are committed unscanned. Files in the main checkout are not picked up. The new
+  `nightgauge knowledge tracked` prints whether a checkout tracks its knowledge base
+  (#4400).
+- **The architecture-approval gate now reads the issue's `decisions.md`.** It looked
+  for the file under the working directory even when `knowledge_path` was absolute,
+  which is how the scheduler writes it, so the decision text was always empty.
+  Trade-off signals in that file now count toward the gate's threshold of two, so
+  more issues can be held for approval (#4390).
+- **A run deferred on an open blocker is no longer handled as a failure by the
+  queue.** `nightgauge queue run` reports it as blocked, so it does not make the
+  exit status non-zero, and `failure_mode: halt` does not pause the queue for it.
+  A headless trigger held this way reports `cancelled` to the platform, not a failure.
+  Autonomous mode also frees the slot of an issue the queue refused before its
+  run started; it was held until a restart (#4245).
+- **The acceptance-criteria check no longer reports "File not found" for a file a
+  criterion only mentions.** It judges a file path by existence only when the whole
+  criterion says that one file exists or is created, such as "`docs/x.md` exists" or
+  "adds a new file `docs/x.md`"; every other wording is left to the diff check. A
+  list under a lead-in such as `Files:` above a section's first checkbox is no
+  longer read as criteria, there or in the post-merge remainder (#4265).
+- A resumed run now stops when an earlier base refresh was killed mid-update and
+  left uncommitted edits in `MERGE_AUTOSTASH`, instead of going on without them.
+  The stop reason names the ref and the commands that recover the edits and clear
+  it (#4382).
+- A run cancelled while its resumed worktree is fast-forwarded onto the base, or
+  while its uncommitted work is set aside first, is no longer reported as a merge
+  conflict to resolve by hand. The base refresh returns the cancellation, naming
+  the stash entry, or `MERGE_AUTOSTASH`, that holds uncommitted work (#4375).
+- **A "no longer runs `unzip -d`" criterion is no longer met while
+  `unzip -o a.zip -d dir` is still in the file.** `pr-create` now looks for a
+  command and its flags with arguments in between when a criterion asks for them
+  to be removed or kept, and names the line it found. A complete removal is met,
+  and removing the last such line makes a "keeps" criterion unmet. Four other
+  wrong verdicts are gone: "runs `X` instead of `Y`" no longer needs `Y` in the
+  diff, a quoted sentence that says "unchanged" is not a request to keep its text,
+  "as the spec requires" and "documented behaviour" do not make a criterion about
+  documentation, and `foo()` is not found in `foobar` (#4357).
+- **Generated files no longer count against `max_planned_files`.** A plan of a
+  few hand-written files and one large generator run was stopped as
+  `needs_decomposition`, although it cannot be split. A planned file whose
+  `linguist-generated` git attribute is set or `true` is now left out of the
+  count. If `git check-attr` fails, every file counts and the failure is logged.
+  The stop reason names the counted files and how many generated ones were left
+  out (#4348).
+- **A changelog or doc line that names a code span no longer makes an "is
+  unchanged" criterion unmet.** `pr-create` then wrote `Refs` instead of
+  `Closes`, and the finished issue ran again. A `.md` line now counts only when
+  the criterion names a `.md` file or is about documentation, or when the span
+  is nowhere else on the branch. An "unchanged" inside double quotation marks is
+  read as quoted text. A command such as `unzip -d` is also found when the
+  criterion adds "without prompting", and when a quoted argument on the line
+  holds a `|`, `;` or `&&` (#4346).
+- **A briefly held git index lock no longer halts the repository as a merge
+  conflict.** When another git process holds `index.lock` while a resumed
+  worktree is brought up to date, the refresh waits up to 10 seconds in total
+  and tries again. If the lock is still held, the refresh is skipped with an
+  error naming the lock file and the run continues. The base merge is now
+  computed outside the worktree, so a lock can no longer leave a merge in
+  progress; this needs git 2.38 or later, and commit hooks do not run for it. A
+  stash that the lock interrupted halfway is completed, and the issue is parked
+  as `environment_halt` only when uncommitted edits could not be fully set aside
+  or put back, or an earlier run left a merge open with unmerged paths or
+  autostashed edits. With git 2.56, whose
+  message changed, a refresh that left uncommitted edits in a stash entry is no
+  longer reported as a clean merge (#4345).
+- **A green pull request that fell behind its base no longer needs a model
+  session or fails the run.** `pr-merge` merges the base into it through GitHub,
+  waits for CI on the new head and merges, up to three times per stage run. If
+  the base keeps moving, the stage says so instead of reporting
+  `auto-fix-exhausted`. The default `pr-stage merge` timeout grows from 343m24s
+  to 407m18s to cover the extra waits. The extension no longer rebases such a
+  pull request onto `main` and force-pushes it (#4362).
+- **The Action Center's update-branch action no longer reports success on a
+  merge conflict.** GitHub answers a conflict and an up-to-date branch with the
+  same status code; the two are now told apart (#4362).
+- **A backtrack no longer leaves the stages it will repeat marked complete.**
+  When a run goes back to an earlier stage, every stage from there up to the one
+  it came from stops being complete in the saved run state at once, instead of
+  one by one as each starts again. Their cost still counts, and a failed stage
+  stays failed (#2844).
+- **A failed ClamAV download no longer fails a build on the first error.**
+  `scripts/install-clamav-macos.sh` retries every download error up to five
+  times. One HTTP 504 from GitHub had stopped the artifact build on `main`,
+  because curl did not count it as transient.
+- **Skills are told to keep scratch files out of `~/.nightgauge`.** The shared
+  gotchas now say to create them with `mktemp` under `${TMPDIR:-/tmp}` and
+  remove them after use. Scratch written there failed the local gate of other
+  runs on the same machine (#4328).
+- **A stalled npm registry no longer hangs the plugin install docs gate.**
+  Getting Claude Code is limited to 180 seconds per step
+  (`PLUGIN_PROVISION_TIMEOUT_SECS`), then exits 2 with `HARNESS ERROR` (#3822).
+- **The bin-dir guard closes several perl gaps.** A perl `-n`/`-p` loop
+  that runs its input and reads a pipe (`cat f | perl -ne system`) is now
+  refused, as a piped sed script is; a print-only loop
+  (`printf x | perl -ne print`) still passes. A piped loop whose text holds
+  `do`, `eval`, `open` or `require` is refused too, even when harmless,
+  accepted as fail-safe, and so is one fed by a heredoc beside another
+  command. `perl -I dir -x script` now honours `-x` past an
+  option's separate value, and `perl -wI dir script` inspects the script, not
+  `dir`. A perl script with a UTF-16 or UTF-32
+  BOM is decoded before the guard checks it for binDir, `NIGHTGAUGE_BIN` or a
+  `#!` loop; a BOM-less one has its NUL bytes dropped first. Perl option
+  clusters are parsed option by option, so a letter inside a value no longer
+  hides the program: `perl -CI -ne system f`, `perl -ie -ne system f` and
+  `perl -dne system f` are refused when `f` would write to binDir (#4161).
+- The OpenCode installer pin matches what `https://opencode.ai/v2/install`
+  serves again. Upstream changed the script twice on 2026-12-22 (musl detection
+  and the fish config path, no new download source), so the "OpenCode
+  integration" step of "Go build & test" failed on every pull request (#4342).
+- A stage that the extension retries after an API error no longer counts the
+  retry's cost twice against a stored provider key's budget. Each attempt now
+  books only its own cost (#4239).
+- pr-create recognises a criterion that names a nested YAML key by its dotted
+  path (`pr.ci_check_timeout: 3600`), so a finished issue is closed instead of
+  returned to Ready (#4340).
+- pr-create recognises a criterion that names a command and a flag
+  (`unzip -d`) when the command line has other arguments in between
+  (`unzip -o /tmp/a.zip -d dir`), so a finished issue is closed instead of
+  left open (#3901).
+- The local gate's `machine state untouched by the run` check no longer fails
+  when the pipeline began removing a worktree up to 300 seconds before the
+  gate started (#4327).
+- The repo-affinity check no longer refuses an issue for naming a file it adds
+  to its own repository when a sibling repository already has a file at that
+  path. Such a path is ignored when the issue's repository has its parent
+  directory (#4339).
+- pr-create no longer reports a criterion about the pull request body as met
+  when its evidence records a non-zero exit status in a spelling such as
+  "exited with code 1", "exit code: 1", "exit_code=1", "exit code is 1",
+  "exit status code 1" or "exit -1", so the pull request does not close an
+  unfinished issue (#4411, #4455). A zero status in the same spellings, such as
+  "exit code: 0" or "exited with code 0", now counts as a command result on its
+  own, as "exit 0" already did (#4455).
+- feature-validate is now told to write a zero failure count as its own item in
+  command evidence, as in `exit 0, 33 passed, 0 failed`. pr-create reports a
+  parenthesised count such as `exit 0 (33 passed, 0 failed)` unmet, so a passing
+  result written that way lost its criterion. A zero exit status beside the count
+  may be written `exit 0`, `exit code: 0` or `exited with code 0` (#4414, #4455).
 
 ## [0.8.14] - 2026-12-21
 
@@ -42,6 +320,35 @@ changelog, and the release workflow refuses a tag that does not.
   repository. It is off by default, a repository's own config cannot turn it on,
   and `reset --hard`, `clean -f`, `checkout .`, `worktree remove --force` and
   `update-ref -d` stay blocked with it on (#4284).
+- A stored provider key can stand in for the subscription instead of replacing
+  it (#4244). With `provider.<name>.api_key.prefer: subscription`, stages run on
+  the adapter's login; with `on_plan_exhausted: use_key` they get the stored
+  key while a subscription plan bucket is at its usage limit, under the key's
+  usual scope, toggle, expiry and budget, and return to the subscription when
+  the bucket resets. The run record says `provider_key_reason: plan_exhausted`
+  for those stages, and `nightgauge doctor --adapters` shows `prefer`,
+  `on_plan_exhausted` and the current plan episode. Both default to today's
+  behaviour (`prefer: key`, `on_plan_exhausted: wait`). A plan reading whose
+  reset time is further out than its bucket's window is ignored, so a malformed
+  reading cannot keep stages on the paid key. Autonomous mode still pauses new
+  dispatch after an account-wide plan rejection; the key then serves only runs
+  already in flight and runs started by hand. The limit is read from the
+  account's rate-limit store, which the Claude statusline hook and stages the
+  scheduler runs through the VS Code extension write.
+- **The four Claude bands are priced and adapted for the current models.**
+  The Claude CLI already runs its newest model for `opus`, `sonnet`, `haiku`
+  and `fable`; the registry now matches it with Claude Opus 5.6 ($4/$20 per
+  MTok), Sonnet 5.6 ($2/$10), Haiku 5.5 ($0.10/$0.50) and Fable 5.2 ($8/$40).
+  The models they replace stay registered, so past runs keep their prices.
+  - Opus 5.6 and Sonnet 5.6 declare the vendor's effort default, `medium`. The
+    built-in stage efforts are unchanged.
+  - Haiku now has an effort axis, so an effort you configure reaches its
+    stages. A Haiku 5.5 request over 100,000 prompt tokens bills 5x; a cost
+    derived from tokens does not show that, a CLI-reported one does.
+  - The skill overlays moved to the new ids, and the live judge defaults to
+    `claude-sonnet-5-6`.
+  - Through the OpenCode adapter, `opus` and `sonnet` dispatch the 5.5 models
+    until its pinned catalog lists 5.6 (#4315).
 
 ### Changed
 
@@ -79,6 +386,15 @@ changelog, and the release workflow refuses a tag that does not.
   it. The backend cancels that handler's context and writes no response for it,
   so an abandoned `platform.healthCheck` stops its HTTP request instead of
   running to completion. An unknown or finished id is a no-op (#4138).
+- `model_routing.excluded_models` also excludes the models that replace a
+  listed one, so `[claude-fable-5-1]` still keeps Fable out now that Fable 5.2
+  leads the band (#4315).
+- `nightgauge followup materialize` files a run's unmatched follow-ups as one
+  issue, up to six records each, with every further record as its own part;
+  the filing cap counts that issue once. A review finding whose parent issue
+  is still open, and not an epic, blocked or owner-action, is appended to the
+  parent instead of filed. Feature-planning now names candidate files for its
+  out-of-scope follow-ups (#3992).
 
 ### Fixed
 
@@ -360,6 +676,41 @@ low`. The new machine-tier `provider.anthropic.api_key.use_for.adapters` list
   file.** `printf 'cp x DIR/gh' | perl -n run.pl` and `perl -p run.pl < f` no
   longer pass when the script can run its input: the loop, set on the command
   line or by the script's `#!` line, is judged as an `-e` loop is (#4160).
+- A stored provider key's use now ends without a report from the extension. When the VS Code extension
+  crashed or reloaded mid-stage, the daemon held the stage's share of
+  `budget_usd` until it stopped, never recorded the spend, and could leave the
+  key in a file in the temp directory. The daemon now ends such a stage after
+  its longest possible timeout plus 15 minutes, or on shutdown: it removes the
+  file and records the estimate, marked `unsettled` in the spend ledger. A cost
+  reported later to the same daemon replaces the estimate. On start the daemon
+  also removes key files left in the temp directory by one that was killed, once
+  they are older than any stage can run, except on Windows (#4240).
+- An OpenCode stage keeps the credentials the operator's part of its run config
+  references as `{env:NAME}`, such as a declared endpoint's
+  `NIGHTGAUGE_LM_STUDIO_API_KEY`, so it can authenticate. A reference in a
+  repository's MCP server keeps nothing: list that name in
+  `NIGHTGAUGE_STAGE_ENV_ALLOW` to pass it. `nightgauge opencode config` now
+  lists the withheld credentials in `env_withhold.names` (#3416, #4270).
+- `parse5` is updated past a high-severity denial-of-service advisory
+  (GHSA-wp8c-jm64-5g84).
+- Cached reads on Claude Sonnet 5.5 are priced at the published $0.10 per MTok,
+  not $0.20, so Sonnet 5.5 stage costs no longer count them twice over.
+- A sibling workspace manifest can no longer claim a checkout through a
+  look-alike owner. The same-owner test rejects `.`, `..` (also
+  percent-encoded) and empty path segments in `origin` URLs, reads an origin
+  only from a directory that is the top level of its own git repository, and
+  parses the owner per forge: the organisation on Azure DevOps, the project
+  key (with its context path) on Bitbucket Server, and the full namespace on
+  other hosts. A refused claim's log line now says why, with any credentials
+  removed from the URL it quotes (#3525).
+- The VS Code extension no longer sends a merge-queue removal into conflict
+  recovery when only a quoted check, job or step name mentions a merge
+  conflict. It now reads the refusal head, as the Go classifier does (#4296).
+- `nightgauge survival sweep` no longer fails forever on a record whose merge
+  commit is unreachable, such as a PR merged into a since-deleted epic branch.
+  It finalizes the record as `unobserved`, with `evidence_detail` naming the
+  commit, or observes the commit on the default branch if it landed there.
+  Network and rate-limit failures still leave the record pending (#4065).
 
 ### Security
 

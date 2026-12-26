@@ -29,6 +29,8 @@ type authCase struct {
 	spent     float64
 	exhausted bool
 	now       time.Time
+	// planLimits, when set, is the resolver's PlanLimits (#4244).
+	planLimits func(string, time.Time) []providerkey.PlanLimit
 }
 
 const authRepo = "acme/widgets"
@@ -42,7 +44,8 @@ func authProbeFor(t *testing.T, c authCase) adapterProbe {
 		t.Fatal(err)
 	}
 	getenv := func(k string) string { return c.env[k] }
-	res := &providerkey.Resolver{Keys: fakeKeys{c.key}, Getenv: getenv, Now: func() time.Time { return c.now }}
+	res := &providerkey.Resolver{Keys: fakeKeys{c.key}, Getenv: getenv, Now: func() time.Time { return c.now },
+		PlanLimits: c.planLimits}
 	if c.key != "" {
 		fp := keychain.Fingerprint(c.key)
 		if c.spent > 0 {
@@ -245,5 +248,61 @@ func TestAdapterAuth_ClaudeDefaultOptedIn(t *testing.T) {
 	p = authProbeFor(t, authCase{key: fakeStoredKey, scope: opted, now: authNow})
 	if h := checkAdapter("claude", p); h.Auth == nil || h.Auth.Source != AuthSourceStoredKey {
 		t.Fatalf("opted-in auth = %+v", h.Auth)
+	}
+}
+
+// TestAdapterAuth_FundingDecision: a held row reports the hold with a warning
+// and the key's budget, and a source the operator chose says so (#4245).
+func TestAdapterAuth_FundingDecision(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	sc := scope(10, "", config.OnExhaustedAsk)
+	ep := &providerkey.Episode{Kind: providerkey.EpisodePlan, Provider: "anthropic", Bucket: "five_hour", ResetsAt: now.Add(time.Hour)}
+	for _, tc := range []struct {
+		name         string
+		decision     providerkey.Decision
+		granted      bool
+		source, warn string
+		reason       string
+	}{
+		{"pending", providerkey.Decision{Reason: providerkey.ReasonDecisionPending, Episode: ep}, false, AuthSourceSubscription, "answer the card", "decision_pending"},
+		{"waiting", providerkey.Decision{Reason: providerkey.ReasonWaitingForReset, Episode: ep}, false, AuthSourceSubscription, "2026-12-10T13:00:00Z", "waiting_for_reset"},
+		{"unreadable", providerkey.Decision{Reason: providerkey.ReasonChoiceUnreadable}, false, AuthSourceSubscription, "could not be read", "choice_unreadable"},
+		{"key pending", providerkey.Decision{Reason: providerkey.ReasonDecisionPending, KeyReason: providerkey.ReasonExhausted}, false, AuthSourceSubscription, "answer the card", "decision_pending"},
+		{"chosen subscription", providerkey.Decision{Reason: providerkey.ReasonCapReached, OperatorChoice: providerkey.ChoiceUseSubscription}, false, AuthSourceSubscription, "fall back to the subscription", "operator_choice"},
+		{"chosen key", providerkey.Decision{Allowed: true, Reason: providerkey.ReasonPlanExhausted, OperatorChoice: providerkey.ChoiceUseKey}, true, AuthSourceStoredKey, "", "operator_choice"},
+	} {
+		g := providerkey.Grant{Provider: "anthropic", EnvVar: "ANTHROPIC_API_KEY", Fingerprint: "fp1", Decision: tc.decision}
+		if tc.granted {
+			g.Auth, g.Env = providerkey.AuthStoredKey, map[string]string{"ANTHROPIC_API_KEY": "x"}
+		}
+		probe := adapterProbe{auth: &authProbe{
+			resolve: func(string) (providerkey.Grant, *config.ProviderAPIKeyScope) { return g, sc },
+			now:     func() time.Time { return now },
+		}}
+		h := &AdapterHealth{}
+		applyAuth(h, adapterSpec{kind: kindCLI, login: "claude login"}, "claude-headless", probe)
+		if h.Auth.Source != tc.source || h.Auth.Reason != tc.reason || h.Auth.Budget == nil {
+			t.Errorf("%s: auth = %+v", tc.name, h.Auth)
+		} else if want := tc.decision.KeyReason == providerkey.ReasonExhausted; h.Auth.Budget.Exhausted != want {
+			t.Errorf("%s: budget.exhausted = %v, want %v", tc.name, h.Auth.Budget.Exhausted, want)
+		}
+		if got := strings.Join(h.Warnings, "\n"); (tc.warn == "") != (got == "") || !strings.Contains(got, tc.warn) {
+			t.Errorf("%s: warnings = %q, want %q", tc.name, got, tc.warn)
+		}
+	}
+
+	// A held key an adapter is not opted in to holds nothing on that adapter.
+	only := scope(10, "", config.OnExhaustedAsk)
+	only.UseFor.Adapters = []string{"claude-sdk"}
+	h := &AdapterHealth{}
+	applyAuth(h, adapterSpec{kind: kindCLI, login: "claude login"}, "claude-headless", adapterProbe{auth: &authProbe{
+		resolve: func(string) (providerkey.Grant, *config.ProviderAPIKeyScope) {
+			return providerkey.Grant{Provider: "anthropic", Decision: providerkey.Decision{Reason: providerkey.ReasonDecisionPending, Episode: ep}}, only
+		},
+		now: func() time.Time { return now },
+	}})
+	if h.Auth.Reason != "adapter_not_opted_in" || len(h.Warnings) != 0 {
+		t.Errorf("adapter not opted in: auth = %+v, warnings = %v", h.Auth, h.Warnings)
 	}
 }

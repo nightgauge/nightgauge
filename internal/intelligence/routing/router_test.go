@@ -271,8 +271,8 @@ func TestRouter_FrontierMode_IsAnEnvelopeNotAPin(t *testing.T) {
 	if !ok {
 		t.Fatal("fable band resolves to no registry model")
 	}
-	if leader.ID != "claude-fable-5-1" {
-		t.Errorf("frontier ceiling %q resolves to %q, want claude-fable-5-1", ModelFable, leader.ID)
+	if leader.ID != "claude-fable-5-2" {
+		t.Errorf("frontier ceiling %q resolves to %q, want claude-fable-5-2", ModelFable, leader.ID)
 	}
 	if leader.Deprecated {
 		t.Errorf("fable band resolves to deprecated model %q", leader.ID)

@@ -382,6 +382,8 @@ func TestHandler_TerminalStatusMapping(t *testing.T) {
 		{"failed", Result{TerminalKind: "stage_failed"}, nil, false, false, platform.RemoteRunFailure},
 		{"never dispatched", Result{}, nil, false, false, platform.RemoteRunFailure},
 		{"runner error", Result{}, errors.New("no adapter"), false, false, platform.RemoteRunFailure},
+		{"held", Result{Held: true}, nil, false, false, platform.RemoteRunCancelled},
+		{"held, then a runner error", Result{Held: true}, errors.New("queue failed"), false, false, platform.RemoteRunFailure},
 		{"runner panic", Result{}, nil, false, true, platform.RemoteRunFailure},
 		{"cancelled", Result{}, context.Canceled, true, false, platform.RemoteRunCancelled},
 		{"completed despite cancel", Result{Completed: true}, nil, true, false, platform.RemoteRunSuccess},

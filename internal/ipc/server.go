@@ -87,7 +87,7 @@ type Server struct {
 	execMgr   *execution.Manager
 	scheduler *orchestrator.Scheduler
 	// providerGrants holds the provider-key grants providerKey.acquire handed
-	// out and providerKey.settle has not ended (#4226).
+	// out, until providerKey.settle or an expiry ends them (#4226, #4240).
 	providerGrants providerGrants
 	// busyChecks: see AddIssueBusyCheck; guarded by busyMu.
 	busyMu     sync.Mutex
@@ -1428,6 +1428,13 @@ func (s *Server) Run(ctx context.Context) error {
 	// it.
 	s.startDeferredReconcile(ctx)
 
+	// End provider-key grants nobody settles (#4240), until Run returns.
+	grantCtx, stopGrantChecks := context.WithCancel(ctx)
+	defer stopGrantChecks()
+	grantTicker := time.NewTicker(s.providerGrants.interval())
+	defer grantTicker.Stop()
+	go s.runProviderGrantChecks(grantCtx, grantTicker.C)
+
 	// Emit ipc.ready event with protocol version so the TypeScript client
 	// can validate binary compatibility on startup.
 	s.Emit("ipc.ready", map[string]interface{}{
@@ -1482,6 +1489,10 @@ func (s *Server) Run(ctx context.Context) error {
 		// returning ctx.Err() here would make `serve` exit non-zero on every
 		// clean SIGTERM.
 	}
+
+	// End every open provider-key grant (#4240). Before the drain below, because
+	// a slow drain can end in SIGKILL and would leave key files behind.
+	guardProviderGrantPass("shutdown expiry", func() { s.expireProviderGrants(true) })
 
 	// Bounded teardown (#489). This is the last moment anything can join the
 	// autonomous scheduler's detached board-recovery goroutines: they are
@@ -4168,8 +4179,9 @@ func (s *Server) registerMethods() {
 	// extension's orchestrator took (#3081). The extension's PipelineState is
 	// rebuilt from Go snapshots, so a backtrack recorded only there was lost;
 	// here it lands on the run's RuntimeState and reaches the run record as
-	// `backtracks`. A scheduler-owned run records its own backtracks where its
-	// engine takes them, so the verb records nothing for one.
+	// `backtracks`, and the stages it repeats stop being complete (#2844). A
+	// scheduler-owned run records its own backtracks where its engine takes
+	// them, so the verb records nothing for one.
 	//
 	//ipc:method pipelineRecordBacktrack params:PipelineRecordBacktrackParams result:void skip
 	s.methods["pipeline.recordBacktrack"] = func(_ context.Context, params json.RawMessage) (interface{}, error) {
@@ -5253,7 +5265,11 @@ func (s *Server) registerMethods() {
 		if s.scheduler == nil {
 			return nil, errors.New(errSchedulerNotConfigured)
 		}
-		s.scheduler.CompleteQueueItem(p.Repo, p.IssueNumber)
+		if p.Held {
+			s.scheduler.ReleaseHeldQueueItem(p.Repo, p.IssueNumber)
+		} else {
+			s.scheduler.CompleteQueueItem(p.Repo, p.IssueNumber)
+		}
 		return map[string]string{"status": "ok"}, nil
 	}
 

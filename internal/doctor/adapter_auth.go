@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/providerkey"
 )
 
@@ -34,8 +35,14 @@ type AdapterAuth struct {
 	EnvVar string `json:"env_var,omitempty"`
 	// Fingerprint identifies the keychain-stored key, when there is one.
 	Fingerprint string `json:"fingerprint,omitempty"`
-	// Reason is why a stored key is not used (providerkey.Reason).
+	// Reason is why a stored key is not used (providerkey.Reason), or
+	// operator_choice when the operator chose this source on a card (#4245).
 	Reason string `json:"reason,omitempty"`
+	// Prefer and OnPlanExhausted are the provider scope's funding-order modes
+	// with their defaults applied (#4244). Set whenever the machine tier has a
+	// scope for the provider, with or without a stored key.
+	Prefer          string `json:"prefer,omitempty"`
+	OnPlanExhausted string `json:"on_plan_exhausted,omitempty"`
 	// Budget is the stored key's scope and spend, when a key is stored for
 	// a repository its scope selects.
 	Budget *AdapterKeyBudget `json:"budget,omitempty"`
@@ -52,6 +59,21 @@ type AdapterKeyBudget struct {
 	OnExhausted string `json:"on_exhausted"`
 	Exhausted   bool   `json:"exhausted"`
 	Expired     bool   `json:"expired"`
+	// PlanEpisode is set while prefer: subscription with
+	// on_plan_exhausted: use_key, or ask with the key chosen (#4245),
+	// reaches for the key because a plan bucket is at its limit (#4244).
+	PlanEpisode *AdapterPlanEpisode `json:"plan_episode,omitempty"`
+}
+
+// AdapterPlanEpisode is a subscription plan bucket at its limit while the
+// stored key stands in for it (#4244).
+type AdapterPlanEpisode struct {
+	Bucket string `json:"bucket"`
+	// ResetsAt is when the bucket refills, RFC 3339 UTC; stages return to
+	// the subscription then.
+	ResetsAt string `json:"resets_at"`
+	// RemainingUSD is the key's budget left (cap - spent, floored at 0).
+	RemainingUSD float64 `json:"remaining_usd"`
 }
 
 // authProbe resolves the provider-key outcome a run would get. It is nil on
@@ -132,7 +154,7 @@ func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapt
 	}
 	if provider, ok := providerkey.ProviderForAdapter(providerKeyAdapterName(canonical)); ok {
 		g, sc := probe.auth.resolve(provider)
-		if g.Granted() && !sc.AllowsAdapter(providerKeyAdapterName(canonical)) {
+		if (g.Granted() || g.Holds()) && !sc.AllowsAdapter(providerKeyAdapterName(canonical)) {
 			// The gate withholds the key from an adapter outside
 			// use_for.adapters (#4225), so the row must not claim it.
 			g.Auth, g.Env = providerkey.AuthNone, nil
@@ -142,7 +164,14 @@ func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapt
 		if probe.auth.now != nil {
 			now = probe.auth.now()
 		}
-		h.Auth = grantAuth(g, sc, spec, now)
+		// #4244: a plan episode is reported only on a row the gate actually
+		// grants the key for it, after the adapter opt-in override above; a
+		// toggled-off, withheld, expired or spent key is not standing in.
+		var plan *providerkey.PlanLimit
+		if g.Granted() && g.Decision.Reason == providerkey.ReasonPlanExhausted {
+			plan = g.Decision.PlanLimit
+		}
+		h.Auth = grantAuth(g, sc, spec, now, plan)
 		h.Warnings = append(h.Warnings, keyWarnings(g, sc, h.Auth.Budget, now)...)
 		if spec.kind == kindSDK && h.Auth.Source == AuthSourceStoredKey && !h.OK {
 			// The scheduler hands a granted stored key to the stage's
@@ -165,8 +194,11 @@ func applyAuth(h *AdapterHealth, spec adapterSpec, canonical string, probe adapt
 	}
 }
 
-func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapterSpec, now time.Time) *AdapterAuth {
+func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapterSpec, now time.Time, plan *providerkey.PlanLimit) *AdapterAuth {
 	a := &AdapterAuth{Fingerprint: g.Fingerprint}
+	if sc != nil {
+		a.Prefer, a.OnPlanExhausted = sc.PreferMode(), sc.PlanExhaustedMode()
+	}
 	switch {
 	case g.Auth == providerkey.AuthEnv:
 		a.Source, a.EnvVar = AuthSourceEnv, g.EnvVar
@@ -179,6 +211,10 @@ func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapter
 	}
 	if a.Source != AuthSourceEnv && a.Source != AuthSourceStoredKey && g.Decision.Reason != "" {
 		a.Reason = string(g.Decision.Reason)
+	}
+	switch g.Decision.OperatorChoice {
+	case providerkey.ChoiceUseKey, providerkey.ChoiceUseSubscription:
+		a.Reason = string(providerkey.ReasonOperatorChoice)
 	}
 	if g.Fingerprint != "" && sc != nil {
 		cap := sc.CapUSD()
@@ -194,14 +230,29 @@ func grantAuth(g providerkey.Grant, sc *config.ProviderAPIKeyScope, spec adapter
 			RemainingUSD: remaining,
 			Expires:      sc.Expires,
 			OnExhausted:  sc.Mode(),
-			Exhausted:    g.Decision.Reason == providerkey.ReasonExhausted,
-			Expired:      sc.Expired(now),
+			Exhausted: g.Decision.Reason == providerkey.ReasonExhausted ||
+				g.Decision.KeyReason == providerkey.ReasonExhausted,
+			Expired: sc.Expired(now),
+		}
+		if plan != nil {
+			a.Budget.PlanEpisode = &AdapterPlanEpisode{Bucket: plan.Bucket,
+				ResetsAt: plan.ResetsAt.UTC().Format(time.RFC3339), RemainingUSD: remaining}
 		}
 	}
 	return a
 }
 
 func keyWarnings(g providerkey.Grant, sc *config.ProviderAPIKeyScope, b *AdapterKeyBudget, now time.Time) []string {
+	switch g.Decision.Reason {
+	case providerkey.ReasonDecisionPending:
+		return []string{fmt.Sprintf("runs on %s wait for a funding decision: answer the card in the Action Center", g.Provider)}
+	case providerkey.ReasonWaitingForReset:
+		return []string{fmt.Sprintf("runs on %s wait for plan bucket %s to reset at %s, as the operator chose",
+			g.Provider, g.Decision.Episode.Bucket, g.Decision.Episode.ResetsAt.UTC().Format(time.RFC3339))}
+	case providerkey.ReasonChoiceUnreadable:
+		return []string{fmt.Sprintf("runs on %s are held: the recorded funding choices could not be read (%s/%s under the machine state directory)",
+			g.Provider, layout.StateProviderSpend, providerkey.ChoicesFile)}
+	}
 	if g.Fingerprint == "" || sc == nil || g.Decision.Reason == providerkey.ReasonDisabled {
 		return nil // a key the owner switched off is not a problem to warn about (#4251)
 	}

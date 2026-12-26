@@ -1203,13 +1203,28 @@ loop** — do not continue to the next attempt and do not invent a re-trigger
 commit. "No diff" means Step 3 produced nothing meaningful; making another
 attempt without new diagnostics will produce the same nothing.
 
-Otherwise stage the working tree and run the sham-commit guard **before**
-calling `git commit`:
+Otherwise stage the changes outside `.nightgauge/knowledge` and run the
+sham-commit guard **before** calling `git commit`. Never stage knowledge files
+here: `pr-create` may have left them uncommitted because its secret scan
+flagged them, and nothing scans this commit.
 
 ```bash
 ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
 : "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
-git add -A
+# Knowledge files are pr-create's to commit, after its secret scan (#4419).
+# Not `git add` with an exclude pathspec: that exits 1 where the path is ignored.
+# -f: a tracked file under an ignored directory needs it; ls-files lists no ignored untracked file.
+FIX_ROOT="$(git rev-parse --show-toplevel)"
+if ! (
+  set -o pipefail
+  git reset -q -- ':(top).nightgauge/knowledge' &&
+    git -C "$FIX_ROOT" ls-files -z -m -d -o --exclude-standard -- . ':(exclude).nightgauge/knowledge' |
+    git -C "$FIX_ROOT" --literal-pathspecs add -f --pathspec-from-file=- --pathspec-file-nul
+); then
+  echo "[auto-fix] Staging failed — refusing to commit an index that may hold knowledge files."
+  AUTO_FIX_EXIT_REASON="staging-failed"
+  break
+fi
 
 # --- Sham-commit guard (deterministic, mandatory) ---
 # Reject any "fix" that has no real diff or that resembles a CI re-trigger
@@ -1287,7 +1302,8 @@ If `AUTO_FIX_SUCCESS != true` after the loop ends:
 - In batch mode: write failure info to context file (`ci_auto_fix_failed`,
   `ci_failure` with name/url/type/attempts), set `ci_auto_fix_exit_reason`
   from `$AUTO_FIX_EXIT_REASON` (one of: `max-attempts`, `inherited-only`,
-  `empty-fix`, `sham-commit`, `security`, `push-failed`), then exit 1.
+  `empty-fix`, `staging-failed`, `sham-commit`, `security`, `push-failed`), then
+  exit 1.
 - pr-merge uses `ci_auto_fix_exit_reason` to choose the surface message and
   PR label:
   - `inherited-only` → label `pipeline-failed-inherited`, comment names the
@@ -1296,7 +1312,7 @@ If `AUTO_FIX_SUCCESS != true` after the loop ends:
   - `empty-fix` / `sham-commit` → label `pipeline-failed-no-diagnosis`,
     comment includes the last failure log and the regressions list — the
     pipeline ran out of useful fixes, not the user.
-  - `max-attempts` → label `pipeline-failed`, existing behavior.
+  - `max-attempts` / `staging-failed` → label `pipeline-failed`, existing behavior.
 - Options the user has from the surface comment: view failure details, try
   more attempts, fix manually, force merge with admin.
 
@@ -1397,10 +1413,41 @@ While a round is open nothing may enqueue, so `end` only after the push:
 ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
 : "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
 "${NIGHTGAUGE_BIN:-nightgauge}" pr-stage review-round begin "$ISSUE_NUMBER" || exit 1
-# Fix the `hold` findings, stage, commit with
-# `fix(#$ISSUE_NUMBER): address review feedback`, and push.
+```
+
+Fix the `hold` findings, and do not commit yet. Then stage, commit, push and
+close the round with this block. Never stage knowledge files here: `pr-create`
+may have left them uncommitted because its secret scan flagged them, and nothing
+scans this commit.
+
+```bash
+ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's#^[^/]*/\([0-9]*\)-.*#\1#p')}"
+: "${ISSUE_NUMBER:?set NIGHTGAUGE_ISSUE_NUMBER or check out the issue branch}"
+# The same staging as <REPO_ROOT>/skills/_shared/AUTO_FIX_LOOP.md Step 4 (#4430).
+FIX_ROOT="$(git rev-parse --show-toplevel)"
+if ! (
+  set -o pipefail
+  git reset -q -- ':(top).nightgauge/knowledge' &&
+    git -C "$FIX_ROOT" ls-files -z -m -d -o --exclude-standard -- . ':(exclude).nightgauge/knowledge' |
+    git -C "$FIX_ROOT" --literal-pathspecs add -f --pathspec-from-file=- --pathspec-file-nul
+); then
+  echo "[review-fix] staging-failed: refusing to commit an index that may hold knowledge files."
+  exit 1
+fi
+if git diff --cached --quiet; then
+  echo "[review-fix] empty-fix: nothing outside .nightgauge/knowledge changed."
+  exit 1
+fi
+git commit -m "fix(#$ISSUE_NUMBER): address review feedback" || exit 1
+"${NIGHTGAUGE_BIN:-nightgauge}" git push-branch || exit 1
 "${NIGHTGAUGE_BIN:-nightgauge}" pr-stage review-round end "$ISSUE_NUMBER"
 ```
+
+If the block exits non-zero, report what it printed (`staging-failed`,
+`empty-fix`, or the commit or push error) and stop the stage. Do not commit
+another way, merge, or run `end`: the gate treats the findings of an ended round
+as answered, so it would merge the PR unfixed. The one exception is `end` itself
+failing after the push succeeded: retry `end` once.
 
 Run one round, then wait for CI to re-run on the new head and continue to the
 next phase. Never loop back to Phase 3.

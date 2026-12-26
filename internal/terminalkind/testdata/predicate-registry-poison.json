@@ -47,6 +47,16 @@
         "cache_creation_5m": 4.0,
         "cache_creation_1h": 5.0
       },
+      "prompt_length_tier": {
+        "over_prompt_tokens": 234567,
+        "rates": {
+          "input": 11.0,
+          "output": 12.0,
+          "cache_read": 13.0,
+          "cache_creation_5m": 14.0,
+          "cache_creation_1h": 15.0
+        }
+      },
       "rate_provenance": "zqxsentinel-rate-provenance",
       "transports": {
         "cli": {
@@ -72,6 +82,7 @@
       "context_window": 123456,
       "deprecated": false,
       "replacement": "zqxsentinel-replacement",
+      "opencode_fallback": "zqxsentinel-opencode-fallback",
       "recommended": false,
       "research_preview": false,
       "behavior": {

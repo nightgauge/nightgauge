@@ -37,6 +37,7 @@ import type { SkillRunResult } from "../../src/utils/skillRunner";
 import { runStageSkillHeadless } from "../../src/utils/skillRunner";
 import { AutoRetroService } from "../../src/services/AutoRetroService";
 import { AuditEventClient } from "@nightgauge/sdk";
+import { setClientVersion } from "../../src/platform/clientHeaders";
 
 const ISSUE = 125;
 
@@ -61,6 +62,8 @@ vi.mock("../../src/utils/nightgaugeConfig", async (importOriginal) => ({
   // #3487: audit is on only where a test turns it on.
   getAuditConfig: () => ({
     enabled: auditEnabled.value,
+    platformUrl: AUDIT_URL,
+    apiKey: "test-key",
     batchSize: 100,
     flushIntervalMs: 3_600_000,
     offlineQueuePath: "/tmp/exit-record-gate-truth-audit.json",
@@ -72,6 +75,7 @@ vi.mock("../../src/utils/nightgaugeConfig", async (importOriginal) => ({
 }));
 
 const auditEnabled = vi.hoisted(() => ({ value: false }));
+const AUDIT_URL = "https://audit.example.test";
 
 vi.mock("../../src/utils/rateLimitCircuitBreaker", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/utils/rateLimitCircuitBreaker")>()),
@@ -638,6 +642,34 @@ describe("HeadlessOrchestrator — exit records must record the POST-GATE outcom
       expect(terminal().map((e) => e.action)).toEqual(["pipeline.failed"]);
       expect(terminal()[0].metadata.outcome).toBeUndefined();
     });
+  });
+
+  it("names the client on the audit events it sends (#4330)", async () => {
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    auditEnabled.value = true;
+    setClientVersion("9.8.7");
+    try {
+      mockSkills();
+      const orch = new HeadlessOrchestrator(createMockStateService(), mockLogger, {
+        contextFileWaitMs: 0,
+      } as never);
+      await orch.runPipeline(ISSUE);
+
+      const auditCalls = () =>
+        fetchMock.mock.calls.filter(([url]) => String(url) === `${AUDIT_URL}/api/v1/audit/events`);
+      await vi.waitFor(() => expect(auditCalls().length).toBeGreaterThan(0));
+      for (const [, init] of auditCalls()) {
+        expect(init?.headers).toMatchObject({
+          "X-Nightgauge-Client-Version": "9.8.7",
+          "X-Nightgauge-Client-Kind": "vscode",
+        });
+      }
+    } finally {
+      auditEnabled.value = false;
+      setClientVersion(undefined);
+      vi.unstubAllGlobals();
+    }
   });
 
   it("stages that pass their gates still record success=true (the healthy baseline stays intact)", async () => {

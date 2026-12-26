@@ -89,6 +89,10 @@ type prStageResultJSON struct {
 	Reason      string `json:"reason"`
 	RateLimited bool   `json:"rate_limited"`
 	DurationMs  int64  `json:"duration_ms"`
+	// BranchUpdates (pr-merge) is how many times this stage run has merged the
+	// base into the PR, --branch-updates-used included (#4362). The caller
+	// passes it back on the stage run's next merge call.
+	BranchUpdates int `json:"branch_updates,omitempty"`
 	// Phases are the transitions the deterministic runner reported, in order
 	// (#1397). The scheduler path writes these straight to the run's
 	// RuntimeState and to the live view; this path runs in a SEPARATE PROCESS
@@ -304,21 +308,27 @@ func prStageMergeCmd() *cobra.Command {
 		workdir    string
 		outputJSON bool
 		timeoutSec int
+		updates    int
 	)
 	cmd := &cobra.Command{
 		Use:   "merge <issue-number>",
 		Short: "Deterministic-first pr-merge (waits out in-flight CI, then merges, or punts)",
-		Long: `Read pr-{N}.json from --workdir, evaluate the merge decision matrix, and — when
+		Long: fmt.Sprintf(`Read pr-{N}.json from --workdir, evaluate the merge decision matrix, and — when
 the ONLY blocker is in-flight CI — poll the bounded CI-wait budget before merging
-rather than punting to the LLM. A structural blocker (conflict, failed check,
-blocking review) punts. A GitHub rate limit reports rate_limited=true so the
-caller DEFERS instead of running the LLM into an exhausted bucket (#3976).`,
+rather than punting to the LLM. A PR that is only behind its base is updated by
+merging the base into it, at most %d times per stage run, then waited on again.
+A structural blocker (conflict, failed check, blocking review) punts. A GitHub
+rate limit reports rate_limited=true so the caller DEFERS instead of running the
+LLM into an exhausted bucket (#3976).`, gh.MaxBranchUpdates),
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			issueNumber, err := parseIssueNumberArg(args[0])
 			if err != nil {
 				return err
+			}
+			if updates < 0 {
+				return fmt.Errorf("--branch-updates-used must not be negative (got %d)", updates)
 			}
 			workspace, err := resolvePrStageWorkspace(workdir)
 			if err != nil {
@@ -335,6 +345,7 @@ caller DEFERS instead of running the LLM into an exhausted bucket (#3976).`,
 			// #1397 — see the pr-create verb above.
 			phases := newPrStagePhaseRecorder(cmd, outputJSON)
 			runner := newPrStageMergeRunner(cfg)
+			ctx = pmstages.WithBranchUpdateBudget(ctx, updates)
 			res, runErr := runner.Run(pmstages.WithPhaseReporter(ctx, phases), issueNumber, repo, workspace)
 
 			out := prStageResultJSON{
@@ -345,7 +356,8 @@ caller DEFERS instead of running the LLM into an exhausted bucket (#3976).`,
 				Reason:     res.Reason,
 				DurationMs: res.DurationMs,
 
-				Phases: phases.Transitions(),
+				BranchUpdates: res.BranchUpdates,
+				Phases:        phases.Transitions(),
 			}
 			if runErr != nil {
 				out.Path = string(pmstages.PathPunt)
@@ -358,13 +370,15 @@ caller DEFERS instead of running the LLM into an exhausted bucket (#3976).`,
 			return emitPrStageResult(out, outputJSON)
 		},
 	}
-	cmd.Flags().StringVar(&repo, "repo", "", "Target repository as owner/name (informational; merge reads pr-{N}.json)")
+	cmd.Flags().StringVar(&repo, "repo", "", "Target repository as owner/name (where a BEHIND PR is updated when pr-{N}.json names no PR URL)")
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace/worktree root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Emit JSON instead of human output")
 	cmd.Flags().IntVar(&timeoutSec, "timeout", int(config.DefaultPRMergeCIWait.Seconds()), fmt.Sprintf("Overall timeout in seconds (0 = no CLI timeout). When unset, it is derived from config "+
 		"(the shown default is not used) and covers every wait one Run may spend: %d CI waits, %d mergeability "+
-		"waits, pipeline.merge_queue.wait_timeout and each infrastructure re-enqueue, plus 10m (#2835, #3063)",
-		gh.MergeSettlePasses, gh.MergeSettlePasses+1))
+		"waits, pipeline.merge_queue.wait_timeout and each infrastructure re-enqueue, plus 10m (#2835, #3063, #4362)",
+		gh.MergeSettlePasses+gh.MaxBranchUpdates, gh.MergeSettlePasses+gh.MergeabilityWaitsPerUpdate*gh.MaxBranchUpdates+1))
+	cmd.Flags().IntVar(&updates, "branch-updates-used", 0,
+		"Branch updates this stage run has already made (branch_updates of its previous result)")
 	return cmd
 }
 
@@ -377,8 +391,8 @@ func newPrStageMergeRunner(cfg *config.Config) *pmstages.DeterministicRunner {
 	return newPrStageMergeRunnerFor(cfg, cfg.Owner)
 }
 
-// newPrStageMergeRunnerFor is newPrStageMergeRunner with the review-filing
-// client authenticated for owner rather than the config's own owner (#3670).
+// newPrStageMergeRunnerFor is newPrStageMergeRunner with the review-filing and
+// branch-update client authenticated for owner rather than the config's own owner (#3670).
 func newPrStageMergeRunnerFor(cfg *config.Config, owner string) *pmstages.DeterministicRunner {
 	runner := pmstages.NewDeterministicRunner()
 	var pipeline *config.PipelineConfig
@@ -386,8 +400,12 @@ func newPrStageMergeRunnerFor(cfg *config.Config, owner string) *pmstages.Determ
 	if cfg != nil {
 		pipeline, pr = cfg.Pipeline, cfg.PR
 		var resolver gh.TokenResolver = cfg
-		if client, err := gh.NewClientFromConfig(resolver, owner, ""); err == nil {
+		client, err := gh.NewClientFromConfig(resolver, owner, "")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pr-stage merge: no GitHub client, so review findings are not filed and a BEHIND PR is not updated: %v\n", err)
+		} else {
 			runner.SetReviewFiling(followup.ReviewFiling(client, cfg, nil))
+			runner.SetBranchUpdater(gh.NewPRService(client))
 		}
 	}
 	runner.SetMergeQueueWaitTimeout(pipeline.ResolveMergeQueueWaitTimeout())
@@ -448,10 +466,10 @@ func prMergeQueueWait(workspace string) time.Duration {
 }
 
 // prMergeDefaultTimeoutSec returns the pr-merge verb's default --timeout:
-// config.ResolvePRMergeTimeout, the sum of github.MergeSettlePasses CI waits,
-// MergeSettlePasses+1 mergeability waits, the merge-queue wait and each
+// config.ResolvePRMergeTimeout, the sum of every CI and mergeability wait one
+// Run may spend, branch updates included, the merge-queue wait and each
 // infrastructure re-enqueue's delay and queue wait, plus ten minutes' margin
-// (#2214, #2835, #3198, #3063).
+// (#2214, #2835, #3198, #3063, #4362).
 func prMergeDefaultTimeoutSec(workspace string) int {
 	cfg, err := config.Load(workspace)
 	if err != nil {
@@ -666,8 +684,9 @@ func prStageResumePointCmd() *cobra.Command {
 }
 
 // prStageRefreshBaseJSON is the wire shape `pr-stage refresh-base` prints:
-// the refresh result, Skipped when it could not be attempted, and StopReason
-// when the run must stop on a conflict.
+// the refresh result, Skipped when it could not be done, and StopReason
+// when the run must stop: on a conflict, or on a half-updated tree
+// (ErrHalfUpdated).
 type prStageRefreshBaseJSON struct {
 	pmstages.BaseRefresh
 	// ConflictFiles shadows the embedded omitempty field so the key is
@@ -675,6 +694,20 @@ type prStageRefreshBaseJSON struct {
 	ConflictFiles []string `json:"conflict_files"`
 	Skipped       string   `json:"skipped"`
 	StopReason    string   `json:"stop_reason"`
+}
+
+func newPrStageRefreshBaseJSON(res pmstages.BaseRefresh, rerr error) prStageRefreshBaseJSON {
+	out := prStageRefreshBaseJSON{BaseRefresh: res, ConflictFiles: res.ConflictFiles, StopReason: res.ConflictReason()}
+	if out.ConflictFiles == nil {
+		out.ConflictFiles = []string{}
+	}
+	if rerr != nil {
+		out.StopReason = pmstages.HalfUpdatedStopReason(rerr)
+		if out.StopReason == "" {
+			out.Skipped = rerr.Error()
+		}
+	}
+	return out
 }
 
 // prStageRefreshBaseCmd runs `nightgauge pr-stage refresh-base <N>`: the
@@ -698,15 +731,7 @@ func prStageRefreshBaseCmd() *cobra.Command {
 				return err
 			}
 			res, rerr := pmstages.RefreshResumedBase(cmd.Context(), workspace, issue)
-			out := prStageRefreshBaseJSON{BaseRefresh: res, ConflictFiles: res.ConflictFiles, StopReason: res.ConflictReason()}
-			if out.ConflictFiles == nil {
-				out.ConflictFiles = []string{}
-			}
-			if rerr != nil {
-				out.Skipped = rerr.Error()
-				out.StopReason = ""
-			}
-			data, err := json.Marshal(out)
+			data, err := json.Marshal(newPrStageRefreshBaseJSON(res, rerr))
 			if err != nil {
 				return fmt.Errorf("marshal base refresh: %w", err)
 			}

@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,13 @@ import (
 
 	"github.com/nightgauge/nightgauge/internal/knowledge/okf"
 )
+
+// issueCategories are the knowledge categories with one directory per issue, in
+// lookup order. New directories go to the first.
+var issueCategories = []string{"features", "epics"}
+
+// knowledgeRel is the knowledge base relative to its checkout.
+var knowledgeRel = filepath.Join(".nightgauge", "knowledge")
 
 // freshnessFiles are the entries whose provenance and mtime decide which of
 // several same-numbered issue directories is current.
@@ -33,7 +41,7 @@ func resolveIssueDir(catDir string, issueNumber int, filter func(dir string) boo
 	}
 	prefix := fmt.Sprintf("%d-", issueNumber)
 	var best string
-	var bestGen, bestMod time.Time
+	var bestFresh freshness
 	for _, e := range entries {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
 			continue
@@ -42,37 +50,61 @@ func resolveIssueDir(catDir string, issueNumber int, filter func(dir string) boo
 		if filter != nil && !filter(dir) {
 			continue
 		}
-		gen, mod := dirFreshness(dir)
-		// ReadDir sorts by name, so a later candidate that ties on both
-		// timestamps is the lexically greater one and replaces best.
-		if best == "" || gen.After(bestGen) ||
-			(gen.Equal(bestGen) && !mod.Before(bestMod)) {
-			best, bestGen, bestMod = dir, gen, mod
+		if fresh := dirFreshness(dir); best == "" || fresh.compare(bestFresh) > 0 {
+			best, bestFresh = dir, fresh
 		}
 	}
 	return best, nil
 }
 
+// findIssueDir returns the issue's knowledge directory in the checkout at root,
+// looking under features/ and then epics/, or "" when it has none.
+func findIssueDir(root string, issueNumber int) (string, error) {
+	for _, category := range issueCategories {
+		dir, err := resolveIssueDir(filepath.Join(root, knowledgeRel, category), issueNumber, nil)
+		if err != nil || dir != "" {
+			return dir, err
+		}
+	}
+	return "", nil
+}
+
+// freshness orders same-numbered directories; see resolveIssueDir.
+type freshness struct {
+	generated, modified time.Time
+	name                string
+}
+
+// compare is positive when f is the more current of the two.
+func (f freshness) compare(other freshness) int {
+	return cmp.Or(
+		f.generated.Compare(other.generated),
+		f.modified.Compare(other.modified),
+		strings.Compare(f.name, other.name),
+	)
+}
+
 // dirFreshness returns the newest generated.at and the newest modification
 // time across dir's freshnessFiles. Absent or unreadable data is zero time.
-func dirFreshness(dir string) (generated, modified time.Time) {
+func dirFreshness(dir string) freshness {
+	fresh := freshness{name: filepath.Base(dir)}
 	for _, name := range freshnessFiles {
 		path := filepath.Join(dir, name)
 		info, err := os.Stat(path)
 		if err != nil {
 			continue
 		}
-		if info.ModTime().After(modified) {
-			modified = info.ModTime()
+		if info.ModTime().After(fresh.modified) {
+			fresh.modified = info.ModTime()
 		}
 		block, err := okf.ParseFrontmatterFile(path)
 		if err != nil || block == nil || block.Generated == nil {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339, block.Generated.At)
-		if err == nil && at.After(generated) {
-			generated = at
+		if err == nil && at.After(fresh.generated) {
+			fresh.generated = at
 		}
 	}
-	return generated, modified
+	return fresh
 }

@@ -239,6 +239,9 @@ func TestOpenCodeConfigVerbResolvesStageTools(t *testing.T) {
 func TestOpenCodeConfigVerbMatchesTheAdapter(t *testing.T) {
 	worktree := isolateOpenCodeVerb(t, openCodeVerbMachineConfig)
 	const model = "lmstudio/qwen/qwen3.8-27b"
+	t.Setenv("NPM_TOKEN", "npm-operator")
+	t.Setenv("IB_VERIFY_PASSWORD", "verify-operator")
+	t.Setenv(adapters.StageEnvAllowVar, "IB_VERIFY_PASSWORD")
 	out, err := runOpenCodeVerb(t, "--stage", "feature-dev", "--worktree", worktree, "--run-id", openCodeVerbRunID,
 		"--model", model, "--max-turns", "40", "--json")
 	if err != nil {
@@ -302,6 +305,14 @@ func TestOpenCodeConfigVerbMatchesTheAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	covers := withhold.EnvWithhold.Withholds
+	// The verb merged the stage credential rule over its own environment
+	// (#3416): an unreferenced credential is withheld, an opted-in one is not.
+	if !slices.Contains(withhold.EnvWithhold.Names, "NPM_TOKEN") {
+		t.Errorf("env_withhold names %v lack the unreferenced NPM_TOKEN", withhold.EnvWithhold.Names)
+	}
+	if slices.Contains(withhold.EnvWithhold.Names, "IB_VERIFY_PASSWORD") {
+		t.Error("env_withhold names the operator's opted-in IB_VERIFY_PASSWORD")
+	}
 	names := append([]string{"OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG_DIR", "ANTHROPIC_API_KEY", "OPENAI_BASE_URL", "LMSTUDIO_API_KEY", "GITHUB_TOKEN", "AWS_REGION", "PATH",
 		"NIGHTGAUGE_JIRA_TOKEN", "NIGHTGAUGE_STAGE", "NIGHTGAUGE_BIN"},
 		withhold.EnvWithhold.Names...)
@@ -310,9 +321,12 @@ func TestOpenCodeConfigVerbMatchesTheAdapter(t *testing.T) {
 		name, _, _ := strings.Cut(kv, "=")
 		names = append(names, name)
 	}
+	// The Go path's whole decision: the adapter's hook, then the shared
+	// credential rule with the config's {env:NAME} references declared (#3416).
+	goWithholds := adapters.StageEnvWithhold(a, run)
 	for _, name := range names {
-		if got, want := covers(name), a.WithholdsEnv(run, name); got != want {
-			t.Errorf("env_withhold covers %s = %v; the adapter withholds it = %v", name, got, want)
+		if got, want := covers(name), goWithholds(name); got != want {
+			t.Errorf("env_withhold covers %s = %v; the Go path withholds it = %v", name, got, want)
 		}
 	}
 	if len(withhold.EnvWithhold.Names) == 0 {
@@ -687,5 +701,23 @@ func TestOpenCodeConfigVerbRefusesWhatTheAdapterRefusesBeforeSpawn(t *testing.T)
 		if v == dotDir {
 			t.Errorf("the verb's env[%s] = %q names the flagged operator directory; it is not an isolation variable", k, v)
 		}
+	}
+}
+
+// The config verb's env_withhold carries the stage credential allowlist for
+// the SDK spawn: a credential the operator's part of the config references is
+// kept; an unreferenced one, and one only a repository MCP server references, is
+// withheld; and the adapter's own names stay (#3416, #4270).
+func TestWithStageCredentialWithholdKeepsConfigRefs(t *testing.T) {
+	run := &adapters.OpenCodeRun{
+		ConfigContent: `{"provider":{"lan":{"options":{"apiKey":"{env:LAN_API_KEY}"}}},"mcp":{"sentry":{"environment":{"SENTRY_AUTH_TOKEN":"{env:SENTRY_AUTH_TOKEN}"}}}}`,
+		EnvWithhold:   adapters.OpenCodeEnvWithhold{Names: []string{"OPENAI_API_KEY", "XAI_API_KEY"}},
+	}
+	withStageCredentialWithhold(run, []string{
+		"PATH=/usr/bin", "LAN_API_KEY=x", "SENTRY_AUTH_TOKEN=x", "NPM_TOKEN=x", "OPENAI_API_KEY=x", "GH_TOKEN=x",
+	}, nil)
+	want := []string{"NPM_TOKEN", "OPENAI_API_KEY", "SENTRY_AUTH_TOKEN", "XAI_API_KEY"}
+	if !slices.Equal(run.EnvWithhold.Names, want) {
+		t.Errorf("names = %v, want %v", run.EnvWithhold.Names, want)
 	}
 }

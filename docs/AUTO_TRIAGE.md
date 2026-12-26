@@ -161,9 +161,11 @@ because a real PR is now in flight that needs review.
 
 `branch-out-of-date` is the runtime half of the wave merge-train: when two
 same-wave PRs touch shared files, the first merges and the second goes `BEHIND`
-(or `DIRTY`). `stages.Decide()` correctly punts on any non-`CLEAN`
-mergeStateStatus, so the pr-merge gate surfaces a `KindNoOp` with `BEHIND` /
-`dirty-merge-state` evidence rather than merging the stale sibling.
+(or `DIRTY`). The pr-merge runner first
+[updates a sibling that is only `BEHIND`](PR_MERGE_STAGE.md#branch-update-for-a-behind-pr-4362)
+itself. This recovery handles what the runner could not: the stage ends unmerged
+and the pr-merge gate surfaces a `KindNoOp` with `BEHIND` / `dirty-merge-state`
+evidence.
 
 Recovery merges the base; it never rebases and never force-pushes (#2752). The
 base is the PR's `baseRefName` (`gh pr view --json baseRefName`, defaulting to

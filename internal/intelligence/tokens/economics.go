@@ -166,12 +166,17 @@ func NormalizeCacheCreation(total, fiveMinute, oneHour int) (int, int) {
 // overstatement. Claude's stream parser supplies the real split; this
 // convention remains for adapters and historical inputs that expose only a
 // flat total.
+//
+// t is an AGGREGATE, which does not say how long each request's prompt was, so
+// this function and CalculateCostFor always use the base card, never a model's
+// prompt_length_tier. IsAggregateCostFloorFor says when that figure may be low;
+// CalculateRequestsCostFor prices known requests.
 func CalculateCost(model string, t TokenCounts) float64 {
 	d, ok := models.Get(model)
 	if !ok {
 		return 0
 	}
-	return priceCounts(d, t)
+	return priceCounts(d.Rates, t)
 }
 
 // CalculateCostFor prices a stage's tokens at the rates of the provider that
@@ -196,7 +201,7 @@ func CalculateCost(model string, t TokenCounts) float64 {
 // silently degrading to the providerless "other" path.
 //
 // opencode serves many providers, so its model, not its name, decides the
-// provider (ADR-022 § 3, openCodeCost).
+// provider (ADR-022 § 3, openCodePricingDescriptor).
 //
 // stamped reports whether cost is a priced figure:
 //   - true when (provider, model) resolved a registry rate.
@@ -209,44 +214,89 @@ func CalculateCost(model string, t TokenCounts) float64 {
 //     fabricate a zero as if it were a priced answer, and never fall back to
 //     another provider's rates (matches #528's cost criterion).
 func CalculateCostFor(adapter, model string, t TokenCounts) (cost float64, stamped bool) {
+	d, priced, stamped := pricingDescriptor(adapter, model)
+	if !priced {
+		return 0, stamped
+	}
+	return priceCounts(d.Rates, t), true
+}
+
+// CalculateRequestsCostFor prices a list of requests one (adapter, model)
+// served, each on the card its own prompt length selects: the model's
+// prompt_length_tier card strictly above the threshold, the base card
+// otherwise. The model resolves, and stamped reads, as in CalculateCostFor.
+// Mirrors the SDK's computeRequestsCostUsd.
+func CalculateRequestsCostFor(adapter, model string, requests []TokenCounts) (cost float64, stamped bool) {
+	d, priced, stamped := pricingDescriptor(adapter, model)
+	if !priced {
+		return 0, stamped
+	}
+	for _, t := range requests {
+		rates := d.Rates
+		if overPromptLengthTier(d, t) {
+			rates = d.PromptLengthTier.Rates
+		}
+		cost += priceCounts(rates, t)
+	}
+	return cost, true
+}
+
+// IsAggregateCostFloorFor reports whether CalculateCostFor's figure for these
+// aggregate counts is a floor: the model has a prompt_length_tier and the
+// aggregate prompt is over its threshold, so some request may have billed on
+// the higher card. The real cost MAY be higher, not must be: many short
+// requests also sum past the threshold. False means only that no DECLARED tier
+// is crossed, not that the figure is exact; a local or unresolved model is
+// always false. Mirrors the SDK's isAggregateCostFloor.
+func IsAggregateCostFloorFor(adapter, model string, t TokenCounts) bool {
+	d, priced, _ := pricingDescriptor(adapter, model)
+	return priced && overPromptLengthTier(d, t)
+}
+
+// overPromptLengthTier reports whether t's prompt (input + cache reads + cache
+// writes) is over d's prompt_length_tier threshold.
+func overPromptLengthTier(d models.ModelDescriptor, t TokenCounts) bool {
+	prompt := t.Input + t.CacheRead + t.CacheCreation5m + t.CacheCreation1h
+	return d.PromptLengthTier != nil && prompt > d.PromptLengthTier.OverPromptTokens
+}
+
+// pricingDescriptor resolves the registry entry that prices (adapter, model).
+// priced reports whether there is one. stamped is CalculateCostFor's result:
+// true without an entry only for a local model, whose zero is a real price.
+func pricingDescriptor(adapter, model string) (d models.ModelDescriptor, priced, stamped bool) {
 	if adapter == openCodeAdapter {
-		return openCodeCost(model, t)
+		return openCodePricingDescriptor(model)
 	}
 	provider := pricingProvider(adapter, model)
 	if d, ok := models.Resolve(provider, model); ok {
-		return priceCounts(d, t), true
+		return d, true, true
 	}
-	if models.IsLocalProvider(provider) {
-		return 0, true
-	}
-	return 0, false
+	return models.ModelDescriptor{}, false, models.IsLocalProvider(provider)
 }
 
 // openCodeAdapter is the one multi-provider adapter (ADR-022).
 const openCodeAdapter = "opencode"
 
-// openCodeCost prices an opencode stage (ADR-022 § 3). A model served by a
-// local provider is a stamped zero, except an Ollama cloud model
-// (models.IsOllamaCloudModel), which is unstamped. A hosted model is priced at the registry
-// rates of its bare id, and only when the registry lists that id under the
-// same provider: an "other" key such as openrouter bills by its own rates,
+// openCodePricingDescriptor is pricingDescriptor for an opencode stage
+// (ADR-022 § 3). A model served by a local provider is a stamped zero, except an
+// Ollama cloud model (models.IsOllamaCloudModel), which is unstamped. A hosted
+// model is priced at the registry rates of its bare id, and only when the
+// registry lists that id under the same provider: an "other" key such as openrouter bills by its own rates,
 // even for a model id the registry knows. Everything else is unstamped, and
 // OpenCode's own part.cost never enters: it comes from OpenCode's catalog,
 // not from the bill, and reads 0 for a provider it holds no price for.
-func openCodeCost(model string, t TokenCounts) (float64, bool) {
+func openCodePricingDescriptor(model string) (d models.ModelDescriptor, priced, stamped bool) {
 	provider, id := openCodeServing(model)
 	if provider == "ollama" && models.IsOllamaCloudModel(id) {
 		// Served by Ollama's hosted service through the local API, so no
 		// stamped zero (ADR-022 § 3, #1679); the registry prices no such id.
-		return 0, false
+		return models.ModelDescriptor{}, false, false
 	}
 	if models.IsLocalProvider(provider) {
-		return 0, true
+		return models.ModelDescriptor{}, false, true
 	}
-	if d, ok := registryModel(provider, id); ok {
-		return priceCounts(d, t), true
-	}
-	return 0, false
+	d, priced = registryModel(provider, id)
+	return d, priced, priced
 }
 
 // openCodeServing reads an opencode model in either form a stage carries and
@@ -335,15 +385,13 @@ func ModelForProviderBand(provider, model string) (string, bool) {
 	return d.Tiers[0], false
 }
 
-// priceCounts prices every billable pool for an already-resolved model
-// descriptor. Shared by CalculateCost and CalculateCostFor so the two
-// resolution strategies (anthropic-default vs. serving-provider-aware) cannot
-// drift into two different pricing formulas.
-func priceCounts(d models.ModelDescriptor, t TokenCounts) float64 {
-	total := float64(t.Input)*d.Rates.Input + float64(t.Output)*d.Rates.Output
-	total += float64(t.CacheRead) * rate(d.Rates.CacheRead)
-	total += float64(t.CacheCreation5m) * rate(d.Rates.CacheCreation5m)
-	total += float64(t.CacheCreation1h) * rate(d.Rates.CacheCreation1h)
+// priceCounts prices every billable pool on one rate card. Every pricing
+// function here shares it, so they cannot drift into different formulas.
+func priceCounts(r models.Rates, t TokenCounts) float64 {
+	total := float64(t.Input)*r.Input + float64(t.Output)*r.Output
+	total += float64(t.CacheRead) * rate(r.CacheRead)
+	total += float64(t.CacheCreation5m) * rate(r.CacheCreation5m)
+	total += float64(t.CacheCreation1h) * rate(r.CacheCreation1h)
 	return total / 1_000_000
 }
 

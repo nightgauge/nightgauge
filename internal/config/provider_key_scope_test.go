@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,4 +269,110 @@ func TestWriteMachineValueRefusesSymlink(t *testing.T) {
 	if _, err := WriteMachineValue("provider.anthropic.api_key.enabled", true); err == nil {
 		t.Fatal("WriteMachineValue through a symlink = nil error; want refusal")
 	}
+}
+
+// TestProviderAPIKeyScopePreferModes covers prefer and on_plan_exhausted
+// (#4244): accepted values, defaults, refusals that never echo the value,
+// `config show` defaults, redaction and the repository-tier refusal.
+func TestProviderAPIKeyScopePreferModes(t *testing.T) {
+	const pasted = "sk-ant-api03-PASTEDKEYPASTEDKEY"
+	t.Run("accepted values", func(t *testing.T) {
+		for _, p := range []string{"", PreferKey, PreferSubscription} {
+			for _, o := range []string{"", OnPlanExhaustedUseKey, OnPlanExhaustedWait, OnPlanExhaustedAsk} {
+				s := ProviderAPIKeyScope{BudgetUSD: f64(1), Prefer: p, OnPlanExhausted: o}
+				if err := s.Validate("anthropic"); err != nil {
+					t.Errorf("prefer=%q on_plan_exhausted=%q: %v", p, o, err)
+				}
+			}
+		}
+		for _, m := range []string{"", OnExhaustedFallback, OnExhaustedHalt, OnExhaustedAsk} {
+			s := ProviderAPIKeyScope{BudgetUSD: f64(1), OnExhausted: m}
+			if err := s.Validate("anthropic"); err != nil {
+				t.Errorf("on_exhausted=%q: %v", m, err)
+			}
+		}
+	})
+	t.Run("refused values name the allowed ones and not the value", func(t *testing.T) {
+		for _, tc := range []struct {
+			scope ProviderAPIKeyScope
+			want  string
+		}{
+			{ProviderAPIKeyScope{Prefer: pasted}, `provider.anthropic.api_key.prefer must be "key" or "subscription"`},
+			{ProviderAPIKeyScope{OnPlanExhausted: pasted}, `provider.anthropic.api_key.on_plan_exhausted must be "use_key", "wait" or "ask"`},
+			{ProviderAPIKeyScope{OnExhausted: pasted}, `provider.anthropic.api_key.on_exhausted must be "fallback", "halt" or "ask"`},
+		} {
+			err := tc.scope.Validate("anthropic")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Validate = %v, want %q", err, tc.want)
+			}
+			if err != nil && strings.Contains(err.Error(), pasted) {
+				t.Errorf("error echoes the value: %v", err)
+			}
+		}
+	})
+	t.Run("defaults", func(t *testing.T) {
+		var nilScope *ProviderAPIKeyScope
+		if nilScope.PreferMode() != PreferKey || nilScope.PlanExhaustedMode() != OnPlanExhaustedWait {
+			t.Fatal("nil scope defaults wrong")
+		}
+		s := &ProviderAPIKeyScope{Prefer: PreferSubscription, OnPlanExhausted: OnPlanExhaustedUseKey}
+		if s.PreferMode() != PreferSubscription || s.PlanExhaustedMode() != OnPlanExhaustedUseKey {
+			t.Fatal("explicit modes not returned")
+		}
+	})
+	t.Run("parsed from yaml and refused at load", func(t *testing.T) {
+		cfg, err := parseYAML([]byte("owner: acme\nprovider:\n  anthropic:\n    api_key:\n" +
+			"      budget_usd: 5\n      prefer: subscription\n      on_plan_exhausted: use_key\n"))
+		if err != nil {
+			t.Fatalf("parseYAML: %v", err)
+		}
+		sc := cfg.ProviderKeyScope("anthropic")
+		if sc.PreferMode() != PreferSubscription || sc.PlanExhaustedMode() != OnPlanExhaustedUseKey {
+			t.Fatalf("modes not parsed: %#v", sc)
+		}
+		_, err = parseYAML([]byte("owner: acme\nprovider:\n  anthropic:\n    api_key:\n      prefer: " + pasted + "\n"))
+		if err == nil || !strings.Contains(err.Error(), "prefer must be") || strings.Contains(err.Error(), pasted) {
+			t.Fatalf("parseYAML = %v; want a prefer refusal without the value", err)
+		}
+	})
+	t.Run("config show states the defaults", func(t *testing.T) {
+		cfg := &Config{Provider: map[string]*ProviderConfig{"anthropic": {APIKey: &ProviderAPIKeyScope{BudgetUSD: f64(1)}}}}
+		out, err := Render(cfg, "", false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"prefer: key", "on_plan_exhausted: wait"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("missing %q in:\n%s", want, out)
+			}
+		}
+		if cfg.Provider["anthropic"].APIKey.Prefer != "" {
+			t.Error("Render mutated cfg")
+		}
+	})
+	t.Run("redaction keeps both visible", func(t *testing.T) {
+		out, err := RedactYAMLBytes([]byte("provider:\n  anthropic:\n    api_key:\n" +
+			"      prefer: subscription\n      on_plan_exhausted: use_key\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"prefer: subscription", "on_plan_exhausted: use_key"} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("%q redacted:\n%s", want, out)
+			}
+		}
+	})
+	t.Run("repository tier refuses both keys", func(t *testing.T) {
+		withNoMachineConfig(t)
+		dir := t.TempDir()
+		writeProjectYAML(t, dir, "owner: acme\nprovider:\n  anthropic:\n    api_key:\n"+
+			"      prefer: subscription\n      on_plan_exhausted: use_key\n")
+		_, err := LoadMerged(dir)
+		if !errors.Is(err, ErrRepoTierCredential) {
+			t.Fatalf("LoadMerged: err = %v, want ErrRepoTierCredential", err)
+		}
+		if !strings.Contains(err.Error(), "prefer, on_plan_exhausted") {
+			t.Errorf("the refusal does not name both keys as machine-owned: %v", err)
+		}
+	})
 }

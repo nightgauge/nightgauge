@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -556,6 +557,55 @@ func TestKeyGateAdapter_Precedence(t *testing.T) {
 	}
 }
 
+// TestKeyGateAdapter_ExtensionParity reads the cases the extension's
+// adapterResolver.keyGateParity.test.ts reads, so the adapter the extension
+// names when it acquires the key is the one the coverage check judged (#4427).
+// The cases cover the stage env variable and the config keys. Only Go reads
+// NIGHTGAUGE_ADAPTER and only the extension reads NIGHTGAUGE_UI_CORE_ADAPTER.
+//
+// Serial: isolates the machine config tier.
+func TestKeyGateAdapter_ExtensionParity(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CONFIG_HOME", t.TempDir())
+	data, err := os.ReadFile(filepath.Join("testdata", "stage_adapter_parity_cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name string            `json:"name"`
+		YAML string            `json:"yaml"`
+		Env  map[string]string `json:"env"`
+		Want map[string]string `json:"want"`
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("the parity fixture holds no cases")
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, ".nightgauge"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".nightgauge", "config.yaml"), []byte(c.YAML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.LoadMerged(root)
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		if len(c.Want) != len(state.AllPipelineStages) {
+			t.Errorf("%s: want names %d stages, the pipeline has %d", c.Name, len(c.Want), len(state.AllPipelineStages))
+		}
+		for _, stage := range state.AllPipelineStages {
+			got, _ := keyGateAdapter(nil, string(stage), "", cfg, func(k string) string { return c.Env[k] })
+			if want := c.Want[string(stage)]; got != want {
+				t.Errorf("%s: %s = %q, want %q", c.Name, stage, got, want)
+			}
+		}
+	}
+}
+
 // TestRunPipeline_IPCStageGetsStoredKey: with no Go-side adapter (the IPC
 // path) the gate must still see "claude" and grant the key (#4174) when
 // use_for.adapters opts claude in (#4225).
@@ -913,5 +963,43 @@ func TestProviderKeyGate_EnvVarWinsForNonOptedInAdapter(t *testing.T) {
 	}
 	if keys.calls != 0 {
 		t.Fatal("keychain read although the env var is set")
+	}
+}
+
+// #4240: an unsettled grant's estimate moves from the reservation to the
+// recorded spend, and a late correction touches no reservation.
+func TestProviderKeyGate_UnsettledBooksEstimateThenCorrects(t *testing.T) {
+	t.Parallel()
+	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), &gateFakeKeys{})
+	two := func() float64 { return 2 }
+	lost, _ := g.BeforeStage("claude", "acme/app", "feature-dev", two)
+	live, _ := g.BeforeStage("claude", "acme/app", "feature-dev", two)
+	if !live.Granted() || g.reserved["anthropic"] != 4 {
+		t.Fatalf("reserved = %v, want 4 for two grants", g.reserved)
+	}
+	booked := g.RecordUnsettled(lost, "g1", "run-1", "acme/app", "feature-dev")
+	spent, _ := g.ledger.Spent(lost.Fingerprint)
+	if booked != 2 || spent != 2 || g.reserved["anthropic"] != 2 {
+		t.Fatalf("booked %v, spent %v, reserved %v; want 2, 2 and 2", booked, spent, g.reserved)
+	}
+	g.CorrectUnsettled(lost.Fingerprint, "g1", 0.5, booked)
+	rec, _, _ := g.ledger.Snapshot(lost.Fingerprint)
+	if rec.SpentUSD != 0.5 || len(rec.Recent) != 1 || g.reserved["anthropic"] != 2 {
+		t.Fatalf("after the correction: %+v, reserved %v; want $0.5 in one entry and the live $2", rec, g.reserved)
+	}
+}
+
+func TestProviderKeyGate_UnsettledFailedWriteBooksNothingAndReleases(t *testing.T) {
+	t.Parallel()
+	g := newTestGate(t, gateScope(10, "", "acme/app"), t.TempDir(), &gateFakeKeys{})
+	grant, _ := g.BeforeStage("claude", "acme/app", "feature-dev", func() float64 { return 2 })
+	if err := os.WriteFile(g.ledger.Path(), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if booked := g.RecordUnsettled(grant, "g1", "run-1", "acme/app", "feature-dev"); booked != 0 {
+		t.Fatalf("booked %v on a failed write, want 0", booked)
+	}
+	if len(g.reserved) != 0 {
+		t.Fatalf("reserved = %v, want none", g.reserved)
 	}
 }

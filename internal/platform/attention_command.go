@@ -202,9 +202,10 @@ func (c *AttentionCommandConsumer) Consume(ctx context.Context, cmd PendingComma
 		}
 		// Rejected client-side (defense in depth) or verb failed: the platform
 		// should have validated server-side, and a verb failure now short-circuits
-		// ApplyRelayedResolve into this same error return (no persisted mutation
-		// on either path), so a rejection here is logged and acked (as an error
-		// outcome) rather than retried into a redelivery loop (ADR 015 §J).
+		// ApplyRelayedResolve into this same error return (no resolution is
+		// persisted on either path, though a refusal may be noted on the open
+		// card), so a rejection here is logged and acked (as an error outcome)
+		// rather than retried into a redelivery loop (ADR 015 §J).
 		log.Printf("attention_resolve: rejected or verb failed id=%s option=%s — acked as error: %v", p.RequestID, p.OptionID, err)
 		return AttentionResolveOutcome{}, nil
 	}

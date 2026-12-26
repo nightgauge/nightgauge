@@ -1570,7 +1570,8 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
    * The invariant this restores: **an item marked `processing` is completed on
    * every path where dispatch does not lead to a terminal run.** There are four
    * — run finished (any outcome), duplicate skip, slot-start failure, and
-   * shutdown before dispatch.
+   * shutdown before dispatch. The one exception is `held`: a run deferred for a
+   * provider-key funding decision (#4245) returns its item to pending.
    *
    * Best-effort by design: this runs on cleanup paths, several of which are
    * already handling a failure. A dead IPC socket must not mask the real error
@@ -1579,10 +1580,13 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
    */
   private async completeQueueItem(
     ref: { issueNumber: number; repoName?: string },
-    reason: string
+    reason: string,
+    held = false
   ): Promise<void> {
     try {
-      await this.queueService.complete(ref.repoName ?? "", ref.issueNumber);
+      await (held
+        ? this.queueService.complete(ref.repoName ?? "", ref.issueNumber, true)
+        : this.queueService.complete(ref.repoName ?? "", ref.issueNumber));
       this.logger.debug("Cleared queue processing mark", {
         issueNumber: ref.issueNumber,
         repo: ref.repoName ?? "",
@@ -2590,16 +2594,20 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
           slot.repo
         );
       } else if (result.deferred) {
-        // #305: pickup deferred on open blockedBy dependencies. NOT a failure —
+        // #305: pickup deferred on open blockedBy dependencies, or a stage is
+        // held for a funding decision (#4245). NOT a failure —
         // route to the deferral callback (frees the Go slot with a non-failure
         // `blocked_dependency` signal, keeps the issue eligible) and skip the
         // failure UI/notification/pause entirely. The `finally` block's failure
         // side-effects are gated on `!pipelineDeferred`.
-        this.logger.info("Concurrent pipeline slot deferred — open blockedBy dependencies", {
-          slotIndex: slot.index,
-          issueNumber: slot.issueNumber,
-          costUsd: slotCostUsd,
-        });
+        this.logger.info(
+          "Concurrent pipeline slot deferred — open blocker or pending funding decision",
+          {
+            slotIndex: slot.index,
+            issueNumber: slot.issueNumber,
+            costUsd: slotCostUsd,
+          }
+        );
         this.callbacks.onSlotDeferred?.(
           slot.index,
           slot.issueNumber,
@@ -2778,10 +2786,15 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         // cancellation alike (#254). Done FIRST: everything below is best-effort
         // recovery work, and `cleanupSlot` is not itself wrapped in a try, so a
         // throw down there would skip this and strand the item.
-        await this.completeQueueItem(
-          { issueNumber: slot.issueNumber, repoName: slot.repo },
-          "run reached terminal state"
-        );
+        // A run held for a funding decision (#4245) keeps its item: it goes
+        // back to pending below, once this slot no longer holds the issue.
+        const fundingHeld = pipelineResult?.fundingHold !== undefined && !slot.userCancelled;
+        if (!fundingHeld) {
+          await this.completeQueueItem(
+            { issueNumber: slot.issueNumber, repoName: slot.repo },
+            "run reached terminal state"
+          );
+        }
 
         // Safety net: move board status to "In review" on pipeline failure,
         // only when an open PR backs the issue (#1496): the write goes through
@@ -2894,7 +2907,17 @@ export class ConcurrentPipelineManager implements vscode.Disposable {
         // merged). On failure/cancel the branch is preserved for resume/recovery.
         const deleteMergedBranch = pipelineSucceeded && !slot.userCancelled;
         this.settlingSlots.add(slot);
-        await this.cleanupSlot(slot, preserveWorktree, deleteMergedBranch);
+        try {
+          await this.cleanupSlot(slot, preserveWorktree, deleteMergedBranch);
+        } finally {
+          if (fundingHeld) {
+            await this.completeQueueItem(
+              { issueNumber: slot.issueNumber, repoName: slot.repo },
+              "run held for a funding decision",
+              true
+            );
+          }
+        }
 
         // If the pipeline failed and was part of a sequential epic, drain all
         // successor items from the queue. Without this, fillSlots() would dequeue

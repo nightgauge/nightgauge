@@ -474,8 +474,9 @@ export const HistoryStageDetailSchema = z.object({
    * exhausted or capped, so the stage ran on the adapter's default login) or
    * `env` (the provider's environment variable won). Mirrors the Go
    * `state.V2StageDetail.ProviderAuth` wire field. The fingerprint is
-   * `keychain.Fingerprint` of the key, never the key; the reason is the gate's
-   * refusal reason (`expired`, `exhausted`, `cap_reached`, ...).
+   * `keychain.Fingerprint` of the key, never the key; the reason is why the
+   * gate refused the key (`expired`, `exhausted`, `cap_reached`, ...) or chose
+   * the source (`plan_exhausted`, `operator_choice`).
    */
   provider_auth: z.enum(["stored_key", "fallback_subscription", "env"]).optional(),
   provider_key_fingerprint: z.string().optional(),

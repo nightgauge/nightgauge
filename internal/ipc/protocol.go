@@ -544,8 +544,10 @@ type ProviderKeyAcquireParams struct {
 
 // ProviderKeyAcquireResult is the gate's answer. A grant carries GrantID and
 // ProviderEnvFile, the one-shot 0600 file holding the key; the key itself is
-// never in this payload. Halt means the stage must not run (on_exhausted:
-// halt). Reason is the gate's reason code.
+// never in this payload. Halt means the stage must not run. Reason is
+// the gate's reason code, or prose when Halt is set: a Reason that contains
+// orchestrator.BlockedDependencyMarker is a hold for the operator's funding
+// decision (#4245), so the run is deferred; any other is on_exhausted: halt.
 type ProviderKeyAcquireResult struct {
 	GrantID         string `json:"grantId,omitempty"`
 	ProviderEnvFile string `json:"providerEnvFile,omitempty"`
@@ -555,7 +557,8 @@ type ProviderKeyAcquireResult struct {
 }
 
 // ProviderKeySettleParams are parameters for providerKey.settle: Applied says
-// whether the stage ran with the granted env, CostUSD is its cost and
+// whether the attempt ran with the granted env, CostUSD is the cost of the one
+// attempt that ran under this grant (a retry settles its own) and
 // BillingRejected whether the provider refused it for billing.
 type ProviderKeySettleParams struct {
 	GrantID         string  `json:"grantId"`
@@ -727,6 +730,9 @@ type QueueCompleteParams struct {
 	// Repo is the "owner/name" identity carried on the dequeued item.
 	Repo        string `json:"repo"`
 	IssueNumber int    `json:"issueNumber"`
+	// Held is true when the run was held for a provider-key funding decision
+	// (#4245): the item goes back to pending instead of leaving the queue.
+	Held bool `json:"held,omitempty"`
 }
 
 // QueueRunningRef identifies an in-flight pipeline by repo + issue number so
@@ -1453,7 +1459,9 @@ type PipelineNotifyStageAliveParams struct {
 // PipelineRecordBacktrackParams are parameters for pipeline.recordBacktrack
 // (#3081). One backward stage transition the extension's orchestrator took.
 // Go appends it to the run's RuntimeState, and the run record carries it as
-// `backtracks`, so it outlives the extension's rebuilt PipelineState.
+// `backtracks`, so it outlives the extension's rebuilt PipelineState. It also
+// moves every completed stage from toStage up to and including fromStage to
+// supersededStages, because the rewind repeats them (#2844).
 type PipelineRecordBacktrackParams struct {
 	Repo        string `json:"repo"`
 	IssueNumber int    `json:"issueNumber"`
@@ -1529,7 +1537,8 @@ type PipelineNotifyCompleteParams struct {
 	PrMerged bool `json:"prMerged,omitempty"`
 	// Deferred marks this completion as a NON-FAILURE blocked-dependency
 	// deferral (#305): the run was dispatched for an issue whose blockedBy
-	// dependencies were still open, so the pipeline deferred before doing work.
+	// dependencies were still open, so the pipeline deferred before doing work,
+	// or a stage waits on a provider-key funding decision (#4245).
 	// The TS layer calls notifyComplete with success=false, deferred=true. When
 	// true the recording boundary books the run as outcome="cancelled" (the
 	// closest non-failure enum value), terminal_failure_kind="", and

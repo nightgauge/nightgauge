@@ -1171,7 +1171,9 @@ export interface RecoveryExecuteResult {
 /**
  * Result from providerKey.acquire (#4226). A grant carries grantId and
  * providerEnvFile, the one-shot 0600 file holding the key; the key itself is
- * never in this payload. halt means the stage must not run.
+ * never in this payload. halt means the stage must not run: with a reason that
+ * contains BLOCKED_DEPENDENCY_MARKER it waits for the operator's funding decision
+ * (#4245) and the run defers; any other halt is `on_exhausted: halt`.
  */
 export interface ProviderKeyAcquireResult {
   grantId?: string;
@@ -1293,6 +1295,11 @@ export interface AutonomousStatusResult {
   quotaCooldownUntil?: string;
   /** Human-readable reason for the active cooldown (Issue #3431/#3446). */
   quotaCooldownReason?: string;
+  /**
+   * Repositories that keep dispatching on the stored provider key while a plan
+   * pause holds the others (#4387). Absent when none does.
+   */
+  quotaCooldownCoveredRepos?: string[];
   /**
    * Issue #3446 — per-cycle rejection reasons. When a runCycle is suppressed
    * by an active cooldown the scheduler records `{ "quota-cooldown": 1 }` so

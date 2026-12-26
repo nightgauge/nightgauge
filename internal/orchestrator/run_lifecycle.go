@@ -24,7 +24,8 @@ var runLifecycleMu sync.Mutex
 // MarkStageStarted per stage entered, and a terminal transition when the run
 // returns — completed on success, paused with resume_from_stage when the run's
 // context was cancelled (SIGTERM/SIGINT reach it through `nightgauge run`'s
-// signal context), aborted otherwise.
+// signal context) or a stage was held for a funding decision (#4245), aborted
+// otherwise.
 //
 // The record lives in the run root's per-checkout directory
 // (layout.CheckoutDir, ADR-024 § 7): it is an unkeyed singleton, so each
@@ -138,8 +139,10 @@ func (lc *runLifecycle) stage(stage state.PipelineStage, branch string) {
 	}
 }
 
-// finish books the run's terminal lifecycle transition.
-func (lc *runLifecycle) finish(ctx context.Context, success bool) {
+// finish books the run's terminal lifecycle transition. hold is the reason a
+// stage was held for a funding decision (#4245), "" for none: the run pauses,
+// and the next dispatch re-enters at that stage.
+func (lc *runLifecycle) finish(ctx context.Context, success bool, hold string) {
 	if !lc.owns() {
 		return
 	}
@@ -159,6 +162,8 @@ func (lc *runLifecycle) finish(ctx context.Context, success bool) {
 		}
 		// nil keeps resume_from_stage on the stage that was executing.
 		_, err = runstate.MarkPaused(lc.baseDir, reason, nil)
+	case hold != "":
+		_, err = runstate.MarkPaused(lc.baseDir, hold, nil)
 	default:
 		_, err = runstate.MarkAborted(lc.baseDir, "pipeline run failed", true)
 	}

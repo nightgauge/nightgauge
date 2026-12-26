@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync/atomic"
 
 	api "github.com/nightgauge/nightgauge/api/generated/go/platform"
 )
@@ -35,6 +37,60 @@ var ErrCredentialInsufficient = errors.New("credential insufficient for operatio
 // is an ErrCredentialInsufficient: such a request is never sent with the API
 // key or license key the client falls back to elsewhere.
 var ErrNoSession = fmt.Errorf("%w: no signed-in session", ErrCredentialInsufficient)
+
+// The headers that tell the platform which client sent a request (#4318). The
+// version header holds only the version; the kind has a header of its own.
+const (
+	clientVersionHeader = "X-Nightgauge-Client-Version"
+	clientKindHeader    = "X-Nightgauge-Client-Kind"
+
+	clientKind            = "cli"
+	fallbackClientVersion = "dev"
+)
+
+// clientVersionPattern is what may be sent as a version: the semver character
+// set, so a line break can never make net/http reject a request, in at most 64
+// characters. The extension (packages/nightgauge/src/platform/clientHeaders.ts)
+// and the SDK (packages/nightgauge-sdk/src/clientHeaders.ts) apply the same rule.
+var clientVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,64}$`)
+
+// clientVersion holds the version string every request carries. Empty until
+// SetClientVersion runs. Atomic because requests run on many goroutines.
+var clientVersion atomic.Value
+
+// SetClientVersion records the running binary's version for every platform
+// client in the process. The root command calls it once at startup. An
+// unsendable version becomes "dev".
+func SetClientVersion(version string) {
+	if !clientVersionPattern.MatchString(version) {
+		version = fallbackClientVersion
+	}
+	clientVersion.Store(version)
+}
+
+// SetClientHeaders puts the client version and kind on req, replacing any
+// value a caller set. It must run after every other header source. Code that
+// sends platform requests outside this package's client calls it last.
+func SetClientHeaders(req *http.Request) {
+	version, ok := clientVersion.Load().(string)
+	if !ok {
+		version = fallbackClientVersion
+	}
+	req.Header.Set(clientVersionHeader, version)
+	req.Header.Set(clientKindHeader, clientKind)
+}
+
+// clientHeaderDoer sends the generated API client's requests, which newRequest
+// never sees. It is a doer and not a request editor because per-call editors
+// run after client-level ones and could replace the values.
+type clientHeaderDoer struct {
+	next api.HttpRequestDoer
+}
+
+func (d clientHeaderDoer) Do(req *http.Request) (*http.Response, error) {
+	SetClientHeaders(req)
+	return d.next.Do(req)
+}
 
 // credentialKind classifies the bearer the client would present.
 type credentialKind string
@@ -138,7 +194,8 @@ type requestSpec struct {
 	// no-body form exactly.
 	Body []byte
 
-	// Headers are set verbatim on the request, before Authorization.
+	// Headers are set verbatim on the request, before Authorization and the
+	// client version and kind headers, which always win.
 	Headers map[string]string
 
 	// SessionOnly sends the request with the signed-in session token and
@@ -159,11 +216,10 @@ type requestSpec struct {
 // newRequest is the only way this package builds a request against the
 // platform base URL.
 //
-// It owns three things that were previously re-implemented at every call site:
-// URL construction from the contract's path template, the Authorization header
-// (from bearer(), the single credential source established in #742, or from
-// sessionBearer() for a SessionOnly request), and the credential/security
-// check above.
+// It owns four things: URL construction from the contract's path template, the
+// Authorization header (from bearer(), the single credential source established
+// in #742, or from sessionBearer() for a SessionOnly request), the
+// credential/security check above, and the client version and kind headers.
 //
 // internal/preflight's platform-raw-http check fails the build when a raw
 // http.NewRequest* targeting the platform base URL reappears, so this function
@@ -212,6 +268,7 @@ func (c *Client) newRequest(ctx context.Context, spec requestSpec) (*http.Reques
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
+	SetClientHeaders(req)
 	return req, nil
 }
 

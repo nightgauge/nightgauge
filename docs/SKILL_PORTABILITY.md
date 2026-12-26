@@ -246,7 +246,8 @@ How the `opencode` adapter
   command's path arguments (ADR-022, amendment 2026-09-30).
 - **Knowledge base access.** Every run has one knowledge base: the main
   checkout's `.nightgauge/knowledge`, resolved from the worktree through
-  `git rev-parse --git-common-dir` (#2194). Stages receive it as
+  `git rev-parse --git-common-dir` (#2194), or the worktree's own when the
+  worktree tracks its knowledge base (#4276). Stages receive it as
   `NIGHTGAUGE_KNOWLEDGE_DIR`; OpenCode's `external_directory` allow-list
   grants it read and write (the only external root without an `edit` deny),
   and the Claude adapters pass it as `--add-dir`.

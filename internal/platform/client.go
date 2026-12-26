@@ -113,6 +113,7 @@ func NewClient(cfg Config) (*Client, error) {
 	apiClient, err := api.NewClientWithResponses(
 		cfg.BaseURL,
 		api.WithRequestEditorFn(authEditor),
+		api.WithHTTPClient(clientHeaderDoer{next: &http.Client{}}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create platform client: %w", err)

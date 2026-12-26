@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nightgauge/nightgauge/internal/models"
 )
 
 // TestOpenCodeCatalogEnvMatchesThePinnedCatalog holds openCodeCatalogEnv to
@@ -23,6 +25,10 @@ func TestOpenCodeCatalogEnvMatchesThePinnedCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A provider listed twice would silently keep only its last row.
+	if rows, keys := len(openCodeCatalogEnvRows), len(openCodeCatalogEnv); rows != keys {
+		t.Errorf("openCodeCatalogEnvRows has %d rows for %d provider keys: a key is repeated", rows, keys)
+	}
 	if maps.EqualFunc(env, openCodeCatalogEnv, slices.Equal[[]string]) {
 		return
 	}
@@ -31,7 +37,7 @@ func TestOpenCodeCatalogEnvMatchesThePinnedCatalog(t *testing.T) {
 		if got, ok := openCodeCatalogEnv[key]; !ok || !slices.Equal(got, env[key]) {
 			fmt.Fprintf(&diff, "  pinned %q = %q, snapshot = %q\n", key, env[key], got)
 		}
-		fmt.Fprintf(&entries, "\t%q: {%s},\n", key, quoteJoin(env[key]))
+		fmt.Fprintf(&entries, "\t{%q, []string{%s}},\n", key, quoteJoin(env[key]))
 	}
 	for key := range openCodeCatalogEnv {
 		if _, ok := env[key]; !ok {
@@ -65,6 +71,31 @@ func TestOpenCodeAnthropicModelsMatchThePinnedCatalog(t *testing.T) {
 		if got := anthropic[entry]; got != base {
 			t.Errorf("pinned catalog: %s is sent as %q, want %q", entry, got, base)
 		}
+	}
+}
+
+// TestOpenCodeFallbacksMatchThePinnedCatalog holds each live anthropic
+// model's opencode_fallback to the pinned catalog: a model the catalog lacks
+// names a listed one, or a band would dispatch an id
+// openCodeAnthropicModelRefusal refuses, and a model it lists names none.
+func TestOpenCodeFallbacksMatchThePinnedCatalog(t *testing.T) {
+	checked := 0
+	for _, m := range models.All() {
+		if m.Provider != "anthropic" || m.Deprecated {
+			continue
+		}
+		checked++
+		_, listed := openCodeAnthropicModels[m.ID]
+		switch {
+		case listed && m.OpenCodeFallback != "":
+			t.Errorf("%s is in the pinned catalog: remove its opencode_fallback %q", m.ID, m.OpenCodeFallback)
+		case !listed && openCodeAnthropicModels[m.OpenCodeFallback] != m.OpenCodeFallback,
+			!listed && m.OpenCodeFallback == "":
+			t.Errorf("%s is not in the pinned catalog and its opencode_fallback %q is not a model the catalog lists", m.ID, m.OpenCodeFallback)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no live anthropic model in the registry; this test asserted nothing")
 	}
 }
 

@@ -10,6 +10,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Zero failure counts are written as their own item (#4414, #4455).** Command evidence
+  uses `exit 0, 33 passed, 0 failed`; `pr-create` reports the parenthesised
+  `exit 0 (33 passed, 0 failed)` unmet. A zero exit status beside the count
+  may be written `exit 0`, `exit code: 0` or `exited with code 0`.
+- **The stage commit leaves the issue's knowledge files uncommitted (#4276).** In a
+  repository that tracks its knowledge base they are in the run's worktree, and
+  `pr-create` commits them after its secret scan.
 - **Runs inline instead of forking into `test-runner` (#2851).** The read-only
   agent could not run `nightgauge` or edit files, so a direct
   `/nightgauge:feature-validate` could not write `validate-{N}.json`.

@@ -10,6 +10,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The WIP checkpoint commit leaves the issue's knowledge files uncommitted; `pr-create` commits them after its secret scan (#4276).
 - Step 6.3 passes the issue's base branch (`issue-{N}.json` `.base_branch`, else `nightgauge.branch.base`) to `format run --base`, so an epic sub-issue formats only its own `.dart` changes, not the epic branch's (#3602).
 - Phase 5 reports `skipped` without calling `nightgauge review quality` when `NIGHTGAUGE_REVIEW_UNITS_PHASE=1`. The SDK workflow path sets it on the implementation agent because the reviewer units run as the next phase, so each path runs one review (#2908).
 - The `accessibility` reviewer unit declares `paths:` UI globs, so `nightgauge review quality` runs it only when a UI file changed. Units read only a skill copy outside the worktree, write to their own directory, and name themselves in their findings (`"unit"`) (#2908).

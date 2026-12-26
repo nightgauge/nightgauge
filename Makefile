@@ -120,6 +120,12 @@ RELEASE_LDFLAGS := -ldflags "-compressdwarf=false -X main.version=$(VERSION) -X 
 # without this the .vsix-bundled binary and the CLI archive binary were built
 # two different ways from the same commit.
 GOFLAGS_BUILD := -trimpath
+
+# The Linux amd64 release CLI compiles first-party packages without inlining:
+# about 2.4 MB smaller stripped, which keeps it under release-dwarf-check's
+# 30 MiB limit (#4369). Linux only: a test fails if this argument changes, or
+# if a darwin target or build-cli gains it. See docs/RELEASE_BINARIES.md.
+RELEASE_LINUX_GCFLAGS := -gcflags=github.com/nightgauge/nightgauge/...=-l
 BIN_DIR := bin
 
 # CGO_ENABLED=0 produces a statically linked binary, matching what GoReleaser
@@ -148,7 +154,7 @@ build-release-targets: check-release-client-id build-release-linux-amd64
 # target and runs the 30 MiB stripped-size check on it (#3674), so the PR, the
 # margin builds and the release share one recipe.
 build-release-linux-amd64: check-release-client-id
-	GOOS=linux GOARCH=amd64 go build $(GOFLAGS_BUILD) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-linux-amd64 ./cmd/nightgauge
+	GOOS=linux GOARCH=amd64 go build $(GOFLAGS_BUILD) $(RELEASE_LINUX_GCFLAGS) $(RELEASE_LDFLAGS) -o $(BIN_DIR)/nightgauge-linux-amd64 ./cmd/nightgauge
 
 # A GitHub client ID is Iv1.<hex> or Ov23li<alnum>. Anything else in the
 # variable could smuggle extra linker arguments into RELEASE_LDFLAGS. The

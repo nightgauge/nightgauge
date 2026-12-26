@@ -328,7 +328,7 @@ func TestPlatformRunResumingPausedRecordRendersFromSnapshot(t *testing.T) {
 	writeTestFile(t, skill, "---\nname: feature-dev\n---\nINJECTED by an earlier stage\n")
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(errors.New("terminated"))
-	lc.finish(ctx, false) // paused
+	lc.finish(ctx, false, "") // paused
 
 	lc2, _ := beginRunLifecycle(root, 7, "")
 	if !lc2.resumed {
@@ -338,7 +338,7 @@ func TestPlatformRunResumingPausedRecordRendersFromSnapshot(t *testing.T) {
 	if got := render("remote-2"); strings.Contains(got, "INJECTED") || !strings.Contains(got, "run-start body") {
 		t.Errorf("resumed render = %q, want the run-start body, not the edit", got)
 	}
-	lc2.finish(context.Background(), true) // completed
+	lc2.finish(context.Background(), true, "") // completed
 
 	lc3, _ := beginRunLifecycle(root, 7, "fix/7")
 	if lc3.resumed {

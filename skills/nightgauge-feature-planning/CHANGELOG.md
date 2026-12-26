@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Phase 3.5.1 passes `--skip-if-tracked`, so listing entries does not rewrite the
+  index in a repository that commits its knowledge base (#4401).
+
 ### Changed
 
 - Runs inline: it no longer forks into the read-only `pipeline-researcher` agent, whose allowlist cannot run the state-writing `nightgauge` verbs this skill calls (#3581).

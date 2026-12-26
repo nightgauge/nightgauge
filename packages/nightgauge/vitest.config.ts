@@ -1,5 +1,20 @@
 import { defineConfig } from "vitest/config";
 
+// Files seen to time out under full-suite load because their fixtures start real
+// `git` or `bash` processes (#4299). They run in the `git-fixtures` project below and
+// nowhere else. Other tests that start `git` stay in `unit` unless they time out
+// too. tests/scripts/vitestProjects.test.ts checks what vitest really collects.
+const GIT_FIXTURE_TESTS = [
+  "tests/utils/preserveWorkInProgress.test.ts",
+  "tests/utils/preservedWip.test.ts",
+  "tests/utils/skillRunner.worktreeContainment.test.ts",
+  "tests/services/HeadlessOrchestrator.budgetStopWip.test.ts",
+  "tests/services/HeadlessOrchestrator.validateCommitContract.test.ts",
+  "tests/orchestrator/context/ContextAssembler.devBaseRef.test.ts",
+  "tests/arrival/dashboardDiscoveryTab.test.ts",
+  "tests/services/OpenCodeSetupService.test.ts",
+];
+
 export default defineConfig({
   test: {
     globals: true,
@@ -29,7 +44,8 @@ export default defineConfig({
     // Retained as a safety margin for a suite this size — slow teardown hooks
     // under runner load are a real (separate) failure mode. NOT the #173 fix.
     teardownTimeout: 10_000,
-    include: ["tests/**/*.test.ts"],
+    // No `include` here: a project that extends this config concatenates array
+    // options, so a root include would make both projects collect every file.
     // Browser-driven webview tests live under tests/playwright/ and use the
     // *.playwright.ts naming convention exclusively (never *.test.ts) — see
     // playwright.config.ts's testMatch. Excluding the whole directory keeps
@@ -63,5 +79,33 @@ export default defineConfig({
         functions: 50,
       },
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["tests/**/*.test.ts"],
+          // Added to the root exclude, not a replacement for it.
+          exclude: GIT_FIXTURE_TESTS,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "git-fixtures",
+          include: GIT_FIXTURE_TESTS,
+          // The fixtures start real `git` processes, and the full suite runs
+          // beside other gates on the same machine. Process start-up then takes
+          // long enough to pass the 10 s hook and 15 s test limits with nothing
+          // hung, so these files get 60 s and run at most two at a time.
+          maxWorkers: 2,
+          hookTimeout: 60_000,
+          testTimeout: 60_000,
+          // Start after `unit` ends, so its workers do not compete with these.
+          // Vitest also requires a separate group when maxWorkers differs.
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
   },
 });

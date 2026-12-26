@@ -411,9 +411,13 @@ Output of the deterministic AC reconciliation pre-flight (Issue #3003). The
 reconciler parses acceptance criteria from the issue body — checkbox bullets
 anywhere, plus numbered (`1.` / `1)`) and plain bulleted items inside an
 "Acceptance Criteria" heading section, except items after a prose lead-in such
-as `Closed file list:` (#4256), skipping `<details>` blocks and fenced code — runs the rule library
+as `Closed file list:` (#4256), which counts before the section's first criterion
+only when its heading block holds a checkbox (#4265), skipping `<details>` blocks
+and fenced code — runs the rule library
 (`packages/nightgauge-sdk/src/preflight/ac-rules/`) against the working
-tree, and classifies each AC. The aggregate determines whether feature-planning
+tree, and classifies each AC. The `file-exists` rule judges a path only when the
+whole criterion says that one file exists or is created ("`docs/x.md` exists",
+"adds a new file `docs/x.md`"); it applies to no other wording (#4265). The aggregate determines whether feature-planning
 short-circuits to `verify-and-close`, narrows scope, or continues normally.
 
 ```json

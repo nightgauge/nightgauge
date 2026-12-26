@@ -652,6 +652,11 @@ repository's tracked files (`git ls-files`). The body is parsed once, by the
 graph extractor `extract.References`, which emits `references` edges from the
 issue to each path with its body line.
 
+A path the filed repository does not track, but whose parent directory it has,
+is ambiguous and ignored before the rules below apply, because the issue may be
+adding that file. A top-level directory reference such as `ext/` has no parent
+directory, so it is never ignored this way.
+
 - **Misfiled**: no path resolves in the filed repository, at least two resolve
   only in one sibling, and that sibling holds a strict majority. The issue is
   refused and an Action Center card names the sibling and proposes a transfer.
@@ -1502,9 +1507,12 @@ declaring the workspace broken.
 "<checkout>"`, and cards raised in a `path: ../repo` member do not appear in the
 workspace's Action Center.
 
-**Cause**: a sibling's manifest claims a checkout only when both git `origin` remotes name the
-same forge host and owner, or the root is in the machine config's `workspace.trusted_roots`
-(#3495). A fork member or a member with no `origin` fails the first test.
+**Cause**: a sibling's manifest claims a checkout only when each is the top level of its own git
+repository and both `origin` remotes name the same forge, host and owner, or the root is in the
+machine config's `workspace.trusted_roots` (#3495, #3525). The log line ends with the reason. A
+fork member, a member with no `origin`, a root that is a plain directory inside another
+repository, a remote with a dot or empty path segment, and members of different GitLab subgroups
+or Azure DevOps organisations fail the first test.
 
 **Solution**: add the workspace root to `workspace.trusted_roots`; see
 [Sibling Manifest Trust](CONFIGURATION.md#sibling-manifest-trust).

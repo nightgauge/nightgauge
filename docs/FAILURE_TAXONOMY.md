@@ -33,27 +33,27 @@ being automated — needs attention.
 
 **Patterns detected:**
 
-| Pattern                      | Example                                                                                                                                                                                                                                                                       |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schema validation`          | Context file fails Zod schema parse                                                                                                                                                                                                                                           |
-| `pre-condition failed`       | Stage pre-condition guard triggered                                                                                                                                                                                                                                           |
-| `context file`               | Context handoff file missing or unreadable                                                                                                                                                                                                                                    |
-| `enoent`                     | File or directory not found (Node.js I/O)                                                                                                                                                                                                                                     |
-| `eacces`                     | Permission denied on file access                                                                                                                                                                                                                                              |
-| `eperm`                      | Operation not permitted                                                                                                                                                                                                                                                       |
-| `invalid json`               | JSON parse error on context file                                                                                                                                                                                                                                              |
-| `extension lifecycle`        | VSCode extension activation/deactivation error                                                                                                                                                                                                                                |
-| `failed to read`             | Generic read failure on required file                                                                                                                                                                                                                                         |
-| `cannot read`                | Property access on undefined/null file data                                                                                                                                                                                                                                   |
-| `pipeline state`             | Pipeline state file corrupt or missing                                                                                                                                                                                                                                        |
-| `[cost-cap-exceeded]`        | Stage killed by `pipeline.stage_cost_caps` (Issue #3002)                                                                                                                                                                                                                      |
-| `cost cap exceeded`          | Stage killed by `pipeline.stage_cost_caps` (Issue #3002)                                                                                                                                                                                                                      |
-| `AC_ALREADY_SATISFIED`       | Deterministic AC reconciliation pre-flight gate found work already merged (Issue #3003). Pipeline correctly short-circuited; not an organic failure.                                                                                                                          |
-| `[baseline-ci-deferred]`     | Baseline-CI dependency gate deferred dispatch — `main`'s recent runs of a referenced workflow are failing (Issue #3004). Pipeline correctly held; not a failure. Does not resume on its own — an operator runs `nightgauge baseline-gate promote` once the baseline is green. |
-| `baseline ci deferred`       | Same gate, free-text variant.                                                                                                                                                                                                                                                 |
-| `baseline-ci red`            | Same gate, summary line variant emitted by the deferral comment + outcome record.                                                                                                                                                                                             |
-| `[blocked-dependency]`       | Native-blockedBy dependency gate deferred issue pickup — the issue has an OPEN `blockedBy` dependency (blocker's PR not merged, Issue #231). A controlled hold, not a failure. Auto-requeued by `deps-gate promote` (and the autonomous cascade) when the blockers close.     |
-| `blocked by open dependency` | Same gate, summary line variant emitted by the deferral comment + outcome record.                                                                                                                                                                                             |
+| Pattern                      | Example                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema validation`          | Context file fails Zod schema parse                                                                                                                                                                                                                                                                                                            |
+| `pre-condition failed`       | Stage pre-condition guard triggered                                                                                                                                                                                                                                                                                                            |
+| `context file`               | Context handoff file missing or unreadable                                                                                                                                                                                                                                                                                                     |
+| `enoent`                     | File or directory not found (Node.js I/O)                                                                                                                                                                                                                                                                                                      |
+| `eacces`                     | Permission denied on file access                                                                                                                                                                                                                                                                                                               |
+| `eperm`                      | Operation not permitted                                                                                                                                                                                                                                                                                                                        |
+| `invalid json`               | JSON parse error on context file                                                                                                                                                                                                                                                                                                               |
+| `extension lifecycle`        | VSCode extension activation/deactivation error                                                                                                                                                                                                                                                                                                 |
+| `failed to read`             | Generic read failure on required file                                                                                                                                                                                                                                                                                                          |
+| `cannot read`                | Property access on undefined/null file data                                                                                                                                                                                                                                                                                                    |
+| `pipeline state`             | Pipeline state file corrupt or missing                                                                                                                                                                                                                                                                                                         |
+| `[cost-cap-exceeded]`        | Stage killed by `pipeline.stage_cost_caps` (Issue #3002)                                                                                                                                                                                                                                                                                       |
+| `cost cap exceeded`          | Stage killed by `pipeline.stage_cost_caps` (Issue #3002)                                                                                                                                                                                                                                                                                       |
+| `AC_ALREADY_SATISFIED`       | Deterministic AC reconciliation pre-flight gate found work already merged (Issue #3003). Pipeline correctly short-circuited; not an organic failure.                                                                                                                                                                                           |
+| `[baseline-ci-deferred]`     | Baseline-CI dependency gate deferred dispatch — `main`'s recent runs of a referenced workflow are failing (Issue #3004). Pipeline correctly held; not a failure. Does not resume on its own — an operator runs `nightgauge baseline-gate promote` once the baseline is green.                                                                  |
+| `baseline ci deferred`       | Same gate, free-text variant.                                                                                                                                                                                                                                                                                                                  |
+| `baseline-ci red`            | Same gate, summary line variant emitted by the deferral comment + outcome record.                                                                                                                                                                                                                                                              |
+| `[blocked-dependency]`       | Native-blockedBy dependency gate deferred issue pickup — the issue has an OPEN `blockedBy` dependency (blocker's PR not merged, Issue #231). A controlled hold, not a failure. Auto-requeued by `deps-gate promote` (and the autonomous cascade) when the blockers close. Also marks a stage held for a provider-key funding decision (#4245). |
+| `blocked by open dependency` | Same gate, summary line variant emitted by the deferral comment + outcome record.                                                                                                                                                                                                                                                              |
 
 ### `agent`
 
@@ -267,7 +267,7 @@ record may carry both fields, neither, or only one.
 | `adapter_provider_transport`           | OpenCode 2.x reported error type `provider.transport`, a refused or dropped connection, stopped past the retry bound or ended on that error (Issue #3305) — retryable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `adapter_provider_error`               | OpenCode 2.x reported any other `provider.*` error type, such as `provider.internal` for a provider 500, stopped past the retry bound or ended on that error (Issue #3305) — retryable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `dev_context_stale`                    | feature-dev's gate found a `dev-N.json` older than the stage it judged, the `[dev-context-stale]` reason (Issue #2637) — a prior attempt's handoff; parked, never judged on its contents, not charged to the issue                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `environment_halt`                     | A project-declared `preflight.environment` check failed in Phase 0, the `[environment-halt]` marker (Issue #101) — the operator's environment, not the code; parked, held for an operator, excluded from the calibration corpus                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `environment_halt`                     | A project-declared `preflight.environment` check failed in Phase 0, the `[environment-halt]` marker (Issue #101), or a held index lock, an unfinished merge or a killed fast-forward left a resumed worktree half updated (Issues #4345, #4382) — the operator's environment, not the code; parked, held for an operator, excluded from the calibration corpus                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `gate_plugin_missing`                  | A bundled build's Claude stage did not load its bundled Nightgauge plugin exactly once (or the bundle lost its hooks), the `[gate-plugin-missing]` marker (Issue #2723) — stopped before any work; parked, held for an operator, excluded from the calibration corpus                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `provider_billing`                     | The model provider rejected the stage for billing — Anthropic's `billing_error` / `Credit balance is too low`, the `[provider-billing]` marker or the raw `API Error:` line (Issue #3761); parked, held for an operator, an Action Center card carries the provider's message, excluded from the calibration corpus; in autonomous mode a rejection on the default login also pauses dispatch fleet-wide until `nightgauge autonomous resume` (Issue #3769), and a rejection on a stored provider key pauses only the key's `use_for.repos` until each is resumed (Issue #3925)                                                                                                                                                                                                                                     |
 
@@ -361,7 +361,8 @@ cannot drift (#1753).
   the skill's `errorCategory: "review-cap-reached"` is the extension's signal.
   A release re-runs the pipeline with a fresh round count.
 - `needs_decomposition` (#3684): `FeaturePlanningGate` found the plan too large
-  for its issue — more files than `pipeline.size_gate.thresholds.max_planned_files`,
+  for its issue — more files, not counting
+  `linguist-generated` ones, than `pipeline.size_gate.thresholds.max_planned_files`,
   or an `L`/`XL` plan for an `XS`/`S`/`M` issue. The gate reason carries the
   `[needs-decomposition]` marker. Both terminal funnels, the Go scheduler's
   stage-failure path and the extension's `pipeline.notifyComplete`, label the
@@ -794,6 +795,15 @@ them as Layer 3 of its Phase 0 preflight through
 stage, and the rule table classifies the marker as `environment_halt`, above
 the `subagent_crash` fallback.
 
+The resumed-worktree base refresh stamps the same marker when a held git index
+lock leaves uncommitted edits only partly set aside or put back, or when it finds
+a merge an earlier run left open with unmerged paths or autostashed edits (#4345),
+or edits a killed fast-forward left in `MERGE_AUTOSTASH` with no merge open (#4382).
+Once the lock is gone, follow the recovery steps in the reason. A killed git leaves
+an `index.lock` that nothing releases: remove it yourself once no git process is
+using the worktree. If the reason gives no steps, look for the edits in
+`git stash list` and `git show MERGE_AUTOSTASH`.
+
 The kind parks (`TerminalKindParks`). There is no model escalation and no
 retry. The issue is not charged a lifetime failure, the cascade breaker gets
 no feed, and the fleet does not pause. The issue stays held until an operator
@@ -1156,7 +1166,9 @@ for capture provenance and the redaction rules.
 
 The two cap kinds route very differently — `model_unavailable` descends the tier
 ladder and keeps going; `rate_limit_quota_exhausted` backs off on the same model
-and applies a **global** cooldown that suspends dispatch for every repo. Picking
+and applies a **global** cooldown that suspends dispatch for every repo, except
+those a [stored key covers](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key)
+after a plan rejection. Picking
 between them from text alone works only when the text names a model.
 
 `Claude Opus 4.5 usage limit reached; resets at 5pm` does, and satisfies
@@ -1203,7 +1215,7 @@ So the account-wide reading — and the global cooldown it triggers — is _earn
 by surviving both recoveries, which is the only evidence the account itself is
 out rather than one model's window. An empty chain collapses `hop_provider` into
 `cool_down`, which is why an account-wide rejection with no fallback configured
-still cools the fleet down exactly as it did before.
+still cools down every repo the stored key does not cover.
 
 A `model_unavailable` that survives both keeps its own kind and therefore still
 takes no global cooldown: a plan that does not offer a band says nothing about
@@ -1434,6 +1446,18 @@ non-failure branch. It is deliberately **not** written into the run record's
 deferral via `outcome`/`outcome_type` instead. Pre-fix, the TS pickup path
 routed this deferral through the generic failure path and mislabeled it
 `failed` / `subagent_crash`, pausing autonomous (Issue #305).
+
+A stage that waits on a provider-key funding decision (`on_plan_exhausted: ask`
+or `on_exhausted: ask`, #4245) defers the same way, at any stage and on both
+execution paths. Its reason starts `[blocked-dependency] provider-key decision`,
+and the `provider-key-choice` card takes the place of the blocked-by card. Stages
+that finished before the hold stand: a Go-path run pauses in run-state at the held
+stage and keeps its worktree, and a queued issue goes back to pending, so its next
+run starts at that stage. `nightgauge queue run` does not wait: it lists a held
+issue as dropped with the reason, and you queue it again. An epic wave counts a held
+sub-issue as deferred, not failed. The operator's answer, the bucket's reset or
+a scope change releases it, not `deps-gate promote`. See
+[CONFIGURATION.md](CONFIGURATION.md#scope-spend-cap-and-expiry-for-a-stored-provider-key).
 
 ### Model Refusal Fallback (Issue #91)
 

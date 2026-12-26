@@ -19,6 +19,10 @@ vi.mock("child_process", async (importOriginal) => {
   };
 });
 
+// Every test spawns real git processes, which took 8 s on a heavily loaded
+// machine. Nothing here asserts a duration; this only bounds a hang.
+vi.setConfig({ testTimeout: 60_000 });
+
 type CloneLayoutModule = typeof import("../../context/cloneLayout.js");
 type ChildProcessModule = typeof import("child_process");
 

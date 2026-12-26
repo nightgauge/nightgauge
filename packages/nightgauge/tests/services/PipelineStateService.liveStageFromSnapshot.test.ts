@@ -163,9 +163,9 @@ describe("applyRuntimeSnapshot — which snapshot shape shows the live stage", (
    *
    * The fix is on the writer — `BeginStage` un-books the stage it is
    * beginning — so what this arm pins is the READING of the shape the fixed
-   * writer produces. Note there is no assertion here about supersededStages:
-   * the extension neither reads nor needs it, which is what makes the Go-side
-   * spend ledger invisible to this consumer and the fix a one-sided one.
+   * writer produces. The window before that `BeginStage`, where the extension
+   * reads supersededStages, is covered in
+   * PipelineStateService.backtrackSnapshot.test.ts (#2844).
    */
   it("a BACKTRACK snapshot (a re-dispatched stage, no longer in completedStages) marks it running", async () => {
     const svc = await makeService();

@@ -21,7 +21,8 @@ const (
 
 // PlanInput is the finished plan a post-planning check judges (#3684).
 type PlanInput struct {
-	// PlannedFiles is len(files_to_create) + len(files_to_modify).
+	// PlannedFiles is the number of files to create and modify, without the
+	// paths git marks linguist-generated, which the caller leaves out (#4348).
 	PlannedFiles int
 	// PlanSize is the plan's complexity_assessment.size_label.
 	PlanSize string

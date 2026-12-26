@@ -199,3 +199,33 @@ func TestWriteAdapterRows_AuthAndBudget(t *testing.T) {
 		}
 	}
 }
+
+// TestWriteAdapterRows_PreferAndPlanEpisode pins the prefer and
+// on_plan_exhausted line and the plan line (#4244).
+func TestWriteAdapterRows_PreferAndPlanEpisode(t *testing.T) {
+	budget := &doctor.AdapterKeyBudget{ScopeRepos: []string{"acme/widgets"}, SpentUSD: 4, CapUSD: 10,
+		RemainingUSD: 6, OnExhausted: "fallback",
+		PlanEpisode: &doctor.AdapterPlanEpisode{Bucket: "five_hour", ResetsAt: "2026-12-03T13:30:00Z", RemainingUSD: 6}}
+	row := doctor.AdapterHealth{Adapter: "claude-sdk", Kind: "sdk", Installed: true, VersionOK: true, OK: true,
+		Auth: &doctor.AdapterAuth{Source: doctor.AuthSourceStoredKey, Fingerprint: "0123456789ab",
+			Prefer: "subscription", OnPlanExhausted: "use_key", Budget: budget}}
+	var buf bytes.Buffer
+	writeAdapterRows(&buf, []doctor.AdapterHealth{row})
+	out := buf.String()
+	for _, want := range []string{
+		"funding: prefer subscription · on_plan_exhausted use_key\n",
+		"budget: $4.00 of $10.00 spent, $6.00 left · expires never · scope acme/widgets · on_exhausted fallback\n",
+		"plan: bucket five_hour at its limit until 2026-12-03T13:30:00Z; the key has $6.00 of $10.00 left\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	budget.PlanEpisode = nil
+	row.Auth.Prefer, row.Auth.OnPlanExhausted = "", ""
+	buf.Reset()
+	writeAdapterRows(&buf, []doctor.AdapterHealth{row})
+	if strings.Contains(buf.String(), "plan:") || strings.Contains(buf.String(), "funding:") {
+		t.Fatalf("plan or funding line without an episode or scope:\n%s", buf.String())
+	}
+}

@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vite
 
 vi.mock("vscode", () => ({}));
 
+import { setClientVersion } from "../../src/platform/clientHeaders";
 import {
   PlatformWorkspaceThrottleReader,
   WorkspaceThrottleSync,
@@ -92,6 +93,21 @@ describe("PlatformWorkspaceThrottleReader", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    setClientVersion(undefined);
+  });
+
+  it("names the client on the workspace list request (#4330)", async () => {
+    setClientVersion("9.8.7");
+    fetchMock.mockResolvedValue(jsonResponse(200, workspaceList({ alpha: null })));
+    const reader = new PlatformWorkspaceThrottleReader(() => "https://platform.test", tokens);
+
+    await reader.read("alpha");
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toMatchObject({
+      "X-Nightgauge-Client-Version": "9.8.7",
+      "X-Nightgauge-Client-Kind": "vscode",
+    });
   });
 
   it("reads the throttle of the workspace with this slug from the workspace list", async () => {
