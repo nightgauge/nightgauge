@@ -306,17 +306,25 @@ var acPRSubjectRE = regexp.MustCompile(`(?i)^(?:(?:and|then)\s+)?` + acPRLeadVer
 var acPRDestinationRE = regexp.MustCompile(`(?i)\b(?:in|into|to|under)\s+(?:the|this)\s+` +
 	`(?:PR|pull request)\s+(?:body|description)\b`)
 
+// acExitStatusPattern matches an exit status up to its number: "exit ",
+// "exit=", "exit_code=", "exit code: ", "exit code is ", "exit code was ",
+// "exit status code " or "exited with code ". acResultEvidenceRE and
+// acFailureEvidenceRE share it, so a spelling is read for a zero and a non-zero
+// status alike (#4455). Not read: "exit code == 1", "exit code of 1" and
+// "exit code (1)".
+const acExitStatusPattern = `\bexit(?:ed|s)?(?:\s*with)?(?:[\s_-]*(?:status|code)){0,2}\s*(?:[:=]|was\b|is\b)?\s*`
+
 // acResultEvidenceRE matches evidence that records a command's result, not
 // only that something was looked at: a zero exit status, Go's `ok  <pkg>`
 // line, a `--- PASS` line, or a pass count. A bare "pass" or "ok" is not a
 // result shape: "tests did not pass" carries both words.
-var acResultEvidenceRE = regexp.MustCompile(`(?i)\bexit(?:ed|s)?\s*(?:code\s*|status\s*)?(?:=\s*)?0\b|\bok\s+\S+/\S+|--- PASS:|\b[1-9]\d*\s+passed\b`)
+var acResultEvidenceRE = regexp.MustCompile(`(?i)` + acExitStatusPattern + `0\b|\bok\s+\S+/\S+|--- PASS:|\b[1-9]\d*\s+passed\b`)
 
 // acFailureEvidenceRE matches evidence that records a failure. Evidence that
-// carries one is never promoted, whatever result shape it also holds. Exit
-// statuses match as "exit 1", "exit=1", "exited with code 1", "exit code: 1"
-// and "exit code was 1" (#4411), but not as "exit_code=1" or "exit code is 1".
-var acFailureEvidenceRE = regexp.MustCompile(`(?i)\bFAIL(?:ED|S|URE)?\b|\bdid not\b|\bnot (?:pass|succeed)|\bexit(?:ed|s)?\s*(?:with\s*)?(?:code\s*|status\s*)?(?:[:=]\s*|was\s*)?[1-9]\d*\b|\b[1-9]\d*\s+failed\b`)
+// carries one is never promoted, whatever result shape it also holds. A
+// non-zero exit status, negative ones included, is a failure in every spelling
+// acExitStatusPattern matches (#4411, #4455).
+var acFailureEvidenceRE = regexp.MustCompile(`(?i)\bFAIL(?:ED|S|URE)?\b|\bdid not\b|\bnot (?:pass|succeed)|` + acExitStatusPattern + `-?[1-9]\d*\b|\b[1-9]\d*\s+failed\b`)
 
 // acZeroFailureItemRE matches a zero failure count that is a whole item of the
 // evidence: "0 failed", "0 tests failed" or "failed: 0" between the start or a
@@ -328,9 +336,8 @@ var acZeroFailureItemRE = regexp.MustCompile(`(?i)(^|[,;\r\n]) *(?:0 failed|0 te
 // acDropZeroFailures removes the zero failure counts acZeroFailureItemRE
 // matches, so that acFailureEvidenceRE does not read them as failures (#4408).
 // It removes nothing when "exit" appears outside a zero exit status that
-// acResultEvidenceRE matches: "33 passed, 0 failed, exit_code=1" records a
-// failure that acFailureEvidenceRE does not match by itself. Zero statuses that
-// acResultEvidenceRE does not match, such as "exit code: 0", also block it.
+// acResultEvidenceRE matches: "33 passed, 0 failed, exit code was not 0"
+// records a failure that acFailureEvidenceRE does not match by itself.
 func acDropZeroFailures(evidence string) string {
 	rest := acResultEvidenceRE.ReplaceAllStringFunc(evidence, func(m string) string {
 		if strings.HasPrefix(strings.ToLower(m), "exit") {
