@@ -117,7 +117,7 @@ export const REGISTERED_WITHOUT_CONTRIBUTION: readonly UncontributedCommand[] = 
   {
     id: "nightgauge.showPlatformStatus",
     reason: "status-bar",
-    note: "PlatformStatusBarItem / PlatformStatusBar — both set it as their status bar command.",
+    note: "PlatformStatusBarItem — sets it as its status bar command.",
   },
 ];
 
