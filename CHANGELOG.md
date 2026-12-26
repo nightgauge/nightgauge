@@ -283,6 +283,11 @@ changelog, and the release workflow refuses a tag that does not.
   when its evidence records a non-zero exit status in a spelling such as
   "exited with code 1" or "exit code: 1", so the pull request does not close an
   unfinished issue (#4411).
+- feature-validate is now told to write a zero failure count as its own item in
+  command evidence, as in `exit 0, 33 passed, 0 failed`. pr-create reports a
+  parenthesised count such as `exit 0 (33 passed, 0 failed)` unmet, so a passing
+  result written that way lost its criterion. A zero exit status beside the count
+  is written `exit 0` or `exit code 0` (#4414).
 
 ## [0.8.14] - 2026-12-21
 
