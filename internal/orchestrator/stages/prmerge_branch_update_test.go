@@ -385,6 +385,51 @@ func TestBehindPuntReasonsClassifyAsUnmerged(t *testing.T) {
 	}
 }
 
+// The stop texts of #4473 as an operator sees them.
+func TestBehindStopTextsClassifyAsUnmerged(t *testing.T) {
+	for _, reason := range []string{
+		"dirty-merge-state: BEHIND",
+		"base-kept-moving: still BEHIND after 3 branch updates",
+		"branch-update-failed: status 500",
+	} {
+		assertClassifiesAsUnmerged(t, reason)
+	}
+}
+
+// The forge's own error text follows branch-update-failed, and other rules
+// match parts of it. The head of the reason decides the kind (#4473).
+func TestRun_ForgeErrorTextDoesNotChangeTheKind(t *testing.T) {
+	const forgeError = "network timeout, status 403 from cloudflare: exit 1"
+	if got := terminalkind.Classify(forgeError); got == "" || got == "pr_merge_unmerged" {
+		t.Fatalf("Classify(%q) = %q, want another rule's kind", forgeError, got)
+	}
+	f := &updateForge{updateErr: errors.New(forgeError), heads: [][]PRViewSnapshot{{behindGreen}}}
+	res, err := newUpdateRunner(f).Run(context.Background(), 1, "acme/web", t.TempDir())
+	if err != nil || res.Path != PathPunt {
+		t.Fatalf("got %q %q err=%v, want a punt", res.Path, res.Reason, err)
+	}
+	if want := "branch-update-failed: " + forgeError; res.Reason != want {
+		t.Fatalf("reason = %q, want %q", res.Reason, want)
+	}
+	assertClassifiesAsUnmerged(t, res.Reason)
+}
+
+// A BLOCKED merge state is not a behind-base stop. It has a kind only after an
+// exhausted auto-fix (#4471).
+func TestRun_BlockedWithoutAutoFixHeadHasNoKind(t *testing.T) {
+	f := &updateForge{heads: [][]PRViewSnapshot{{openPR("BLOCKED", "SUCCESS")}}}
+	res, err := newUpdateRunner(f).Run(context.Background(), 1, "acme/web", t.TempDir())
+	if err != nil || res.Path != PathPunt || res.Reason != "dirty-merge-state: BLOCKED" {
+		t.Fatalf("got %q %q err=%v, want a dirty-merge-state: BLOCKED punt", res.Path, res.Reason, err)
+	}
+	for _, text := range []string{res.Reason, "pr-merge failed: " + res.Reason} {
+		if got := terminalkind.Classify(text); got != "" {
+			t.Errorf("Classify(%q) = %q, want no kind", text, got)
+		}
+	}
+	assertClassifiesAsUnmerged(t, "auto-fix-exhausted: dirty-merge-state: BLOCKED")
+}
+
 // assertClassifiesAsUnmerged checks reason as the scheduler writes it and with
 // the extension's prefix.
 func assertClassifiesAsUnmerged(t *testing.T, reason string) {

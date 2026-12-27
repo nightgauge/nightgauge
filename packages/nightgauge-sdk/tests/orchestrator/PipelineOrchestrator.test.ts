@@ -10,7 +10,11 @@ import {
 import { createMockQuery, createFailingQuery, createMockResult } from "../mocks/agent-sdk.js";
 import type { SDKQueryFunction } from "../../src/orchestrator/StageExecutor.js";
 import { RUN_IDENTITY_PATTERN } from "../../src/context/runIdentity.js";
-import { resolveCloneLayout } from "../../src/context/cloneLayout.js";
+import {
+  cloneLayoutFor,
+  resolveCloneLayout,
+  setCloneLayout,
+} from "../../src/context/cloneLayout.js";
 
 /**
  * Wait until the orchestrator is parked on its approval gate (#1423).
@@ -177,7 +181,11 @@ describe("PipelineOrchestrator", () => {
     });
 
     it("deletes an opencode run's shared per-run root when the run ends, through the Go verb (#1648)", async () => {
+      // The runs' cwd. With an adapter named, a stage's steering cleanup runs git
+      // in its cwd: 22 calls that took over 5 s on a loaded machine, on a path
+      // that can commit and push, so it must not be this checkout.
       const dir = mkdtempSync(join(tmpdir(), "po-clean-"));
+      setCloneLayout(dir, cloneLayoutFor(dir, join(dir, "git-common")));
       const bin = join(dir, "nightgauge");
       writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${dir}/calls'\n`);
       chmodSync(bin, 0o755);
@@ -190,7 +198,11 @@ describe("PipelineOrchestrator", () => {
           yield createMockResult();
         };
         for (const adapter of ["claude-headless", "opencode"]) {
-          await new PipelineOrchestrator(query, { stages: ["issue-pickup"], adapter }).run(42);
+          await new PipelineOrchestrator(query, {
+            stages: ["issue-pickup"],
+            adapter,
+            cwd: dir,
+          }).run(42);
         }
         const calls = readFileSync(join(dir, "calls"), "utf-8").trim().split("\n");
         // Only the opencode run, once, for the identity its stages were given.
@@ -200,7 +212,8 @@ describe("PipelineOrchestrator", () => {
         else process.env.NIGHTGAUGE_BIN = prev;
         rmSync(dir, { recursive: true, force: true });
       }
-    });
+      // Above the verb's own 15 s limit, so that limit is the one that reports.
+    }, 20_000);
 
     it("should stop on stage failure", async () => {
       const orchestrator = new PipelineOrchestrator(createFailingQuery(new Error("Failed")), {
