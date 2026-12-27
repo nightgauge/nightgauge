@@ -25,7 +25,8 @@ func runAutonomousClearCooldown(t *testing.T, root string, args ...string) strin
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(args)
+	// Cobra reads os.Args[1:], the test binary's own arguments, when the slice is nil.
+	cmd.SetArgs(append([]string{}, args...))
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("autonomous clear-cooldown %v: %v (output %q)", args, err, out.String())
 	}
