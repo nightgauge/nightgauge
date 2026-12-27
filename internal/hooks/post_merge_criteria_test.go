@@ -309,6 +309,44 @@ func TestNormaliseCriterionFoldsClosingKeywords(t *testing.T) {
 	}
 }
 
+// A code span ending in a space or a period leaves it beside the sentence's
+// period once the backticks go, before the evidence suffix too (#4487).
+func TestTickMatchesFoldsPeriodBeforeEvidence(t *testing.T) {
+	const spanned = "The stop text starts with `pr-merge failed: `."
+	for _, c := range []struct {
+		criterion, met string
+		want           bool
+	}{
+		{spanned, spanned + " (this PR — x)", true},
+		{"Run `go vet .`", "Run `go vet .` (diff: a)", true},
+		{"Run `go test ./...`", "Run `go test ./...` (diff: a)", true},
+		{"Prints `Loading... `.", "Prints `Loading... `. (diff: a)", true},
+		{"Docs updated.", "Docs updated. (diff: a)", true},
+		{"Docs updated and linked", "Docs updated. (d)", false},
+		{"Docs updated", "Docs updated. and linked (d)", false},
+	} {
+		if got := tickMatches(c.criterion, c.met); got != c.want {
+			t.Errorf("tickMatches(%q, %q) = %v, want %v", c.criterion, c.met, got, c.want)
+		}
+	}
+	const want = "the stop text starts with pr-merge failed:"
+	if got := normaliseCriterion(spanned); got != want {
+		t.Errorf("criterion = %q, want %q", got, want)
+	}
+	if got := normaliseCriterion(spanned + " (this PR — x)"); got != want+" (this pr — x)" {
+		t.Errorf("met line = %q, want %q", got, want+" (this pr — x)")
+	}
+}
+
+func TestComputeRemainderTicksSpanWithTrailingSpace(t *testing.T) {
+	ac := "The stop text starts with `pr-merge failed: `."
+	got := computeRemainder("## Acceptance criteria\n\n- [ ] "+ac+"\n",
+		"## Acceptance criteria\n\n- ✅ met: "+ac+" (this PR — x)\n", nil)
+	if len(got.TickIndices) != 1 || len(got.Remaining) != 0 {
+		t.Errorf("got %+v, want the criterion ticked and nothing left", got)
+	}
+}
+
 // Pins the remainder side of #4004 (the fix is in preflight): an unticked
 // criterion the PR body marks met is not listed as unmet; one it marks unmet
 // is listed with its text intact.

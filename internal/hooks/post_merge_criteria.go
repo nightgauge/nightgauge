@@ -27,6 +27,7 @@ const (
 	prAcceptanceHeading   = "## Acceptance criteria"
 	minPrefixMatchRunes   = 16
 	acceptanceHeadingWord = "acceptance criteria"
+	evidenceSuffixOpen    = " ("
 )
 
 // prVerdict is one criterion the merged PR body reported on.
@@ -226,15 +227,23 @@ func isLeadInProse(t string) bool {
 
 var spaceRe = regexp.MustCompile(`\s+`)
 
+// evidencePeriodRe is the end of a criterion's sentence before its evidence
+// suffix, with any spaces and periods run together in front of it.
+var evidencePeriodRe = regexp.MustCompile(`[ .]*\.` + regexp.QuoteMeta(evidenceSuffixOpen))
+
 // normaliseCriterion folds a criterion for comparison. Closing keywords are
 // rewritten to `Refs` first, as stages.UntrustedACText renders criteria in the
-// PR body, so the issue's copy and the PR's compare equal (#3529).
+// PR body, so the issue's copy and the PR's compare equal (#3529). Spaces and
+// periods are dropped at the end and before an evidence suffix " (" alike: a
+// code span that ends in either leaves them next to the sentence's period once
+// its backticks go, and the two copies must fold the same way (#4487).
 func normaliseCriterion(s string) string {
 	s = forge.RewriteClosingRefs(s, func(forge.ClosingRef) bool { return true })
 	s = strings.ToLower(s)
 	s = strings.NewReplacer("`", "", "*", "").Replace(s)
-	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
-	return strings.TrimSpace(strings.TrimRight(s, "."))
+	s = spaceRe.ReplaceAllString(s, " ")
+	s = evidencePeriodRe.ReplaceAllString(s, evidenceSuffixOpen)
+	return strings.TrimRight(strings.TrimSpace(s), " .")
 }
 
 // criterionMatches reports whether two criterion texts name the same
@@ -260,7 +269,7 @@ func criterionMatches(a, b string) bool {
 // suffix, so a short claim cannot tick a stronger requirement.
 func tickMatches(criterion, metText string) bool {
 	nc, nm := normaliseCriterion(criterion), normaliseCriterion(metText)
-	return nc != "" && (nm == nc || strings.HasPrefix(nm, nc+" (") || strings.HasPrefix(nm, nc+". ("))
+	return nc != "" && (nm == nc || strings.HasPrefix(nm, nc+evidenceSuffixOpen))
 }
 
 // remainderPlan is what a partial delivery leaves, and which boxes it ticks.
