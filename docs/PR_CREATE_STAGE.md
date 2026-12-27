@@ -321,6 +321,28 @@ clause decides.
 | section      | a diffed path plus backticked `## …` headings                                                                                                                                                                                                                                                                                                                                       | an added line in that file sits beneath the headings and carries the clause's code spans and `#NNN` refs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | token/file   | code spans and `#NNN` refs                                                                                                                                                                                                                                                                                                                                                          | every one appears in the added lines or the post-change file (of the named diffed file, when one is named), and at least one is in the added lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+Four wordings limit these rules (#4440). No verdict means the feature-validate
+verdict stands:
+
+- **A hyphen before "only"**: "a call-site-only change" does not say which files
+  change, so the scope rule does not read it. "only `a.go` changes" is still scope.
+- **A kept verdict**: a clause with "stays", "remains" or "still" directly before
+  "met" or "unmet" gets no verdict. The verb must be outside a code span.
+- **An excluded section**: a clause with "outside", "except in" or "except under"
+  directly before a backticked heading gets no verdict. The list is closed.
+- **A directory**: "`dir/` is unchanged" is `unmet`, naming the file, when the diff
+  adds, edits, deletes or moves a file under `dir/`. This holds only when the clause
+  says the directory itself is unchanged, alone or in a list of paths. When the
+  directory is a place ("the helper in `dir/` is unchanged") or the statement has a
+  condition or an exception, the clause gets no verdict from it. A path without a
+  trailing slash is read as a directory only when the diff holds a file under it. A
+  name with no slash at all ("the `internal` directory") also needs the word
+  "directory" or "folder"; without it the clause gets no verdict.
+
+The merged-diff judge reports a kept verdict, an excluded section and a directory that
+is only a place as undecidable. It names a changed file under a directory said to be
+unchanged, and is undecidable, never `met`, when there is none.
+
 The preservation row has a narrower reading for a clause that keeps a span's
 tests (#3501). Its governing rule: **the test scope may turn a strict `unmet`
 into `met` only when the span's tests are the one thing the clause preserves.
@@ -451,11 +473,13 @@ Removal and kept-text criteria use the same rule (#4357):
   about still holds the span as written (`foo()` is not found in `foo(x)`, nor `sed`
   in `used`). Otherwise there is no verdict, so the feature-validate verdict stands.
   It is never `met`, and what the diff adds never decides it. The rule runs before
-  every other rule except the one for the PR's own description. The files are those
+  every other rule except the one for the PR's own description and the no-verdict
+  wordings of #4440. The files are those
   the clause opens with ("`a.sh` logs `Y` and no longer uses `X`"), else those in
   "in `a.sh`" after the span, not "and calls `b.sh` instead". A clause with a
   heading is judged on the lines under it, unless a verb such as "adds" takes the
-  heading as its object. These get no verdict even while the span
+  heading as its object. A clause that excludes the section gets no verdict (#4440).
+  These get no verdict even while the span
   is held (#4431): a list that also names a command and its flags, a glob with no
   file beside it, a clause that names no file, an unclear subject ("`a.sh` exits 1
   and the stage no longer uses `X`"), a file that reports it ("`a.md` says the stage
