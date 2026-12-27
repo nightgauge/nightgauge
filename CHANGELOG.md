@@ -73,9 +73,9 @@ changelog, and the release workflow refuses a tag that does not.
   that edit fails, all of them stay in the capture and the error names them. Findings
   that would push the issue past GitHub's 65,536-character body limit are filed
   as a new issue instead of failing the edit on every retry (#4314).
-- `nightgauge followup materialize` reads an open issue's comments once when it
-  comments there for several near-duplicates of the findings it appends, instead
-  of once for each (#4468).
+- `nightgauge followup materialize` reads an issue's comments once when it
+  comments there for several near-duplicates of the findings it appends (#4468)
+  or files as a new issue (#4475), instead of once for each.
 
 ### Fixed
 

@@ -634,6 +634,80 @@ func TestMaterialize_FailedCommentReadKeepsTheNearDuplicates(t *testing.T) {
 	}
 }
 
+// #4475: near-duplicates of the records filed as one new issue share one read
+// of its comments, and each issue filed gets its own. newFake numbers the
+// issues it creates from #101.
+func TestMaterialize_ReadsCommentsOncePerFiledIssue(t *testing.T) {
+	two := []string{"Waiter ignores the ceiling", "Lock leaks on panic", "waiter ignores the ceiling", "lock leaks on panic"}
+	for name, tc := range map[string]struct {
+		capture   func(*testing.T, ...string) *discoveredwork.Capture
+		summaries []string
+		commented int         // index of a record already commented on, 0 for none
+		dups      map[int]int // near-duplicate -> its original
+		reads     int
+		comments  map[int]int // issue -> comments on it afterwards
+	}{
+		"three near-duplicates": {capture: capture, summaries: nearDups,
+			dups: map[int]int{1: 0, 2: 0, 3: 0}, reads: 1, comments: map[int]int{101: 3}},
+		"one already commented": {capture: capture, summaries: nearDups, commented: 2,
+			dups: map[int]int{1: 0, 2: 0, 3: 0}, reads: 1, comments: map[int]int{101: 3}},
+		"originals combined into one issue": {capture: capture, summaries: two,
+			dups: map[int]int{2: 0, 3: 1}, reads: 1, comments: map[int]int{101: 2}},
+		"originals in separate issues": {capture: captureRuns, summaries: two,
+			dups: map[int]int{2: 0, 3: 1}, reads: 2, comments: map[int]int{101: 1, 102: 1}},
+		"no near-duplicate": {capture: capture, summaries: two[:2], comments: map[int]int{101: 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			c := tc.capture(t, tc.summaries...)
+			if tc.commented > 0 {
+				f.comments[101] = []string{CommentBody(c.Records[tc.commented])}
+			}
+			res, err := Materialize(context.Background(), c, fileGate, true, Tracking{}, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.commentReads != tc.reads || len(f.created) != len(tc.comments) {
+				t.Errorf("reads=%d created=%d, want %d and %d", f.commentReads, len(f.created), tc.reads, len(tc.comments))
+			}
+			for num, want := range tc.comments {
+				if len(f.comments[num]) != want {
+					t.Errorf("#%d has %d comments, want %d", num, len(f.comments[num]), want)
+				}
+			}
+			for i, o := range tc.dups {
+				it, orig := res.Items[i], res.Items[o]
+				if it.Outcome != OutcomeDeduped || it.IssueNumber != orig.IssueNumber ||
+					it.Detail != batchDupDetail(orig.ID) || !res.Consumed(it.ID) {
+					t.Errorf("near-duplicate %d = %+v, want deduped onto %+v", i, it, orig)
+				}
+				if n := strings.Count(strings.Join(f.comments[orig.IssueNumber], "\n"), Marker(c.Records[i])); n != 1 {
+					t.Errorf("near-duplicate %d has %d comments, want 1", i, n)
+				}
+			}
+		})
+	}
+}
+
+// #4475: a failed read of a filed issue's comments posts nothing and decides no
+// near-duplicate; the issue stays filed.
+func TestMaterialize_FailedCommentReadOnFiledIssueKeepsTheNearDuplicates(t *testing.T) {
+	f := newFake()
+	f.commentReadErr = errors.New("comments unreadable")
+	res, err := Materialize(context.Background(), capture(t, nearDups...), fileGate, true, Tracking{}, f)
+	if !errors.Is(err, f.commentReadErr) {
+		t.Fatalf("err = %v, want the read error", err)
+	}
+	if orig := res.Items[0]; len(f.comments[101]) != 0 || orig.Outcome != OutcomeFiled || !res.Consumed(orig.ID) {
+		t.Errorf("comments=%d original=%+v, want none and filed", len(f.comments[101]), orig)
+	}
+	for i, it := range res.Items[1:] {
+		if it.Outcome != "" || res.Consumed(it.ID) || strings.Contains(it.Detail, "comments unreadable") != (i == 0) {
+			t.Errorf("near-duplicate %d = %+v, want undecided, the error on the first only", i+1, it)
+		}
+	}
+}
+
 // #4314: a record the issue already carries is reported as already a part,
 // beside the parts the same edit adds. The parent's body is unreadable at
 // first, so the marker is only seen by the append.
