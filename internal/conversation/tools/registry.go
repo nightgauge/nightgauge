@@ -55,8 +55,13 @@ type spec struct {
 }
 
 // The schema helpers are kept out of line: inlined, each call in registry
-// expands to a whole map build in the package initializer, which counts
-// against the release binary's size limit (docs/RELEASE_BINARIES.md).
+// expands to a whole map build in the package initializer, which makes the
+// binary larger (#4345). The Linux amd64 release build compiles first-party
+// packages with inlining off (#4369), so the directives change nothing there.
+// The darwin release builds, which carry no gcflags, and any other build made
+// without RELEASE_LINUX_GCFLAGS still rely on them. See
+// docs/RELEASE_BINARIES.md, "Conversation tool schemas (#4345)" and
+// "First-party inlining (#4369)".
 
 // object is a JSON schema for an object with these properties.
 //
