@@ -997,7 +997,9 @@ var acRuntimeSteps = []struct {
 }
 
 var (
-	acScopeRE     = regexp.MustCompile(`(?i)\bno (?:other )?files?\b.*\bother than\b|\bno other files?\b|\bonly(?:\s|,|\band\b|\bor\b)*(?:(?:is|are|gets?)\s+)?(?:changed|modified|touched|edited|changes?)\b|\bthe only (?:files?|changes?)\b`)
+	// acScopeRE does not read "only" after a hyphen: "a call-site-only change"
+	// names a kind of change, not the files that change (#4440).
+	acScopeRE     = regexp.MustCompile(`(?i)\bno (?:other )?files?\b.*\bother than\b|\bno other files?\b|(?:^|[^\w\x{2010}\x{2011}-])only(?:\s|,|\band\b|\bor\b)*(?:(?:is|are|gets?)\s+)?(?:changed|modified|touched|edited|changes?)\b|\bthe only (?:files?|changes?)\b`)
 	acUnchangedRE = regexp.MustCompile(`(?i)\b(?:unchanged|untouched|not (?:modified|changed|touched|edited))\b`)
 	acGoTestRE    = regexp.MustCompile(`\bTest[A-Z0-9_]\w*`)
 	acPyTestRE    = regexp.MustCompile(`\btest_\w+`)
@@ -1027,6 +1029,45 @@ func acIsDescriptionClause(c acClause) bool {
 		return true
 	}
 	return len(c.Paths) == 0 && acBareDescriptionRE.MatchString(c.Prose)
+}
+
+// acKeptVerdictRE matches "stays", "remains" or "still" directly before "met" or
+// "unmet", with emphasis or quote marks around either and code marks
+// around the verdict only. Group 1 is the verb.
+var acKeptVerdictRE = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(stays?|remains?|still)` +
+	`[*_"'“”‘’]*[` + acAnySpace + `]["'“”‘’*_\x60` + acAnySpace + `]*(?:un)?met(?:$|[^\pL\pN])`)
+
+// acExcludingRE matches text that ends in a word excluding the section named next.
+var acExcludingRE = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:outside|except[` + acAnySpace + `]+(?:in|under))[*_` + acAnySpace + `]*$`)
+
+// acUndecidable names the wording, or "" for none, that the diff cannot answer (#4440): a criterion that
+// keeps its verdict ("stays unmet"), which is about a judge's answer and not about
+// text, and a section the clause excludes ("outside `## Setup`"), which the heading
+// rules would read as the section to search.
+func acUndecidable(c acClause) string {
+	spans := acCodeSpans(c.Raw)
+	for _, m := range acKeptVerdictRE.FindAllStringSubmatchIndex(c.Raw, -1) {
+		if !acInSpan(spans, m[2]) {
+			return "the clause is about a met or unmet verdict"
+		}
+	}
+	// acJudgeNoLonger reads Lead together with Raw.
+	if acExcludesSection(c.Raw) || acExcludesSection(c.Lead) {
+		return "the clause excludes a section"
+	}
+	return ""
+}
+
+func acExcludesSection(raw string) bool {
+	return slices.ContainsFunc(acCodeSpans(raw), func(sp [4]int) bool {
+		return acHeadingTokRE.MatchString(strings.TrimSpace(acSpanContent(raw[sp[2]:sp[3]]))) &&
+			acExcludingRE.MatchString(raw[:sp[0]])
+	})
+}
+
+// acInSpan reports whether offset i lies in one of the code spans.
+func acInSpan(spans [][4]int, i int) bool {
+	return slices.ContainsFunc(spans, func(sp [4]int) bool { return i >= sp[0] && i < sp[1] })
 }
 
 // VerifyACAgainstDiff answers one criterion from the diff and the stage's
@@ -1135,7 +1176,13 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 		// diff can neither meet nor contradict it (#3529).
 		return acResult{}
 	}
+	if acUndecidable(c) != "" {
+		return acResult{}
+	}
 	if r, ok := acJudgeNoLonger(c, d); ok {
+		return r
+	}
+	if r, ok := acBareDir(c, d); ok {
 		return r
 	}
 	switch {
@@ -1574,7 +1621,8 @@ func acScope(c acClause, d *ACDiff) acResult {
 // acUnchanged: a named path must be absent from the diff, or its diff must
 // delete nothing. Headings narrow the check to the diffed files holding them;
 // a heading not qualified by "existing" must also gain no lines. A file that
-// must be read and cannot be leaves the clause not diff-checkable.
+// must be read and cannot be leaves the clause not diff-checkable, and so does a
+// directory the clause does not itself say is unchanged (#4440).
 func acUnchanged(c acClause, d *ACDiff) acResult {
 	var globEv []string
 	for _, g := range c.Globs {
@@ -1588,9 +1636,19 @@ func acUnchanged(c acClause, d *ACDiff) acResult {
 	}
 	if len(c.Paths) > 0 {
 		var ev, paths []string
+		undecided := false
+		dirs := acUnchangedDirs(c.Raw)
 		for _, p := range c.Paths {
 			f, ok := d.Files[p]
+			var under, files []string
+			if !ok {
+				under, files = acUnderDir(p, d)
+			}
 			switch {
+			case !ok && (len(under) > 0 || strings.HasSuffix(p, "/")) && !dirs[p]:
+				undecided = true
+			case !ok && len(under) > 0:
+				return acAnswer(ACUnmet, fmt.Sprintf("the diff changes %s under `%s`", acList(under, 3), p), files...)
 			case !ok:
 				ev = append(ev, "`"+p+"` is not in the diff")
 			case f.Deleted > 0 || f.Status == "deleted" || f.Status == "renamed":
@@ -1605,6 +1663,9 @@ func acUnchanged(c acClause, d *ACDiff) acResult {
 			default:
 				return acAnswer(ACUnmet, fmt.Sprintf("`%s` changes in the diff", p), p)
 			}
+		}
+		if undecided {
+			return acResult{}
 		}
 		return acAnswer(ACMet, strings.Join(ev, "; "), paths...)
 	}
@@ -2434,7 +2495,7 @@ func acCommandFlagsRemoved(spans []string, c acClause, d *ACDiff) (acResult, boo
 // phrase speaks about that still holds such a span literally is unmet. Everything
 // else gets no decision, never met: the words may describe behaviour, and the
 // presence rules would answer a removal inverted. It therefore runs before every
-// other rule. It reports false when no phrase governs such a span, and for a clause
+// other rule but acUndecidable. It reports false when no phrase governs such a span, and for a clause
 // that names a test, which is judged on that test.
 func acJudgeNoLonger(c acClause, d *ACDiff) (acResult, bool) {
 	from := 0
@@ -3554,8 +3615,7 @@ func acUnchangedAboutTarget(raw string) bool {
 	spans := acCodeSpans(raw)
 	quoted := acQuotedRanges(raw, spans)
 	for _, w := range acUnchangedRE.FindAllStringIndex(raw, -1) {
-		if slices.ContainsFunc(spans, func(sp [4]int) bool { return w[0] >= sp[0] && w[0] < sp[1] }) ||
-			acInRanges(quoted, w[0]) {
+		if acInSpan(spans, w[0]) || acInRanges(quoted, w[0]) {
 			continue
 		}
 		for i := len(spans) - 1; i >= 0; i-- {
@@ -3585,7 +3645,7 @@ func acQuotedRanges(raw string, spans [][4]int) [][2]int {
 	var out [][2]int
 	straight, curly := -1, -1
 	for i, r := range raw {
-		if slices.ContainsFunc(spans, func(sp [4]int) bool { return i >= sp[0] && i < sp[1] }) {
+		if acInSpan(spans, i) {
 			continue
 		}
 		switch {
@@ -5139,7 +5199,8 @@ func acGitGrepRev(workdir, rev, mode, pat string, paths []string) (string, bool,
 // existed at the first parent and is absent at the merge). Every other
 // outcome — a diff with no files, a clause that is neither, a clause naming no
 // span, a span on neither side, a read or grep error in the deciding check —
-// is unmet, with evidence beginning "undecidable:". met is never inferred
+// or acUndecidable wording, or a directory with no file to name is unmet, with
+// evidence beginning "undecidable:". met is never inferred
 // from a missing answer.
 func VerifyACOnMerge(text string, d *ACDiff) (met bool, evidence string) {
 	if d == nil || d.FromRev == "" || d.ToRev == "" || d.Workdir == "" {
@@ -5173,8 +5234,17 @@ func VerifyACOnMerge(text string, d *ACDiff) (met bool, evidence string) {
 
 // acJudgeOnMerge judges one clause of a remaining criterion on a merged diff.
 func acJudgeOnMerge(c acClause, d *ACDiff) (bool, string) {
+	if why := acUndecidable(c); why != "" {
+		return false, "undecidable: " + why
+	}
 	if preflight.ACAsksAddition(c.Raw) {
 		return false, "undecidable: asks for an addition, which only a new change can deliver"
+	}
+	if r, ok := acBareDir(c, d); ok {
+		if !r.ok {
+			return false, "undecidable: the clause names a directory with changed files, or a symbol"
+		}
+		return false, r.evidence
 	}
 	switch {
 	case acIsPreservation(c):
@@ -5196,11 +5266,22 @@ func acJudgeOnMerge(c acClause, d *ACDiff) (bool, string) {
 }
 
 // acPathsPreservedOnMerge answers "`p` is unchanged" on a merged diff: met
-// when the diff does not touch p and p exists at the merge.
+// when the diff does not touch p and p exists at the merge. A directory is never
+// met: a file under it is named when the clause says the directory is unchanged.
 func acPathsPreservedOnMerge(c acClause, d *ACDiff) (bool, string) {
+	dirs := acUnchangedDirs(c.Raw)
 	for _, p := range c.Paths {
 		if _, changed := d.Files[p]; changed {
 			return false, fmt.Sprintf("`%s` changes in %s", p, ShortRev(d.ToRev))
+		}
+		if under, _ := acUnderDir(p, d); len(under) > 0 {
+			if dirs[p] {
+				return false, fmt.Sprintf("%s under `%s` changes in %s", acList(under, 3), p, ShortRev(d.ToRev))
+			}
+			return false, fmt.Sprintf("undecidable: the clause does not say that the directory `%s` is unchanged", p)
+		}
+		if strings.HasSuffix(p, "/") {
+			return false, fmt.Sprintf("undecidable: `%s` is a directory with no changed file under it", p)
 		}
 		if _, ok := acBlob(d.Workdir, d.ToRev, p); !ok {
 			return false, fmt.Sprintf("undecidable: `%s` does not exist at %s", p, ShortRev(d.ToRev))
