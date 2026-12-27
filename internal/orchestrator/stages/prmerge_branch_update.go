@@ -25,13 +25,25 @@ const (
 	ReasonBranchUpdateFailed = "branch-update-failed"
 )
 
+// behindPuntReasons are the reason heads IsBehindPunt accepts. Each one needs a
+// rule in internal/terminalkind/table.json, or the stop is recorded as a
+// subagent crash (#4473).
+var behindPuntReasons = []string{
+	ReasonBaseKeptMoving,
+	ReasonBranchUpdateFailed,
+	ReasonDirtyState + ": BEHIND",
+}
+
 // IsBehindPunt reports whether a punt reason only says that the PR is behind
 // its base. Such a punt is never a failed fix, so the fix hand-back does not
 // report it as an exhausted auto-fix (#4362).
 func IsBehindPunt(reason string) bool {
-	return strings.HasPrefix(reason, ReasonBaseKeptMoving) ||
-		strings.HasPrefix(reason, ReasonBranchUpdateFailed) ||
-		strings.HasPrefix(reason, ReasonDirtyState+": BEHIND")
+	for _, head := range behindPuntReasons {
+		if strings.HasPrefix(reason, head) {
+			return true
+		}
+	}
+	return false
 }
 
 // branchUpdateBudget counts the branch updates of one stage run. It lives on

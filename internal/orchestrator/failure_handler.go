@@ -259,11 +259,12 @@ const (
 	// pr_closed_without_merge / agent_gave_up) and stamps the error text
 	// with `[pr-merge-unmerged:<blocker>]`. Recoverable: does NOT increment
 	// LifetimeIssueFailures (the work product is partially shipped — a PR
-	// exists), but DOES pause autonomous with a detailed reason listing the
-	// PR URL + failing checks so the operator can act without log
-	// archaeology. Issue #3691. Also set when pr-merge stops after a fix
+	// exists) and does NOT pause autonomous: the issue moves to In review with
+	// a card and the queue continues. Issue #3691. Also set when pr-merge stops after a fix
 	// hand-back with `auto-fix-exhausted: ci-wait-timeout` or
-	// `auto-fix-exhausted: dirty-merge-state` (#4471).
+	// `auto-fix-exhausted: dirty-merge-state` (#4471), or because a PR that is
+	// only behind its base could not be updated: `dirty-merge-state: BEHIND`,
+	// `base-kept-moving:` or `branch-update-failed:` (#4473).
 	TerminalKindPrMergeUnmerged = "pr_merge_unmerged"
 	// TerminalKindMergeConflict is set when conflict recovery could not land a
 	// merge-queue conflict (#2841). Unlike pr_merge_unmerged it halts: the

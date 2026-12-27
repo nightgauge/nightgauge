@@ -86,6 +86,51 @@
       "signal": ""
     },
     {
+      "input": "dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "DIRTY-MERGE-STATE: BEHIND",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "base-kept-moving:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: base-kept-moving:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "BASE-KEPT-MOVING:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "branch-update-failed:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: branch-update-failed:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "BRANCH-UPDATE-FAILED:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -3286,6 +3331,11 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | dirty-merge-state: behind",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | attention required! cloudflare",
       "kind": "bin_tamper",
       "signal": ""
@@ -3627,6 +3677,11 @@
     },
     {
       "input": "[pre-merge-conflict] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | dirty-merge-state: behind",
       "kind": "merge_conflict",
       "signal": ""
     },
@@ -3976,6 +4031,11 @@
       "signal": ""
     },
     {
+      "input": "auto-fix-exhausted: ci-wait-timeout | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "auto-fix-exhausted: ci-wait-timeout | attention required! cloudflare",
       "kind": "pr_merge_unmerged",
       "signal": ""
@@ -4311,6 +4371,356 @@
       "signal": ""
     },
     {
+      "input": "dirty-merge-state: behind | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | attention required! cloudflare",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [host-slept]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [merge-conflict]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [commit-contract-halt]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | merge-queue-enqueue-exhausted",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | merge-queue-infra-exhausted",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | merge-queue-base-failure",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | stage_budget_exceeded:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | network unavailable: extended github connectivity loss",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | adapter_incompatible",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [opencode-provider-failure] adapter_provider_error",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [model-stream-stalled]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | stream idle timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | overloaded",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | socket connection was closed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [provider-billing]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [harness-permission-check-unavailable]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [rate-limit-quota-exhausted]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [adapter-auth-failed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [environment-halt]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [gate-plugin-missing]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | ai_apicallerror context_length_exceeded",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | not_found_error model",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | pipeline-start-failure issue-closed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [blocked-dependency]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | architecture approval required",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | github-quota-low",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | github-network-outage",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | secondary rate limit",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [pr-merge-unmerged",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [stage:worktree-containment]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [not-pipeline-actionable]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [dev-produced-no-changes]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [dev-worktree-unchanged]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [dev-handoff-missing]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [dev-step-cap-reached]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [dev-step-progress-unproven]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [push-auth-failed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | premature turn end",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | worktree_uncommitted",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | budget_ceiling_hit",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [runaway-progress-exceeded]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [runaway-ceiling-exceeded]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [cost-cap-exceeded]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | stage-no-output-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [stage-cap-killed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [stall-killed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | pipeline_budget_exceeded",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | schema validation",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [no-changes-produced]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [needs-decomposition]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [review-cap-reached]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [validation-failed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [validation-inconclusive]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [branch-forked]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [commit-orphaned]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [adapter-permission-rejected]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [permission-denied]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | stage_context_unreadable",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | dev_build_verification_missing",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | dev_build_verification_failed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | [dev-context-stale]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | dev_tests_failed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | pr_merge_lookup_failed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dirty-merge-state: behind | subagent crash",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "attention required! cloudflare | [bin-tamper]",
       "kind": "bin_tamper",
       "signal": ""
@@ -4322,6 +4732,11 @@
     },
     {
       "input": "attention required! cloudflare | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "attention required! cloudflare | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -4671,6 +5086,11 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -5012,6 +5432,11 @@
     },
     {
       "input": "[merge-conflict] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -5361,6 +5786,11 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[commit-contract-halt] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -5702,6 +6132,11 @@
     },
     {
       "input": "merge-queue-enqueue-exhausted | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -6051,6 +6486,11 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-infra-exhausted | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-infra-exhausted | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -6392,6 +6832,11 @@
     },
     {
       "input": "merge-queue-base-failure | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -6741,6 +7186,11 @@
       "signal": ""
     },
     {
+      "input": "stage_budget_exceeded: | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "stage_budget_exceeded: | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -7082,6 +7532,11 @@
     },
     {
       "input": "network unavailable: extended github connectivity loss | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "network unavailable: extended github connectivity loss | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -7431,6 +7886,11 @@
       "signal": ""
     },
     {
+      "input": "adapter_incompatible | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "adapter_incompatible | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -7772,6 +8232,11 @@
     },
     {
       "input": "[opencode-provider-failure] adapter_provider_no_route | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -8121,6 +8586,11 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_transport | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_transport | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -8462,6 +8932,11 @@
     },
     {
       "input": "[opencode-provider-failure] adapter_provider_error | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_error | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -8811,6 +9286,11 @@
       "signal": ""
     },
     {
+      "input": "[model-stream-stalled] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[model-stream-stalled] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -9152,6 +9632,11 @@
     },
     {
       "input": "stream idle timeout | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "stream idle timeout | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -9501,6 +9986,11 @@
       "signal": ""
     },
     {
+      "input": "overloaded | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "overloaded | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -9842,6 +10332,11 @@
     },
     {
       "input": "socket connection was closed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "socket connection was closed | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -10191,6 +10686,11 @@
       "signal": ""
     },
     {
+      "input": "[provider-billing] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[provider-billing] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -10532,6 +11032,11 @@
     },
     {
       "input": "[harness-permission-check-unavailable] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -10881,6 +11386,11 @@
       "signal": ""
     },
     {
+      "input": "[rate-limit-quota-exhausted] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[rate-limit-quota-exhausted] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -11222,6 +11732,11 @@
     },
     {
       "input": "[adapter-auth-failed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-auth-failed] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -11571,6 +12086,11 @@
       "signal": ""
     },
     {
+      "input": "[environment-halt] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[environment-halt] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -11912,6 +12432,11 @@
     },
     {
       "input": "[gate-plugin-missing] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[gate-plugin-missing] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -12261,6 +12786,11 @@
       "signal": ""
     },
     {
+      "input": "ai_apicallerror context_length_exceeded | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "ai_apicallerror context_length_exceeded | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -12602,6 +13132,11 @@
     },
     {
       "input": "not_found_error model | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "not_found_error model | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -12951,6 +13486,11 @@
       "signal": ""
     },
     {
+      "input": "pipeline-start-failure issue-closed | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "pipeline-start-failure issue-closed | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -13292,6 +13832,11 @@
     },
     {
       "input": "[blocked-dependency] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[blocked-dependency] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -13641,6 +14186,11 @@
       "signal": ""
     },
     {
+      "input": "architecture approval required | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "architecture approval required | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -13982,6 +14532,11 @@
     },
     {
       "input": "github-quota-low | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "github-quota-low | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -14331,6 +14886,11 @@
       "signal": ""
     },
     {
+      "input": "github-network-outage | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "github-network-outage | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -14672,6 +15232,11 @@
     },
     {
       "input": "secondary rate limit | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "secondary rate limit | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -15021,6 +15586,11 @@
       "signal": ""
     },
     {
+      "input": "[pr-merge-unmerged | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[pr-merge-unmerged | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -15362,6 +15932,11 @@
     },
     {
       "input": "[stage:worktree-containment] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[stage:worktree-containment] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -15711,6 +16286,11 @@
       "signal": ""
     },
     {
+      "input": "[not-pipeline-actionable] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[not-pipeline-actionable] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -16052,6 +16632,11 @@
     },
     {
       "input": "[dev-produced-no-changes] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-produced-no-changes] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -16401,6 +16986,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-worktree-unchanged] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[dev-worktree-unchanged] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -16742,6 +17332,11 @@
     },
     {
       "input": "[dev-handoff-missing] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-handoff-missing] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -17091,6 +17686,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-step-cap-reached] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[dev-step-cap-reached] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -17432,6 +18032,11 @@
     },
     {
       "input": "[dev-step-progress-unproven] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-progress-unproven] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -17781,6 +18386,11 @@
       "signal": ""
     },
     {
+      "input": "[push-auth-failed] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[push-auth-failed] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -18122,6 +18732,11 @@
     },
     {
       "input": "premature turn end | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "premature turn end | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -18471,6 +19086,11 @@
       "signal": ""
     },
     {
+      "input": "worktree_uncommitted | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "worktree_uncommitted | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -18812,6 +19432,11 @@
     },
     {
       "input": "budget_ceiling_hit | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "budget_ceiling_hit | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -19161,6 +19786,11 @@
       "signal": ""
     },
     {
+      "input": "[runaway-progress-exceeded] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[runaway-progress-exceeded] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -19502,6 +20132,11 @@
     },
     {
       "input": "[runaway-ceiling-exceeded] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[runaway-ceiling-exceeded] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -19851,6 +20486,11 @@
       "signal": ""
     },
     {
+      "input": "[cost-cap-exceeded] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[cost-cap-exceeded] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -20192,6 +20832,11 @@
     },
     {
       "input": "stage-no-output-timeout | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "stage-no-output-timeout | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -20541,6 +21186,11 @@
       "signal": ""
     },
     {
+      "input": "[stage-cap-killed] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[stage-cap-killed] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -20882,6 +21532,11 @@
     },
     {
       "input": "[stall-killed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[stall-killed] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -21231,6 +21886,11 @@
       "signal": ""
     },
     {
+      "input": "pipeline_budget_exceeded | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "pipeline_budget_exceeded | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -21572,6 +22232,11 @@
     },
     {
       "input": "schema validation | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "schema validation | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -21921,6 +22586,11 @@
       "signal": ""
     },
     {
+      "input": "[no-changes-produced] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[no-changes-produced] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -22262,6 +22932,11 @@
     },
     {
       "input": "[needs-decomposition] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[needs-decomposition] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -22611,6 +23286,11 @@
       "signal": ""
     },
     {
+      "input": "[review-cap-reached] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[review-cap-reached] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -22952,6 +23632,11 @@
     },
     {
       "input": "[validation-failed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[validation-failed] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -23301,6 +23986,11 @@
       "signal": ""
     },
     {
+      "input": "[validation-inconclusive] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[validation-inconclusive] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -23642,6 +24332,11 @@
     },
     {
       "input": "[branch-forked] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[branch-forked] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -23991,6 +24686,11 @@
       "signal": ""
     },
     {
+      "input": "[commit-orphaned] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[commit-orphaned] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -24332,6 +25032,11 @@
     },
     {
       "input": "[adapter-permission-rejected] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-permission-rejected] | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -24681,6 +25386,11 @@
       "signal": ""
     },
     {
+      "input": "[permission-denied] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[permission-denied] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -25022,6 +25732,11 @@
     },
     {
       "input": "stage_context_unreadable | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "stage_context_unreadable | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -25371,6 +26086,11 @@
       "signal": ""
     },
     {
+      "input": "dev_build_verification_missing | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "dev_build_verification_missing | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -25712,6 +26432,11 @@
     },
     {
       "input": "dev_build_verification_failed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_failed | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -26061,6 +26786,11 @@
       "signal": ""
     },
     {
+      "input": "[dev-context-stale] | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[dev-context-stale] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -26402,6 +27132,11 @@
     },
     {
       "input": "dev_tests_failed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "dev_tests_failed | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },
@@ -26751,6 +27486,11 @@
       "signal": ""
     },
     {
+      "input": "pr_merge_lookup_failed | dirty-merge-state: behind",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "pr_merge_lookup_failed | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -27092,6 +27832,11 @@
     },
     {
       "input": "subagent crash | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "subagent crash | dirty-merge-state: behind",
       "kind": "pr_merge_unmerged",
       "signal": ""
     },

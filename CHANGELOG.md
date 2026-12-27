@@ -89,6 +89,12 @@ changelog, and the release workflow refuses a tag that does not.
   `pr_merge_unmerged`; a pr-merge refused because the issue is closed is `issue_closed`;
   and `[pre-merge-conflict]` is `merge_conflict`. Check and file names quoted in the text
   do not change the kind (#4471).
+- **A PR that could not be brought up to date with its base is no longer recorded as
+  `subagent_crash`.** A pr-merge stop with `dirty-merge-state: BEHIND`,
+  `base-kept-moving` or `branch-update-failed` is now `pr_merge_unmerged`:
+  autonomous mode does not count it against the issue's attempts, and the issue waits in
+  In review with a card instead of being retried. The forge's error text after
+  `branch-update-failed` does not change the kind (#4473).
 - **`nightgauge survival sweep` says which record failed and why.** It printed only an
   `errors` count. The output now has an `errorDetails` list with the step, repository, PR,
   merge commit and error text of each failed record, and the autonomous sweep logs the same
