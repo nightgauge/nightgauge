@@ -312,12 +312,15 @@ func TestNormaliseCriterionFoldsClosingKeywords(t *testing.T) {
 // A code span ending in a space or a period leaves it beside the sentence's
 // period once the backticks go, before the evidence suffix too (#4487).
 func TestTickMatchesFoldsPeriodBeforeEvidence(t *testing.T) {
-	const spanned = "The stop text starts with `pr-merge failed: `."
+	const span = "The stop text starts with `pr-merge failed: `"
+	const spanned = span + "."
 	for _, c := range []struct {
 		criterion, met string
 		want           bool
 	}{
 		{spanned, spanned + " (this PR — x)", true},
+		{span, span + ". (this PR — x)", true},
+		{spanned, spanned + ". (this PR — x)", true},
 		{"Run `go vet .`", "Run `go vet .` (diff: a)", true},
 		{"Run `go test ./...`", "Run `go test ./...` (diff: a)", true},
 		{"Prints `Loading... `.", "Prints `Loading... `. (diff: a)", true},
