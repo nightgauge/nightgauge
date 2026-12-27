@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,10 @@ type fakeFiler struct {
 	// set, fails AddComment.
 	appendErrOn map[int]error
 	commentErr  error
+	// commentReads counts CommentBodies calls; commentReadErr, when set, fails
+	// them (#4468).
+	commentReads   int
+	commentReadErr error
 	// full are ids of records AppendParts has no room for (#4314).
 	full map[string]bool
 	// labels are issue labels by number; parentCalls counts
@@ -131,14 +136,13 @@ func (f *fakeFiler) FindOpenByTitle(_ context.Context, title string) (int, strin
 	return n, fmt.Sprintf("u%d", n), nil
 }
 
-func (f *fakeFiler) HasComment(_ context.Context, n int, marker string) (bool, error) {
+func (f *fakeFiler) CommentBodies(_ context.Context, n int) ([]string, error) {
 	f.calls++
-	for _, c := range f.comments[n] {
-		if strings.Contains(c, marker) {
-			return true, nil
-		}
+	f.commentReads++
+	if f.commentReadErr != nil {
+		return nil, f.commentReadErr
 	}
-	return false, nil
+	return slices.Clone(f.comments[n]), nil
 }
 
 func (f *fakeFiler) AddComment(_ context.Context, n int, body string) error {

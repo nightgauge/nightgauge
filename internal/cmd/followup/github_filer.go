@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -307,17 +308,28 @@ func (g *GitHubFiler) FindOpenByTitle(ctx context.Context, title string) (int, s
 	return 0, "", nil
 }
 
-func (g *GitHubFiler) HasComment(ctx context.Context, number int, marker string) (bool, error) {
+// CommentBodies reads the comments on every call: unlike an issue or its board
+// placement they are not kept, since a stale list could miss a marker.
+func (g *GitHubFiler) CommentBodies(ctx context.Context, number int) ([]string, error) {
 	comments, err := g.trustF.IssueComments(ctx, g.owner, g.repo, number)
+	if err != nil {
+		return nil, err
+	}
+	bodies := make([]string, len(comments))
+	for i, c := range comments {
+		bodies[i] = c.Body
+	}
+	return bodies, nil
+}
+
+// HasComment reports whether issue number already carries a comment containing
+// marker, among those CommentBodies returns.
+func (g *GitHubFiler) HasComment(ctx context.Context, number int, marker string) (bool, error) {
+	bodies, err := g.CommentBodies(ctx, number)
 	if err != nil {
 		return false, err
 	}
-	for _, c := range comments {
-		if strings.Contains(c.Body, marker) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, marker) }), nil
 }
 
 func (g *GitHubFiler) AddComment(ctx context.Context, number int, body string) error {

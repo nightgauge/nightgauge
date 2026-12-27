@@ -56,9 +56,9 @@ type Filer interface {
 	// normalized title equals title's, or 0: marker or age does not matter
 	// (#3711).
 	FindOpenByTitle(ctx context.Context, title string) (int, string, error)
-	// HasComment reports whether issue number already carries a comment
-	// containing marker.
-	HasComment(ctx context.Context, number int, marker string) (bool, error)
+	// CommentBodies returns the bodies of issue number's comments, oldest
+	// first, up to the forge's read limit (1,000 on GitHub).
+	CommentBodies(ctx context.Context, number int) ([]string, error)
 	// AddComment comments on issue number.
 	AddComment(ctx context.Context, number int, body string) error
 	// CreateIssue creates the issue with the type:<typ> label, adds it to the
@@ -916,12 +916,13 @@ func (g *foldGroup) settle(ctx context.Context, f Filer, res *Result, recs map[i
 			it.Detail = "already a part of " + g.what
 		}
 	}
+	comments := issueComments{f: f, number: g.num}
 	for _, d := range g.dups {
 		if slices.Contains(full, d.orig) {
 			continue
 		}
 		it := &res.Items[d.idx]
-		if err := commentOnce(ctx, f, g.num, recs[d.idx]); err != nil {
+		if err := comments.addOnce(ctx, recs[d.idx]); err != nil {
 			it.Detail = err.Error()
 			return nil, err
 		}
@@ -1095,17 +1096,39 @@ func firstTrusted(ctx context.Context, f Filer, ranked []DedupCandidate) (DedupC
 // commentOnce leaves rec's provenance comment on issue number unless one is
 // already there.
 func commentOnce(ctx context.Context, f Filer, number int, rec discoveredwork.Record) error {
-	marker := Marker(rec)
-	has, err := f.HasComment(ctx, number, marker)
-	if err != nil {
-		return fmt.Errorf("comment lookup on #%d for %s: %w", number, rec.ID, err)
+	c := issueComments{f: f, number: number}
+	return c.addOnce(ctx, rec)
+}
+
+// issueComments is issue number's comment bodies, read on first use and kept
+// for several records settled together (#4468). It is not for keeping longer:
+// a stale list could miss a marker and post a second comment.
+type issueComments struct {
+	f      Filer
+	number int
+	bodies []string
+	loaded bool
+}
+
+// addOnce leaves rec's provenance comment on the issue unless one is already
+// there.
+func (c *issueComments) addOnce(ctx context.Context, rec discoveredwork.Record) error {
+	if !c.loaded {
+		bodies, err := c.f.CommentBodies(ctx, c.number)
+		if err != nil {
+			return fmt.Errorf("comment lookup on #%d for %s: %w", c.number, rec.ID, err)
+		}
+		c.bodies, c.loaded = bodies, true
 	}
-	if has {
+	marker := Marker(rec)
+	if slices.ContainsFunc(c.bodies, func(b string) bool { return strings.Contains(b, marker) }) {
 		return nil
 	}
-	if err := f.AddComment(ctx, number, CommentBody(rec)); err != nil {
-		return fmt.Errorf("comment on #%d for %s: %w", number, rec.ID, err)
+	body := CommentBody(rec)
+	if err := c.f.AddComment(ctx, c.number, body); err != nil {
+		return fmt.Errorf("comment on #%d for %s: %w", c.number, rec.ID, err)
 	}
+	c.bodies = append(c.bodies, body)
 	return nil
 }
 
