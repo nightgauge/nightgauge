@@ -842,6 +842,8 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			}
 		}
 	}
+	// Keyed by issue, not original: originals combined into one issue share it.
+	comments := map[int]*issueComments{}
 	for idx := range res.Items {
 		o, ok := batchDup[idx]
 		if !ok {
@@ -855,8 +857,13 @@ func materialize(ctx context.Context, capture *discoveredwork.Capture, gate fili
 			it.Outcome = OutcomeRefused
 			continue
 		}
+		c := comments[orig.IssueNumber]
+		if c == nil {
+			c = &issueComments{f: f, number: orig.IssueNumber}
+			comments[orig.IssueNumber] = c
+		}
 		// Decided only once the comment is written, as settle does.
-		if err := commentOnce(ctx, f, orig.IssueNumber, recs[idx]); err != nil {
+		if err := c.addOnce(ctx, recs[idx]); err != nil {
 			it.Detail = err.Error()
 			return res, err
 		}
@@ -1101,7 +1108,7 @@ func commentOnce(ctx context.Context, f Filer, number int, rec discoveredwork.Re
 }
 
 // issueComments is issue number's comment bodies, read on first use and kept
-// for several records settled together (#4468). It is not for keeping longer:
+// for several records settled together (#4468, #4475). It is not for keeping longer:
 // a stale list could miss a marker and post a second comment.
 type issueComments struct {
 	f      Filer
