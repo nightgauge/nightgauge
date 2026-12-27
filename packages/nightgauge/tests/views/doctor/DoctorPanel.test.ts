@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type {
+  DoctorApplyRemedyResult,
   DoctorFinding,
   DoctorProgressEvent,
   DoctorRunResult,
@@ -199,6 +200,7 @@ function fakeIpc(result: DoctorRunResult) {
 type Html = typeof import("../../../src/views/doctor/DoctorHtml");
 let html: Html;
 let DoctorPanel: typeof import("../../../src/views/doctor/DoctorPanel").DoctorPanel;
+let describeOutcome: typeof import("../../../src/views/doctor/DoctorPanel").describeOutcome;
 let DoctorService: typeof import("../../../src/views/doctor/DoctorService").DoctorService;
 
 beforeEach(async () => {
@@ -210,7 +212,7 @@ beforeEach(async () => {
   showWarningMessageMock.mockReset();
   openExternalMock.mockClear();
   html = await import("../../../src/views/doctor/DoctorHtml");
-  ({ DoctorPanel } = await import("../../../src/views/doctor/DoctorPanel"));
+  ({ DoctorPanel, describeOutcome } = await import("../../../src/views/doctor/DoctorPanel"));
   ({ DoctorService } = await import("../../../src/views/doctor/DoctorService"));
 });
 
@@ -466,6 +468,66 @@ describe("DoctorHtml", () => {
   });
 });
 
+describe("describeOutcome", () => {
+  const FIXED = "Fixed. Verified: the survival_backlog check no longer reports it.";
+  const STILL = "Still present after the fix. The new evidence is under Details.";
+  const describeResult = (over: Partial<DoctorApplyRemedyResult>) =>
+    describeOutcome(
+      { outcome: "", action: "applied", preview: "", ...over },
+      finding("info", { check: "survival_backlog" })
+    );
+
+  // An error may itself hold the "; " separator, a newline or the marker.
+  const ERROR = "2 records failed; acme/app#7: observe: HTTP 502\nacme/app#9: apply reported: gone";
+
+  it.each([
+    ["fixed", "resolved", FIXED, "verified: survival_backlog no longer reports it"],
+    ["still-present", "present", STILL, "survival_backlog still reports it after apply"],
+  ] as const)(
+    "%s shows the apply error, and only when there is one",
+    (outcome, state, text, ok) => {
+      expect(describeResult({ outcome, detail: `${ok}; apply reported: ${ERROR}` })).toEqual({
+        state,
+        text: `${text} The fix also reported an error: ${ERROR}`,
+      });
+      expect(describeResult({ outcome, detail: `${ok}; apply reported: boom\n` }).text).toBe(
+        `${text} The fix also reported an error: boom`
+      );
+      for (const detail of [undefined, "", ok, `${ok}; apply reported: \n`]) {
+        expect(describeResult({ outcome, detail })).toEqual({ state, text });
+      }
+    }
+  );
+
+  it("leaves every other outcome's text unchanged", () => {
+    const detail = "why; apply reported: boom";
+    expect(describeResult({ outcome: "blocked", detail })).toEqual({
+      state: "failed",
+      text: `Blocked: ${detail}. Nothing was changed.`,
+    });
+    expect(describeResult({ outcome: "conflict", detail })).toEqual({
+      state: "failed",
+      text: `Conflict: ${detail}. Nothing was overwritten.`,
+    });
+    expect(describeResult({ outcome: "skipped", detail })).toEqual({
+      state: "idle",
+      text: `Skipped: ${detail}.`,
+    });
+    expect(describeResult({ outcome: "stale", detail })).toEqual({
+      state: "resolved",
+      text: "No longer in the current scan. Run the doctor again to refresh the page.",
+    });
+    expect(describeResult({ detail })).toEqual({
+      state: "idle",
+      text: `Not applied: ${detail}.`,
+    });
+    expect(describeResult({ action: "awaiting-consent", detail })).toEqual({
+      state: "idle",
+      text: "Not applied: this fix needs your confirmation.",
+    });
+  });
+});
+
 describe("DoctorPanel", () => {
   it("runs doctor.run with the resolved adapters and renders progress while it runs", async () => {
     const { panel, ipc } = await openPanel();
@@ -503,6 +565,26 @@ describe("DoctorPanel", () => {
       expect.objectContaining({
         type: "outcome",
         state: "present",
+        evidence: [["path", "/tmp/new"]],
+      })
+    );
+  });
+
+  it("shows the apply error and the new evidence of a still-present outcome together", async () => {
+    const { panel, ipc } = await openPanel();
+    ipc.doctorApplyRemedy.mockResolvedValueOnce({
+      outcome: "still-present",
+      action: "applied",
+      preview: "",
+      detail: "complexity_model still reports it after apply; apply reported: disk full",
+      evidence: { path: "/tmp/new" },
+    } as never);
+    await messageHandler!({ type: "fix", fingerprint: FP.warning, remedyId: "init" });
+    expect(panel.webview.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "outcome",
+        state: "present",
+        text: expect.stringContaining("disk full"),
         evidence: [["path", "/tmp/new"]],
       })
     );

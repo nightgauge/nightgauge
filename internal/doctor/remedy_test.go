@@ -132,6 +132,45 @@ func TestRemedyEngine_ApplySuccessIsNotTrusted(t *testing.T) {
 	}
 }
 
+// TestRemedyEngine_ApplyErrorIsReportedBesideTheVerdict: an ordinary Apply error
+// does not decide the outcome, but the detail names it. The doctor panel reads
+// the "apply reported: " marker (APPLY_ERROR_MARKER in DoctorPanel.ts), so
+// changing that wording here hides the error on its cards (#4479).
+func TestRemedyEngine_ApplyErrorIsReportedBesideTheVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		repairs bool
+		want    Outcome
+	}{
+		{"fixed", true, OutcomeFixed},
+		{"still-present", false, OutcomeStillPresent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &fakeWorld{}
+			w.present.Store(true)
+			w.repairs.Store(tc.repairs)
+			fx := fakeFixer(t, w, RemedyAuto, "fake.repair", func(r *VerbRegistry) {
+				verb := fakeVerb(w)
+				apply := verb.ApplyFunc
+				verb.ApplyFunc = func(ctx context.Context, f Finding) error {
+					return errors.Join(apply(ctx, f), errors.New("object-2 could not be read"))
+				}
+				if err := r.Register("fake.repair", verb); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			r := onlyResult(t, fx.Run(context.Background(), FixOptions{}))
+			if r.Outcome != tc.want {
+				t.Fatalf("outcome = %s (%s), want %s", r.Outcome, r.Detail, tc.want)
+			}
+			if !strings.HasSuffix(r.Detail, "; apply reported: object-2 could not be read") {
+				t.Errorf("detail does not name the apply error: %q", r.Detail)
+			}
+		})
+	}
+}
+
 // TestRemedyEngine_PreconditionChangedAfterScanIsBlocked: the world changes
 // between the scan and apply; the remedy is blocked and Apply never runs.
 func TestRemedyEngine_PreconditionChangedAfterScanIsBlocked(t *testing.T) {

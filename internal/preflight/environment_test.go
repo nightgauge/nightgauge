@@ -110,20 +110,28 @@ func TestEnvironment_StdoutCapped(t *testing.T) {
 func TestEnvironment_TimeoutReapsProcessGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	c := envCheck("slow", "sh", "-c", "sleep 30 & echo $! > "+pidFile+"; wait")
-	c.Timeout = config.YAMLDuration(300 * time.Millisecond)
-	start := time.Now()
-	r := RunEnvironmentChecks(context.Background(), []config.EnvironmentCheck{c}, t.TempDir()).Checks[0]
-	if r.Reason != EnvReasonTimeout {
-		t.Fatalf("got %+v", r)
+	// On a loaded machine a short timeout can kill sh before it records its
+	// child, which leaves nothing to assert on: retry with a longer one.
+	pid := 0
+	for timeout := 300 * time.Millisecond; pid == 0; timeout *= 2 {
+		if timeout > 20*time.Second {
+			t.Fatal("child pid not recorded within any timeout")
+		}
+		c.Timeout = config.YAMLDuration(timeout)
+		start := time.Now()
+		r := RunEnvironmentChecks(context.Background(), []config.EnvironmentCheck{c}, t.TempDir()).Checks[0]
+		if r.Reason != EnvReasonTimeout {
+			t.Fatalf("got %+v", r)
+		}
+		if elapsed := time.Since(start); elapsed > timeout+10*time.Second {
+			t.Fatalf("took %s — timeout of %s not enforced", elapsed, timeout)
+		}
+		raw, err := os.ReadFile(pidFile)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
 	}
-	if time.Since(start) > 10*time.Second {
-		t.Fatalf("took %s — timeout not enforced", time.Since(start))
-	}
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("child pid not recorded: %v", err)
-	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
 	deadline := time.Now().Add(2 * time.Second)
 	for syscall.Kill(pid, 0) == nil {
 		if time.Now().After(deadline) {

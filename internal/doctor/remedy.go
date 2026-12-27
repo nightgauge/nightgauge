@@ -438,6 +438,8 @@ func (fx *Fixer) apply(ctx context.Context, f Finding, rem Remedy, verb RemedyVe
 		res.Detail = fmt.Sprintf("verified: %s no longer reports it", verify)
 	}
 	if applyErr != nil {
+		// The doctor panel finds this error by its "apply reported: " marker
+		// (APPLY_ERROR_MARKER in DoctorPanel.ts); change both together (#4479).
 		res.Detail += "; apply reported: " + applyErr.Error()
 	}
 	res.Detail = redact(res.Detail)

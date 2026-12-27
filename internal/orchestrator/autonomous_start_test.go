@@ -17,6 +17,20 @@ import (
 // shard load the loop's exit can take seconds, so the bound is generous (#3864).
 const stopJoinTimeout = 30 * time.Second
 
+// joinLoop waits for the loop in short slices that add up to stopJoinTimeout.
+// A machine short of memory can suspend the whole test process for longer than
+// one timer, which then expires before the loop has had a chance to run; in
+// slices, a suspension of any length uses up only one of them.
+func joinLoop(as *AutonomousScheduler) bool {
+	const slices = 60
+	for range slices {
+		if as.WaitStopped(stopJoinTimeout / slices) {
+			return true
+		}
+	}
+	return false
+}
+
 func newStartTestScheduler(t *testing.T) (*AutonomousScheduler, string) {
 	t.Helper()
 	root := layouttest.Repo(t)
@@ -27,7 +41,7 @@ func newStartTestScheduler(t *testing.T) (*AutonomousScheduler, string) {
 	as := NewAutonomousScheduler(sched, nil, nil, nil, cfg, root)
 	t.Cleanup(func() {
 		as.Stop()
-		if !as.WaitStopped(stopJoinTimeout) {
+		if !joinLoop(as) {
 			t.Errorf("loop still running at cleanup")
 		}
 		deadline := time.Now().Add(stopJoinTimeout)
@@ -60,8 +74,8 @@ func TestStartThenStopIsJoinedByWaitStopped(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	as.Stop()
-	if !as.WaitStopped(stopJoinTimeout) {
-		t.Fatal("WaitStopped timed out after Stop")
+	if !joinLoop(as) {
+		t.Fatal("the loop did not stop after Stop")
 	}
 	if as.IsRunning() {
 		t.Fatal("IsRunning() true after WaitStopped")
