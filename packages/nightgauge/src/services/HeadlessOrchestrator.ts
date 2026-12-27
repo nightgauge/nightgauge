@@ -9241,6 +9241,9 @@ export class HeadlessOrchestrator implements vscode.Disposable {
    * proceed): `blockedTerminalState` is set so the run books `blocked`, and
    * (when the remainder was read) an Action Center card offers close /
    * re-plan / leave. A failed read also refuses, without a card.
+   *
+   * The blocker carries the `[partial-delivery]` marker itself, so the run error
+   * and the slot's `BLOCKED — PR unmerged: <blocker>` text both classify (#4471).
    */
   private async refuseCloseOverPartialDelivery(issueNumber: number): Promise<string | null> {
     const remainder = await this.assessPartialDeliveryRemainder(issueNumber);
@@ -9264,13 +9267,13 @@ export class HeadlessOrchestrator implements vscode.Disposable {
     }
     this.blockedTerminalState = remainder.readFailed
       ? {
-          blocker: "partial-delivery: remainder check could not run",
+          blocker: "[partial-delivery] partial-delivery: remainder check could not run",
           remediation:
             `Run \`nightgauge issue partial-delivery ${issueNumber} --json\` ` +
             "and close or re-plan the issue by hand.",
         }
       : {
-          blocker: `partial-delivery: PR #${remainder.pr} left criteria unmet`,
+          blocker: `[partial-delivery] partial-delivery: PR #${remainder.pr} left criteria unmet`,
           remediation:
             "Close the issue if planning's evidence meets the remaining criteria, " +
             "or re-plan with them as focus_acs.",
@@ -15095,7 +15098,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
               // other blocked forks do; feature-dev never runs on the empty
               // verify-and-close plan, and the issue is not closed.
               failedStage = stage;
-              error = new Error(`[partial-delivery] ${partialDeliveryBlocker}`);
+              error = new Error(partialDeliveryBlocker);
               break;
             } else {
               // Run lightweight close path (best-effort)

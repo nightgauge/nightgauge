@@ -82,7 +82,10 @@ describe("refuseCloseOverPartialDelivery (#3089)", () => {
       "--json",
     ]);
     expect(raised).toEqual([{ producer: "partial-delivery-close-refused", issueNumber: 3084 }]);
-    expect(o.blockedTerminalState?.blocker).toContain("PR #3085");
+    // The marker must be in the blocker: the slot error is built from it (#4471).
+    expect(o.blockedTerminalState?.blocker).toBe(
+      "[partial-delivery] partial-delivery: PR #3085 left criteria unmet"
+    );
     expect(o.blockedTerminalState?.prNumber).toBe(3085);
   });
 
@@ -117,7 +120,9 @@ describe("refuseCloseOverPartialDelivery (#3089)", () => {
     const { o, raised, logger } = makeOrchestrator();
     expect(await o.refuseCloseOverPartialDelivery(3084)).toBeTruthy();
     expect(raised).toEqual([]);
-    expect(o.blockedTerminalState?.blocker).toContain("could not run");
+    expect(o.blockedTerminalState?.blocker).toBe(
+      "[partial-delivery] partial-delivery: remainder check could not run"
+    );
     expect(logger.warn).toHaveBeenCalled();
   });
 

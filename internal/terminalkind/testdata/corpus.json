@@ -2368,6 +2368,24 @@
       "rationale": "The second text behind the marker. The run is refused at the same point rather than close the issue over a possible partial delivery; no subagent crashed."
     },
     {
+      "id": "partial-delivery-blocked-slot",
+      "input": "BLOCKED — PR #3980 unmerged: [partial-delivery] partial-delivery: PR #3980 left criteria unmet. Remediation: Close the issue if planning's evidence meets the remaining criteria, or re-plan with them as focus_acs.",
+      "expected": "not_pipeline_actionable",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "ConcurrentPipelineManager.ts blocked slot error (#4471)",
+      "rationale": "The text Go receives when the stop comes from an extension slot. Without the marker in the blocker it matched no rule and was charged as a failed attempt."
+    },
+    {
+      "id": "partial-delivery-blocked-slot-check-unavailable",
+      "input": "BLOCKED — PR unmerged: [partial-delivery] partial-delivery: remainder check could not run. Remediation: Run `nightgauge issue partial-delivery 42 --json` and close or re-plan the issue by hand.",
+      "expected": "not_pipeline_actionable",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "ConcurrentPipelineManager.ts blocked slot error (#4471)",
+      "rationale": "The slot form of the failed remainder check, which has no PR number."
+    },
+    {
       "id": "auto-fix-exhausted-ci-wait-timeout",
       "input": "pr-merge failed: auto-fix-exhausted: ci-wait-timeout (required checks: build, lint) (after 1 of 3 fix attempts)",
       "expected": "pr_merge_unmerged",
