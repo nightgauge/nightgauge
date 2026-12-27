@@ -24,6 +24,10 @@ and this project adheres to
 
 ### Fixed
 
+- A run that stops on an open partial delivery, on an already closed issue, or on a PR
+  whose checks did not finish or whose merge state stayed blocked after a fix is no
+  longer recorded as a subagent crash, so it does not halt the repository or use up the
+  issue's attempts (#4471).
 - Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
   longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
   (#4325).

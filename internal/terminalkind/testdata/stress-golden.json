@@ -41,6 +41,51 @@
       "signal": ""
     },
     {
+      "input": "[pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[PRE-MERGE-CONFLICT]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "AUTO-FIX-EXHAUSTED: CI-WAIT-TIMEOUT",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: dirty-merge-state",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: auto-fix-exhausted: dirty-merge-state",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "AUTO-FIX-EXHAUSTED: DIRTY-MERGE-STATE",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -1341,6 +1386,21 @@
       "signal": ""
     },
     {
+      "input": "pr-merge refused: issue-closed",
+      "kind": "issue_closed",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: pr-merge refused: issue-closed",
+      "kind": "issue_closed",
+      "signal": ""
+    },
+    {
+      "input": "PR-MERGE REFUSED: ISSUE-CLOSED",
+      "kind": "issue_closed",
+      "signal": ""
+    },
+    {
       "input": "[blocked-dependency]",
       "kind": "blocked_dependency",
       "signal": ""
@@ -1697,6 +1757,21 @@
     },
     {
       "input": "NOT_PIPELINE_ACTIONABLE",
+      "kind": "not_pipeline_actionable",
+      "signal": ""
+    },
+    {
+      "input": "[partial-delivery]",
+      "kind": "not_pipeline_actionable",
+      "signal": ""
+    },
+    {
+      "input": "exit 1: [partial-delivery]",
+      "kind": "not_pipeline_actionable",
+      "signal": ""
+    },
+    {
+      "input": "[PARTIAL-DELIVERY]",
       "kind": "not_pipeline_actionable",
       "signal": ""
     },
@@ -3201,6 +3276,16 @@
       "signal": ""
     },
     {
+      "input": "[bin-tamper] | [pre-merge-conflict]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[bin-tamper] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
       "input": "[bin-tamper] | attention required! cloudflare",
       "kind": "bin_tamper",
       "signal": ""
@@ -3536,8 +3621,708 @@
       "signal": ""
     },
     {
+      "input": "[pre-merge-conflict] | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | attention required! cloudflare",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [host-slept]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [commit-contract-halt]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | merge-queue-enqueue-exhausted",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | merge-queue-infra-exhausted",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | merge-queue-base-failure",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | stage_budget_exceeded:",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | network unavailable: extended github connectivity loss",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | adapter_incompatible",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [opencode-provider-failure] adapter_provider_error",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [model-stream-stalled]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | stream idle timeout",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | overloaded",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | socket connection was closed",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [provider-billing]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [harness-permission-check-unavailable]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [rate-limit-quota-exhausted]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [adapter-auth-failed]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [environment-halt]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [gate-plugin-missing]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | ai_apicallerror context_length_exceeded",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | not_found_error model",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | pipeline-start-failure issue-closed",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [blocked-dependency]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | architecture approval required",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | github-quota-low",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | github-network-outage",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | secondary rate limit",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [pr-merge-unmerged",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [stage:worktree-containment]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [not-pipeline-actionable]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [dev-produced-no-changes]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [dev-worktree-unchanged]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [dev-handoff-missing]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [dev-step-cap-reached]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [dev-step-progress-unproven]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [push-auth-failed]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | premature turn end",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | worktree_uncommitted",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | budget_ceiling_hit",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [runaway-progress-exceeded]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [runaway-ceiling-exceeded]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [cost-cap-exceeded]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | stage-no-output-timeout",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [stage-cap-killed]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [stall-killed]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | pipeline_budget_exceeded",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | schema validation",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [no-changes-produced]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [needs-decomposition]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [review-cap-reached]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [validation-failed]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [validation-inconclusive]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [branch-forked]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [commit-orphaned]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [adapter-permission-rejected]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [permission-denied]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | stage_context_unreadable",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | dev_build_verification_missing",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | dev_build_verification_failed",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | [dev-context-stale]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | dev_tests_failed",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | pr_merge_lookup_failed",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pre-merge-conflict] | subagent crash",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [bin-tamper]",
+      "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | attention required! cloudflare",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [host-slept]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [merge-conflict]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [commit-contract-halt]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | merge-queue-enqueue-exhausted",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | merge-queue-infra-exhausted",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | merge-queue-base-failure",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | stage_budget_exceeded:",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | network unavailable: extended github connectivity loss",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | adapter_incompatible",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [opencode-provider-failure] adapter_provider_no_route",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [opencode-provider-failure] adapter_provider_transport",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [opencode-provider-failure] adapter_provider_error",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [model-stream-stalled]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | stream idle timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | overloaded",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | socket connection was closed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [provider-billing]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [harness-permission-check-unavailable]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [rate-limit-quota-exhausted]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [adapter-auth-failed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [environment-halt]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [gate-plugin-missing]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | ai_apicallerror context_length_exceeded",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | not_found_error model",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | pipeline-start-failure issue-closed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [blocked-dependency]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | architecture approval required",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | github-quota-low",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | github-network-outage",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | secondary rate limit",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [pr-merge-unmerged",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [stage:worktree-containment]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [not-pipeline-actionable]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [dev-produced-no-changes]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [dev-worktree-unchanged]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [dev-handoff-missing]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [dev-step-cap-reached]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [dev-step-progress-unproven]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [push-auth-failed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | premature turn end",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | worktree_uncommitted",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | budget_ceiling_hit",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [runaway-progress-exceeded]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [runaway-ceiling-exceeded]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [cost-cap-exceeded]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | stage-no-output-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [stage-cap-killed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [stall-killed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | pipeline_budget_exceeded",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | schema validation",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [no-changes-produced]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [needs-decomposition]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [review-cap-reached]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [validation-failed]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [validation-inconclusive]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [branch-forked]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [commit-orphaned]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [adapter-permission-rejected]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [permission-denied]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | stage_context_unreadable",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | dev_build_verification_missing",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | dev_build_verification_failed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | [dev-context-stale]",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | dev_tests_failed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | pr_merge_lookup_failed",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
+      "input": "auto-fix-exhausted: ci-wait-timeout | subagent crash",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "attention required! cloudflare | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "attention required! cloudflare | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "attention required! cloudflare | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -3876,6 +4661,16 @@
       "signal": ""
     },
     {
+      "input": "[host-slept] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[host-slept] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[host-slept] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -4208,6 +5003,16 @@
     {
       "input": "[merge-conflict] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[merge-conflict] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -4546,6 +5351,16 @@
       "signal": ""
     },
     {
+      "input": "[commit-contract-halt] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[commit-contract-halt] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[commit-contract-halt] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -4878,6 +5693,16 @@
     {
       "input": "merge-queue-enqueue-exhausted | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-enqueue-exhausted | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -5216,6 +6041,16 @@
       "signal": ""
     },
     {
+      "input": "merge-queue-infra-exhausted | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-infra-exhausted | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "merge-queue-infra-exhausted | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -5548,6 +6383,16 @@
     {
       "input": "merge-queue-base-failure | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "merge-queue-base-failure | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -5886,6 +6731,16 @@
       "signal": ""
     },
     {
+      "input": "stage_budget_exceeded: | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "stage_budget_exceeded: | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "stage_budget_exceeded: | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -6218,6 +7073,16 @@
     {
       "input": "network unavailable: extended github connectivity loss | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "network unavailable: extended github connectivity loss | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "network unavailable: extended github connectivity loss | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -6556,6 +7421,16 @@
       "signal": ""
     },
     {
+      "input": "adapter_incompatible | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "adapter_incompatible | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "adapter_incompatible | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -6888,6 +7763,16 @@
     {
       "input": "[opencode-provider-failure] adapter_provider_no_route | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_no_route | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -7226,6 +8111,16 @@
       "signal": ""
     },
     {
+      "input": "[opencode-provider-failure] adapter_provider_transport | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_transport | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[opencode-provider-failure] adapter_provider_transport | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -7558,6 +8453,16 @@
     {
       "input": "[opencode-provider-failure] adapter_provider_error | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_error | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[opencode-provider-failure] adapter_provider_error | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -7896,6 +8801,16 @@
       "signal": ""
     },
     {
+      "input": "[model-stream-stalled] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[model-stream-stalled] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[model-stream-stalled] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -8228,6 +9143,16 @@
     {
       "input": "stream idle timeout | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "stream idle timeout | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "stream idle timeout | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -8566,6 +9491,16 @@
       "signal": ""
     },
     {
+      "input": "overloaded | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "overloaded | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "overloaded | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -8898,6 +9833,16 @@
     {
       "input": "socket connection was closed | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "socket connection was closed | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "socket connection was closed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -9236,6 +10181,16 @@
       "signal": ""
     },
     {
+      "input": "[provider-billing] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[provider-billing] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[provider-billing] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -9568,6 +10523,16 @@
     {
       "input": "[harness-permission-check-unavailable] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[harness-permission-check-unavailable] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -9906,6 +10871,16 @@
       "signal": ""
     },
     {
+      "input": "[rate-limit-quota-exhausted] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[rate-limit-quota-exhausted] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[rate-limit-quota-exhausted] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -10238,6 +11213,16 @@
     {
       "input": "[adapter-auth-failed] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-auth-failed] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-auth-failed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -10576,6 +11561,16 @@
       "signal": ""
     },
     {
+      "input": "[environment-halt] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[environment-halt] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[environment-halt] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -10908,6 +11903,16 @@
     {
       "input": "[gate-plugin-missing] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[gate-plugin-missing] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[gate-plugin-missing] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -11246,6 +12251,16 @@
       "signal": ""
     },
     {
+      "input": "ai_apicallerror context_length_exceeded | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "ai_apicallerror context_length_exceeded | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "ai_apicallerror context_length_exceeded | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -11578,6 +12593,16 @@
     {
       "input": "not_found_error model | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "not_found_error model | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "not_found_error model | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -11916,6 +12941,16 @@
       "signal": ""
     },
     {
+      "input": "pipeline-start-failure issue-closed | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "pipeline-start-failure issue-closed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "pipeline-start-failure issue-closed | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -12248,6 +13283,16 @@
     {
       "input": "[blocked-dependency] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[blocked-dependency] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[blocked-dependency] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -12586,6 +13631,16 @@
       "signal": ""
     },
     {
+      "input": "architecture approval required | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "architecture approval required | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "architecture approval required | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -12918,6 +13973,16 @@
     {
       "input": "github-quota-low | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "github-quota-low | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "github-quota-low | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -13256,6 +14321,16 @@
       "signal": ""
     },
     {
+      "input": "github-network-outage | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "github-network-outage | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "github-network-outage | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -13588,6 +14663,16 @@
     {
       "input": "secondary rate limit | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "secondary rate limit | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "secondary rate limit | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -13926,6 +15011,16 @@
       "signal": ""
     },
     {
+      "input": "[pr-merge-unmerged | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[pr-merge-unmerged | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[pr-merge-unmerged | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -14258,6 +15353,16 @@
     {
       "input": "[stage:worktree-containment] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[stage:worktree-containment] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[stage:worktree-containment] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -14596,6 +15701,16 @@
       "signal": ""
     },
     {
+      "input": "[not-pipeline-actionable] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[not-pipeline-actionable] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[not-pipeline-actionable] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -14928,6 +16043,16 @@
     {
       "input": "[dev-produced-no-changes] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[dev-produced-no-changes] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-produced-no-changes] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -15266,6 +16391,16 @@
       "signal": ""
     },
     {
+      "input": "[dev-worktree-unchanged] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-worktree-unchanged] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[dev-worktree-unchanged] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -15598,6 +16733,16 @@
     {
       "input": "[dev-handoff-missing] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[dev-handoff-missing] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-handoff-missing] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -15936,6 +17081,16 @@
       "signal": ""
     },
     {
+      "input": "[dev-step-cap-reached] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-cap-reached] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[dev-step-cap-reached] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -16268,6 +17423,16 @@
     {
       "input": "[dev-step-progress-unproven] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-progress-unproven] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-step-progress-unproven] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -16606,6 +17771,16 @@
       "signal": ""
     },
     {
+      "input": "[push-auth-failed] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[push-auth-failed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[push-auth-failed] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -16938,6 +18113,16 @@
     {
       "input": "premature turn end | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "premature turn end | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "premature turn end | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -17276,6 +18461,16 @@
       "signal": ""
     },
     {
+      "input": "worktree_uncommitted | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "worktree_uncommitted | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "worktree_uncommitted | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -17608,6 +18803,16 @@
     {
       "input": "budget_ceiling_hit | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "budget_ceiling_hit | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "budget_ceiling_hit | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -17946,6 +19151,16 @@
       "signal": ""
     },
     {
+      "input": "[runaway-progress-exceeded] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[runaway-progress-exceeded] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[runaway-progress-exceeded] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -18278,6 +19493,16 @@
     {
       "input": "[runaway-ceiling-exceeded] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[runaway-ceiling-exceeded] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[runaway-ceiling-exceeded] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -18616,6 +19841,16 @@
       "signal": ""
     },
     {
+      "input": "[cost-cap-exceeded] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[cost-cap-exceeded] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[cost-cap-exceeded] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -18948,6 +20183,16 @@
     {
       "input": "stage-no-output-timeout | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "stage-no-output-timeout | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "stage-no-output-timeout | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -19286,6 +20531,16 @@
       "signal": ""
     },
     {
+      "input": "[stage-cap-killed] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[stage-cap-killed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[stage-cap-killed] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -19618,6 +20873,16 @@
     {
       "input": "[stall-killed] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[stall-killed] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[stall-killed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -19956,6 +21221,16 @@
       "signal": ""
     },
     {
+      "input": "pipeline_budget_exceeded | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "pipeline_budget_exceeded | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "pipeline_budget_exceeded | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -20288,6 +21563,16 @@
     {
       "input": "schema validation | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "schema validation | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "schema validation | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -20626,6 +21911,16 @@
       "signal": ""
     },
     {
+      "input": "[no-changes-produced] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[no-changes-produced] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[no-changes-produced] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -20958,6 +22253,16 @@
     {
       "input": "[needs-decomposition] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[needs-decomposition] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[needs-decomposition] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -21296,6 +22601,16 @@
       "signal": ""
     },
     {
+      "input": "[review-cap-reached] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[review-cap-reached] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[review-cap-reached] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -21628,6 +22943,16 @@
     {
       "input": "[validation-failed] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[validation-failed] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[validation-failed] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -21966,6 +23291,16 @@
       "signal": ""
     },
     {
+      "input": "[validation-inconclusive] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[validation-inconclusive] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[validation-inconclusive] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -22298,6 +23633,16 @@
     {
       "input": "[branch-forked] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[branch-forked] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[branch-forked] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -22636,6 +23981,16 @@
       "signal": ""
     },
     {
+      "input": "[commit-orphaned] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[commit-orphaned] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[commit-orphaned] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -22968,6 +24323,16 @@
     {
       "input": "[adapter-permission-rejected] | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-permission-rejected] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[adapter-permission-rejected] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -23306,6 +24671,16 @@
       "signal": ""
     },
     {
+      "input": "[permission-denied] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[permission-denied] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[permission-denied] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -23638,6 +25013,16 @@
     {
       "input": "stage_context_unreadable | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "stage_context_unreadable | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "stage_context_unreadable | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -23976,6 +25361,16 @@
       "signal": ""
     },
     {
+      "input": "dev_build_verification_missing | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_missing | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "dev_build_verification_missing | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -24308,6 +25703,16 @@
     {
       "input": "dev_build_verification_failed | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_failed | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "dev_build_verification_failed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -24646,6 +26051,16 @@
       "signal": ""
     },
     {
+      "input": "[dev-context-stale] | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "[dev-context-stale] | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "[dev-context-stale] | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -24978,6 +26393,16 @@
     {
       "input": "dev_tests_failed | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "dev_tests_failed | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "dev_tests_failed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {
@@ -25316,6 +26741,16 @@
       "signal": ""
     },
     {
+      "input": "pr_merge_lookup_failed | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "pr_merge_lookup_failed | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
+      "signal": ""
+    },
+    {
       "input": "pr_merge_lookup_failed | attention required! cloudflare",
       "kind": "api_overloaded",
       "signal": "api_overloaded"
@@ -25648,6 +27083,16 @@
     {
       "input": "subagent crash | [bin-tamper]",
       "kind": "bin_tamper",
+      "signal": ""
+    },
+    {
+      "input": "subagent crash | [pre-merge-conflict]",
+      "kind": "merge_conflict",
+      "signal": ""
+    },
+    {
+      "input": "subagent crash | auto-fix-exhausted: ci-wait-timeout",
+      "kind": "pr_merge_unmerged",
       "signal": ""
     },
     {

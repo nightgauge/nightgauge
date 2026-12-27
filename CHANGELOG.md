@@ -79,6 +79,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Partial-delivery and pr-merge stops are no longer recorded as `subagent_crash`.**
+  That kind counts against the issue's attempt limit and halts its repository, though
+  nothing had crashed. A `[partial-delivery]` stop is now `not_pipeline_actionable`;
+  `auto-fix-exhausted` with `ci-wait-timeout` or `dirty-merge-state` is
+  `pr_merge_unmerged`; a pr-merge refused because the issue is closed is `issue_closed`;
+  and `[pre-merge-conflict]` is `merge_conflict`. Check and file names quoted in the text
+  do not change the kind (#4471).
 - **`nightgauge survival sweep` says which record failed and why.** It printed only an
   `errors` count. The output now has an `errorDetails` list with the step, repository, PR,
   merge commit and error text of each failed record, and the autonomous sweep logs the same

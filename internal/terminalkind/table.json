@@ -113,6 +113,23 @@
       "why": "The execution manager found that an OpenCode stage's own copy of the nightgauge binary, the NIGHTGAUGE_BIN it ran its gates and hooks through, changed between the spawn and the reap (#3688, ADR-022 amendment 2026-11-27): its SHA-256, size, mode, device, inode or ctime, or its directory's entries. It discards the stage's output and fails it with `[bin-tamper] bin_tamper: ...`, whatever the stage exited with. FIRST in the ladder: the verdict is the parent's own in-process check, and the rest of the text is whatever a stage that rewrote its own gates chose to print, which can carry any phrase a rule below keys on. Parks: a retry would hand the same issue text and model the same chance, and the event wants an operator's eyes, not a backoff. Not a signal: only the Go manager dispatches opencode."
     },
     {
+      "id": "pre-merge-conflict",
+      "kind": "merge_conflict",
+      "signal": false,
+      "clauses": [["[pre-merge-conflict]"]],
+      "why": "The extension's pre-merge guard found a true conflict against the base branch before pr-merge ran (#4471). Its producer was removed in #4362, so the marker now appears only in older records. Separate from merge-conflict and above api-cloudflare-challenge because the text names the PR and its conflicting files: PR #4035 with a file named cloudflare.ts satisfies that rule's `403` and `cloudflare`."
+    },
+    {
+      "id": "pr-merge-auto-fix-exhausted",
+      "kind": "pr_merge_unmerged",
+      "signal": false,
+      "clauses": [
+        ["auto-fix-exhausted: ci-wait-timeout"],
+        ["auto-fix-exhausted: dirty-merge-state"]
+      ],
+      "why": "pr-merge stopped after at least one fix hand-back and the PR is still open: its checks did not finish, or its merge state stayed unmergeable, such as BLOCKED (#4471). A BEHIND state with this prefix appears only in older records, since #4362 reports it without `auto-fix-exhausted`. The scheduler and HeadlessOrchestrator write `auto-fix-exhausted: <reason>`, and the reason quotes check names, so this sits above every rule a check named `timeout`, `network` or `cloudflare` could match. Only these two reasons are listed: the others, such as failed-ci-checks, keep their own classification."
+    },
+    {
       "id": "api-cloudflare-challenge",
       "kind": "api_overloaded",
       "signal": true,
@@ -350,8 +367,12 @@
       "id": "issue-closed",
       "kind": "issue_closed",
       "signal": false,
-      "clauses": [["pipeline-start-failure", "issue-closed"], ["issue_closed"]],
-      "why": "Issue-closed non-failure (#3661): issue-pickup found the issue already CLOSED before any AI stage ran. Above the generic rules so the `exit` substring in the wrapper text does not bucket it into subagent_crash."
+      "clauses": [
+        ["pipeline-start-failure", "issue-closed"],
+        ["issue_closed"],
+        ["pr-merge refused: issue-closed"]
+      ],
+      "why": "Issue-closed non-failure (#3661): issue-pickup found the issue already CLOSED before any AI stage ran. Above the generic rules so the `exit` substring in the wrapper text does not bucket it into subagent_crash. The deterministic pr-merge runner finds the same state later and writes `deterministic pr-merge refused: issue-closed` (#4471)."
     },
     {
       "id": "blocked-dependency",
@@ -424,8 +445,12 @@
       "id": "not-pipeline-actionable",
       "kind": "not_pipeline_actionable",
       "signal": false,
-      "clauses": [["[not-pipeline-actionable]"], ["not_pipeline_actionable"]],
-      "why": "A stage DECLARED the issue's deliverable is not producible by any pipeline lap (#1241) \u2014 counsel sign-off, an operator-only credential, a human decision. Ordered ahead of dev-produced-no-changes and premature-turn-end because it arrives THROUGH them: a correct refusal leaves an empty workspace, the gate reports its KindNoOp verdict, and the scheduler wraps that into a `premature turn end:` string carrying the `[dev-produced-no-changes]` marker. Both later rules match the same text and both name an AGENT failure \u2014 which is what convicted the honest refusal in the specimen run and halted the repository. Matching first is the point of the marker: the stage's own declaration outranks the gate's inference about an empty tree."
+      "clauses": [
+        ["[not-pipeline-actionable]"],
+        ["not_pipeline_actionable"],
+        ["[partial-delivery]"]
+      ],
+      "why": "A stage DECLARED the issue's deliverable is not producible by any pipeline lap (#1241) \u2014 counsel sign-off, an operator-only credential, a human decision. Ordered ahead of dev-produced-no-changes and premature-turn-end because it arrives THROUGH them: a correct refusal leaves an empty workspace, the gate reports its KindNoOp verdict, and the scheduler wraps that into a `premature turn end:` string carrying the `[dev-produced-no-changes]` marker. Both later rules match the same text and both name an AGENT failure \u2014 which is what convicted the honest refusal in the specimen run and halted the repository. Matching first is the point of the marker: the stage's own declaration outranks the gate's inference about an empty tree. `[partial-delivery]` is the same ending by another route (#4471): planning found the issue already resolved while a recorded partial delivery still has unmet criteria, so another lap has nothing to build. The marker also covers `remainder check could not run`: that run is refused at the same point for the same reason, it may not close the issue over a partial delivery, and no crash happened."
     },
     {
       "id": "dev-produced-no-changes",

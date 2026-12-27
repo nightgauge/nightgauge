@@ -261,7 +261,9 @@ const (
 	// LifetimeIssueFailures (the work product is partially shipped — a PR
 	// exists), but DOES pause autonomous with a detailed reason listing the
 	// PR URL + failing checks so the operator can act without log
-	// archaeology. Issue #3691.
+	// archaeology. Issue #3691. Also set when pr-merge stops after a fix
+	// hand-back with `auto-fix-exhausted: ci-wait-timeout` or
+	// `auto-fix-exhausted: dirty-merge-state` (#4471).
 	TerminalKindPrMergeUnmerged = "pr_merge_unmerged"
 	// TerminalKindMergeConflict is set when conflict recovery could not land a
 	// merge-queue conflict (#2841). Unlike pr_merge_unmerged it halts: the
