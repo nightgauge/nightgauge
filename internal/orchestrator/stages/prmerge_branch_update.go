@@ -69,12 +69,14 @@ func branchUpdateBudgetFrom(ctx context.Context) *branchUpdateBudget {
 }
 
 // SetBranchUpdater wires the forge call that merges the base into a BEHIND PR.
-// Without one a BEHIND PR punts dirty-merge-state.
+// Without one a BEHIND PR punts dirty-merge-state, unless its merge queue
+// accepts it as it is (#4366).
 func (r *DeterministicRunner) SetBranchUpdater(u attention.PullRequestBranchUpdater) {
 	r.branchUpdater = u
 }
 
-// BranchUpdater returns the wired updater, nil when BEHIND is only a punt.
+// BranchUpdater returns the wired updater, nil when the runner cannot
+// update a BEHIND PR.
 func (r *DeterministicRunner) BranchUpdater() attention.PullRequestBranchUpdater {
 	return r.branchUpdater
 }
@@ -83,21 +85,33 @@ func (r *DeterministicRunner) BranchUpdater() attention.PullRequestBranchUpdater
 // PR is BEHIND, merges its base into it through the forge and settles again
 // (#4362). It returns the snapshot for Decide or the punt that ended it. Each
 // update grants one more CI wait; config.ResolvePRMergeTimeout budgets them.
-func (r *DeterministicRunner) settleAndUpdate(ctx context.Context, gh ghClient, workdir, repo string, issueNumber, prNumber int, snap PRViewSnapshot) (PRViewSnapshot, *PRMergeResult) {
+//
+// queueReady reports whether the base's merge queue accepts the BEHIND PR as it
+// is (#4366). The queue tests the PR on top of its base, so an update would only
+// add a CI run: the snapshot is returned with enqueueBehind set and no update
+// is made. That needs neither an updater nor any of the update budget. The
+// caller's queueReady keeps the status it accepted for the enqueue.
+func (r *DeterministicRunner) settleAndUpdate(ctx context.Context, gh ghClient, workdir, repo string, issueNumber, prNumber int, snap PRViewSnapshot, queueReady func(PRViewSnapshot) bool) (_ PRViewSnapshot, enqueueBehind bool, _ *PRMergeResult) {
 	budget := branchUpdateBudgetFrom(ctx)
 	ciWaits := github.MergeSettlePasses
 	for {
 		settled, stop := r.settleMergeState(ctx, gh, prNumber, snap, &ciWaits)
 		if stop != nil {
-			return settled, stop
+			return settled, false, stop
 		}
 		snap = settled
-		if r.branchUpdater == nil || budget == nil || !Decide(snap).UpdateBranch {
-			return snap, nil
+		if !Decide(snap).UpdateBranch {
+			return snap, false, nil
 		}
-		punt := func(reason string) (PRViewSnapshot, *PRMergeResult) {
+		if queueReady(snap) {
+			return snap, true, nil
+		}
+		if r.branchUpdater == nil || budget == nil {
+			return snap, false, nil
+		}
+		punt := func(reason string) (PRViewSnapshot, bool, *PRMergeResult) {
 			logPuntSnapshot(prNumber, reason, snap)
-			return snap, &PRMergeResult{Path: PathPunt, PRNumber: prNumber, PRState: snap.State, Reason: reason}
+			return snap, false, &PRMergeResult{Path: PathPunt, PRNumber: prNumber, PRState: snap.State, Reason: reason}
 		}
 		if budget.used >= github.MaxBranchUpdates {
 			return punt(fmt.Sprintf("%s: still BEHIND after %d branch updates", ReasonBaseKeptMoving, budget.used))

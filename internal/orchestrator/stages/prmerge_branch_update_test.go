@@ -447,17 +447,37 @@ type queueUpdateForge struct {
 	failReread bool
 	ejected    bool // the queue drops the PR without merging it
 	enqueued   github.MergeQueueStatus
+	enqueues   int
+	// statuses are served in order, the last one repeating. A zero HeadOID
+	// reads as the PR's current head. Empty: a status that is never ready.
+	statuses []github.MergeQueueStatus
+	reads    int
+	failRead int // the 1-based status read that fails
+	noQueue  bool
 }
 
 func (q *queueUpdateForge) MergeQueueStatus(context.Context, int) (github.MergeQueueStatus, error) {
 	if q.failReread && len(q.writes) > 0 {
 		return github.MergeQueueStatus{}, errors.New("EOF")
 	}
-	return github.MergeQueueStatus{QueueRequired: true, State: "OPEN", BaseRef: "main", HeadOID: fmt.Sprintf("head-%d", q.head)}, nil
+	q.reads++
+	if q.reads == q.failRead {
+		return github.MergeQueueStatus{}, errors.New("EOF")
+	}
+	var st github.MergeQueueStatus
+	if len(q.statuses) > 0 {
+		st = q.statuses[min(q.reads, len(q.statuses))-1]
+	}
+	st.QueueRequired, st.State, st.BaseRef = !q.noQueue, "OPEN", "main"
+	if st.HeadOID == "" {
+		st.HeadOID = fmt.Sprintf("head-%d", q.head)
+	}
+	return st, nil
 }
 
 func (q *queueUpdateForge) EnqueueAndWait(_ context.Context, st github.MergeQueueStatus, _ github.MergeQueueWaitOptions) (github.MergeQueueStatus, error) {
 	q.enqueued = st
+	q.enqueues++
 	if q.ejected {
 		return github.MergeQueueStatus{State: "OPEN"}, nil
 	}
@@ -475,6 +495,111 @@ func TestRun_QueueStatusIsReReadAfterAnUpdate(t *testing.T) {
 		res, _ := r.Run(context.Background(), 1, "acme/web", t.TempDir())
 		if res.Path != PathMerged || q.enqueued.HeadOID != tc.wantHead {
 			t.Errorf("re-read fails=%v: %q %q, enqueued at %q, want merged at %q", tc.failReread, res.Path, res.Reason, q.enqueued.HeadOID, tc.wantHead)
+		}
+	}
+}
+
+func queueStatusOf(mergeable, checks string) github.MergeQueueStatus {
+	return github.MergeQueueStatus{Mergeable: mergeable, MergeStateStatus: "BEHIND", ChecksState: checks}
+}
+
+// The queue tests a PR on top of its base, so a BEHIND PR it accepts is
+// enqueued as it is; every other BEHIND PR is updated first (#4366).
+func TestRun_BehindOnAMergeQueueBase(t *testing.T) {
+	ready := queueStatusOf("MERGEABLE", "SUCCESS")
+	pending := queueStatusOf("MERGEABLE", "PENDING")
+	unknown := queueStatusOf(github.MergeableUnknown, "SUCCESS")
+	otherHead := ready
+	otherHead.HeadOID = "someone-elses-push"
+	queued := queueStatusOf(github.MergeableUnknown, "PENDING")
+	queued.InQueue = true
+	type statuses = []github.MergeQueueStatus
+	thenClean := [][]PRViewSnapshot{{behindGreen}, {cleanGreen}}
+	stayBehind := [][]PRViewSnapshot{{behindGreen}, {behindGreen}}
+
+	for _, tc := range []struct {
+		name        string
+		heads       [][]PRViewSnapshot
+		statuses    statuses
+		failRead    int
+		noUpdater   bool
+		used        int
+		wantUpdates int
+		wantHead    string
+		wantChecks  string
+		wantInQueue bool
+	}{
+		{name: "ready", heads: thenClean, statuses: statuses{ready}, wantHead: "head-0", wantChecks: "SUCCESS"},
+		{name: "checks finished since the first read", heads: thenClean, statuses: statuses{pending, ready}, wantHead: "head-0", wantChecks: "SUCCESS"},
+		{name: "no updater wired", heads: thenClean, statuses: statuses{ready}, noUpdater: true, wantHead: "head-0", wantChecks: "SUCCESS"},
+		{name: "update budget spent", heads: thenClean, statuses: statuses{ready}, used: github.MaxBranchUpdates, wantHead: "head-0", wantChecks: "SUCCESS"},
+		{name: "queued since the first read", heads: thenClean, statuses: statuses{pending, queued}, wantHead: "head-0", wantChecks: "PENDING", wantInQueue: true},
+		{name: "checks pending", heads: thenClean, statuses: statuses{pending, pending, ready}, wantUpdates: 1, wantHead: "head-1", wantChecks: "SUCCESS"},
+		{name: "mergeability unknown", heads: thenClean, statuses: statuses{unknown, unknown, ready}, wantUpdates: 1, wantHead: "head-1", wantChecks: "SUCCESS"},
+		{name: "status of another head", heads: thenClean, statuses: statuses{ready, otherHead, ready}, wantUpdates: 1, wantHead: "head-1", wantChecks: "SUCCESS"},
+		{name: "re-read fails", heads: thenClean, statuses: statuses{ready}, failRead: 2, wantUpdates: 1, wantHead: "head-1", wantChecks: "SUCCESS"},
+		{name: "behind again and green after an update", heads: stayBehind, statuses: statuses{pending, pending, ready, pending}, wantUpdates: 1, wantHead: "head-1", wantChecks: "SUCCESS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &queueUpdateForge{statuses: tc.statuses, failRead: tc.failRead, updateForge: &updateForge{heads: tc.heads}}
+			r := newUpdateRunner(q.updateForge)
+			r.gh = q
+			if tc.noUpdater {
+				r.SetBranchUpdater(nil)
+			}
+			ctx := WithBranchUpdateBudget(context.Background(), tc.used)
+			res, err := r.Run(ctx, 1, "acme/web", t.TempDir())
+			if err != nil || res.Path != PathMerged || res.Reason != ReasonMergeQueueMerged {
+				t.Fatalf("got %q %q err=%v, want a merge through the queue", res.Path, res.Reason, err)
+			}
+			if len(q.writes) != tc.wantUpdates || res.BranchUpdates != tc.used+tc.wantUpdates {
+				t.Errorf("writes = %v, BranchUpdates = %d, want %d update(s)", q.writes, res.BranchUpdates, tc.wantUpdates)
+			}
+			if q.enqueues != 1 || q.enqueued.HeadOID != tc.wantHead || q.enqueued.ChecksState != tc.wantChecks || q.enqueued.InQueue != tc.wantInQueue {
+				t.Errorf("%d enqueue(s) with %+v, want one at %s with checks %s, in queue %v",
+					q.enqueues, q.enqueued, tc.wantHead, tc.wantChecks, tc.wantInQueue)
+			}
+		})
+	}
+}
+
+// The first status read decides the path of the whole Run. Without a queue
+// there, a later status that would be ready changes nothing (#4366).
+func TestRun_BehindWithoutAMergeQueue_IsUpdatedThenMergedDirectly(t *testing.T) {
+	for name, q := range map[string]*queueUpdateForge{
+		"no queue required": {noQueue: true},
+		"detection failed":  {failRead: 1},
+	} {
+		q.statuses = []github.MergeQueueStatus{queueStatusOf("MERGEABLE", "SUCCESS")}
+		q.updateForge = &updateForge{heads: [][]PRViewSnapshot{{behindGreen}, {cleanGreen}}}
+		r := newUpdateRunner(q.updateForge)
+		r.gh = q
+		res, _ := r.Run(context.Background(), 1, "acme/web", t.TempDir())
+		if got := strings.Join(q.writes, ","); res.Path != PathMerged || got != updateCall+",merge" || q.enqueues != 0 {
+			t.Errorf("%s: got %q %q writes=%q enqueues=%d, want one update, a direct merge and no enqueue", name, res.Path, res.Reason, got, q.enqueues)
+		}
+	}
+}
+
+// Queue readiness knows nothing about reviews, so it must not carry a PR past
+// a blocker other than BEHIND.
+func TestRun_QueueReadyBehindWithAnotherBlocker_IsNotEnqueued(t *testing.T) {
+	review := behindGreen
+	review.ReviewDecision = "REVIEW_REQUIRED"
+	for name, tc := range map[string]struct {
+		snap   PRViewSnapshot
+		reason string
+	}{
+		"failed check":    {openPR("BEHIND", "FAILURE"), ReasonFailedChecks},
+		"review required": {review, ReasonReviewMissing},
+	} {
+		q := &queueUpdateForge{statuses: []github.MergeQueueStatus{queueStatusOf("MERGEABLE", "SUCCESS")},
+			updateForge: &updateForge{heads: [][]PRViewSnapshot{{tc.snap}}}}
+		r := newUpdateRunner(q.updateForge)
+		r.gh = q
+		res, _ := r.Run(context.Background(), 1, "acme/web", t.TempDir())
+		if res.Path != PathPunt || !strings.HasPrefix(res.Reason, tc.reason) || len(q.writes) != 0 || q.enqueues != 0 {
+			t.Errorf("%s: got %q %q writes=%v enqueues=%d, want punt %q and neither", name, res.Path, res.Reason, q.writes, q.enqueues, tc.reason)
 		}
 	}
 }

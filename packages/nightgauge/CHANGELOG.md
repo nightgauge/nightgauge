@@ -74,6 +74,8 @@ and this project adheres to
 - A green pull request that only fell behind its base is now updated and merged
   without a model session, up to three updates per run. When the base keeps
   moving, the stage says that instead of `auto-fix-exhausted` (#4362).
+- On a base with a merge queue, a green pull request that only fell behind is
+  enqueued at once instead of being updated and waiting for CI again (#4366).
 - A pull request that is already behind when `pr-merge` starts is no longer
   rebased onto `main` and force-pushed (#4362).
 - After a run goes back to an earlier stage, the stages it will repeat no longer

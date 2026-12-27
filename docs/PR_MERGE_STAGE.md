@@ -53,7 +53,7 @@ It then evaluates a pure decision function over the typed snapshot:
 | `OPEN`   | `MERGEABLE`   | `BLOCKED` / `UNSTABLE` | all concluded    | approved/none | punt `dirty-merge-state`                                                 |
 | `OPEN`   | `UNKNOWN`     | -                      | -                | -             | **wait for a verdict** → re-evaluate; punt `mergeability-unresolved`     |
 | `OPEN`   | `CONFLICTING` | -                      | -                | -             | punt                                                                     |
-| `OPEN`   | `MERGEABLE`   | `BEHIND`               | none             | approved/none | **update the branch**, wait for CI → re-evaluate (below)                 |
+| `OPEN`   | `MERGEABLE`   | `BEHIND`               | none             | approved/none | **update**, wait for CI → re-evaluate; or enqueue as is (below)          |
 | `OPEN`   | `MERGEABLE`   | `BEHIND`               | any              | -             | punt `failed-ci-checks`; no update                                       |
 | `OPEN`   | `MERGEABLE`   | `BEHIND`               | none             | blocking      | punt `review-not-approved`; no update                                    |
 | `OPEN`   | `MERGEABLE`   | `DIRTY`                | -                | -             | punt                                                                     |
@@ -174,6 +174,15 @@ review not blocking), the runner updates the PR itself, with no model session:
    because GitHub accepts the request and merges later.
 3. It waits for mergeability and CI on the new head, then decides again.
 
+On a base with a merge queue, a `BEHIND` PR that the queue already accepts is
+enqueued as it is, with no update (#4366): the queue tests it on top of its base,
+so an update would only add a CI run. The runner re-reads the queue status and
+applies `github.ClassifyEnqueueReadiness` to it, for the same head commit. The
+update still happens when mergeability or checks are unresolved, the head differs
+or the status cannot be read. A PR found already in the queue is never updated,
+which would eject it; its wait is resumed. A base without a merge queue always
+gets the update.
+
 One stage run updates a PR at most `github.MaxBranchUpdates` (three) times,
 counted across a [fix hand-back](#fix-hand-back-2504) and a recovery re-run. The
 extension starts a new process for each pass, so it reads `branch_updates` from the
@@ -291,9 +300,11 @@ possible: GraphQL `mergePullRequest` is rejected, and `gh pr merge --squash`
 enqueues only through auto-merge, which fails where auto-merge is disabled (as
 on core, #2225). The runner therefore:
 
-1. **Detects** the queue once per run from `PullRequest.isMergeQueueEnabled`
+1. **Detects** the queue at the start of the run from `PullRequest.isMergeQueueEnabled`
    (read with `gh api graphql` from the run's worktree). A failed read keeps
    the direct path, so a repository without a queue behaves exactly as before.
+   The status is read again before a `BEHIND` PR is
+   [updated or enqueued](#branch-update-for-a-behind-pr-4362).
 2. **Enqueues** with the GraphQL `enqueuePullRequest` mutation, after every
    pre-merge gate above has passed. A PR that an earlier attempt already
    enqueued is not re-enqueued; the runner resumes the wait.
@@ -526,8 +537,8 @@ LLM path.
 | `unexpected-error: …`                       | Anything else from `gh`                                                                                                                                            | Punt → LLM                                            |
 | `merge-call-failed: …`                      | Pre-flight passed but `gh pr merge` returned non-zero                                                                                                              | Punt → LLM                                            |
 | `not-mergeable`                             | `mergeable != MERGEABLE`                                                                                                                                           | Punt → LLM                                            |
-| `dirty-merge-state`                         | `mergeStateStatus != CLEAN`; `BEHIND` only when no GitHub client is available to update it                                                                         | Punt → LLM                                            |
-| `base-kept-moving: …`                       | `BEHIND` again after three branch updates in one stage run                                                                                                         | Punt → LLM                                            |
+| `dirty-merge-state`                         | `mergeStateStatus != CLEAN`; `BEHIND` only when no GitHub client can update it and no merge queue accepts it                                                       | Punt → LLM                                            |
+| `base-kept-moving: …`                       | `BEHIND` again after three branch updates in one stage run, and no merge queue accepts it                                                                          | Punt → LLM                                            |
 | `branch-update-failed: …`                   | The forge refused the branch update, or the head never moved                                                                                                       | Punt → LLM                                            |
 | `failed-ci-checks: <name>`                  | At least one `FAILURE` or `ERROR` check                                                                                                                            | Punt → LLM                                            |
 | `review-not-approved: …`                    | `REVIEW_REQUIRED` or `CHANGES_REQUESTED`                                                                                                                           | Punt → LLM                                            |
@@ -1023,19 +1034,21 @@ lands, B's branch is `BEHIND` (or `DIRTY` if they touched the same lines).
 `Decide()` is the safety floor here: it never merges on a non-`CLEAN`
 mergeStateStatus, so a `BEHIND`/`DIRTY` sibling is never merged blindly. The
 runner [updates](#branch-update-for-a-behind-pr-4362) a sibling that is only
-`BEHIND`. When it cannot, or the sibling is `DIRTY`, it punts, and a stage that
-still ends unmerged gets a `KindNoOp` with `dirty-merge-state: BEHIND` / `DIRTY`
-evidence, which triggers recovery.
+`BEHIND`, or enqueues it when its merge queue accepts it. When it can do neither,
+or the sibling is `DIRTY`, it punts, and a stage that still ends unmerged gets a
+`KindNoOp` with `dirty-merge-state: BEHIND` / `DIRTY` evidence, which triggers
+recovery.
 
 The recovery half closes the loop so the stale sibling is not abandoned. The
 `branch-out-of-date` recovery action (see
 [AUTO_TRIAGE.md](AUTO_TRIAGE.md#branch-out-of-date--wave-merge-train-4071))
 merges B's base (the just-merged `main`, or its epic branch) into B and pushes
-without force, **waits for CI to re-pass on the updated head**, then re-runs this same deterministic runner. Because the runner routes
-through `Decide()`, B is only merged once it is genuinely `CLEAN` with green
-checks — recovery is claimed only on `PathMerged`. Net effect: both same-wave
-PRs land (the second updated automatically) and **no PR is ever merged while
-`BEHIND` its base**. When the merge hits a real conflict, the action captures
+without force, **waits for CI to re-pass on the updated head**, then re-runs this
+same deterministic runner. Because the runner routes through `Decide()`, B is only
+merged directly once it is genuinely `CLEAN` with green checks — recovery is
+claimed only on `PathMerged`. Net effect: both same-wave PRs land and **no PR is
+ever merged directly while `BEHIND` its base**; a merge queue tests a `BEHIND` PR
+on top of its base before it lands. When the merge hits a real conflict, the action captures
 the conflict context **before** `git merge --abort` and defers to the
 `conflict-recovery-loop`, which re-dispatches feature-dev on the **same
 (preserved) branch** to resolve it (#4072) — the update path never resolves

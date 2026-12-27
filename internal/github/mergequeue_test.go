@@ -606,12 +606,52 @@ func TestClassifyEnqueueReadiness(t *testing.T) {
 		{"expected", "MERGEABLE", "BLOCKED", "EXPECTED", false, ""},
 		{"no checks yet", "MERGEABLE", "BLOCKED", "", false, ""},
 		{"no checks, clean", "MERGEABLE", "CLEAN", "", true, ""},
+		{"behind, green", "MERGEABLE", "BEHIND", "SUCCESS", true, ""},
+		{"behind, pending", "MERGEABLE", "BEHIND", "PENDING", false, ""},
+		{"behind, no checks", "MERGEABLE", "BEHIND", "", false, ""},
+		{"behind, unknown", "UNKNOWN", "BEHIND", "SUCCESS", false, ""},
+		{"behind, red", "MERGEABLE", "BEHIND", "FAILURE", false, MergeQueueChecksFailed},
 	}
 	for _, tc := range cases {
 		ready, kind := ClassifyEnqueueReadiness(MergeQueueStatus{Mergeable: tc.mergeable, MergeStateStatus: tc.state, ChecksState: tc.checks})
 		if ready != tc.ready || kind != tc.kind {
 			t.Errorf("%s: got %v/%q, want %v/%q", tc.name, ready, kind, tc.ready, tc.kind)
 		}
+	}
+}
+
+// A green BEHIND PR is enqueued on the first status; one with pending checks
+// waits for a green status, here on the head a branch update made (#4366).
+func TestEnqueueAndWait_BehindPR(t *testing.T) {
+	behindPR := func(checks string) map[string]any {
+		n := readiness("MERGEABLE", checks)
+		n["mergeStateStatus"] = "BEHIND"
+		return n
+	}
+	updated := readiness("MERGEABLE", "SUCCESS")
+	updated["headRefOid"] = "head2"
+	for _, tc := range []struct {
+		name      string
+		before    []map[string]any
+		wantReads int
+	}{
+		{"green", []map[string]any{behindPR("SUCCESS")}, 1},
+		{"pending, then updated and green", []map[string]any{behindPR("PENDING"), updated}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			qs := &queueServer{statuses: append(tc.before,
+				prNode("OPEN", true, true, entry("AWAITING_CHECKS", "mg1"), ""),
+				prNode("MERGED", true, false, nil, "landed1"))}
+			svc := newQueuePRService(t, qs)
+			svc.QueueWait.ReadyPollInterval = time.Millisecond
+			sha, err := svc.MergePRWithStrategy(context.Background(), "PR_1", "SQUASH")
+			if err != nil || sha != "landed1" || qs.enqueued != 1 {
+				t.Fatalf("sha=%q enqueued=%d err=%v, want landed1 after one enqueue", sha, qs.enqueued, err)
+			}
+			if qs.readsAtEnqueue != tc.wantReads {
+				t.Errorf("enqueued after %d status reads, want %d", qs.readsAtEnqueue, tc.wantReads)
+			}
+		})
 	}
 }
 

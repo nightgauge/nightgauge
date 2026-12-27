@@ -611,6 +611,9 @@ const enqueueNotReadyMessage = "mergeability check has not yet completed"
 // MergeQueueChecksFailed), or is "" while mergeability or checks are pending.
 // A PR with no checks at all is ready only when GitHub reports it CLEAN: a
 // missing rollup is otherwise read as checks not created yet (#1027).
+//
+// A green PR that is BEHIND is ready: the queue tests it on top of its base.
+// pr-merge relies on this to skip the branch update for such a PR (#4366).
 func ClassifyEnqueueReadiness(st MergeQueueStatus) (ready bool, kind string) {
 	switch st.Mergeable {
 	case MergeableUnknown, "":
