@@ -7502,20 +7502,7 @@ cause the command to exit non-zero.`,
 			// repo that has never enabled autonomous mode. Zero GitHub calls
 			// when nothing is due. Best-effort like the rest of the hook.
 			if workdir != "" {
-				// Same resolution the daemon uses (pipeline.survival.window_days,
-				// nil-Pipeline safe), so a record finalized by hand and one
-				// finalized by the loop agree on when its window elapsed.
-				window := survival.DefaultWindowDays
-				if hookCfg, cfgErr := config.Load(workdir); cfgErr == nil && hookCfg != nil {
-					window = hookCfg.Pipeline.ResolveSurvivalWindowDays()
-				}
-				finRes, finErr := gh.FinalizeDueSurvivalRecords(cmd.Context(), workdir, time.Now(), window)
-				switch {
-				case finErr != nil:
-					fmt.Fprintf(os.Stderr, "Warning: post-merge survival finalize failed: %v\n", finErr)
-				case finRes.Finalized > 0:
-					reportSurvivalFinalized(os.Stdout, os.Stderr, outputJSON, finRes.SweepResult)
-				}
+				finalizeDueSurvival(cmd.Context(), os.Stdout, os.Stderr, workdir, outputJSON)
 			}
 
 			// (#1025) Report a failure in BOTH output modes, and BEFORE the

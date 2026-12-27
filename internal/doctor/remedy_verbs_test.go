@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/flock"
+	gh "github.com/nightgauge/nightgauge/internal/github"
+	"github.com/nightgauge/nightgauge/internal/intelligence/survival"
 	"github.com/nightgauge/nightgauge/internal/layout"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 	"github.com/nightgauge/nightgauge/internal/reclaim"
@@ -346,6 +349,89 @@ func TestComplexityModelRemedyPreview_EndToEnd(t *testing.T) {
 	// Idempotent: the model now exists, so a second pass has nothing to do.
 	if rep := fx.Run(context.Background(), FixOptions{Yes: true}); len(rep.Results) != 0 {
 		t.Errorf("second pass: %d result(s)", len(rep.Results))
+	}
+}
+
+// TestSurvivalApply is #4470: the sweep leaves a failed record pending with a
+// nil error, so the remedy must turn those entries into its own error.
+func TestSurvivalApply(t *testing.T) {
+	const (
+		detailA = "observe owner/repo#1 (aaa): boom"
+		detailB = "finalize owner/repo#2 (bbb): disk full"
+	)
+	errStore := errors.New("store unreadable")
+	details := []string{detailA, detailB}
+
+	tests := []struct {
+		name     string
+		res      survival.SweepResult
+		sweepErr error
+		wantIs   error
+		wantText []string // empty with a nil wantIs: no error expected
+	}{
+		{name: "all finalized", res: survival.SweepResult{Finalized: 2}},
+		{
+			name:     "every record failed",
+			res:      survival.SweepResult{Errors: 2, ErrorDetails: details},
+			wantText: details,
+		},
+		{
+			name:     "some finalized, some failed",
+			res:      survival.SweepResult{Finalized: 1, Errors: 2, ErrorDetails: details},
+			wantText: details,
+		},
+		{name: "sweep error", sweepErr: errStore, wantIs: errStore},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			gotRoot := ""
+			fake := func(_ context.Context, r string, _ time.Time, _ int) (gh.FinalizeResult, error) {
+				gotRoot = r
+				return gh.FinalizeResult{SweepResult: tt.res}, tt.sweepErr
+			}
+			v := &verbs{env: &Env{Cwd: root}, deps: verbDeps{survivalSweep: fake}}
+			err := v.survivalApply(context.Background(), Finding{})
+			if gotRoot != root {
+				t.Errorf("swept root = %q, want %q", gotRoot, root)
+			}
+			if tt.wantIs == nil && len(tt.wantText) == 0 {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("err = nil, want an error")
+			}
+			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
+				t.Errorf("err = %v, want it to wrap %v", err, tt.wantIs)
+			}
+			for _, want := range tt.wantText {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestSurvivalVerbUsesTheRealSweep applies the registered verb with no injected
+// sweep. The malformed repo is rejected before any GitHub call.
+func TestSurvivalVerbUsesTheRealSweep(t *testing.T) {
+	layouttest.StateHome(t)
+	root := layouttest.Repo(t)
+	if _, err := survival.NewStore(root).Append(
+		survival.NewPending("norepo", 1, 2, "sha-bad-repo", "2026-01-01T12:00:00Z", "main")); err != nil {
+		t.Fatal(err)
+	}
+	verb, ok := BuiltinVerbs(&Env{Cwd: root}).Lookup(verbSurvivalSweep)
+	if !ok {
+		t.Fatalf("%s is not registered", verbSurvivalSweep)
+	}
+	err := verb.Apply(context.Background(), Finding{})
+	if err == nil || !strings.Contains(err.Error(), "sha-bad-repo") {
+		t.Errorf("err = %v, want it to name sha-bad-repo", err)
 	}
 }
 

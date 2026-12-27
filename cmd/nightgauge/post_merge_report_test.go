@@ -218,36 +218,87 @@ func TestPostMergeCardIsActionable(t *testing.T) {
 	}
 }
 
-// TestReportSurvivalFinalized pins the finalize line's stream (#2878): under
+// TestReportSurvivalSweep pins the finalize line's stream (#2878): under
 // --json the extension parses stdout as one document, so a stray line there
-// breaks the hook's only signal. Plain mode keeps it on stdout.
-func TestReportSurvivalFinalized(t *testing.T) {
-	res := survival.SweepResult{
-		Finalized: 2,
-		ByVerdict: map[survival.Verdict]int{survival.Verdict("survived"): 2},
-	}
-	const want = "Post-merge: finalized 2 due survival record(s): map[survived:2]\n"
+// breaks the hook's only signal. Plain mode keeps it on stdout. Every record
+// the sweep could not finalize is one stderr warning in both modes (#4470).
+func TestReportSurvivalSweep(t *testing.T) {
+	const (
+		detailA       = "observe owner/repo#1 (aaa): boom"
+		detailB       = "finalize owner/repo#2 (bbb): disk full"
+		warnA         = "Warning: post-merge survival sweep: " + detailA + "\n"
+		warnB         = "Warning: post-merge survival sweep: " + detailB + "\n"
+		finalizedLine = "Post-merge: finalized 2 due survival record(s): map[survived:2]\n"
+	)
+	survived := map[survival.Verdict]int{survival.Verdict("survived"): 2}
 
 	tests := []struct {
-		name       string
-		outputJSON bool
-		wantStdout string
-		wantStderr string
+		name          string
+		res           survival.SweepResult
+		wantFinalized string // stdout, or stderr with --json
+		wantWarnings  string // always stderr
 	}{
-		{name: "json keeps stdout one document", outputJSON: true, wantStderr: want},
-		{name: "plain reports on stdout", outputJSON: false, wantStdout: want},
+		{
+			name:          "finalized only",
+			res:           survival.SweepResult{Finalized: 2, ByVerdict: survived},
+			wantFinalized: finalizedLine,
+		},
+		{
+			name:         "errors only",
+			res:          survival.SweepResult{Errors: 1, ErrorDetails: []string{detailA}},
+			wantWarnings: warnA,
+		},
+		{
+			name: "finalized and errors",
+			res: survival.SweepResult{
+				Finalized: 2, ByVerdict: survived,
+				Errors: 2, ErrorDetails: []string{detailA, detailB},
+			},
+			wantFinalized: finalizedLine,
+			wantWarnings:  warnA + warnB,
+		},
+		{name: "nothing to report"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			reportSurvivalFinalized(&stdout, &stderr, tt.outputJSON, res)
-			if got := stdout.String(); got != tt.wantStdout {
-				t.Errorf("stdout = %q, want %q", got, tt.wantStdout)
-			}
-			if got := stderr.String(); got != tt.wantStderr {
-				t.Errorf("stderr = %q, want %q", got, tt.wantStderr)
-			}
-		})
+		for _, outputJSON := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/json=%v", tt.name, outputJSON), func(t *testing.T) {
+				wantStdout, wantStderr := tt.wantFinalized, tt.wantWarnings
+				if outputJSON {
+					wantStdout, wantStderr = "", tt.wantFinalized+tt.wantWarnings
+				}
+				var stdout, stderr bytes.Buffer
+				reportSurvivalSweep(&stdout, &stderr, outputJSON, tt.res)
+				if got := stdout.String(); got != wantStdout {
+					t.Errorf("stdout = %q, want %q", got, wantStdout)
+				}
+				if got := stderr.String(); got != wantStderr {
+					t.Errorf("stderr = %q, want %q", got, wantStderr)
+				}
+			})
+		}
+	}
+}
+
+// TestFinalizeDueSurvivalWarnsWhenNothingFinalized runs the hook's real sweep
+// over a record that fails, so an errors-only sweep cannot go silent again
+// (#4470). The malformed repo is rejected before any GitHub call.
+func TestFinalizeDueSurvivalWarnsWhenNothingFinalized(t *testing.T) {
+	layouttest.StateHome(t)
+	dir := layouttest.Repo(t)
+	if _, err := survival.NewStore(dir).Append(
+		survival.NewPending("norepo", 1, 2, "sha-bad-repo", "2026-01-01T12:00:00Z", "main")); err != nil {
+		t.Fatal(err)
+	}
+	for _, outputJSON := range []bool{false, true} {
+		var stdout, stderr bytes.Buffer
+		finalizeDueSurvival(context.Background(), &stdout, &stderr, dir, outputJSON)
+		if stdout.Len() != 0 {
+			t.Errorf("json=%v: stdout = %q, want empty", outputJSON, stdout.String())
+		}
+		got := stderr.String()
+		if strings.Count(got, "Warning: post-merge survival sweep: ") != 1 || !strings.Contains(got, "sha-bad-repo") {
+			t.Errorf("json=%v: stderr = %q, want one warning naming sha-bad-repo", outputJSON, got)
+		}
 	}
 }
 
