@@ -79,6 +79,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A criterion the pull request met is ticked when it ends in a code span with
+  a trailing space or dots.** After a merge, a criterion ending in text such as
+  `` `pr-merge failed: `. `` or `` `go test ./...` `` stayed unticked and was
+  listed as remaining, although the pull request reported it met (#4487).
 - **The doctor panel shows an error a fix reported even when its check passes.** A card said
   only "Fixed" or "Still present" when the fix had partly failed, and the error appeared only
   in terminal `doctor` output. The card text now ends with that error (#4479).
