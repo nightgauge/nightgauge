@@ -422,10 +422,12 @@ func TestExecuteAddRepo_PropagatesWriterFailure(t *testing.T) {
 // "the forge was never touched" is an assertion rather than an inference.
 type recordingUpdater struct {
 	targets []string
+	heads   []string
 	err     error
 }
 
-func (u *recordingUpdater) UpdatePRBranch(_ context.Context, owner, repo string, number int) error {
+func (u *recordingUpdater) UpdatePRBranch(_ context.Context, owner, repo string, number int, expectedHeadSHA string) error {
+	u.heads = append(u.heads, expectedHeadSHA)
 	u.targets = append(u.targets, fmt.Sprintf("%s/%s#%d", owner, repo, number))
 	return u.err
 }
@@ -460,6 +462,10 @@ func TestExecuteUpdatePRBranch_UpdatesAConfiguredRepo(t *testing.T) {
 		}
 		if len(u.targets) != 1 || u.targets[0] != "acme/web#1546" {
 			t.Fatalf("configured=%v: forge saw %v, want [acme/web#1546]", configured, u.targets)
+		}
+		// The card records no head, so the verb must not claim to expect one.
+		if len(u.heads) != 1 || u.heads[0] != "" {
+			t.Fatalf("configured=%v: expected heads %q, want one empty", configured, u.heads)
 		}
 	}
 }

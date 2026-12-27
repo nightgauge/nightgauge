@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,7 +45,7 @@ func TestRunPrStageRecover_Outcomes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			out, err := runPrStageRecover(context.Background(), ws, 5, 9, "reason", "", 0,
+			out, err := runPrStageRecover(context.Background(), ws, 5, 9, "acme/web", "reason", "", 0,
 				func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 					return tc.res, tc.matched
 				})
@@ -105,7 +106,7 @@ func TestRunPrStageRecover_RealRegistryRewindsARealConflict(t *testing.T) {
 	reason := fmt.Sprintf("%s: %s", pmstages.ReasonMergeQueueFailed,
 		pmstages.MergeQueueConflictReason("main", pr, "DIRTY"))
 	registry := recovery.Default(ws, unusedMergeRunner{t}, nil)
-	out, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", 0,
+	out, err := runPrStageRecover(context.Background(), ws, issue, pr, "acme/web", reason, "run-1", 0,
 		func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			return registry.TryRecover(ctx, f, 0)
 		})
@@ -168,7 +169,7 @@ func TestRunPrStageRecover_ClearsStaleConflictContext(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "r", "", 0,
+	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "acme/web", "r", "", 0,
 		func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 				t.Error("stale context must be gone before recovery runs")
@@ -239,7 +240,7 @@ func TestRunPrStageRecover_CodeFailureRewindsOncePerCheck(t *testing.T) {
 				return registry.TryRecover(ctx, f, 0)
 			}
 
-			out, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", 0, try)
+			out, err := runPrStageRecover(context.Background(), ws, issue, pr, "acme/web", reason, "run-1", 0, try)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -265,7 +266,7 @@ func TestRunPrStageRecover_CodeFailureRewindsOncePerCheck(t *testing.T) {
 				}
 			}
 
-			again, err := runPrStageRecover(context.Background(), ws, issue, pr, reason, "run-1", 0, try)
+			again, err := runPrStageRecover(context.Background(), ws, issue, pr, "acme/web", reason, "run-1", 0, try)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,7 +280,7 @@ func TestRunPrStageRecover_CodeFailureRewindsOncePerCheck(t *testing.T) {
 func TestRunPrStageRecover_CodeFailureWithoutRunIDEscalates(t *testing.T) {
 	ws, dir := recoverWorkspace(t)
 	reason := seedCodeFailure(t, dir, 5, 7, "test", "Run go test")
-	out, err := runPrStageRecover(context.Background(), ws, 5, 7, reason, "", 0,
+	out, err := runPrStageRecover(context.Background(), ws, 5, 7, "acme/web", reason, "", 0,
 		func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			t.Error("recovery must not run without a run id")
 			return recovery.RecoveryResult{}, false
@@ -301,7 +302,7 @@ func TestRunPrStageRecover_CodeFailureKeepsConflictContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason := seedCodeFailure(t, dir, 5, 7, "test", "Run go test")
-	if _, err := runPrStageRecover(context.Background(), ws, 5, 7, reason, "run-1", 0,
+	if _, err := runPrStageRecover(context.Background(), ws, 5, 7, "acme/web", reason, "run-1", 0,
 		func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			return recovery.RecoveryResult{}, false
 		}); err != nil {
@@ -317,12 +318,90 @@ func TestRunPrStageRecover_CodeFailureKeepsConflictContext(t *testing.T) {
 func TestRunPrStageRecover_CarriesBranchUpdates(t *testing.T) {
 	ws, _ := recoverWorkspace(t)
 	var got pmstages.PRMergeResult
-	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "reason", "", 2,
+	_, err := runPrStageRecover(context.Background(), ws, 5, 9, "acme/web", "reason", "", 2,
 		func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
 			got, _ = pmstages.NewDeterministicRunner().Run(ctx, f.IssueNumber, "", ws)
 			return recovery.RecoveryResult{}, false
 		})
 	if err != nil || got.BranchUpdates != 2 {
 		t.Errorf("recovery's merge starts at %d updates (err %v), want the 2 already used", got.BranchUpdates, err)
+	}
+}
+
+// Recovery's merge must know the run's repository, or it cannot tell a PR in
+// another repository from the run's own (#4367).
+func TestRunPrStageRecover_CarriesTheRepository(t *testing.T) {
+	ws, _ := recoverWorkspace(t)
+	for _, repo := range []string{"acme/web", ""} {
+		var got recovery.StageFailure
+		if _, err := runPrStageRecover(context.Background(), ws, 5, 9, repo, "reason", "", 0,
+			func(_ context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
+				got = f
+				return recovery.RecoveryResult{}, false
+			}); err != nil {
+			t.Fatal(err)
+		}
+		if got.Repo != repo {
+			t.Errorf("StageFailure.Repo = %q, want %q", got.Repo, repo)
+		}
+	}
+}
+
+// behindPR is a PR in acme/web that is BEHIND. It records each update's target
+// and refuses the update.
+type behindPR struct{ targets []string }
+
+func (f *behindPR) View(context.Context, int) (pmstages.PRViewSnapshot, error) {
+	return pmstages.PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "BEHIND",
+		Repo: "acme/web", HeadOID: "abc123",
+		StatusCheckRollup: []pmstages.PRStatusCheckRow{{Name: "ci", Conclusion: "SUCCESS"}}}, nil
+}
+
+func (f *behindPR) Merge(context.Context, int) error { return errors.New("a BEHIND PR must not merge") }
+
+func (f *behindPR) UpdatePRBranch(_ context.Context, owner, repo string, number int, _ string) error {
+	f.targets = append(f.targets, fmt.Sprintf("%s/%s#%d", owner, repo, number))
+	return errors.New("recorded")
+}
+
+// A recovery that reaches the branch update targets the run's repository, and
+// refuses when the judged PR is in another one (#4367). The runner polls for a
+// merge for a few seconds before it decides, so the cases run in parallel.
+func TestRunPrStageRecover_BranchUpdateTargetsTheRunsRepository(t *testing.T) {
+	for repo, want := range map[string]string{"acme/web": "acme/web#9", "acme/other": ""} {
+		ws, dir := recoverWorkspace(t)
+		if err := os.WriteFile(filepath.Join(dir, "pr-5.json"), []byte(`{"pr_number":9}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(repo, func(t *testing.T) {
+			t.Parallel()
+			forge := &behindPR{}
+			runner := pmstages.NewDeterministicRunnerWithClient(forge)
+			runner.SetBranchUpdater(forge)
+			var res pmstages.PRMergeResult
+			if _, err := runPrStageRecover(context.Background(), ws, 5, 9, repo, "reason", "", 0,
+				func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
+					res, _ = runner.Run(ctx, f.IssueNumber, f.Repo, f.Workspace)
+					return recovery.RecoveryResult{}, false
+				}); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(forge.targets, ","); got != want {
+				t.Errorf("updated %q (%s), want %q", got, res.Reason, want)
+			}
+			if !strings.HasPrefix(res.Reason, pmstages.ReasonBranchUpdateFailed) {
+				t.Errorf("reason = %q, want branch-update-failed", res.Reason)
+			}
+		})
+	}
+}
+
+func TestPrStageRecoverCmd_RejectsAMalformedRepo(t *testing.T) {
+	for _, repo := range []string{"web", "acme/web/x", "https://github.com/acme/web"} {
+		cmd := prStageRecoverCmd()
+		cmd.SetArgs([]string{"5", "--reason", "r", "--repo", repo, "--workdir", t.TempDir()})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "malformed --repo") {
+			t.Errorf("--repo %q: err = %v, want malformed --repo", repo, err)
+		}
 	}
 }

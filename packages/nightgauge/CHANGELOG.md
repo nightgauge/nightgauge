@@ -78,6 +78,9 @@ and this project adheres to
   enqueued at once instead of being updated and waiting for CI again (#4366).
 - A pull request that is already behind when `pr-merge` starts is no longer
   rebased onto `main` and force-pushed (#4362).
+- `pr-merge` updates only the pull request it judged. It stops with
+  `branch-update-failed` when the pull request is not in the run's repository, or
+  when someone pushed to it after it was judged (#4367).
 - After a run goes back to an earlier stage, the stages it will repeat no longer
   show as complete or running while they wait. A stage that failed still shows
   as failed (#2844).

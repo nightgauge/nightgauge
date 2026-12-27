@@ -1095,12 +1095,12 @@ type prBranchUpdater struct{ server *Server }
 
 // UpdatePRBranch merges the base branch into the PR's head branch, using the
 // client configured for that repository.
-func (u prBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
+func (u prBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo string, number int, expectedHeadSHA string) error {
 	c, err := u.server.resolveClientForRequest(ctx, "", owner, repo)
 	if err != nil {
 		return fmt.Errorf("attention: pr.updateBranch for %s/%s#%d: %w", owner, repo, number, err)
 	}
-	return gh.NewPRService(c).UpdatePRBranch(ctx, owner, repo, number)
+	return gh.NewPRService(c).UpdatePRBranch(ctx, owner, repo, number, expectedHeadSHA)
 }
 
 // removeBlockedByTargets resolves the edge an issue.removeBlockedBy option

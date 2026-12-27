@@ -32,6 +32,9 @@ type updateForge struct {
 	updateErr error
 	viewErrs  []error // returned by the first reads after an accepted update
 	writes    []string
+	expected  []string // the head each update expected
+	repo      *string  // the PR's repository; nil means acme/web
+	noHead    bool     // reads carry no head commit
 }
 
 func (f *updateForge) View(_ context.Context, _ int) (PRViewSnapshot, error) {
@@ -55,6 +58,13 @@ func (f *updateForge) View(_ context.Context, _ int) (PRViewSnapshot, error) {
 	snap := seq[min(f.read, len(seq)-1)]
 	f.read++
 	snap.HeadOID = fmt.Sprintf("head-%d", f.head)
+	if f.noHead {
+		snap.HeadOID = ""
+	}
+	snap.Repo = "acme/web"
+	if f.repo != nil {
+		snap.Repo = *f.repo
+	}
 	return snap, nil
 }
 
@@ -66,9 +76,10 @@ func (f *updateForge) Merge(_ context.Context, _ int) error {
 	return nil
 }
 
-func (f *updateForge) UpdatePRBranch(_ context.Context, owner, repo string, number int) error {
+func (f *updateForge) UpdatePRBranch(_ context.Context, owner, repo string, number int, expectedHeadSHA string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.expected = append(f.expected, expectedHeadSHA)
 	f.writes = append(f.writes, fmt.Sprintf("update %s/%s#%d", owner, repo, number))
 	if f.updateErr != nil {
 		return f.updateErr
@@ -224,13 +235,6 @@ func TestRun_BehindThatCannotBeUpdated(t *testing.T) {
 	}
 	assertClassifiesAsUnmerged(t, res.Reason)
 
-	noRepo := &updateForge{heads: [][]PRViewSnapshot{{behindGreen}}}
-	res, _ = newUpdateRunner(noRepo).Run(context.Background(), 1, "web", t.TempDir())
-	if !strings.HasPrefix(res.Reason, ReasonBranchUpdateFailed) || len(noRepo.writes) != 0 {
-		t.Errorf("unknown repo: %q writes=%v, want branch-update-failed without a call", res.Reason, noRepo.writes)
-	}
-	assertClassifiesAsUnmerged(t, res.Reason)
-
 	noUpdater := newUpdateRunner(&updateForge{heads: [][]PRViewSnapshot{{behindGreen}}})
 	noUpdater.SetBranchUpdater(nil)
 	res, _ = noUpdater.Run(context.Background(), 1, "acme/web", t.TempDir())
@@ -330,29 +334,71 @@ func TestRun_ReadsAfterAnUpdate(t *testing.T) {
 	}
 }
 
-// The update must hit the repository whose PR was judged.
-func TestRun_UpdateTargetsTheRunsRepository(t *testing.T) {
-	root := layouttest.Repo(t)
-	dir := layouttest.PipelineDir(t, root)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "pr-1.json"),
-		[]byte(`{"pr_number":7,"pr_url":"https://github.com/acme/web/pull/7"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for runRepo, wantWrites := range map[string]string{
-		"":           updateCall + ",merge",
-		"web":        updateCall + ",merge",
-		"Acme/Web":   updateCall + ",merge",
-		"acme/other": "",
+// The update must hit the repository whose PR was judged; pr_url and the run's
+// repository can only refuse it (#4367).
+func TestRun_UpdateTargetsTheJudgedRepository(t *testing.T) {
+	const matching = "https://github.com/acme/web/pull/7"
+	const elsewhere = "https://github.com/acme/other/pull/7"
+	const updated = updateCall + ",merge"
+	for _, tc := range []struct {
+		name, judged, prURL, runRepo string
+		wantWrites                   string
+		wantReason                   string // of the refusal
+	}{
+		{"matching pr_url, full run repo", "acme/web", matching, "Acme/Web", updated, ""},
+		{"matching pr_url, bare run repo", "acme/web", matching, "Web", updated, ""},
+		{"matching pr_url, no run repo", "acme/web", matching, "", updated, ""},
+		{"no pr_url, no run repo", "acme/web", "", "", updated, ""},
+		{"no pr_url, bare run repo", "acme/web", "", "web", updated, ""},
+		{"mismatched pr_url, full run repo", "acme/web", elsewhere, "acme/web", "", "pr_url names acme/other"},
+		{"mismatched pr_url, bare run repo", "acme/web", elsewhere, "web", "", "pr_url names acme/other"},
+		{"mismatched pr_url, no run repo", "acme/web", elsewhere, "", "", "pr_url names acme/other"},
+		{"pr_url and run agree on another repo", "acme/web", elsewhere, "acme/other", "", "pr_url names acme/other"},
+		{"mismatched full run repo", "acme/web", matching, "acme/other", "", "the run is for acme/other"},
+		{"same name, other owner", "acme/web", "", "fork/web", "", "the run is for fork/web"},
+		{"mismatched bare run repo", "acme/web", matching, "other", "", "the run is for other"},
+		{"unknown judged repo", "", matching, "acme/web", "", "repository is unknown"},
+		{"malformed judged repo", "web", matching, "acme/web", "", "repository is unknown"},
 	} {
-		f := &updateForge{heads: [][]PRViewSnapshot{{behindGreen}, {cleanGreen}}}
-		res, _ := newUpdateRunner(f).Run(context.Background(), 1, runRepo, root)
-		if got := strings.Join(f.writes, ","); got != wantWrites {
-			t.Errorf("run repo %q: writes %q (%s), want %q", runRepo, got, res.Reason, wantWrites)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			root := layouttest.Repo(t)
+			if tc.prURL != "" {
+				dir := layouttest.MkPipelineDir(t, root)
+				if err := os.WriteFile(filepath.Join(dir, "pr-1.json"),
+					[]byte(fmt.Sprintf(`{"pr_number":7,"pr_url":%q}`, tc.prURL)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := &updateForge{repo: &tc.judged, heads: [][]PRViewSnapshot{{behindGreen}, {cleanGreen}}}
+			res, _ := newUpdateRunner(f).Run(context.Background(), 1, tc.runRepo, root)
+			if got := strings.Join(f.writes, ","); got != tc.wantWrites {
+				t.Fatalf("writes %q (%s), want %q", got, res.Reason, tc.wantWrites)
+			}
+			if tc.wantReason == "" {
+				return
+			}
+			if res.Path != PathPunt || !strings.HasPrefix(res.Reason, ReasonBranchUpdateFailed+": ") || !strings.Contains(res.Reason, tc.wantReason) {
+				t.Errorf("got %q %q, want a branch-update-failed punt with %q", res.Path, res.Reason, tc.wantReason)
+			}
+			assertClassifiesAsUnmerged(t, res.Reason)
+		})
 	}
+}
+
+// Each update names the head it judged, so a push in between is refused (#4367).
+func TestRun_UpdateExpectsTheJudgedHead(t *testing.T) {
+	f := &updateForge{heads: [][]PRViewSnapshot{{behindGreen}, {behindGreen}, {cleanGreen}}}
+	res, _ := newUpdateRunner(f).Run(context.Background(), 1, "acme/web", t.TempDir())
+	if got := strings.Join(f.expected, ","); res.Path != PathMerged || got != "head-0,head-1" {
+		t.Errorf("got %q %q, expected heads %q, want merged after head-0,head-1", res.Path, res.Reason, got)
+	}
+
+	unknown := &updateForge{noHead: true, stuck: true, heads: [][]PRViewSnapshot{{behindGreen}}}
+	res, _ = newUpdateRunner(unknown).Run(context.Background(), 1, "acme/web", t.TempDir())
+	if res.Path != PathPunt || res.Reason != "branch-update-failed: the judged head commit is unknown" || len(unknown.writes) != 0 {
+		t.Errorf("unknown head: %q %q writes=%v, want a punt without a call", res.Path, res.Reason, unknown.writes)
+	}
+	assertClassifiesAsUnmerged(t, res.Reason)
 }
 
 func TestIsBehindPunt(t *testing.T) {
@@ -621,11 +667,11 @@ func TestRun_RefusalAfterUpdateSyncsTheWorktree(t *testing.T) {
 }
 
 // Serial: replaces PATH.
-func TestExecGhView_ReadsTheHeadCommit(t *testing.T) {
+func TestExecGhView_ReadsTheHeadCommitAndRepository(t *testing.T) {
 	shim := t.TempDir()
 	script := `#!/bin/sh
 case "$*" in
-*headRefOid*) echo '{"state":"OPEN","mergeStateStatus":"BEHIND","headRefOid":"abc123"}' ;;
+*headRefOid*,url*) echo '{"state":"OPEN","mergeStateStatus":"BEHIND","headRefOid":"abc123","url":"https://github.com/acme/web/pull/7"}' ;;
 *) echo '{}' ;;
 esac
 `
@@ -634,7 +680,7 @@ esac
 	}
 	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
 	snap, err := (&execGhClient{workdir: t.TempDir()}).View(context.Background(), 7)
-	if err != nil || snap.HeadOID != "abc123" {
-		t.Errorf("HeadOID = %q, err = %v, want abc123", snap.HeadOID, err)
+	if err != nil || snap.HeadOID != "abc123" || snap.Repo != "acme/web" {
+		t.Errorf("HeadOID = %q, Repo = %q, err = %v, want abc123 and acme/web", snap.HeadOID, snap.Repo, err)
 	}
 }

@@ -493,7 +493,7 @@ func TestHumanGate_BehindCardExecutesAgainstThePRItNames(t *testing.T) {
 
 	var updated []string
 	err := attention.ExecuteUpdatePRBranch(context.Background(),
-		updaterFunc(func(_ context.Context, owner, repo string, number int) error {
+		updaterFunc(func(_ context.Context, owner, repo string, number int, _ string) error {
 			updated = append(updated, fmt.Sprintf("%s/%s#%d", owner, repo, number))
 			return nil
 		}),
@@ -509,7 +509,7 @@ func TestHumanGate_BehindCardExecutesAgainstThePRItNames(t *testing.T) {
 	// would card but configuration does not cover must be refused rather than
 	// quietly executed, which is the dead-affordance failure in reverse.
 	err = attention.ExecuteUpdatePRBranch(context.Background(),
-		updaterFunc(func(context.Context, string, string, int) error {
+		updaterFunc(func(context.Context, string, string, int, string) error {
 			t.Fatal("the forge must not be reached for an unconfigured repo")
 			return nil
 		}),
@@ -519,10 +519,10 @@ func TestHumanGate_BehindCardExecutesAgainstThePRItNames(t *testing.T) {
 	}
 }
 
-type updaterFunc func(ctx context.Context, owner, repo string, number int) error
+type updaterFunc func(ctx context.Context, owner, repo string, number int, expectedHeadSHA string) error
 
-func (f updaterFunc) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
-	return f(ctx, owner, repo, number)
+func (f updaterFunc) UpdatePRBranch(ctx context.Context, owner, repo string, number int, expectedHeadSHA string) error {
+	return f(ctx, owner, repo, number, expectedHeadSHA)
 }
 
 // #1582: the wait the body states in prose is carried structurally, so the

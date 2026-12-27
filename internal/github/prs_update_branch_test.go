@@ -42,7 +42,7 @@ func TestUpdatePRBranch(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			err := NewPRService(NewClientWithURL("t", srv.URL)).UpdatePRBranch(context.Background(), "acme", "web", 7)
+			err := NewPRService(NewClientWithURL("t", srv.URL)).UpdatePRBranch(context.Background(), "acme", "web", 7, "abc123")
 			if tc.wantErr == "" && err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}
@@ -55,9 +55,26 @@ func TestUpdatePRBranch(t *testing.T) {
 			if got := errors.Is(err, forge.ErrRateLimited); got != (tc.status == 429) {
 				t.Errorf("is rate limit = %v for status %d", got, tc.status)
 			}
-			if len(requests) != 1 || requests[0] != "PUT /repos/acme/web/pulls/7/update-branch {}" {
-				t.Errorf("requests = %q, want one PUT to update-branch", requests)
+			if len(requests) != 1 || requests[0] != `PUT /repos/acme/web/pulls/7/update-branch {"expected_head_sha":"abc123"}` {
+				t.Errorf("requests = %q, want one PUT to update-branch with the judged head", requests)
 			}
 		})
+	}
+}
+
+// A caller that judged no head sends no expectation, not an empty one (#4367).
+func TestUpdatePRBranch_WithoutAnExpectedHead(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = string(body)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	if err := NewPRService(NewClientWithURL("t", srv.URL)).UpdatePRBranch(context.Background(), "acme", "web", 7, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got != "{}" {
+		t.Errorf("body = %q, want {}", got)
 	}
 }

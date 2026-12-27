@@ -275,6 +275,12 @@ changelog, and the release workflow refuses a tag that does not.
   first, although the queue tests it on top of the base anyway. It still updates
   the branch when mergeability or checks are unresolved, and always on a base
   without a merge queue (#4366).
+- **`pr-merge` updates only the pull request it judged.** A branch update now goes
+  to the repository GitHub returned the pull request from, not to the one `pr_url`
+  names, and stops with `branch-update-failed` when `pr_url` or the run's
+  repository names another. It also sends the judged head commit, so GitHub
+  refuses the update if someone pushed in between. `pr-stage recover` gains
+  `--repo owner/name`, and the extension passes it (#4367).
 - **The Action Center's update-branch action no longer reports success on a
   merge conflict.** GitHub answers a conflict and an up-to-date branch with the
   same status code; the two are now told apart (#4362).

@@ -39,7 +39,7 @@ failure (#4070). See
 The runner pre-flights the PR with:
 
 ```text
-gh pr view <N> --json state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,headRefOid,baseRefName
+gh pr view <N> --json state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,headRefOid,baseRefName,url
 ```
 
 It then evaluates a pure decision function over the typed snapshot:
@@ -169,7 +169,12 @@ waiting PR `BEHIND`. When that is the only blocker (`MERGEABLE`, no failed check
 review not blocking), the runner updates the PR itself, with no model session:
 
 1. It calls the forge's update-branch endpoint, which merges the base into the
-   PR branch. It never rebases or force-pushes.
+   PR branch. It never rebases or force-pushes. The request goes to the repository
+   in the judged PR's `url` and sends the judged head as `expected_head_sha`, so the
+   forge refuses it when someone pushed in between (#4367). The runner refuses it
+   first, as `branch-update-failed`, when that repository or head is unknown, or when
+   `pr_url` in `pr-{N}.json` or the run's repository names another one. A run
+   repository without an owner is compared by name; an empty one is not compared.
 2. It waits until the PR's head commit changes, within one mergeability budget,
    because GitHub accepts the request and merges later.
 3. It waits for mergeability and CI on the new head, then decides again.
@@ -539,7 +544,7 @@ LLM path.
 | `not-mergeable`                             | `mergeable != MERGEABLE`                                                                                                                                           | Punt → LLM                                            |
 | `dirty-merge-state`                         | `mergeStateStatus != CLEAN`; `BEHIND` only when no GitHub client can update it and no merge queue accepts it                                                       | Punt → LLM                                            |
 | `base-kept-moving: …`                       | `BEHIND` again after three branch updates in one stage run, and no merge queue accepts it                                                                          | Punt → LLM                                            |
-| `branch-update-failed: …`                   | The forge refused the branch update, or the head never moved                                                                                                       | Punt → LLM                                            |
+| `branch-update-failed: …`                   | The forge refused the branch update, the head never moved, or the PR's repository or head is unknown or not the one `pr_url` or the run names                      | Punt → LLM                                            |
 | `failed-ci-checks: <name>`                  | At least one `FAILURE` or `ERROR` check                                                                                                                            | Punt → LLM                                            |
 | `review-not-approved: …`                    | `REVIEW_REQUIRED` or `CHANGES_REQUESTED`                                                                                                                           | Punt → LLM                                            |
 | `merge-ec-timeout: …`                       | Merge call succeeded but post-merge re-fetch errored or never observed `MERGED`                                                                                    | Punt → LLM (see #4070)                                |

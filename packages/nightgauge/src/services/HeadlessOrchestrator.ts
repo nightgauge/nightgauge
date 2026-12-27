@@ -5366,6 +5366,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       const recovery = await this.recoverQueueRefusal(
         binary,
         issueNumber,
+        repo,
         reason,
         workdir,
         recoveryTimeoutMs
@@ -11583,6 +11584,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
   private async recoverQueueRefusal(
     binary: string,
     issueNumber: number,
+    repo: string,
     reason: string,
     workdir: string,
     timeoutMs: number
@@ -11595,6 +11597,8 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       "--reason",
       reason,
       ...(runId ? ["--run-id", runId] : []),
+      // A recovery must not update a PR in another repository (#4367).
+      ...(repo.includes("/") ? ["--repo", repo] : []),
       // A recovery that re-runs the merge draws on the same limit (#4362).
       ...(this.prMergeBranchUpdates > 0
         ? ["--branch-updates-used", String(this.prMergeBranchUpdates)]
