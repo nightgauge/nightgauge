@@ -24,6 +24,9 @@ and this project adheres to
 
 ### Fixed
 
+- **The doctor panel shows an error a fix reported even when its check passes.** A card said
+  only "Fixed" or "Still present" when the fix had partly failed, and the error appeared only
+  in terminal `doctor` output. The card text now ends with that error (#4479).
 - A run that stops on an open partial delivery, on an already closed issue, or on a PR
   whose checks did not finish or whose merge state stayed blocked after a fix is no
   longer recorded as a subagent crash, so it does not halt the repository or use up the

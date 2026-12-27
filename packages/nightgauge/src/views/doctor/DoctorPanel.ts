@@ -71,6 +71,20 @@ export function parseDoctorMessage(raw: unknown): DoctorMessage | undefined {
   return msg as unknown as DoctorMessage;
 }
 
+/**
+ * Marker the remedy engine puts before Apply's own error in a verified
+ * result's detail (`Fixer.apply` in internal/doctor/remedy.go).
+ */
+const APPLY_ERROR_MARKER = "apply reported: ";
+
+/** The sentence naming the apply error in `detail`, or "" when there is none. */
+function applyErrorNote(detail: string | undefined): string {
+  const at = detail?.indexOf(APPLY_ERROR_MARKER) ?? -1;
+  if (!detail || at < 0) return "";
+  const error = detail.slice(at + APPLY_ERROR_MARKER.length).trim();
+  return error ? ` The fix also reported an error: ${error}` : "";
+}
+
 /** What a card shows after an apply, from the verified outcome. */
 export function describeOutcome(
   result: DoctorApplyRemedyResult,
@@ -81,12 +95,12 @@ export function describeOutcome(
     case "fixed":
       return {
         state: "resolved",
-        text: `Fixed. Verified: the ${finding.check} check no longer reports it.`,
+        text: `Fixed. Verified: the ${finding.check} check no longer reports it.${applyErrorNote(result.detail)}`,
       };
     case "still-present":
       return {
         state: "present",
-        text: "Still present after the fix. The new evidence is under Details.",
+        text: `Still present after the fix. The new evidence is under Details.${applyErrorNote(result.detail)}`,
       };
     case "stale":
       return {

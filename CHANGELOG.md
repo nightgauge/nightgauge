@@ -79,6 +79,9 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The doctor panel shows an error a fix reported even when its check passes.** A card said
+  only "Fixed" or "Still present" when the fix had partly failed, and the error appeared only
+  in terminal `doctor` output. The card text now ends with that error (#4479).
 - **Partial-delivery and pr-merge stops are no longer recorded as `subagent_crash`.**
   That kind counts against the issue's attempt limit and halts its repository, though
   nothing had crashed. A `[partial-delivery]` stop is now `not_pipeline_actionable`;

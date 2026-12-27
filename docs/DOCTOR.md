@@ -181,7 +181,8 @@ the current scan).
   **Fix** applies an `auto` remedy, **Review & fix** shows the preview and asks
   before applying a `confirm` remedy, and **Open** and **Check again** serve
   `manual` remedies. After a fix the card shows the verified outcome without
-  reloading the panel. Housekeeping is collapsed, with **Fix all safe**. Adapter
+  reloading the panel, followed by any error the fix itself reported, even when
+  the check passes. Housekeeping is collapsed, with **Fix all safe**. Adapter
   health is the panel's Adapters group. The panel replaces the former Adapter
   Doctor command.
 - **Status bar item.** `Nightgauge: ✓ healthy`, `N warnings` or `N blockers`;
