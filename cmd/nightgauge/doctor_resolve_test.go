@@ -23,7 +23,8 @@ func TestDoctorResolveMachineID(t *testing.T) {
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
-		cmd.SetArgs(args)
+		// Cobra reads os.Args[1:], the test binary's own arguments, when the slice is nil.
+		cmd.SetArgs(append([]string{}, args...))
 		err := cmd.Execute()
 		return out.String(), err
 	}
