@@ -700,13 +700,14 @@ problem. It is not — the pipeline was never supposed to be the merger here.
 non-blocking and always exits `0`, so a failed rollup and a successful one are
 indistinguishable by exit status alone. Expected lines:
 
-| Output                                       | Meaning                                  |
-| -------------------------------------------- | ---------------------------------------- |
-| `Issue #N has no parent epic — skipping…`    | normal for a standalone issue            |
-| `Epic #N auto-closed (all sub-issues …)`     | the rollup fired                         |
-| `Epic #N skipped: has_open`                  | siblings still open — nothing to do yet  |
-| `Epic #N skipped: unfinished_decomposition`  | unticked epic-body items listed below it |
-| `Warning: post-merge FAILED for issue #N: …` | **it did not run**; re-run once resolved |
+| Output                                       | Meaning                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------- |
+| `Issue #N has no parent epic — skipping…`    | normal for a standalone issue                                                   |
+| `Epic #N auto-closed (all sub-issues …)`     | the rollup fired                                                                |
+| `Epic #N skipped: has_open`                  | siblings still open — nothing to do yet                                         |
+| `Epic #N skipped: unfinished_decomposition`  | unticked epic-body items listed below it                                        |
+| `Warning: post-merge FAILED for issue #N: …` | **it did not run**; re-run once resolved                                        |
+| `Warning: post-merge survival sweep: …`      | an older survival record failed and is retried next sweep; not a rollup failure |
 
 **`--json` reports failures too, since #1025.** It did not before: the reporting
 switch sat _below_ the `--json` early return, so the machine-readable mode — the

@@ -37,6 +37,8 @@ type verbDeps struct {
 	exitWait    time.Duration           // how long terminate waits for the pid to go
 	teardown    func(name string) error // nil → dockercompose.TeardownProject
 	issueStates issueStateFactory       // nil → issueStateDoor over the doctor client
+	// nil → gh.FinalizeDueSurvivalRecords
+	survivalSweep func(ctx context.Context, root string, now time.Time, windowDays int) (gh.FinalizeResult, error)
 }
 
 // defaultExitWait bounds how long a terminate verb waits for its pid to exit
@@ -58,6 +60,9 @@ func builtinVerbs(env *Env, deps verbDeps) *VerbRegistry {
 	}
 	if deps.exitWait <= 0 {
 		deps.exitWait = defaultExitWait
+	}
+	if deps.survivalSweep == nil {
+		deps.survivalSweep = gh.FinalizeDueSurvivalRecords
 	}
 	v := &verbs{env: env, deps: deps}
 	reg := NewVerbRegistry()
@@ -582,13 +587,22 @@ func (v *verbs) survivalPrecondition(_ context.Context, _ Finding) error {
 	return nil
 }
 
+// survivalApply fails when any record could not be swept, even if others were
+// finalized: the sweep itself returns a nil error for those (#4470).
 func (v *verbs) survivalApply(ctx context.Context, _ Finding) error {
 	window := survival.DefaultWindowDays
 	if v.env.Cfg != nil {
 		window = v.env.Cfg.Pipeline.ResolveSurvivalWindowDays()
 	}
-	_, err := gh.FinalizeDueSurvivalRecords(ctx, v.env.Cwd, time.Now(), window)
-	return err
+	res, err := v.deps.survivalSweep(ctx, v.env.Cwd, time.Now(), window)
+	if err != nil {
+		return err
+	}
+	if res.Errors > 0 {
+		return fmt.Errorf("%d survival record(s) could not be swept: %s",
+			res.Errors, strings.Join(res.ErrorDetails, "; "))
+	}
+	return nil
 }
 
 // --- binary.build_cli -----------------------------------------------------------

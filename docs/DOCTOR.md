@@ -166,7 +166,7 @@ the current scan).
 | `serve_lease.reclaim` | NGD022                 | Stops the wedged pid holding the scheduler lease                          |
 | `compose.cleanup`     | NGD016                 | Tears down the orphaned compose stack                                     |
 | `outcome.init`        | NGD014, NGD033         | Writes the baseline complexity model (0600, directory 0700)               |
-| `survival.sweep`      | NGD026                 | Finalizes due survival records                                            |
+| `survival.sweep`      | NGD026                 | Finalizes due survival records; fails when a record could not be swept    |
 | `binary.build_cli`    | NGD001                 | Runs `make build-cli` in the source checkout (never for a release binary) |
 | `github.auth_refresh` | NGD006, NGD034, NGD041 | `gh auth refresh -h github.com -s <scopes>`                               |
 | `automation.restart`  | NGD029                 | Starts the autonomous scheduler through the running daemon                |

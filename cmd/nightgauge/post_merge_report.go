@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
+	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/intelligence/survival"
 )
@@ -121,13 +124,37 @@ func reportMainChecks(workdir, owner, repo string, issueNumber, prNumber int, re
 	}
 }
 
-// reportSurvivalFinalized reports the due survival records the hook finalized.
-// With --json the line goes to stderr: stdout stays one document because the
-// extension parses it (#2878).
-func reportSurvivalFinalized(stdout, stderr io.Writer, outputJSON bool, res survival.SweepResult) {
-	out := stdout
-	if outputJSON {
-		out = stderr
+// finalizeDueSurvival runs the hook's survival sweep and reports its result. It
+// returns nothing: the hook is non-blocking, so a failed sweep only warns.
+func finalizeDueSurvival(ctx context.Context, stdout, stderr io.Writer, workdir string, outputJSON bool) {
+	// Same resolution the daemon uses (pipeline.survival.window_days,
+	// nil-Pipeline safe), so a record finalized by hand and one finalized by
+	// the loop agree on when its window elapsed.
+	window := survival.DefaultWindowDays
+	if hookCfg, err := config.Load(workdir); err == nil && hookCfg != nil {
+		window = hookCfg.Pipeline.ResolveSurvivalWindowDays()
 	}
-	fmt.Fprintf(out, "Post-merge: finalized %d due survival record(s): %v\n", res.Finalized, res.ByVerdict)
+	res, err := gh.FinalizeDueSurvivalRecords(ctx, workdir, time.Now(), window)
+	if err != nil {
+		fmt.Fprintf(stderr, "Warning: post-merge survival finalize failed: %v\n", err)
+		return
+	}
+	reportSurvivalSweep(stdout, stderr, outputJSON, res.SweepResult)
+}
+
+// reportSurvivalSweep reports the due survival records the hook finalized, and
+// warns once per record the sweep could not finalize (#4470).
+// With --json the finalized line goes to stderr: stdout stays one document
+// because the extension parses it (#2878). Warnings always go to stderr.
+func reportSurvivalSweep(stdout, stderr io.Writer, outputJSON bool, res survival.SweepResult) {
+	if res.Finalized > 0 {
+		out := stdout
+		if outputJSON {
+			out = stderr
+		}
+		fmt.Fprintf(out, "Post-merge: finalized %d due survival record(s): %v\n", res.Finalized, res.ByVerdict)
+	}
+	for _, detail := range res.ErrorDetails {
+		fmt.Fprintf(stderr, "Warning: post-merge survival sweep: %s\n", detail)
+	}
 }

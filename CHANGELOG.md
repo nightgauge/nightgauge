@@ -90,6 +90,10 @@ changelog, and the release workflow refuses a tag that does not.
   `errors` count. The output now has an `errorDetails` list with the step, repository, PR,
   merge commit and error text of each failed record, and the autonomous sweep logs the same
   entries. (#4323)
+- **The `post-merge` hook and the `survival.sweep` doctor remedy report records they could
+  not sweep.** Both looked clean even when every record failed. The hook now prints one
+  warning per failed record to stderr, with its exit code and `--json` output unchanged, and
+  the remedy returns an error that names each failed record (#4470).
 - **The pr-merge skill refreshes the knowledge index after a merge.** It called a
   command that does not exist, and only when the merge had changed knowledge
   files, so it never worked. It now runs `nightgauge knowledge index` whatever
