@@ -3359,8 +3359,9 @@ pr-merge runners. See [PR_MERGE_STAGE.md](PR_MERGE_STAGE.md).
 nightgauge pr-stage create <issue> --repo owner/name [--workdir W] [--json]
 # merge updates a PR that is only BEHIND its base, three times per stage run,
 # or enqueues it as it is when the base's merge queue accepts it (#4366);
-# --branch-updates-used takes the previous result's branch_updates (#4362)
-nightgauge pr-stage merge <issue> [--branch-updates-used N] [--workdir W] [--json]
+# --branch-updates-used takes the previous result's branch_updates (#4362);
+# a BEHIND PR outside --repo is not updated (#4367)
+nightgauge pr-stage merge <issue> [--repo owner/name] [--branch-updates-used N] [--workdir W] [--json]
 
 # The time budget derived from pipeline.merge_queue.wait_timeout
 nightgauge pr-stage budget [--workdir W] [--json]
@@ -3400,8 +3401,9 @@ nightgauge pr-stage refresh-base <issue> [--workdir W]
 nightgauge pr-stage recheck-blocker <issue> --detail TEXT [--repo owner/name] [--workdir W]
 
 # Run merge-queue recovery (conflict or merge-group code failure) for a refused
-# pr-merge; read `outcome`, not the exit code
-nightgauge pr-stage recover <issue> --reason <text> [--run-id <id>] [--branch-updates-used N] [--workdir W] [--json]
+# pr-merge; read `outcome`, not the exit code. --repo is the run's repository: a
+# merge that recovery re-runs does not update a PR in another one (#4367)
+nightgauge pr-stage recover <issue> --reason <text> [--repo owner/name] [--run-id <id>] [--branch-updates-used N] [--workdir W] [--json]
 ```
 
 `pr-stage recover` reports one of four outcomes, and `action` names the recovery

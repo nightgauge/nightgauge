@@ -371,7 +371,7 @@ LLM into an exhausted bucket (#3976).`, gh.MaxBranchUpdates),
 			return emitPrStageResult(out, outputJSON)
 		},
 	}
-	cmd.Flags().StringVar(&repo, "repo", "", "Target repository as owner/name (where a BEHIND PR is updated when pr-{N}.json names no PR URL)")
+	cmd.Flags().StringVar(&repo, "repo", "", "Target repository as owner/name (a BEHIND PR in another repository is not updated)")
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace/worktree root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Emit JSON instead of human output")
 	cmd.Flags().IntVar(&timeoutSec, "timeout", int(config.DefaultPRMergeCIWait.Seconds()), fmt.Sprintf("Overall timeout in seconds (0 = no CLI timeout). When unset, it is derived from config "+
@@ -744,9 +744,9 @@ func prStageRefreshBaseCmd() *cobra.Command {
 	return cmd
 }
 
-// recheckRepoPattern is the owner/name shape a --repo must have before it is
+// ownerRepoPattern is the owner/name shape a --repo must have before it is
 // interpolated into a forge API path.
-var recheckRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
+var ownerRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
 
 // prStageRecheckBlockerCmd runs `nightgauge pr-stage recheck-blocker <N>`:
 // the closed-named-blocker re-check the scheduler applies to a stage-declared
@@ -772,7 +772,7 @@ func prStageRecheckBlockerCmd() *cobra.Command {
 				return err
 			}
 			repo = strings.TrimSpace(repo)
-			if repo != "" && !recheckRepoPattern.MatchString(repo) {
+			if repo != "" && !ownerRepoPattern.MatchString(repo) {
 				return fmt.Errorf("malformed --repo %q: expected owner/name", repo)
 			}
 			if repo == "" {
@@ -780,7 +780,7 @@ func prStageRecheckBlockerCmd() *cobra.Command {
 				if serr == nil {
 					repo, serr = svc.RemoteRepoSlug()
 				}
-				if serr != nil || !recheckRepoPattern.MatchString(repo) {
+				if serr != nil || !ownerRepoPattern.MatchString(repo) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "recheck-blocker: no repository resolvable from origin (%v); not re-checking\n", serr)
 					repo = ""
 				}

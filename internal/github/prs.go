@@ -589,12 +589,20 @@ var ErrUpdateBranchConflict = errors.New("merge conflict between base and head")
 // A conflict wraps ErrUpdateBranchConflict and a throttled request
 // forge.ErrRateLimited. Every other non-2xx, an
 // unrecognized 422 included, is returned with GitHub's text.
-func (s *PRService) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
+//
+// expectedHeadSHA is the head commit the caller judged; GitHub refuses the
+// update when the PR's head is another commit (#4367). "" sends no
+// expectation, so whatever the head is now gets updated.
+func (s *PRService) UpdatePRBranch(ctx context.Context, owner, repo string, number int, expectedHeadSHA string) error {
 	if owner == "" || repo == "" || number <= 0 {
 		return fmt.Errorf("update PR branch: owner, repo and number are required (got %q/%q#%d)", owner, repo, number)
 	}
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/update-branch", url.PathEscape(owner), url.PathEscape(repo), number)
-	body, status, err := s.client.restDoStatus(ctx, http.MethodPut, path, map[string]any{})
+	payload := map[string]any{}
+	if expectedHeadSHA != "" {
+		payload["expected_head_sha"] = expectedHeadSHA
+	}
+	body, status, err := s.client.restDoStatus(ctx, http.MethodPut, path, payload)
 	if err != nil {
 		return fmt.Errorf("update branch for %s/%s#%d: %w", owner, repo, number, err)
 	}

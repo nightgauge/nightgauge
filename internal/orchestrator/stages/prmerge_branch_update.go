@@ -21,7 +21,9 @@ const (
 	// github.MaxBranchUpdates times in this stage run and is BEHIND again.
 	ReasonBaseKeptMoving = "base-kept-moving"
 	// ReasonBranchUpdateFailed (PathPunt): the forge refused the update for a
-	// reason other than a conflict or a rate limit, or the head never moved.
+	// reason other than a conflict or a rate limit, or the head never moved. The
+	// runner itself refuses when the judged head or repository is unknown, or
+	// pr_url or the run names another repository (#4367).
 	ReasonBranchUpdateFailed = "branch-update-failed"
 )
 
@@ -116,11 +118,14 @@ func (r *DeterministicRunner) settleAndUpdate(ctx context.Context, gh ghClient, 
 		if budget.used >= github.MaxBranchUpdates {
 			return punt(fmt.Sprintf("%s: still BEHIND after %d branch updates", ReasonBaseKeptMoving, budget.used))
 		}
-		owner, name, err := prOwnerRepo(workdir, repo, issueNumber)
+		owner, name, err := prOwnerRepo(snap.Repo, readPRContextRepo(workdir, issueNumber), repo)
 		if err != nil {
 			return punt(fmt.Sprintf("%s: %v", ReasonBranchUpdateFailed, err))
 		}
-		if err := r.branchUpdater.UpdatePRBranch(ctx, owner, name, prNumber); err != nil {
+		if snap.HeadOID == "" {
+			return punt(ReasonBranchUpdateFailed + ": the judged head commit is unknown")
+		}
+		if err := r.branchUpdater.UpdatePRBranch(ctx, owner, name, prNumber, snap.HeadOID); err != nil {
 			switch {
 			case errors.Is(err, github.ErrUpdateBranchConflict):
 				return punt(ReasonNotMergeable + ": CONFLICTING")
@@ -180,20 +185,25 @@ func (r *DeterministicRunner) waitForNewHead(ctx context.Context, gh ghClient, p
 	return last, nil
 }
 
-// prOwnerRepo names the repository the update writes to: pr_url in pr-{N}.json,
-// else the run's repository. When both are known they must agree, because the
-// PR the runner judged is the run's: a wrong pr_url must not update the same PR
-// number somewhere else.
-func prOwnerRepo(workdir, repo string, issueNumber int) (owner, name string, err error) {
-	slug := readPRContextRepo(workdir, issueNumber)
-	if slug == "" {
-		slug = repo
-	} else if strings.Contains(repo, "/") && !strings.EqualFold(slug, repo) {
-		return "", "", fmt.Errorf("pr_url names %s but the run is for %s", slug, repo)
-	}
-	owner, name, found := strings.Cut(slug, "/")
+// prOwnerRepo names the repository the update writes to: judged, the one the
+// forge returned the judged PR from. prURLRepo (pr_url in pr-{N}.json) and
+// runRepo (owner/name, a bare name or "") only cross-check it: when either
+// names another repository the update is refused, because the same PR number
+// there is a different PR (#4367).
+func prOwnerRepo(judged, prURLRepo, runRepo string) (owner, name string, err error) {
+	owner, name, found := strings.Cut(judged, "/")
 	if !found || owner == "" || name == "" || strings.Contains(name, "/") {
 		return "", "", errors.New("the pull request's repository is unknown")
+	}
+	if prURLRepo != "" && !strings.EqualFold(prURLRepo, judged) {
+		return "", "", fmt.Errorf("pr_url names %s but the judged pull request is in %s", prURLRepo, judged)
+	}
+	want := judged
+	if !strings.Contains(runRepo, "/") {
+		want = name
+	}
+	if runRepo != "" && !strings.EqualFold(runRepo, want) {
+		return "", "", fmt.Errorf("the run is for %s but the judged pull request is in %s", runRepo, judged)
 	}
 	return owner, name, nil
 }

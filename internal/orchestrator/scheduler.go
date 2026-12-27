@@ -1991,7 +1991,7 @@ type repoBranchUpdater struct {
 	resolve followup.ClientResolver
 }
 
-func (u repoBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo string, number int) error {
+func (u repoBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo string, number int, expectedHeadSHA string) error {
 	client := u.client
 	if u.resolve != nil {
 		scoped, err := u.resolve(ctx, owner, repo)
@@ -2005,7 +2005,7 @@ func (u repoBranchUpdater) UpdatePRBranch(ctx context.Context, owner, repo strin
 	if client == nil {
 		return fmt.Errorf("no GitHub client for %s/%s", owner, repo)
 	}
-	return gh.NewPRService(client).UpdatePRBranch(ctx, owner, repo, number)
+	return gh.NewPRService(client).UpdatePRBranch(ctx, owner, repo, number, expectedHeadSHA)
 }
 
 func launchRepoSlug(cfg *config.Config) string {

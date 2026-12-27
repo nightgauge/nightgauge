@@ -66,10 +66,13 @@ const {
   prStageRecover,
   prStageMergeQueue,
   prForgeState,
+  runRepoSlug,
   binaryPath,
 } = vi.hoisted(() => ({
   // #2878: the forge's answer to the resume's PR-state check.
   prForgeState: { value: "OPEN" },
+  // #4367: what `gh repo view` answers for the run's repository.
+  runRepoSlug: { value: "TestOrg/test-repo" },
   binaryPath: { value: "/fake/nightgauge" as string | null },
   // #2841: what `pr-stage recover` answers, one entry per call; a null entry
   // makes the verb fail.
@@ -257,7 +260,7 @@ vi.mock("child_process", async () => {
 
     // resolveRunRepoSlug: gh repo view --json nameWithOwner -q .nameWithOwner
     if (a[0] === "repo" && a.includes(".nameWithOwner")) {
-      return Promise.resolve({ stdout: "TestOrg/test-repo", stderr: "" });
+      return Promise.resolve({ stdout: runRepoSlug.value, stderr: "" });
     }
 
     // reconcileCompletionSideEffects: gh issue view -q .state → CLOSED
@@ -1153,6 +1156,30 @@ describe("HeadlessOrchestrator deterministic-first pr-stage (Issue #300)", () =>
 
     const args = verbs("recover")[0].args;
     expect(args[args.indexOf("--branch-updates-used") + 1]).toBe("2");
+  });
+
+  it("hands recovery the run's repository (#4367)", async () => {
+    prStageMergeQueue.value = [refused];
+    prStageRecover.value = [{ outcome: "recovered", reason: "merged", conflicting_files: [] }];
+    await run();
+
+    const args = verbs("recover")[0].args;
+    expect(args).toContain("--repo");
+    expect(args[args.indexOf("--repo") + 1]).toBe("TestOrg/test-repo");
+  });
+
+  it("omits --repo from recovery when the run's repository is unresolved (#4367)", async () => {
+    prStageMergeQueue.value = [refused];
+    prStageRecover.value = [{ outcome: "recovered", reason: "merged", conflicting_files: [] }];
+    runRepoSlug.value = "";
+    try {
+      await run();
+    } finally {
+      runRepoSlug.value = "TestOrg/test-repo";
+    }
+
+    expect(verbs("recover")).toHaveLength(1);
+    expect(verbs("recover")[0].args).not.toContain("--repo");
   });
 
   it("a real conflict rewinds to feature-dev and the replay lands the merge", async () => {

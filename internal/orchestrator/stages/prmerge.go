@@ -246,6 +246,7 @@ type PRViewSnapshot struct {
 	StatusCheckRollup []PRStatusCheckRow // CI / status checks
 	HeadRefName       string             // the PR's head branch — carried through to PRMergeResult on merge
 	HeadOID           string             // the PR's head commit; a branch update is complete once it changes (#4362)
+	Repo              string             // "owner/repo" the PR was read from, "" when unknown; a branch update targets it (#4367)
 	// RequiredChecks is the set of required status-check contexts on the PR's
 	// base branch (rulesets and, when readable, classic protection), resolved
 	// only for an OPEN BLOCKED/UNSTABLE PR (#1891). nil means none are
@@ -2029,7 +2030,13 @@ func readPRContextRepo(workdir string, issueNumber int) string {
 	if json.Unmarshal(data, &ctx) != nil {
 		return ""
 	}
-	if m := prURLRepoRE.FindStringSubmatch(ctx.PRURL); m != nil {
+	return repoFromPRURL(ctx.PRURL)
+}
+
+// repoFromPRURL returns the "owner/repo" of a pull request URL, "" when
+// prURL is not one.
+func repoFromPRURL(prURL string) string {
+	if m := prURLRepoRE.FindStringSubmatch(prURL); m != nil {
 		return m[1]
 	}
 	return ""
@@ -2133,7 +2140,7 @@ func NewRepoReviewReader(workdir, ownerRepo string) ReviewReader {
 func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, error) {
 	stdout, err := github.RunGhSubprocess(ctx, c.workdir,
 		"pr", "view", fmt.Sprintf("%d", prNumber),
-		"--json", "state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,headRefOid,baseRefName")
+		"--json", "state,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,headRefName,headRefOid,baseRefName,url")
 	if err != nil {
 		return PRViewSnapshot{}, normalizeGhError(err)
 	}
@@ -2145,6 +2152,7 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		HeadRefName       string      `json:"headRefName"`
 		HeadRefOid        string      `json:"headRefOid"`
 		BaseRefName       string      `json:"baseRefName"`
+		URL               string      `json:"url"`
 		StatusCheckRollup []RollupRow `json:"statusCheckRollup"`
 	}
 	if err := json.Unmarshal(stdout, &raw); err != nil {
@@ -2157,6 +2165,7 @@ func (c *execGhClient) View(ctx context.Context, prNumber int) (PRViewSnapshot, 
 		ReviewDecision:   raw.ReviewDecision,
 		HeadRefName:      raw.HeadRefName,
 		HeadOID:          raw.HeadRefOid,
+		Repo:             repoFromPRURL(raw.URL),
 	}
 	for _, row := range raw.StatusCheckRollup {
 		snap.StatusCheckRollup = append(snap.StatusCheckRollup, row.projected())

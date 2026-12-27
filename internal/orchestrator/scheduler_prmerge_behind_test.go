@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,7 +32,7 @@ type behindForge struct {
 }
 
 func (f *behindForge) View(context.Context, int) (pmstages.PRViewSnapshot, error) {
-	snap := pmstages.PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN",
+	snap := pmstages.PRViewSnapshot{State: "OPEN", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", Repo: "owner/repo",
 		HeadOID: fmt.Sprintf("head-%d", f.updates), StatusCheckRollup: []pmstages.PRStatusCheckRow{{Name: "ci", Conclusion: "SUCCESS"}}}
 	switch {
 	case f.merged:
@@ -47,7 +48,7 @@ func (f *behindForge) View(context.Context, int) (pmstages.PRViewSnapshot, error
 
 func (f *behindForge) Merge(context.Context, int) error { f.merged = true; return nil }
 
-func (f *behindForge) UpdatePRBranch(context.Context, string, string, int) error {
+func (f *behindForge) UpdatePRBranch(context.Context, string, string, int, string) error {
 	f.updates++
 	if f.onUpdate != nil {
 		f.onUpdate()
@@ -196,7 +197,9 @@ func TestNewPRMergeRunner_UpdaterClient(t *testing.T) {
 
 	client := func(hits *int) *gh.Client {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && r.URL.Path == "/repos/acme/web/pulls/7/update-branch" {
+			body, _ := io.ReadAll(r.Body)
+			if r.Method == http.MethodPut && r.URL.Path == "/repos/acme/web/pulls/7/update-branch" &&
+				string(body) == `{"expected_head_sha":"abc123"}` {
 				*hits++
 			}
 			w.WriteHeader(http.StatusAccepted)
@@ -227,7 +230,7 @@ func TestNewPRMergeRunner_UpdaterClient(t *testing.T) {
 		if updater == nil {
 			t.Fatalf("%s: the scheduler's runner has no branch updater", tc.name)
 		}
-		err := updater.UpdatePRBranch(t.Context(), "acme", "web", 7)
+		err := updater.UpdatePRBranch(t.Context(), "acme", "web", 7, "abc123")
 		if (tc.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
 			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.wantErr)
 		}

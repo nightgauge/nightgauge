@@ -797,8 +797,12 @@ func ExecuteCloseRemainder(ctx context.Context, closer RemainderCloser, req *Dec
 // the update; the head may move later. An implementation wraps
 // github.ErrUpdateBranchConflict for a conflict and forge.ErrRateLimited for a
 // rate limit, because the runner treats each differently from other errors.
+//
+// expectedHeadSHA is the head commit the caller judged: the forge must refuse
+// the update when the PR's head is another commit (#4367). "" means the caller
+// judged no particular head, so any head is updated.
 type PullRequestBranchUpdater interface {
-	UpdatePRBranch(ctx context.Context, owner, repo string, number int) error
+	UpdatePRBranch(ctx context.Context, owner, repo string, number int, expectedHeadSHA string) error
 }
 
 // ExecuteUpdatePRBranch is the ONLY implementation of the pr.updateBranch
@@ -851,7 +855,8 @@ func ExecuteUpdatePRBranch(ctx context.Context, updater PullRequestBranchUpdater
 	if updater == nil {
 		return fmt.Errorf("attention: %s is not available on this surface", VerbPRUpdateBranch)
 	}
-	return updater.UpdatePRBranch(ctx, owner, name, req.Context.PR)
+	// The card records no head commit, so there is none to expect.
+	return updater.UpdatePRBranch(ctx, owner, name, req.Context.PR, "")
 }
 
 // --- doctor.applyRemedy and doctor.recheck (ADR-025 § 7) --------------------

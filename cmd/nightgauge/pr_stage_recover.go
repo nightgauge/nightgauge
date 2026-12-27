@@ -48,12 +48,14 @@ func prRecoverDefaultTimeoutSec(workspace string) int {
 // code-failure rewind is bounded once per check per run (#3198), so a
 // code-failure refusal without one escalates rather than rewinding unbounded.
 // updates is how many branch updates the stage run has already made: a recovery
-// that re-runs the merge draws on the same limit (#4362).
+// that re-runs the merge draws on the same limit (#4362). repo is the run's
+// owner/name, or "" when the caller could not resolve it; a merge re-run by
+// recovery refuses to update a PR in another repository (#4367).
 func runPrStageRecover(
 	ctx context.Context,
 	workspace string,
 	issue, pr int,
-	reason, runID string,
+	repo, reason, runID string,
 	updates int,
 	try func(context.Context, recovery.StageFailure) (recovery.RecoveryResult, bool),
 ) (prRecoverResultJSON, error) {
@@ -90,6 +92,7 @@ func runPrStageRecover(
 
 	res, matched := try(pmstages.WithBranchUpdateBudget(ctx, updates), recovery.StageFailure{
 		RunID:       runID,
+		Repo:        repo,
 		Stage:       state.StagePRMerge,
 		GateKind:    gates.KindNoOp,
 		Reason:      reason,
@@ -168,6 +171,7 @@ func readRewindSignal(path, signalType string) (json.RawMessage, error) {
 // prStageRecoverCmd runs `nightgauge pr-stage recover`.
 func prStageRecoverCmd() *cobra.Command {
 	var (
+		repo       string
 		reason     string
 		runID      string
 		workdir    string
@@ -194,6 +198,10 @@ Exit 0 means a result was produced; the caller reads outcome, not the exit code.
 			if updates < 0 {
 				return fmt.Errorf("--branch-updates-used must not be negative (got %d)", updates)
 			}
+			repo = strings.TrimSpace(repo)
+			if repo != "" && !ownerRepoPattern.MatchString(repo) {
+				return fmt.Errorf("malformed --repo %q: expected owner/name", repo)
+			}
 			workspace, err := resolvePrStageWorkspace(workdir)
 			if err != nil {
 				return err
@@ -209,7 +217,7 @@ Exit 0 means a result was produced; the caller reads outcome, not the exit code.
 			try := func(ctx context.Context, f recovery.StageFailure) (recovery.RecoveryResult, bool) {
 				return registry.TryRecover(ctx, f, 0)
 			}
-			out, err := runPrStageRecover(ctx, workspace, issue, readPrNumber(workspace, issue), reason, runID, updates, try)
+			out, err := runPrStageRecover(ctx, workspace, issue, readPrNumber(workspace, issue), repo, reason, runID, updates, try)
 			if err != nil {
 				return err
 			}
@@ -225,6 +233,7 @@ Exit 0 means a result was produced; the caller reads outcome, not the exit code.
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&repo, "repo", "", "The run's repository as owner/name (a BEHIND PR in another repository is not updated)")
 	cmd.Flags().StringVar(&reason, "reason", "", "The refusal reason pr-merge reported")
 	cmd.Flags().StringVar(&runID, "run-id", "", "The pipeline run id; bounds the code-failure rewind once per check per run")
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace/worktree root (default: cwd)")
