@@ -402,7 +402,8 @@ type MergeDecision struct {
 	Reason      string
 	// UpdateBranch is set on a BEHIND punt with no other blocker: merging the
 	// base into the PR is all it needs (#4362). The runner does that before it
-	// punts; a caller without an updater treats the decision as the punt it is.
+	// punts, unless the base's merge queue accepts the PR as it is (#4366). A
+	// caller with neither treats the decision as the punt it is.
 	UpdateBranch bool
 }
 
@@ -556,10 +557,11 @@ type DeterministicRunner struct {
 	// job and step failing in another run (#3979).
 	queueBaseLookback time.Duration
 	// branchUpdater merges the base into a BEHIND PR (#4362); nil keeps the
-	// dirty-merge-state punt. syncWorktree fast-forwards the local branch
-	// before a punt hands an updated PR to the skill; injectable for tests.
+	// dirty-merge-state punt for a PR no merge queue accepts.
 	branchUpdater attention.PullRequestBranchUpdater
-	syncWorktree  func(ctx context.Context, workdir, headRef string) error
+	// syncWorktree fast-forwards the local branch before a punt hands an
+	// updated PR to the skill; injectable for tests.
+	syncWorktree func(ctx context.Context, workdir, headRef string) error
 }
 
 // SetReviewFiling wires the filer the enqueue gate uses for open findings.
@@ -733,8 +735,8 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, repo str
 		return finishBase(res, err)
 	}
 
-	// Merge-queue detection (#2214), once per Run. A read failure keeps the
-	// direct path: a branch without a queue must behave exactly as before.
+	// Merge-queue detection (#2214). A read failure here keeps the direct path
+	// for the whole Run: a branch without a queue must behave exactly as before.
 	mq, queueStatus := r.detectMergeQueue(ctx, gh, prNumber, snap)
 	if mq != nil && queueStatus.InQueue {
 		// A previous attempt already enqueued this PR: the queue owns the
@@ -747,19 +749,46 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, repo str
 
 	// Settle the snapshot: the mergeability wait (#1933) and the CI wait (#297)
 	// in whichever order the PR needs them, and a branch update whenever the PR
-	// is only BEHIND (#4362). See settleAndUpdate. It runs AFTER
-	// the steering gate for the reason that gate documents: a refusal must
-	// precede anything that can punt, and waiting here would otherwise delay a
-	// refusal the runner can already make.
-	settled, punt := r.settleAndUpdate(ctx, gh, workdir, repo, issueNumber, prNumber, snap)
+	// is only BEHIND (#4362) and its merge queue does not already accept it
+	// (#4366). See settleAndUpdate. It runs AFTER the steering gate for the
+	// reason that gate documents: a refusal must precede anything that can
+	// punt, and waiting here would otherwise delay a refusal the runner can
+	// already make.
+	//
+	// acceptedByQueue re-reads the queue status, because the one above predates
+	// the waits, and requires it to describe the head that was judged. A PR
+	// already in the queue is accepted: an update would eject it. When unsure
+	// it says no, and the PR is updated. On yes it stores the status it read in
+	// mq and queueStatus, which the enqueue below uses.
+	acceptedByQueue := func(judged PRViewSnapshot) bool {
+		if mq == nil {
+			return false
+		}
+		again, st := r.detectMergeQueue(ctx, gh, prNumber, judged)
+		if again == nil {
+			return false
+		}
+		if !st.InQueue {
+			if st.HeadOID == "" || st.HeadOID != judged.HeadOID {
+				return false
+			}
+			if ready, _ := github.ClassifyEnqueueReadiness(st); !ready {
+				return false
+			}
+		}
+		mq, queueStatus = again, st
+		return true
+	}
+	settled, enqueueBehind, punt := r.settleAndUpdate(ctx, gh, workdir, repo, issueNumber, prNumber, snap, acceptedByQueue)
 	if punt != nil {
 		ph.supersedeInFlight()
 		return finish(*punt, nil)
 	}
 	snap = settled
 	// An update moved the head, and the queue's readiness check reads the merge
-	// state from this status. A failed re-read keeps the earlier one.
-	if mq != nil && updates.used > updatesBefore {
+	// state from this status. A failed re-read keeps the earlier one, and
+	// acceptedByQueue has just read it for a BEHIND PR it accepted.
+	if mq != nil && !enqueueBehind && updates.used > updatesBefore {
 		if again, st := r.detectMergeQueue(ctx, gh, prNumber, snap); again != nil {
 			mq, queueStatus = again, st
 		}
@@ -771,7 +800,15 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, repo str
 	// the runner is holding is still clean, unconflicted and review-satisfied
 	// after whatever waiting happened above.
 	ph.start("freshness-check")
-	if !decision.ShouldMerge {
+	switch {
+	case enqueueBehind && queueStatus.InQueue:
+		log.Printf("pr-merge: PR #%d is BEHIND %s and already in its merge queue; not updating the branch",
+			prNumber, queueStatus.BaseRef)
+	case enqueueBehind:
+		log.Printf("pr-merge: PR #%d is BEHIND %s but its merge queue accepts this head; not updating the branch before the enqueue",
+			prNumber, queueStatus.BaseRef)
+	}
+	if !decision.ShouldMerge && !enqueueBehind {
 		// Already merged or punt path — no merge call.
 		path := PathPunt
 		headRef := ""
@@ -944,8 +981,9 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, repo str
 
 // detectMergeQueue reports whether the PR's base branch requires a merge
 // queue (#2214). It returns a nil client when the ghClient cannot drive a
-// queue, the PR is not OPEN, detection failed, or no queue is required — all
-// of which keep today's direct-merge path.
+// queue, the PR is not OPEN, the read failed, or no queue is required. On the
+// first call of a Run that selects the direct-merge path; a later call keeps
+// the client the Run already has.
 func (r *DeterministicRunner) detectMergeQueue(ctx context.Context, gh ghClient, prNumber int, snap PRViewSnapshot) (mergeQueueClient, github.MergeQueueStatus) {
 	mq, ok := gh.(mergeQueueClient)
 	if !ok || snap.State != "OPEN" {
@@ -953,7 +991,7 @@ func (r *DeterministicRunner) detectMergeQueue(ctx context.Context, gh ghClient,
 	}
 	st, err := mq.MergeQueueStatus(ctx, prNumber)
 	if err != nil {
-		log.Printf("pr-merge: merge-queue detection failed for PR #%d, using the direct merge path: %v", prNumber, err)
+		log.Printf("pr-merge: could not read the merge-queue status of PR #%d: %v", prNumber, err)
 		return nil, github.MergeQueueStatus{}
 	}
 	if !st.QueueRequired && !st.InQueue {

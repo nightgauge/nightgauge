@@ -316,7 +316,8 @@ func prStageMergeCmd() *cobra.Command {
 		Long: fmt.Sprintf(`Read pr-{N}.json from --workdir, evaluate the merge decision matrix, and — when
 the ONLY blocker is in-flight CI — poll the bounded CI-wait budget before merging
 rather than punting to the LLM. A PR that is only behind its base is updated by
-merging the base into it, at most %d times per stage run, then waited on again.
+merging the base into it, at most %d times per stage run, then waited on again;
+when the base's merge queue already accepts it, it is enqueued without an update.
 A structural blocker (conflict, failed check, blocking review) punts. A GitHub
 rate limit reports rate_limited=true so the caller DEFERS instead of running the
 LLM into an exhausted bucket (#3976).`, gh.MaxBranchUpdates),

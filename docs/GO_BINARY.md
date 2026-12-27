@@ -3357,7 +3357,8 @@ pr-merge runners. See [PR_MERGE_STAGE.md](PR_MERGE_STAGE.md).
 ```bash
 # Run a stage
 nightgauge pr-stage create <issue> --repo owner/name [--workdir W] [--json]
-# merge updates a PR that is only BEHIND its base, three times per stage run;
+# merge updates a PR that is only BEHIND its base, three times per stage run,
+# or enqueues it as it is when the base's merge queue accepts it (#4366);
 # --branch-updates-used takes the previous result's branch_updates (#4362)
 nightgauge pr-stage merge <issue> [--branch-updates-used N] [--workdir W] [--json]
 

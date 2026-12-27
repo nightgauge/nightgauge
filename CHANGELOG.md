@@ -266,6 +266,11 @@ changelog, and the release workflow refuses a tag that does not.
   `auto-fix-exhausted`. The default `pr-stage merge` timeout grows from 343m24s
   to 407m18s to cover the extra waits. The extension no longer rebases such a
   pull request onto `main` and force-pushes it (#4362).
+- **A green pull request that is only behind a merge-queue base is enqueued at
+  once.** `pr-merge` used to merge the base into it and wait for another CI run
+  first, although the queue tests it on top of the base anyway. It still updates
+  the branch when mergeability or checks are unresolved, and always on a base
+  without a merge queue (#4366).
 - **The Action Center's update-branch action no longer reports success on a
   merge conflict.** GitHub answers a conflict and an up-to-date branch with the
   same status code; the two are now told apart (#4362).
