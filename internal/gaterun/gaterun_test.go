@@ -408,9 +408,10 @@ func TestRun_ASameTreeWaitIsBoundedByTheTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pidStart, clock := selfStart(t), time.Now()
 	live := guard{
-		PID: os.Getpid(), PIDStart: selfStart(t), Host: hostname(),
-		Tree: "tree-a", RunID: "live", StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		PID: os.Getpid(), PIDStart: pidStart, Host: hostname(),
+		Tree: "tree-a", RunID: "live", StartedAt: clock.UTC().Format(time.RFC3339Nano),
 	}
 	if err := writeJSON(p.guard, live); err != nil {
 		t.Fatal(err)
@@ -418,7 +419,17 @@ func TestRun_ASameTreeWaitIsBoundedByTheTimeout(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "runs")
 	var stderr syncBuffer
 	o := options(root, "tree-a", fmt.Sprintf("echo run >> %q", counter), &stderr)
-	o.Timeout = 500 * time.Millisecond
+	// The clock passes the timeout only once the wait has judged the holder live
+	// (ProcStart is that check's last step). On the wall clock, a slow start aged
+	// the guard past the timeout first, so it was reclaimed and the gate ran.
+	o.Timeout = time.Hour
+	o.Now = func() time.Time { return clock }
+	o.ProcStart = func(int) (int64, error) {
+		if strings.Contains(stderr.String(), "waiting for it") {
+			clock = clock.Add(2 * o.Timeout)
+		}
+		return pidStart, nil
+	}
 	if code := runWithin(t, 10*time.Second, o); code != ExitHeld {
 		t.Fatalf("code = %d, want %d\n%s", code, ExitHeld, stderr.String())
 	}
