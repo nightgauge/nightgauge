@@ -2422,13 +2422,76 @@
       "rationale": "The shape current producers write. The clause ends at the reason head, so any merge state after it gives the same kind."
     },
     {
-      "id": "dirty-merge-state-behind-unprefixed-negative",
+      "id": "pr-merge-behind-dirty-merge-state",
+      "input": "dirty-merge-state: BEHIND",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go behind stop since #4362 (#4473)",
+      "rationale": "The PR is only behind its base and no update was made. It is open and unmerged, not a crash."
+    },
+    {
+      "id": "pr-merge-behind-dirty-merge-state-prefixed",
       "input": "pr-merge failed: dirty-merge-state: BEHIND",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts behind stop since #4362 (#4473)",
+      "rationale": "Matched no rule before #4473, which decided that a BEHIND state without `auto-fix-exhausted:` is an unmerged PR."
+    },
+    {
+      "id": "pr-merge-behind-base-kept-moving",
+      "input": "base-kept-moving: still BEHIND after 3 branch updates",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go behind stop since #4362 (#4473)",
+      "rationale": "The base moved again after every allowed branch update. The PR is still open and nothing crashed, so it is an unmerged PR."
+    },
+    {
+      "id": "pr-merge-behind-base-kept-moving-prefixed",
+      "input": "pr-merge failed: base-kept-moving: still BEHIND after 3 branch updates",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts behind stop since #4362 (#4473)",
+      "rationale": "The base-kept-moving stop with the extension's `pr-merge failed: ` prefix. The prefix must not change the kind."
+    },
+    {
+      "id": "pr-merge-behind-branch-update-failed",
+      "input": "branch-update-failed: update branch for acme/web#4291: status 500",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "scheduler.go behind stop since #4362 (#4473)",
+      "rationale": "The forge refused the branch update, so the PR is still open behind its base. That is an unmerged PR, not a crash."
+    },
+    {
+      "id": "pr-merge-behind-branch-update-failed-prefixed",
+      "input": "pr-merge failed: branch-update-failed: update branch for acme/web#4291: status 500",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts behind stop since #4362 (#4473)",
+      "rationale": "The branch-update-failed stop with the extension's `pr-merge failed: ` prefix. The prefix must not change the kind."
+    },
+    {
+      "id": "pr-merge-behind-branch-update-failed-quoted-error",
+      "input": "pr-merge failed: branch-update-failed: update branch for acme/web#4291: network timeout, status 403 from cloudflare: exit 1",
+      "expected": "pr_merge_unmerged",
+      "expected_signal": "",
+      "source": "synthetic",
+      "producer": "HeadlessOrchestrator.ts behind stop since #4362 (#4473)",
+      "rationale": "Forge error text must not change the kind. `403` with `cloudflare` would match api-cloudflare-challenge, so this row also pins the rule's position."
+    },
+    {
+      "id": "dirty-merge-state-blocked-unprefixed-negative",
+      "input": "pr-merge failed: dirty-merge-state: BLOCKED",
       "expected": "",
       "expected_signal": "",
       "source": "synthetic",
-      "producer": "scheduler.go / HeadlessOrchestrator.ts behind stop since #4362",
-      "rationale": "Negative control: without `auto-fix-exhausted:` this matches no rule today. Widening the clause to a bare `dirty-merge-state` must be a decision, not an accident."
+      "producer": "scheduler.go / HeadlessOrchestrator.ts pr-merge punt",
+      "rationale": "Negative control: only BEHIND is listed. BLOCKED without `auto-fix-exhausted:` matches no rule, as before #4473."
     },
     {
       "id": "pr-merge-refused-issue-closed",

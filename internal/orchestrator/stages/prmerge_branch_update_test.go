@@ -14,6 +14,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/gittest"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
+	"github.com/nightgauge/nightgauge/internal/terminalkind"
 )
 
 // updateForge is a fake forge whose PR moves to the next head on each branch
@@ -146,6 +147,7 @@ func TestRun_BaseKeepsMoving_PuntsAtTheLimit(t *testing.T) {
 	if res.Path != PathPunt || !strings.HasPrefix(res.Reason, ReasonBaseKeptMoving) || !strings.Contains(res.Reason, "3") {
 		t.Fatalf("got %q %q, want a base-kept-moving punt naming 3 updates", res.Path, res.Reason)
 	}
+	assertClassifiesAsUnmerged(t, res.Reason)
 	if len(f.writes) != github.MaxBranchUpdates || res.BranchUpdates != 3 {
 		t.Errorf("writes = %v, BranchUpdates = %d, want exactly 3 updates", f.writes, res.BranchUpdates)
 	}
@@ -220,12 +222,14 @@ func TestRun_BehindThatCannotBeUpdated(t *testing.T) {
 	if !strings.HasPrefix(res.Reason, ReasonBranchUpdateFailed) || len(stuck.writes) != 1 {
 		t.Errorf("stuck head: %q writes=%v, want one update then branch-update-failed", res.Reason, stuck.writes)
 	}
+	assertClassifiesAsUnmerged(t, res.Reason)
 
 	noRepo := &updateForge{heads: [][]PRViewSnapshot{{behindGreen}}}
 	res, _ = newUpdateRunner(noRepo).Run(context.Background(), 1, "web", t.TempDir())
 	if !strings.HasPrefix(res.Reason, ReasonBranchUpdateFailed) || len(noRepo.writes) != 0 {
 		t.Errorf("unknown repo: %q writes=%v, want branch-update-failed without a call", res.Reason, noRepo.writes)
 	}
+	assertClassifiesAsUnmerged(t, res.Reason)
 
 	noUpdater := newUpdateRunner(&updateForge{heads: [][]PRViewSnapshot{{behindGreen}}})
 	noUpdater.SetBranchUpdater(nil)
@@ -362,6 +366,32 @@ func TestIsBehindPunt(t *testing.T) {
 	} {
 		if got := IsBehindPunt(reason); got != want {
 			t.Errorf("IsBehindPunt(%q) = %v, want %v", reason, got, want)
+		}
+	}
+}
+
+// Every reason IsBehindPunt accepts stops the run with that text, so each one
+// needs a terminal-kind rule. Without one the run is a subagent crash (#4473).
+func TestBehindPuntReasonsClassifyAsUnmerged(t *testing.T) {
+	if len(behindPuntReasons) == 0 {
+		t.Fatal("behindPuntReasons is empty")
+	}
+	for _, head := range behindPuntReasons {
+		reason := head + ": detail"
+		if !IsBehindPunt(reason) {
+			t.Errorf("IsBehindPunt(%q) = false, want true", reason)
+		}
+		assertClassifiesAsUnmerged(t, reason)
+	}
+}
+
+// assertClassifiesAsUnmerged checks reason as the scheduler writes it and with
+// the extension's prefix.
+func assertClassifiesAsUnmerged(t *testing.T, reason string) {
+	t.Helper()
+	for _, text := range []string{reason, "pr-merge failed: " + reason} {
+		if got := terminalkind.Classify(text); got != "pr_merge_unmerged" {
+			t.Errorf("Classify(%q) = %q, want pr_merge_unmerged", text, got)
 		}
 	}
 }

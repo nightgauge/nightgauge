@@ -31,6 +31,9 @@ and this project adheres to
   whose checks did not finish or whose merge state stayed blocked after a fix is no
   longer recorded as a subagent crash, so it does not halt the repository or use up the
   issue's attempts (#4471).
+- A run that stops because its PR is behind the base branch and could not be updated is
+  no longer recorded as a subagent crash, so autonomous mode does not count it against the
+  issue's attempts, and the issue waits in In review with a card (#4473).
 - Setting only `NIGHTGAUGE_PR_CI_CHECK_TIMEOUT` or only `NIGHTGAUGE_PR_AUTO_FIX_CI` no
   longer makes the extension ignore `pr.auto_fix_max_attempts` from the config file
   (#4325).

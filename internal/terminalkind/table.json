@@ -130,6 +130,13 @@
       "why": "pr-merge stopped after at least one fix hand-back and the PR is still open: its checks did not finish, or its merge state stayed unmergeable, such as BLOCKED (#4471). A BEHIND state with this prefix appears only in older records, since #4362 reports it without `auto-fix-exhausted`. The scheduler and HeadlessOrchestrator write `auto-fix-exhausted: <reason>`, and the reason quotes check names, so this sits above every rule a check named `timeout`, `network` or `cloudflare` could match. Only these two reasons are listed: the others, such as failed-ci-checks, keep their own classification."
     },
     {
+      "id": "pr-merge-behind-base",
+      "kind": "pr_merge_unmerged",
+      "signal": false,
+      "clauses": [["dirty-merge-state: behind"], ["base-kept-moving:"], ["branch-update-failed:"]],
+      "why": "pr-merge could not bring a pull request that is only behind its base up to date, and the PR is still open (#4473). Since #4362 the scheduler writes these reasons bare and HeadlessOrchestrator writes them after `pr-merge failed: `. The terms are the reasons stages.IsBehindPunt accepts; a test there fails when one has no rule. `branch-update-failed: ` is followed by the forge's own error text, so this sits above every rule a `timeout`, `network` or `403` with `cloudflare` in it could match. `behind` is part of the first term, so an unprefixed `dirty-merge-state: BLOCKED` keeps its own classification."
+    },
+    {
       "id": "api-cloudflare-challenge",
       "kind": "api_overloaded",
       "signal": true,
