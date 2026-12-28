@@ -9500,7 +9500,9 @@ are relative to the checked root so output is stable across machines.
 `--fix` never rewrites a block it could not parse, or an entry that only has
 `ng_*` violations — what the author meant is not something to guess at.
 
-**Exit codes**: `0` when everything conforms; `1` on any violation. This holds
+**Exit codes**: `0` when everything conforms; `1` on any violation. With an issue
+number, a missing plan file is an error too, unless `knowledge.require_decisions` is
+`false`: the reason goes to stderr, and `decisions` is `null` under `--json`. This holds
 under `--json` too: the JSON branch encodes the result and *then* returns the
 error, so a scripted caller's exit code follows the verdict.
 
@@ -9559,13 +9561,14 @@ against the source workspace's `capabilities.yaml`.
 directory, or a conformance violation in the result. Warnings alone do not fail
 the export.
 
-**stamp** records provenance on a knowledge entry. It is the only writer of the
+**stamp** records provenance on a knowledge entry. It is the only way to change the
 `generated`, `verified`, `sources`, `status` and `stale_after` frontmatter
-fields — skills and stages call it instead of editing frontmatter with `sed` or
+fields of an existing entry — skills and stages call it instead of editing frontmatter with `sed` or
 a heredoc, so every value has been through the same validation.
 
 ```bash
 nightgauge knowledge stamp <path> \
+  [--stage <stage>] \
   [--generated-by <actor>] \
   [--verified-by <actor>] \
   [--source <uri>]... \
@@ -9577,6 +9580,7 @@ nightgauge knowledge stamp <path> \
 
 | Flag | Type | Required | Description |
 | --- | --- | --- | --- |
+| `--stage` | string | no | Pipeline stage; the binary builds the `generated` actor from it and `NIGHTGAUGE_DISPATCH_MODEL`. Not with `--generated-by` |
 | `--generated-by` | string | no | Actor that produced the entry; replaces `generated` |
 | `--verified-by` | string | no | Actor confirming the entry; appended to `verified` |
 | `--source` | string[] | no | Material the entry was derived from; repeatable |
@@ -9606,13 +9610,64 @@ and its model (`feature-dev/claude-sonnet-5`), `human:<id>` for a person,
 
 **Containment.** `<path>` must resolve inside `.nightgauge/knowledge/` — this
 is the first knowledge verb that takes a path from the command line rather than
-deriving it from an issue number. A `--source` is an `https://` URL, a
-bundle-absolute path beginning with `/`, or a repository-relative path that
+deriving it from an issue number. A `--source` is an `https://` URL
+without a user name or password, a bundle-absolute path beginning with `/`, or a repository-relative path that
 resolves inside the repository after cleaning and symlink evaluation. A
 rejected stamp exits non-zero having written nothing.
 
 **Exit codes**: `0` success (stamped or already stamped); `1` validation
 failure, containment rejection, or write error.
+
+**observe** records something seen during a run as one new, append-only entry. The
+body comes from standard input.
+
+```bash
+nightgauge knowledge observe --title <text> \
+  [--issue <N>] \
+  [--source <resource>]... \
+  [--workdir <path>] \
+  [--json] < body.md
+```
+
+| Flag | Type | Required | Description |
+| --- | --- | --- | --- |
+| `--title` | string | yes | One-line title; also names the entry. Line breaks become spaces. It needs at least one ASCII letter or digit |
+| `--issue` | int | no | Issue the observation was made on; recorded in `related` |
+| `--source` | string[] | no | Material it was derived from, with the same rules as `stamp --source`; repeatable |
+| `--workdir` | string | no | Workspace root (default: cwd) |
+| `--json` | bool | no | Output `id`, `path` and `actor` |
+
+The entry is `.nightgauge/knowledge/observations/<YYYY-MM-DD>[-<issue>]-<slug>.md`,
+with the UTC date. It has `type: observation` and `ng.memory_type: episodic`. The slug
+is the title in lower case, with spaces and underscores as hyphens and other
+punctuation removed, cut to 50 characters. Two similar titles can therefore name the
+same entry on one day.
+
+The body must not be empty or larger than 64 KiB, and the title and the body must be
+valid UTF-8.
+
+**Actor.** The binary builds `generated.by`, and no flag sets it. When
+`NIGHTGAUGE_STAGE` is set it is the actor `stamp --stage` builds, and otherwise
+`process:knowledge-observe`. A stage without `NIGHTGAUGE_DISPATCH_MODEL` fails. The
+title and the body are stored as text, so frontmatter inside them has no effect.
+
+**Append-only.** An existing entry is never changed. A second write to the same path
+fails and names the entry; use a different title. The file is created exclusively, so
+only one of two concurrent writes succeeds.
+
+```json
+{
+  "id": "observations/2026-03-05-42-tests-need-docker.md",
+  "path": "/repo/.nightgauge/knowledge/observations/2026-03-05-42-tests-need-docker.md",
+  "actor": "process:knowledge-observe"
+}
+```
+
+`id` is relative to the knowledge root. `path` is absolute when `--workdir` is absolute
+or omitted. Inside a git repository a relative `--workdir` gives an absolute path too.
+
+**Exit codes**: `0` when the entry was written; `1` when an input is invalid (nothing is
+written), the entry already exists, or the write fails.
 
 **record-outcome** appends a structured `## Outcome` Markdown block to the
 issue's `decisions.md`, then stamps a `verified` event from `process:retro` and
@@ -9876,7 +9931,7 @@ nightgauge knowledge recall "<query>" \
 
 | Flag             | Type   | Default                          | Description                                                     |
 | ---------------- | ------ | -------------------------------- | --------------------------------------------------------------- |
-| `--locations`    | string | `"local,cross-repo,workspace"`   | Comma-separated location filter: `local` (issue-level ADRs), `cross-repo` (sibling repo KB), `workspace` (workspace categories) |
+| `--locations`    | string | `"local,cross-repo,workspace"`   | Comma-separated location filter: `local` (issue-level ADRs and observations), `cross-repo` (sibling repo KB), `workspace` (workspace categories). An unknown location is an error |
 | `--limit`        | int    | `10`                             | Maximum results to return                                       |
 | `--update-cache` | bool   | `false`                          | Force cache rebuild before querying                             |
 | `--workdir`      | string | cwd                              | Workspace root override                                         |
@@ -9971,7 +10026,7 @@ knowledge:
 
 All subcommands accept `--workdir` to override the workspace root
 (default: `cwd`); `scaffold`, `prune`, `index`, `record-outcome`, `stamp`,
-`export`, `graduate`, `graduate-candidates`, and `recall` also accept `--json`
+`observe`, `export`, `graduate`, `graduate-candidates`, and `recall` also accept `--json`
 for machine-readable output.
 
 #### Knowledge Telemetry
@@ -9995,8 +10050,8 @@ KB.
 | `timestamp`     | string   | RFC3339, UTC                                                         |
 | `type`          | string   | One of: `scaffold`, `read`, `write`, `recall`, `recall_hit`, `graduate`, `prune`, `index`, `validate`, `stats` |
 | `stage`         | string   | `NIGHTGAUGE_STAGE` env var or `"unknown"`                       |
-| `scope`         | string   | `issue:N`, `workspace`, or `repo:<topic>` (omitempty)                |
-| `issue_number`  | int      | When scope is `issue:N` (omitempty)                                  |
+| `scope`         | string   | `issue:N`, `workspace`, `repo:<topic>`, or the verb: `stamp`, `observe` (omitempty) |
+| `issue_number`  | int      | When scope is `issue:N`, or `observe` with `--issue` (omitempty)     |
 | `path`          | string   | Knowledge file path (kept as-is, omitempty)                          |
 | `query_summary` | string   | Truncated to 200 chars; `<redacted>` when `NIGHTGAUGE_TELEMETRY_REDACT_QUERIES=1` (omitempty) |
 | `recall_id`     | string   | Correlator returned by a recall (omitempty)                          |
@@ -10013,7 +10068,7 @@ KB.
 | ------------- | ------------------------------------------------------------------------------- |
 | `scaffold`    | `knowledge scaffold`, `knowledge workspace-create`, `knowledge workspace-init`  |
 | `read`        | `knowledge render`, `knowledge render-pr-section`, ad-hoc skill calls           |
-| `write`       | `knowledge new`, `knowledge record-outcome`, `knowledge stamp`, ad-hoc skill calls |
+| `write`       | `knowledge new`, `knowledge record-outcome`, `knowledge stamp`, `knowledge observe`, ad-hoc skill calls |
 | `recall`      | Ad-hoc — emitted by callers wrapping a knowledge recall                          |
 | `recall_hit`  | Ad-hoc — caller reports it used result index N (see "Recall hits" below)         |
 | `graduate`    | `knowledge graduate`                                                            |

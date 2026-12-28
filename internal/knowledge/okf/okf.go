@@ -143,7 +143,7 @@ func NewProvenance(by string) (Provenance, error) {
 // generated.by. Enrichment by a model stage overwrites it via `knowledge stamp`.
 const ScaffoldActor = "process:knowledge-scaffold"
 
-// Entry types stamped by the scaffold paths.
+// Entry types the binary writes.
 const (
 	TypePRD          = "prd"
 	TypeDecisions    = "decisions"
@@ -153,6 +153,7 @@ const (
 	TypeGlossary     = "glossary"
 	TypeRunbook      = "runbook"
 	TypePostMortem   = "post-mortem"
+	TypeObservation  = "observation"
 )
 
 // ScaffoldFrontmatter renders the frontmatter block every scaffolded entry
@@ -208,11 +209,13 @@ func InferEntryType(bundleRelPath string) string {
 		return TypeDecisions
 	}
 
-	// The first path segment of a repo-topic entry is its category.
+	// The first path segment of a repo-topic entry or an observation is its category.
 	if i := strings.IndexByte(bundleRelPath, '/'); i > 0 {
 		switch category := bundleRelPath[:i]; category {
 		case TypeArchitecture, TypeGlossary, TypeRunbook, TypePostMortem:
 			return category
+		case ObservationsDir:
+			return TypeObservation
 		}
 	}
 	return "note"

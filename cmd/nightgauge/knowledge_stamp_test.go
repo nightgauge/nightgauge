@@ -275,8 +275,14 @@ func TestKnowledgeStamp_StageWithoutADispatchedModelIsAnError(t *testing.T) {
 	t.Setenv("NIGHTGAUGE_DISPATCH_MODEL", "")
 	// Guessing a model, or falling back to a process: actor, would record a
 	// provenance nobody can check. Refusing is the honest outcome.
-	if err := runStamp(t, rel, "--workdir", root, "--stage", "feature-planning"); err == nil {
+	err = runStamp(t, rel, "--workdir", root, "--stage", "feature-planning")
+	if err == nil {
 		t.Fatal("expected an error when the dispatched model is unknown")
+	}
+	for _, want := range []string{dispatchModelEnvVar, "--generated-by"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to name %s", err, want)
+		}
 	}
 	after, err := os.ReadFile(abs)
 	if err != nil {

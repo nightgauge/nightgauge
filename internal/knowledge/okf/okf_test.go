@@ -269,3 +269,20 @@ func TestRenderFrontmatter_PreservesNestedUnknownKeys(t *testing.T) {
 		t.Errorf("render lost a contract field:\n%s", out)
 	}
 }
+
+func TestInferEntryType_Observation(t *testing.T) {
+	if got := okf.InferEntryType("observations/2026-03-05-x.md"); got != okf.TypeObservation {
+		t.Errorf("type = %q, want %q", got, okf.TypeObservation)
+	}
+}
+
+func TestValidateSource_RejectsCredentialsWithoutRepeatingThem(t *testing.T) {
+	for _, raw := range []string{"https://user:hunter2@example.com/a", "http://hunter2@example.com/a"} {
+		got, err := okf.ValidateSource(raw, t.TempDir())
+		if err == nil {
+			t.Errorf("accepted as %q", got)
+		} else if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("the error repeats the credential: %v", err)
+		}
+	}
+}

@@ -13,7 +13,7 @@ import (
 // ValidateSource checks a `sources[].resource` value and returns the form to
 // record. Three shapes are accepted, and nothing else:
 //
-//   - an https:// URL, recorded verbatim;
+//   - an https:// URL without a user name or password, recorded verbatim;
 //   - a bundle-absolute path beginning with "/", recorded cleaned;
 //   - a repository-relative path, which must resolve inside repoRoot after
 //     cleaning and symlink evaluation, recorded slash-normalised and relative.
@@ -29,6 +29,11 @@ func ValidateSource(resource, repoRoot string) (string, error) {
 	}
 
 	if strings.Contains(resource, "://") {
+		// Entries are committed and recalled, so a credential must not be recorded,
+		// and the error must not repeat it.
+		if u, err := url.Parse(resource); err == nil && u.User != nil {
+			return "", errors.New("source: a URL must not contain a user name or password")
+		}
 		if err := checkSourceURL(resource); err != nil {
 			return "", fmt.Errorf("source %q: %w", resource, err)
 		}
@@ -126,6 +131,10 @@ func resolveExisting(p string) string {
 
 // KnowledgeDir is the slash path of the knowledge root within a workspace.
 const KnowledgeDir = ".nightgauge/knowledge"
+
+// ObservationsDir is the category directory of append-only observations,
+// relative to the knowledge root.
+const ObservationsDir = "observations"
 
 // KnowledgeRoot is the directory every knowledge entry lives under, relative
 // to a workspace root.

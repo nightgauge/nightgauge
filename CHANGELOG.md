@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Agents can record what they saw without choosing their own provenance.**
+  `nightgauge knowledge observe --title <text>` reads a body from standard input and
+  writes one append-only entry to `.nightgauge/knowledge/observations/`. The binary
+  builds the entry's actor, and no flag sets it. An existing entry is never changed,
+  and `knowledge recall` finds observations under the location `local`. The SDK's
+  `KnowledgeTypeSchema` accepts the new type `observation` (#4503).
 - **Knowledge entries are part of the workspace knowledge graph.** The graph package
   gives each entry a `knowledge` node, joined by `derived-from` edges to the
   files and entries in its `sources` and by `supersedes` edges to the entries it
@@ -104,6 +110,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`knowledge recall --locations` rejects a location it does not know.** A typo used to
+  print "No results" and exit 0. The error now names the value and the valid ones (#4503).
+- **`knowledge validate <issue>` no longer crashes when the issue has no plan file.** It
+  reports the missing plan and exits non-zero, also with `--json` (#4503).
+- **`knowledge stamp --source` rejects a URL with a user name or password.** It used to
+  store the credential in the entry (#4503).
 - **The SDK no longer makes a second knowledge directory for a retitled issue.**
   `KnowledgeService.scaffoldForIssue()` now finds an issue's directory by number under
   `features/` or `epics/`, as the CLI does (#1996).

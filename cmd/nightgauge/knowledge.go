@@ -54,7 +54,7 @@ func knowledgeCmd() *cobra.Command {
 		Short: "Knowledge base operations",
 		Long:  "Manage the .nightgauge/knowledge/ directory: scaffold entries, prune empty files, generate the index, and scaffold workspace-level entries.",
 	}
-	cmd.AddCommand(knowledgeScaffoldCmd(), knowledgePruneCmd(), knowledgeIndexCmd(), knowledgeWorkspaceCreateCmd(), knowledgeWorkspaceInitCmd(), knowledgeGraduateCmd(), knowledgeGraduateCandidatesCmd(), knowledgeStatsCmd(), knowledgeRenderCmd(), knowledgeRenderPRSectionCmd(), knowledgeNewCmd(), knowledgeValidateCmd(), knowledgeRecordOutcomeCmd(), knowledgeStampCmd(), knowledgeExportCmd(), knowledgeTelemetryCmd(), knowledgeMetricsCmd(), knowledgeRecallCmd(), knowledgeReindexCmd(), knowledgeTrackedCmd())
+	cmd.AddCommand(knowledgeScaffoldCmd(), knowledgePruneCmd(), knowledgeIndexCmd(), knowledgeWorkspaceCreateCmd(), knowledgeWorkspaceInitCmd(), knowledgeGraduateCmd(), knowledgeGraduateCandidatesCmd(), knowledgeStatsCmd(), knowledgeRenderCmd(), knowledgeRenderPRSectionCmd(), knowledgeNewCmd(), knowledgeValidateCmd(), knowledgeRecordOutcomeCmd(), knowledgeStampCmd(), knowledgeObserveCmd(), knowledgeExportCmd(), knowledgeTelemetryCmd(), knowledgeMetricsCmd(), knowledgeRecallCmd(), knowledgeReindexCmd(), knowledgeTrackedCmd())
 	return cmd
 }
 
@@ -78,6 +78,10 @@ func knowledgeRecallCmd() *cobra.Command {
   nightgauge knowledge recall "deployment strategy" --update-cache --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			query := args[0]
+			locationList, err := parseLocationList(locations)
+			if err != nil {
+				return err
+			}
 
 			if workdir == "" {
 				var err error
@@ -99,9 +103,6 @@ func knowledgeRecallCmd() *cobra.Command {
 					knowledgeCfg = &config.KnowledgeConfig{}
 				}
 			}
-
-			// Parse locations flag.
-			locationList := parseLocationList(locations)
 
 			// Invalidate cache if --update-cache.
 			if updateCache {
@@ -171,7 +172,7 @@ func knowledgeRecallCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output result as JSON")
-	cmd.Flags().StringVar(&locations, "locations", "local,cross-repo,workspace", "Comma-separated locations: local, cross-repo, workspace")
+	cmd.Flags().StringVar(&locations, "locations", strings.Join(recallLocations, ","), "Comma-separated locations: "+strings.Join(recallLocations, ", "))
 	cmd.Flags().IntVar(&limit, "limit", 10, "Maximum number of results to return")
 	cmd.Flags().BoolVar(&updateCache, "update-cache", false, "Force cache rebuild before querying")
 
@@ -240,15 +241,26 @@ func knowledgeReindexCmd() *cobra.Command {
 	return cmd
 }
 
-func parseLocationList(s string) []string {
+// recallLocations are the values recall's --locations accepts.
+var recallLocations = []string{"local", "cross-repo", "workspace"}
+
+// parseLocationList splits a --locations value, skipping empty items. An unknown
+// value is an error: it would match nothing and read as "no results".
+func parseLocationList(s string) ([]string, error) {
 	parts := strings.Split(s, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
+		location := strings.ToLower(strings.TrimSpace(p))
+		if location == "" {
+			continue
 		}
+		if !slices.Contains(recallLocations, location) {
+			return nil, fmt.Errorf("--locations: unknown location %q; must be one of: %s",
+				location, strings.Join(recallLocations, ", "))
+		}
+		out = append(out, location)
 	}
-	return out
+	return out, nil
 }
 
 func knowledgeNewCmd() *cobra.Command {
@@ -1662,6 +1674,16 @@ To disable the decisions gate: set knowledge.require_decisions: false in .nightg
 				Status:      validateStatus,
 			})
 
+			// Before the --json branch, so a scripted caller sees the cause too. There
+			// is no result when the check could not run, for example without a plan.
+			if valErr != nil {
+				message := valErr.Error()
+				if result != nil {
+					message = result.Message
+				}
+				fmt.Fprintln(os.Stderr, message)
+			}
+
 			if outputJSON {
 				enc := json.NewEncoder(os.Stdout)
 				enc.SetIndent("", "  ")
@@ -1680,9 +1702,6 @@ To disable the decisions gate: set knowledge.require_decisions: false in .nightg
 				return nil
 			}
 
-			if valErr != nil {
-				fmt.Fprintln(os.Stderr, result.Message)
-			}
 			if !conf.Valid {
 				fmt.Fprintln(os.Stderr, conf.Message)
 				printConformanceViolations(conf.Violations)
