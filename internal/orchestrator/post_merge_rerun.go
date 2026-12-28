@@ -16,6 +16,10 @@ import (
 // is that poll plus headroom for the forge writes in front of it. It is far
 // longer than any attention deadline, which is why the re-run never runs
 // inside the attention store's lock.
+//
+// It is also how long an unvalidated-dependency hold is seen before its card
+// is raised (reconcileUnvalidatedDependencies, #4517): a merge's own hook run
+// is bounded by the same poll. docs/ATTENTION_PRODUCERS.md states the value.
 const PostMergeRerunBudget = hooks.DefaultMainCheckTimeout + 5*time.Minute
 
 // ResolveRerunTarget is the fast half of attention.VerbIssueRerunPostMerge

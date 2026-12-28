@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/depgraph"
+	"github.com/nightgauge/nightgauge/internal/forge"
 	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 )
 
@@ -124,39 +126,78 @@ func TestBlockedFinding_ClearedWhenEveryNativeBlockerIsClosed(t *testing.T) {
 	}
 }
 
-func TestUnvalidatedDependency_RaisesCardNamingTheDependency(t *testing.T) {
-	t.Parallel()
+// unvalidatedHold is a scheduler whose graph has the Ready issue o/app#20 held
+// only by the closed dependency o/app#21, with a settable clock and marker.
+type unvalidatedHold struct {
+	as        *AutonomousScheduler
+	store     *attention.Store
+	graph     *depgraph.Graph
+	now       time.Time
+	validated bool
+	// unreadable makes the marker read fail: the resolver omits every key.
+	unreadable bool
+}
 
+func newUnvalidatedHold(t *testing.T) *unvalidatedHold {
+	t.Helper()
 	root := layouttest.Repo(t)
-	store := newAttentionStore(root)
-	validated := false
-	as := &AutonomousScheduler{config: AutonomousConfig{}, state: &AutonomousState{},
-		workspaceRoot: root, attention: store,
-		resolveValidationFn: func(_ context.Context, known map[string][]string, unknown []string) map[string]ValidationState {
+	h := &unvalidatedHold{
+		store: newAttentionStore(root),
+		now:   time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC),
+		graph: &depgraph.Graph{
+			Nodes: map[string]*depgraph.Node{
+				"o/app#20": {Repo: "o/app", Number: 20, State: "OPEN", BoardStatus: "Ready"},
+				"o/app#21": {Repo: "o/app", Number: 21, State: "CLOSED", BoardStatus: "Done",
+					Labels: []string{"program:alpha"}},
+			},
+			Edges: []depgraph.Edge{nativeEdge("o/app", 20, "o/app", 21)},
+		},
+	}
+	h.as = h.newScheduler(root)
+	return h
+}
+
+// newScheduler returns a scheduler with no memory of earlier passes, on the
+// same store: what a daemon restart leaves.
+func (h *unvalidatedHold) newScheduler(root string) *AutonomousScheduler {
+	return &AutonomousScheduler{config: AutonomousConfig{}, state: &AutonomousState{},
+		workspaceRoot: root, attention: h.store,
+		attentionNow: func() time.Time { return h.now },
+		resolveValidationFn: func(_ context.Context, known map[string][]string, _ []string) map[string]ValidationState {
 			out := map[string]ValidationState{}
+			if h.unreadable {
+				return out
+			}
 			for k := range known {
-				out[k] = ValidationState{Program: true, Validated: validated}
+				out[k] = ValidationState{Program: true, Validated: h.validated}
 			}
 			return out
 		}}
-	g := &depgraph.Graph{
-		Nodes: map[string]*depgraph.Node{
-			"o/app#20": {Repo: "o/app", Number: 20, State: "OPEN", BoardStatus: "Ready"},
-			"o/app#21": {Repo: "o/app", Number: 21, State: "CLOSED", BoardStatus: "Done",
-				Labels: []string{"program:alpha"}},
-		},
-		Edges: []depgraph.Edge{nativeEdge("o/app", 20, "o/app", 21)},
-	}
-	key := keyUnvalidatedDependency("o/app#21")
+}
 
-	if isCandidate(as.prioritize(context.Background(), g), "o/app", 20) {
-		t.Fatal("precondition: an issue held by an unvalidated dependency was a candidate")
+// pass runs one scheduler pass and checks whether o/app#20 is a dispatch
+// candidate and how many cards are open for o/app#21.
+func (h *unvalidatedHold) pass(t *testing.T, step string, wantCandidate bool, wantCards int) []attention.DecisionRequest {
+	t.Helper()
+	if got := isCandidate(h.as.prioritize(context.Background(), h.graph), "o/app", 20); got != wantCandidate {
+		t.Fatalf("%s: candidate=%v; want %v", step, got, wantCandidate)
 	}
-	cards := openCardsByKey(t, store, key)
-	if len(cards) != 1 {
-		t.Fatalf("unvalidated dependency raised %d cards; want 1", len(cards))
+	cards := openCardsByKey(t, h.store, keyUnvalidatedDependency("o/app#21"))
+	if len(cards) != wantCards {
+		t.Fatalf("%s: %d open cards; want %d", step, len(cards), wantCards)
 	}
-	c := cards[0]
+	return cards
+}
+
+func TestUnvalidatedDependency_RaisesCardNamingTheDependency(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+	h.now = h.now.Add(PostMergeRerunBudget - time.Second)
+	h.pass(t, "just under the budget", false, 0)
+	h.now = h.now.Add(time.Second)
+	c := h.pass(t, "at the budget", false, 1)[0]
 	if c.Context.Repo != "o/app" || c.Context.Issue != 21 {
 		t.Fatalf("card does not name the dependency: %+v", c.Context)
 	}
@@ -165,13 +206,209 @@ func TestUnvalidatedDependency_RaisesCardNamingTheDependency(t *testing.T) {
 	}
 
 	// Once the marker exists the hold clears and the card retracts.
-	validated = true
-	as.validatedDeps = nil
-	if !isCandidate(as.prioritize(context.Background(), g), "o/app", 20) {
-		t.Fatal("issue not released once its dependency validated")
+	h.validated = true
+	h.pass(t, "marker written", true, 0)
+}
+
+func TestUnvalidatedDependency_NoCardWhenTheMarkerArrivesInTime(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+	h.now = h.now.Add(PostMergeRerunBudget / 2)
+	h.pass(t, "hook still waiting", false, 0)
+	h.validated = true
+	h.now = h.now.Add(PostMergeRerunBudget)
+	h.pass(t, "marker written", true, 0)
+	// IncludeTerminal also finds a card that was raised and then retracted.
+	all, err := h.store.List(attention.ListFilter{IncludeTerminal: true})
+	if err != nil {
+		t.Fatalf("list: %v", err)
 	}
-	if n := len(openCardsByKey(t, store, key)); n != 0 {
-		t.Fatalf("card still open after the dependency validated (%d)", n)
+	for _, r := range all {
+		if r.Producer == ProducerUnvalidatedDependency {
+			t.Fatalf("a card was raised for a marker that arrived in time: %+v", r)
+		}
+	}
+}
+
+func TestUnvalidatedDependency_OpenCardSurvivesARestart(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+	h.now = h.now.Add(PostMergeRerunBudget)
+	before := h.pass(t, "at the budget", false, 1)[0]
+
+	h.as = h.newScheduler(h.as.workspaceRoot)
+	after := h.pass(t, "first pass after a restart", false, 1)[0]
+	if after.ID != before.ID {
+		t.Fatalf("the open card was replaced: %s, then %s", before.ID, after.ID)
+	}
+	h.validated = true
+	h.pass(t, "marker written during the new wait", true, 0)
+}
+
+func TestUnvalidatedDependency_WaitIsForgottenWhenTheHoldEnds(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+
+	dependent := h.graph.Nodes["o/app#20"]
+	dependent.BoardStatus = "Backlog"
+	h.now = h.now.Add(PostMergeRerunBudget - time.Minute)
+	h.pass(t, "dependent left Ready", false, 0)
+
+	dependent.BoardStatus = "Ready"
+	h.now = h.now.Add(time.Minute)
+	h.pass(t, "dependent back in Ready", false, 0)
+	h.now = h.now.Add(PostMergeRerunBudget - time.Second)
+	h.pass(t, "just under a full budget after its return", false, 0)
+	h.now = h.now.Add(time.Second)
+	h.pass(t, "a full budget after its return", false, 1)
+}
+
+func TestUnvalidatedDependency_FailedMarkerReadKeepsTheWaitAndTheCard(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+	h.unreadable = true
+	h.now = h.now.Add(PostMergeRerunBudget)
+	h.pass(t, "unreadable at the budget", false, 0)
+	h.unreadable = false
+	h.pass(t, "readable again", false, 1)
+	h.unreadable = true
+	h.pass(t, "unreadable with the card open", false, 1)
+	h.unreadable, h.validated = false, true
+	h.pass(t, "marker written", true, 0)
+}
+
+func TestUnvalidatedDependency_OpenCardSurvivesARestartWithAFailedMarkerRead(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+	h.now = h.now.Add(PostMergeRerunBudget)
+	h.pass(t, "at the budget", false, 1)
+
+	h.as = h.newScheduler(h.as.workspaceRoot)
+	h.unreadable = true
+	h.pass(t, "unreadable first pass after a restart", false, 1)
+	h.unreadable, h.validated = false, true
+	h.pass(t, "marker written", true, 0)
+}
+
+func TestUnvalidatedDependency_FailedStateReadOfAnOffBoardDependency(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	delete(h.graph.Nodes, "o/app#21")
+	state := "CLOSED"
+	h.as.resolveDepStatesFn = func(_ context.Context, keys []string) map[string]string {
+		out := map[string]string{}
+		for _, k := range keys {
+			if state != "" {
+				out[k] = state
+			}
+		}
+		return out
+	}
+	h.as.resolveValidationFn = func(_ context.Context, _ map[string][]string, unknown []string) map[string]ValidationState {
+		out := map[string]ValidationState{}
+		for _, k := range unknown {
+			out[k] = ValidationState{Program: true, Validated: h.validated}
+		}
+		return out
+	}
+	h.pass(t, "first pass", false, 0)
+	state = ""
+	h.now = h.now.Add(PostMergeRerunBudget)
+	h.pass(t, "state unreadable at the budget", false, 0)
+	state = "CLOSED"
+	h.pass(t, "readable again", false, 1)
+	state = ""
+	h.pass(t, "state unreadable with the card open", false, 1)
+	state = "OPEN"
+	h.pass(t, "dependency reopened", false, 0)
+	state, h.validated = "CLOSED", true
+	h.pass(t, "marker written", true, 0)
+}
+
+// A satisfied off-board sibling whose state or marker cannot be read for a pass
+// leaves #21's wait and card alone, and does not start a wait.
+func TestUnvalidatedDependency_FailedReadOfASiblingDependency(t *testing.T) {
+	t.Parallel()
+
+	for _, unread := range []string{"state", "marker"} {
+		t.Run(unread, func(t *testing.T) {
+			t.Parallel()
+			h := newUnvalidatedHold(t)
+			h.graph.Edges = append(h.graph.Edges, nativeEdge("o/app", 20, "o/app", 50))
+			failing, siblingState := true, "CLOSED"
+			h.as.resolveDepStatesFn = func(context.Context, []string) map[string]string {
+				if failing && unread == "state" {
+					return nil
+				}
+				return map[string]string{"o/app#50": siblingState}
+			}
+			h.as.resolveValidationFn = func(context.Context, map[string][]string, []string) map[string]ValidationState {
+				out := map[string]ValidationState{"o/app#21": {Program: true, Validated: h.validated}}
+				if !failing {
+					out["o/app#50"] = ValidationState{}
+				}
+				return out
+			}
+			h.pass(t, "sibling unread before any wait", false, 0)
+			failing = false
+			h.now = h.now.Add(PostMergeRerunBudget)
+			h.pass(t, "first conclusive pass", false, 0)
+			failing = true
+			h.now = h.now.Add(PostMergeRerunBudget)
+			h.pass(t, "sibling unread at the budget", false, 0)
+			failing = false
+			h.pass(t, "sibling readable again", false, 1)
+			failing = true
+			h.pass(t, "sibling unread with the card open", false, 1)
+			// A state that was read as blocking is not a failed read: #21 is no
+			// longer the only hold.
+			failing, siblingState = false, forge.DepStatePROpen
+			h.pass(t, "sibling is an open pull request", false, 0)
+			siblingState = "CLOSED"
+			failing, h.validated = false, true
+			h.pass(t, "marker written", true, 0)
+		})
+	}
+}
+
+func TestUnvalidatedDependency_EachDependencyWaitsOnItsOwn(t *testing.T) {
+	t.Parallel()
+
+	h := newUnvalidatedHold(t)
+	h.pass(t, "first pass", false, 0)
+
+	// Halfway through, a second dependent joins #21's hold, and #31 starts to
+	// hold #30.
+	h.now = h.now.Add(PostMergeRerunBudget / 2)
+	h.graph.Nodes["o/app#22"] = &depgraph.Node{Repo: "o/app", Number: 22, State: "OPEN", BoardStatus: "Ready"}
+	h.graph.Nodes["o/app#30"] = &depgraph.Node{Repo: "o/app", Number: 30, State: "OPEN", BoardStatus: "Ready"}
+	h.graph.Nodes["o/app#31"] = &depgraph.Node{Repo: "o/app", Number: 31, State: "CLOSED", BoardStatus: "Done",
+		Labels: []string{"program:alpha"}}
+	h.graph.Edges = append(h.graph.Edges,
+		nativeEdge("o/app", 22, "o/app", 21), nativeEdge("o/app", 30, "o/app", 31))
+	h.pass(t, "halfway", false, 0)
+
+	other := keyUnvalidatedDependency("o/app#31")
+	h.now = h.now.Add(PostMergeRerunBudget - PostMergeRerunBudget/2)
+	h.pass(t, "#21 at its budget", false, 1)
+	if n := len(openCardsByKey(t, h.store, other)); n != 0 {
+		t.Fatalf("#31 raised %d cards halfway through its own wait; want 0", n)
+	}
+	h.now = h.now.Add(PostMergeRerunBudget / 2)
+	h.pass(t, "#31 at its budget", false, 1)
+	if n := len(openCardsByKey(t, h.store, other)); n != 1 {
+		t.Fatalf("#31 has %d open cards after its own wait; want 1", n)
 	}
 }
 
@@ -184,10 +421,10 @@ func TestUnvalidatedDependency_NoCardWhenAnotherDependencyAlsoHolds(t *testing.T
 		"o/app#22": {Repo: "o/app", Number: 22, State: "OPEN", BoardStatus: "In progress"},
 	}}
 	validation := map[string]ValidationState{"o/app#21": {Program: true}}
-	if held := unvalidatedOnlyHolds(deps, g, nil, validation); held != nil {
+	if held, _ := unvalidatedOnlyHolds(deps, g, nil, validation, nil); held != nil {
 		t.Fatalf("an issue also held by an open dependency got unvalidated-only holds %v", held)
 	}
-	if held := unvalidatedOnlyHolds(deps[:1], g, nil, validation); len(held) != 1 {
+	if held, _ := unvalidatedOnlyHolds(deps[:1], g, nil, validation, nil); len(held) != 1 {
 		t.Fatalf("held only by the unvalidated dependency: got %v", held)
 	}
 }

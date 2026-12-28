@@ -746,7 +746,14 @@ loop reached, so its observed set is complete.
 - **`unvalidated-dependency`.** A closed dependency without the post-merge
   validation marker that is the only thing holding at least one open Ready
   issue. Standing, keyed `unvalidated-dependency:<owner/repo>#<N>` by the
-  dependency, so its dependents share one card. **Run post-merge hook** binds
+  dependency, so its dependents share one card. It is raised only once the
+  scheduler has seen the hold for 25 minutes (`PostMergeRerunBudget`: the
+  hook's 20-minute limit for `main` plus 5), because until then the post-merge
+  hook may still write the marker itself. The dependent stays held meanwhile,
+  and a card that is already open stays open. The wait is in memory: a daemon
+  restart, or the end of the hold, starts it again; a pass that cannot read
+  the state or marker of one of the dependent's dependencies does not.
+  **Run post-merge hook** binds
   `issue.rerunPostMerge`: empty arguments, the repository and the issue from the
   card's `Context`. The daemon finds the dependency's latest merged closing PR
   and runs the post-merge path a merged run runs. If that path leaves no marker

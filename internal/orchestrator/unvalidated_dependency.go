@@ -2,8 +2,11 @@ package orchestrator
 
 import (
 	"fmt"
+	"log"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/depgraph"
@@ -20,24 +23,51 @@ func keyUnvalidatedDependency(dep string) string {
 	return ProducerUnvalidatedDependency + ":" + dep
 }
 
-// unvalidatedOnlyHolds returns the dependencies that hold the issue at key
-// solely because they are closed without the validation marker, or nil when
-// any other dependency also holds it (an open one, an unresolved one, or one
-// whose standing could not be read). Each dependency is judged on its own by
+// unvalidatedOnlyHolds returns the dependencies that hold an issue solely
+// because they are closed without the validation marker, or nil when any other
+// dependency also holds it. Each dependency is judged on its own by
 // evaluateDeps, the rule dispatch itself applies.
-func unvalidatedOnlyHolds(deps []string, g *depgraph.Graph, resolved map[string]string, validation map[string]ValidationState) []string {
-	var held []string
+//
+// conclusive is false when a dependency's state or marker could not be read.
+// Such a pass proves neither that a hold started nor that one ended, so it
+// returns only the holds already in known.
+func unvalidatedOnlyHolds(deps []string, g *depgraph.Graph, resolved map[string]string, validation map[string]ValidationState, known map[string]bool) (held []string, conclusive bool) {
+	conclusive = true
 	for _, d := range deps {
 		res := evaluateDeps([]string{d}, g, resolved, validation)
-		if !res.blocked {
-			continue
+		switch {
+		case !res.blocked:
+		case res.unvalidated && res.status == missingValidationMarkerStatus:
+			held = append(held, d)
+		case depUnread(d, g, resolved, validation):
+			conclusive = false
+			if known[d] {
+				held = append(held, d)
+			}
+		default:
+			return nil, true
 		}
-		if !res.unvalidated || res.status != missingValidationMarkerStatus {
-			return nil
-		}
-		held = append(held, d)
 	}
-	return held
+	if !conclusive {
+		held = slices.DeleteFunc(held, func(d string) bool { return !known[d] })
+	}
+	return held, conclusive
+}
+
+// depUnread reports whether dep blocks only because this pass could not read
+// its issue state or, once closed, its validation standing.
+func depUnread(dep string, g *depgraph.Graph, resolved map[string]string, validation map[string]ValidationState) bool {
+	if node, onBoard := g.Nodes[dep]; onBoard {
+		if strings.EqualFold(node.State, "OPEN") {
+			return false
+		}
+	} else if state, read := resolved[dep]; !read {
+		return !depKeyNamesNoRepository(dep)
+	} else if !strings.EqualFold(state, "CLOSED") {
+		return false
+	}
+	_, read := validation[dep]
+	return !read
 }
 
 // reconcileUnvalidatedDependencies raises one card per closed, unvalidated
@@ -45,17 +75,31 @@ func unvalidatedOnlyHolds(deps []string, g *depgraph.Graph, resolved map[string]
 // retracts the card of every dependency that no longer does (#3081). It walks
 // the whole graph, so the observed set is complete. Without a validation
 // resolver nothing can be judged, and it neither raises nor retracts.
+//
+// A card is raised only once the hold has been seen for PostMergeRerunBudget
+// (#4517): until then the post-merge hook may still be waiting for main, and
+// will write the marker itself. A waiting dependency still counts as observed,
+// so a card already open (from before a daemon restart, say) stays open.
+// unvalidatedSince is rebuilt on every pass, which forgets a hold that ended.
+// An issue with a dependency this pass could not read keeps the waits and open
+// cards of its known holds, but starts no wait and raises no card.
 func (as *AutonomousScheduler) reconcileUnvalidatedDependencies(g *depgraph.Graph, adj map[string][]string, resolved map[string]string, validation map[string]ValidationState) {
 	if g == nil || as.resolveValidationFn == nil {
 		return
 	}
+	known := as.knownUnvalidatedHolds()
+	confirmed := map[string]bool{}
 	dependents := map[string][]string{}
 	for key, node := range g.Nodes {
 		if !strings.EqualFold(node.State, "OPEN") || !isReadyStatus(node.BoardStatus) {
 			continue
 		}
-		for _, dep := range unvalidatedOnlyHolds(adj[key], g, resolved, validation) {
+		held, conclusive := unvalidatedOnlyHolds(adj[key], g, resolved, validation, known)
+		for _, dep := range held {
 			dependents[dep] = append(dependents[dep], key)
+			if conclusive {
+				confirmed[dep] = true
+			}
 		}
 	}
 	deps := make([]string, 0, len(dependents))
@@ -63,15 +107,48 @@ func (as *AutonomousScheduler) reconcileUnvalidatedDependencies(g *depgraph.Grap
 		deps = append(deps, dep)
 	}
 	sort.Strings(deps)
+	now := as.attentionClock()
+	since := make(map[string]time.Time, len(deps))
 	observed := make([]string, 0, len(deps))
 	for _, dep := range deps {
+		first, seen := as.unvalidatedSince[dep]
+		if !seen {
+			first = now
+		}
+		since[dep] = first
 		sort.Strings(dependents[dep])
 		if req, ok := BuildUnvalidatedDependencyCard(dep, dependents[dep]); ok {
 			observed = append(observed, req.IdempotencyKey)
-			as.raiseAttention(req)
+			if confirmed[dep] && now.Sub(first) >= PostMergeRerunBudget {
+				as.raiseAttention(req)
+			}
 		}
 	}
+	as.unvalidatedSince = since
 	as.autoResolveAttention(ProducerUnvalidatedDependency, observed)
+}
+
+// knownUnvalidatedHolds returns the dependencies earlier passes saw as holds:
+// those in unvalidatedSince and, after a daemon restart, those with an open
+// card.
+func (as *AutonomousScheduler) knownUnvalidatedHolds() map[string]bool {
+	known := map[string]bool{}
+	for dep := range as.unvalidatedSince {
+		known[dep] = true
+	}
+	if as.attention == nil {
+		return known
+	}
+	cards, err := as.attention.List(attention.ListFilter{})
+	if err != nil {
+		log.Printf("attention: list open %q cards failed (fail-open): %v", ProducerUnvalidatedDependency, err)
+	}
+	for _, c := range cards {
+		if dep, ok := strings.CutPrefix(c.IdempotencyKey, keyUnvalidatedDependency("")); ok {
+			known[dep] = true
+		}
+	}
+	return known
 }
 
 // BuildUnvalidatedDependencyCard is the card naming the closed, unvalidated

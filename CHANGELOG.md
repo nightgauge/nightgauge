@@ -128,6 +128,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The "closed without its validation marker" card waits for the post-merge hook.** It was
+  raised while the hook was still waiting for `main`, and asked for a second hook run. It
+  now appears only after the scheduler has seen the hold for 25 minutes. The dependent
+  issue stays held meanwhile (#4517).
 - **`knowledge recall --locations` rejects a location it does not know.** A typo used to
   print "No results" and exit 0. The error now names the value and the valid ones (#4503).
 - **`knowledge validate <issue>` no longer crashes when the issue has no plan file.** It
