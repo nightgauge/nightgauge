@@ -104,3 +104,77 @@ func TestParseLocationList(t *testing.T) {
 		t.Errorf("got %v, %v, want %v", got, err, want)
 	}
 }
+
+func TestKnowledgeRecall_BudgetBelowTheMinimumFails(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", cache)
+	for _, n := range []string{"299", "0", "-1"} {
+		out, err := runKB(t, knowledgeRecallCmd(), "q", "--workdir", t.TempDir(), "--budget-tokens="+n)
+		if err == nil || !strings.Contains(err.Error(), "at least 300") || out != "" {
+			t.Errorf("--budget-tokens=%s: %q, %v; want an error that names 300", n, out, err)
+		}
+	}
+	if left, _ := os.ReadDir(cache); len(left) != 0 {
+		t.Errorf("the index was built before the check: %v", left)
+	}
+	if _, err := runKB(t, knowledgeRecallCmd(), "q", "--workdir", t.TempDir(), "--budget-tokens=300", "--limit=5"); err == nil {
+		t.Error("--limit was accepted with --budget-tokens")
+	}
+}
+
+func TestKnowledgeRecall_BudgetWarnsAboutABrokenConfig(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", t.TempDir())
+	root := nonGitRoot(t)
+	writeKB(t, root, "features/7-x/PRD.md", "zebracorn\n")
+	writeIndexFixtureFile(t, filepath.Join(root, ".nightgauge", "config.yaml"), "knowledge: [\n")
+	out, err := runKB(t, knowledgeRecallCmd(), "zebracorn", "--workdir", root, "--budget-tokens", "300")
+	if err != nil || !strings.Contains(out, "warning: the config could not be loaded") || !strings.Contains(out, "\nfeatures/7-x/PRD.md\n") {
+		t.Errorf("got %q, %v", out, err)
+	}
+}
+
+// The cards are an additional output: without the flag nothing changes (#4506).
+func TestKnowledgeRecall_WithoutABudgetIsUnchanged(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", t.TempDir())
+	root := nonGitRoot(t)
+	writeKB(t, root, "features/7-x/PRD.md", "---\ntype: prd\ntitle: Hidden title\n---\n\n# Zebracorn\n\nnotes\n")
+
+	out, err := runKB(t, knowledgeRecallCmd(), "zebracorn", "--workdir", root)
+	want := "Recall results for \"zebracorn\" (1 total hits, showing top 1)\n\n" +
+		"RANK SCORE    PATH                                                         SNIPPET\n" +
+		strings.Repeat("-", 100) + "\n" +
+		"1    0.245    .nightgauge/knowledge/features/7-x/PRD.md                    # Zebracorn\n"
+	if err != nil || out != want {
+		t.Errorf("text = %q, %v\nwant %q", out, err, want)
+	}
+
+	out, err = runKB(t, knowledgeRecallCmd(), "zebracorn", "--workdir", root, "--json")
+	var res map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil {
+		t.Fatalf("json = %q, %v", out, err)
+	}
+	id, _ := res["query_id"].(string)
+	wantJSON := `{
+  "query_id": "<id>",
+  "query": "zebracorn",
+  "hits": [
+    {
+      "rank": 1,
+      "score": 0.245,
+      "path": ".nightgauge/knowledge/features/7-x/PRD.md",
+      "kind": "issue",
+      "issue_number": 7,
+      "snippet": "# Zebracorn",
+      "trust_tier": "unverified",
+      "status": "stable",
+      "stale": false,
+      "lifecycle_multiplier": 0.85
+    }
+  ],
+  "total_hits": 1
+}
+`
+	if got := strings.Replace(out, id, "<id>", 1); id == "" || got != wantJSON {
+		t.Errorf("json = %s\nwant %s", got, wantJSON)
+	}
+}

@@ -9669,6 +9669,36 @@ or omitted. Inside a git repository a relative `--workdir` gives an absolute pat
 **Exit codes**: `0` when the entry was written; `1` when an input is invalid (nothing is
 written), the entry already exists, or the write fails.
 
+**get** prints the body of one knowledge entry, without its frontmatter.
+
+```bash
+nightgauge knowledge get <id> [--sources] [--workdir <path>] [--json]
+```
+
+| Flag | Type | Required | Description |
+| --- | --- | --- | --- |
+| `<id>` | string | yes | The `id` on a [recall card](#cards-within-a-token-budget), or the `id` that `observe --json` prints |
+| `--sources` | bool | no | Also print the entry's list of `sources`. Frontmatter that does not parse is then an error |
+| `--workdir` | string | no | Workspace root (default: cwd) |
+| `--json` | bool | no | Output `id`, `body` and, with `--sources`, `sources` (`[]` when the entry has none) |
+
+**Ids.** The id of an entry in this checkout's knowledge base is its path relative to the
+knowledge root, such as `features/42-login/decisions.md`. The id of any other entry is its
+path relative to the checkout, such as `../platform/.nightgauge/knowledge/glossary/terms.md`,
+so it is valid only for the same checkout. A
+path relative to the checkout and an absolute path work too, but the knowledge root is
+tried first.
+
+**Containment.** The entry must be, after symlinks are evaluated, in the knowledge base of
+this checkout, of the shared main checkout, or of a sibling in the workspace config. `get`
+is not bound by recall's limit of 200 scanned entries.
+
+In text output `--sources` adds a `Sources:` list after the body, or `Sources: none`.
+
+**Exit codes**: `0` when the entry was printed; `1` when the id does not exist, is not a
+knowledge entry, or is outside the knowledge base. A failure prints nothing to standard
+output. Success appends a `read` event with the scope `get`.
+
 **record-outcome** appends a structured `## Outcome` Markdown block to the
 issue's `decisions.md`, then stamps a `verified` event from `process:retro` and
 records `--pr-url` as a source. Idempotent — re-running with the same issue
@@ -9923,7 +9953,7 @@ Find and rank prior knowledge base decisions by BM25 semantic similarity.
 ```bash
 nightgauge knowledge recall "<query>" \
   [--locations local,cross-repo,workspace] \
-  [--limit N] \
+  [--limit N | --budget-tokens N] \
   [--update-cache] \
   [--workdir <path>] \
   [--json]
@@ -9933,9 +9963,10 @@ nightgauge knowledge recall "<query>" \
 | ---------------- | ------ | -------------------------------- | --------------------------------------------------------------- |
 | `--locations`    | string | `"local,cross-repo,workspace"`   | Comma-separated location filter: `local` (issue-level ADRs and observations), `cross-repo` (sibling repo KB), `workspace` (workspace categories). An unknown location is an error |
 | `--limit`        | int    | `10`                             | Maximum results to return                                       |
+| `--budget-tokens` | int   | none                             | Print [cards](#cards-within-a-token-budget) that fit this many estimated tokens; at least `300`. Not with `--limit` |
 | `--update-cache` | bool   | `false`                          | Force cache rebuild before querying                             |
 | `--workdir`      | string | cwd                              | Workspace root override                                         |
-| `--json`         | bool   | `false`                          | Output `RecallResult` as JSON                                   |
+| `--json`         | bool   | `false`                          | Output `RecallResult` as JSON, or the cards with `--budget-tokens` |
 
 **Scoring**: BM25 (Okapi BM25, `k1=1.5` `b=0.75` defaults) with:
 - **Path boost** (×1.5): when a query term appears as a substring of the document path
@@ -9976,7 +10007,7 @@ ranking change ends up applying to one caller and not the other.
 
 **Graduated ADR de-duplication**: when a `decisions.md` has a `<!-- graduated-to: docs/path.md -->` marker and the graduation target also appears in results, the source is suppressed. The stable `docs/` location always wins. If the target is below `--limit`, the source appears with `"graduated": true`.
 
-**Cache**: index stored at `<cache home>/recall/<root-key>/index.jsonl` (JSONL), never in the working tree. The cache home is `internal/layout.CacheHome` (ADR-024 § 6): `NIGHTGAUGE_CACHE_HOME`, else `$XDG_CACHE_HOME/nightgauge`, else the OS user cache directory's `nightgauge` (`%LOCALAPPDATA%\nightgauge\cache` on Windows); `<root-key>` is a hash of the canonical checkout root. Directories are created 0700 and no symlink is followed out of the cache home; with no usable cache home the index is rebuilt in memory for the call and nothing is written. The cache is at `cacheVersion: 2`, which carries the lifecycle fields (`trust_tier`, `status`, and the raw `stale_after` stamp). The version bump is load-bearing: without it an existing warm cache with unchanged mtimes loads as valid and every document reads `unverified`/`stable` forever. Invalidation is by **document set plus per-file mtime**: the cache is rebuilt when a cached file's mtime changes, when a cached file is gone, **and when a document exists on disk that the cache has no entry for**. Full rebuild on `--update-cache` or BM25 parameter change.
+**Cache**: index stored at `<cache home>/recall/<root-key>/index.jsonl` (JSONL), never in the working tree. The cache home is `internal/layout.CacheHome` (ADR-024 § 6): `NIGHTGAUGE_CACHE_HOME`, else `$XDG_CACHE_HOME/nightgauge`, else the OS user cache directory's `nightgauge` (`%LOCALAPPDATA%\nightgauge\cache` on Windows); `<root-key>` is a hash of the canonical checkout root. Directories are created 0700 and no symlink is followed out of the cache home; with no usable cache home the index is rebuilt in memory for the call and nothing is written. The cache is at `cacheVersion: 3`. Version 2 added the lifecycle fields (`trust_tier`, `status`, and the raw `stale_after` stamp), and version 3 the card fields (`title`, `description`, `memory_type`, `lifecycle`, `classification`). A version bump is load-bearing: without it an existing warm cache with unchanged mtimes loads as valid and every document lacks the new fields forever. Invalidation is by **document set plus per-file mtime**: the cache is rebuilt when a cached file's mtime changes, when a cached file is gone, **and when a document exists on disk that the cache has no entry for**. Full rebuild on `--update-cache` or BM25 parameter change.
 
 The membership half is load-bearing, not belt-and-braces. Validating only the entries the cache already holds answers "did anything I know about change?", which is structurally silent about *additions* — an unindexed file is never stat-ed, so it can never be found stale. A newly scaffolded knowledge document would then stay unreachable until some unrelated indexed file happened to change, and "nothing new was indexed" and "nothing new exists" would share one observable value: zero hits, exit 0. Membership is checked by directory enumeration only — no file reads, no tokenisation — so the warm path keeps the saving it exists for, and `BuildIndex` hands the same enumeration to both the cache validator and the scanner so the two cannot disagree about what belongs in the index.
 
@@ -10022,11 +10053,75 @@ knowledge:
 
 **Telemetry**: emits one `recall` event per query with `query_summary` (truncated to 200 chars), `recall_id` (UUID), and `result_count`. `recall_hit` events are intentionally NOT emitted by the binary — downstream skills emit them when they consume a hit (per the contract in this section).
 
+##### Cards within a token budget
+
+`--budget-tokens N` replaces the output above with one scope card and then one card per
+entry, best first. The whole output, final newline included, is never more than N
+estimated tokens (bytes divided by 4, rounded down). N below `300` is an error.
+
+```text
+scope: locations=local,cross-repo,workspace matching=12 omitted=11
+warning: the config could not be loaded; default ranking was used
+
+features/42-login/decisions.md
+  title: Decisions: #42 — login
+  description: Why login uses PKCE
+  memory_type=decision lifecycle=current stale=false trust=human-reviewed classification=internal
+```
+
+With `--json` the output is one compact line, shown here with line breaks:
+
+```json
+{
+  "scope": {
+    "locations": ["local", "cross-repo", "workspace"],
+    "matching": 12,
+    "omitted": 11,
+    "warnings": ["the config could not be loaded; default ranking was used"]
+  },
+  "entries": [
+    {
+      "id": "features/42-login/decisions.md",
+      "title": "Decisions: #42 — login",
+      "description": "Why login uses PKCE",
+      "memory_type": "decision",
+      "lifecycle": "current",
+      "stale": false,
+      "trust_tier": "human-reviewed",
+      "classification": "internal"
+    }
+  ]
+}
+```
+
+- **Order and omission.** Whole cards are added in rank order until the next one does not
+  fit. `matching` counts the matching entries, and `omitted` those of them without a
+  card. Neither counts a graduated source whose target also matched, nor an entry that was
+  skipped with a warning.
+- **Cutting.** Only the first card is ever cut, and only when it does not fit whole: first
+  the description, then the title. A cut value ends in `… [cut]` in text. In JSON it ends
+  in `…` and `cut` lists the names of the cut fields. An id is never cut. If the best
+  match does not fit even so, which needs an id of many hundred bytes, the command fails
+  and names the budget needed.
+- **No body text.** The title and the description come from frontmatter only, and an entry
+  without them has a card without them. Read an entry with `knowledge get <id>`.
+- **Unknown values.** `memory_type`, `lifecycle` and `classification` are the entry's `ng:`
+  values with defaults applied. A value outside the contract, or frontmatter that does not
+  parse, shows as `unknown`.
+- **Warnings** say what the search could not cover: the config did not load, so
+  default ranking was used; the workspace config could not be read, so `cross-repo` was not
+  searched; the scan limit was reached, which is 200 entries for each sibling repository
+  and 200 in total for `workspace`; or matching entries were skipped because `knowledge
+  get` would refuse them, such as a symlink out of the knowledge base. When the warnings
+  leave no room for a card, one line gives their number instead.
+- **Telemetry.** The `recall` event is the same, with `matching` as its `result_count`. The
+  cards do not carry its `recall_id`.
+
 ---
 
 All subcommands accept `--workdir` to override the workspace root
 (default: `cwd`); `scaffold`, `prune`, `index`, `record-outcome`, `stamp`,
-`observe`, `export`, `graduate`, `graduate-candidates`, and `recall` also accept `--json`
+`observe`, `get`, `export`, `graduate`, `graduate-candidates`, and `recall` also accept `--json`
 for machine-readable output.
 
 #### Knowledge Telemetry
@@ -10050,7 +10145,7 @@ KB.
 | `timestamp`     | string   | RFC3339, UTC                                                         |
 | `type`          | string   | One of: `scaffold`, `read`, `write`, `recall`, `recall_hit`, `graduate`, `prune`, `index`, `validate`, `stats` |
 | `stage`         | string   | `NIGHTGAUGE_STAGE` env var or `"unknown"`                       |
-| `scope`         | string   | `issue:N`, `workspace`, `repo:<topic>`, or the verb: `stamp`, `observe` (omitempty) |
+| `scope`         | string   | `issue:N`, `workspace`, `repo:<topic>`, or the verb: `stamp`, `observe`, `get` (omitempty) |
 | `issue_number`  | int      | When scope is `issue:N`, or `observe` with `--issue` (omitempty)     |
 | `path`          | string   | Knowledge file path (kept as-is, omitempty)                          |
 | `query_summary` | string   | Truncated to 200 chars; `<redacted>` when `NIGHTGAUGE_TELEMETRY_REDACT_QUERIES=1` (omitempty) |
@@ -10067,7 +10162,7 @@ KB.
 | Event type    | Source                                                                          |
 | ------------- | ------------------------------------------------------------------------------- |
 | `scaffold`    | `knowledge scaffold`, `knowledge workspace-create`, `knowledge workspace-init`  |
-| `read`        | `knowledge render`, `knowledge render-pr-section`, ad-hoc skill calls           |
+| `read`        | `knowledge render`, `knowledge render-pr-section`, `knowledge get`, ad-hoc skill calls |
 | `write`       | `knowledge new`, `knowledge record-outcome`, `knowledge stamp`, `knowledge observe`, ad-hoc skill calls |
 | `recall`      | Ad-hoc — emitted by callers wrapping a knowledge recall                          |
 | `recall_hit`  | Ad-hoc — caller reports it used result index N (see "Recall hits" below)         |

@@ -189,28 +189,32 @@ func TestLocationFilter_LocalOnly(t *testing.T) {
 }
 
 func TestGraduatedDedup(t *testing.T) {
-	idx := makeMinimalIndex([]string{"scoring"})
+	term := Tokenize("scoring")[0] // stemmed as the query will be
+	idx := makeMinimalIndex([]string{term})
 	source := &Document{
 		Path:         "knowledge/features/1-test/decisions.md",
 		Kind:         "issue",
-		Tokens:       []string{"scor"},
-		TermFreq:     map[string]int{"scor": 2},
+		Tokens:       []string{term},
+		TermFreq:     map[string]int{term: 2},
 		Graduated:    true,
 		GraduateDest: "docs/SCORING.md",
 	}
 	target := &Document{
 		Path:     "docs/SCORING.md",
 		Kind:     "workspace",
-		Tokens:   []string{"scor"},
-		TermFreq: map[string]int{"scor": 3},
+		Tokens:   []string{term},
+		TermFreq: map[string]int{term: 3},
 	}
 	idx.Docs = []*Document{source, target}
-	idx.DF["scor"] = 2
+	idx.DF[term] = 2
 	idx.AvgDocLen = 2.5
 
 	result, err := Query(idx, "scoring", 10, nil)
 	if err != nil {
 		t.Fatalf("Query: %v", err)
+	}
+	if result.TotalHits != 2 || len(result.Hits) != 1 {
+		t.Errorf("total_hits = %d with %d hits, want 2 with 1: the total includes the suppressed source", result.TotalHits, len(result.Hits))
 	}
 	for _, h := range result.Hits {
 		if h.Path == source.Path {

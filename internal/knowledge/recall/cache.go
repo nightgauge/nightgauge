@@ -20,8 +20,9 @@ const (
 	// stale_after). The bump is load-bearing, not cosmetic: without it an
 	// existing warm cache with unchanged mtimes loads as valid and every
 	// document reads unverified/stable forever — the exact silent wrong
-	// answer lifecycle weighting exists to prevent.
-	cacheVersion = 2
+	// answer lifecycle weighting exists to prevent. Version 3 added the card
+	// fields (title, description and the ng: values) for the same reason.
+	cacheVersion = 3
 	// cacheName is this cache's directory under the cache home (ADR-024 § 6):
 	// the index lives at <cache home>/recall/<root-key>/index.jsonl, never in
 	// the working tree.
@@ -55,6 +56,12 @@ type CacheEntry struct {
 	// comparison. A cached bool would never flip: an entry expiring is a
 	// clock event with no file change, and the cache is keyed on mtime.
 	StaleAfter string `json:"stale_after,omitempty"`
+
+	Title          string `json:"title,omitempty"`
+	Description    string `json:"description,omitempty"`
+	MemoryType     string `json:"memory_type,omitempty"`
+	Lifecycle      string `json:"lifecycle,omitempty"`
+	Classification string `json:"classification,omitempty"`
 }
 
 // RootKey is the <root-key> the recall cache is filed under: a stable hash of
@@ -184,6 +191,12 @@ func loadFromCache(workdir string, k1, b float64, refs []docRef) ([]*Document, e
 			TrustTier:    entry.TrustTier,
 			Status:       entry.Status,
 			StaleAfter:   entry.StaleAfter,
+
+			Title:          entry.Title,
+			Description:    entry.Description,
+			MemoryType:     entry.MemoryType,
+			Lifecycle:      entry.Lifecycle,
+			Classification: entry.Classification,
 		})
 	}
 
@@ -275,6 +288,12 @@ func saveToCache(workdir string, docs []*Document, k1, b float64) (err error) {
 			TrustTier:    doc.TrustTier,
 			Status:       doc.Status,
 			StaleAfter:   doc.StaleAfter,
+
+			Title:          doc.Title,
+			Description:    doc.Description,
+			MemoryType:     doc.MemoryType,
+			Lifecycle:      doc.Lifecycle,
+			Classification: doc.Classification,
 		}
 		if err := enc.Encode(entry); err != nil {
 			return fmt.Errorf("write cache entry %s: %w", doc.Path, err)
