@@ -119,3 +119,27 @@ func TestDeterministicRunner_NoKnowledgeBase_Merges(t *testing.T) {
 		t.Errorf("Path = %q (%s), want merged", res.Path, res.Reason)
 	}
 }
+
+// TestDeterministicRunner_NGViolation_DoesNotMergeAndNamesTheKey covers an entry
+// whose only problem is in its `ng:` block.
+func TestDeterministicRunner_NGViolation_DoesNotMergeAndNamesTheKey(t *testing.T) {
+	workdir := t.TempDir()
+	entry := filepath.Join(workdir, ".nightgauge", "knowledge", "features", "100-widget", "PRD.md")
+	if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, []byte("---\ntype: prd\nng: {lifecycle: stale}\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gh := &fakeGh{preMerge: cleanSnapshot(), postMerge: PRViewSnapshot{State: "MERGED"}}
+	res, err := newRunnerWith(gh, 42).Run(context.Background(), 100, "owner/repo", workdir)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if gh.mergeCalls != 0 || res.Path != PathPunt {
+		t.Fatalf("merge calls = %d, path = %q; want a punt", gh.mergeCalls, res.Path)
+	}
+	if !strings.Contains(res.Reason, "PRD.md (ng_unknown_value ng.lifecycle)") {
+		t.Errorf("Reason = %q, want it to name the entry and the key", res.Reason)
+	}
+}

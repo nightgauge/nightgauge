@@ -562,6 +562,9 @@ sources:
     title: The issue
   - resource: /architecture/go-ts-parity.md
 stale_after: "2027-01-01T00:00:00Z"
+ng: # optional memory metadata, see below
+  memory_type: decision
+  scope: nightgauge/auth
 ---
 ```
 
@@ -579,6 +582,7 @@ stale_after: "2027-01-01T00:00:00Z"
 | `verified`      | provenance[] | Confirmation events, oldest first                                            |
 | `sources`       | source[]     | Material the entry was derived from: `{resource, title?}`                    |
 | `stale_after`   | RFC3339      | Instant past which the entry stops being current guidance                    |
+| `ng`            | mapping      | Memory metadata OKF has no field for; see [The `ng:` block](#the-ng-block)   |
 
 `type` is the only required field. Everything else is optional, and unknown
 keys are preserved (in `Raw` on the Go side, via `.passthrough()` on the
@@ -596,6 +600,68 @@ that `deprecated` replaced is likewise rejected outright, with an error naming
 the file, so an unmigrated entry surfaces instead of silently ranking as an
 unknown status; migrate those to `status: deprecated` alongside
 `superseded_by`.
+
+### The `ng:` block
+
+`ng:` is one optional mapping for the memory metadata that OKF has no field for.
+Every key in it is optional. The block is recorded and checked, and nothing acts
+on it yet: a `restricted` entry is still recalled and exported, so do not use
+`classification` as access control.
+
+| Key                      | Value                                                                       | Default when absent |
+| ------------------------ | --------------------------------------------------------------------------- | ------------------- |
+| `memory_type`            | `semantic`, `episodic`, `procedural` or `decision`                          | `semantic`          |
+| `scope`                  | Slash path: segments joined by `/`, none of them empty, `.` or `..`         | empty               |
+| `classification`         | `public`, `internal`, `confidential` or `restricted`                        | `internal`          |
+| `history_only`           | boolean                                                                     | `false`             |
+| `valid_from`, `valid_to` | RFC 3339 time, or null                                                      | none                |
+| `supersedes`             | List of entry ids                                                           | empty               |
+| `capability`             | An id in the workspace's `capabilities.yaml`                                | empty               |
+| `lifecycle`              | `draft`, `current`, `superseded`, `invalidated`, `archived` or `tombstoned` | from `status`       |
+
+```yaml
+status: deprecated
+ng:
+  memory_type: decision
+  scope: nightgauge/auth
+  valid_from: 2027-01-01T00:00:00Z
+  valid_to: 2027-06-01T00:00:00Z
+  lifecycle: superseded
+```
+
+A stored `lifecycle` must agree with the entry's `status` (which is `stable` when
+absent). An entry that stores no `lifecycle` gets one from its `status`:
+
+| Stored `lifecycle`                                    | Requires `status` |
+| ----------------------------------------------------- | ----------------- |
+| `draft`                                               | `draft`           |
+| `current`                                             | `stable`          |
+| `superseded`, `invalidated`, `archived`, `tombstoned` | `deprecated`      |
+
+| `status`     | Default `lifecycle` |
+| ------------ | ------------------- |
+| `draft`      | `draft`             |
+| `stable`     | `current`           |
+| `deprecated` | `archived`          |
+
+An entry with any other `status` defaults to `current`, and storing a `lifecycle` on
+it is a mismatch.
+
+`scope` names the area an entry applies to, `history_only` marks one kept as a
+record rather than as guidance, `valid_from` and `valid_to` bound when its content
+holds true, and `supersedes` lists the entries it replaces, the reverse of
+`superseded_by`.
+
+`stale` and `premise-suspect` are computed states, so they are not valid values.
+Recorded times are derived too: never write `recorded_from` or `recorded_to`,
+inside the block or at the top level.
+
+A key with the wrong YAML type fails parsing with an error that names it. Unknown
+keys in the block are accepted. The form of an entry id in `supersedes` is not
+checked. `knowledge stamp` keeps the order, the values and the comments inside the
+block; it writes an alias out as a copy of what it points to. The Go side reads the block through
+`FrontmatterBlock.NG`, or `EffectiveNG` for values with the defaults applied. The
+TypeScript schema does not declare it yet and passes it through as an unknown key.
 
 ### The actor convention
 
@@ -755,8 +821,8 @@ contents.
 
 A contract that is not enforced drifts back into two contracts within a month.
 `nightgauge knowledge validate --conformance` is the single place that keeps
-every writer honest, including model-driven stages, and it is exactly the
-criterion an external Open Knowledge Format consumer would apply: **every
+every writer honest, including model-driven stages. It starts from the criterion
+an external Open Knowledge Format consumer would apply: **every
 non-reserved `.md` under the knowledge root must carry a parseable frontmatter
 block with a non-empty `type`.**
 
@@ -764,18 +830,32 @@ Reserved names are skipped — `index.md`, `log.md`, `README.md` and
 `_template.md` are navigation and template files, read structurally rather than
 as knowledge. Directories beginning with `.` hold derived state, not entries.
 
-Three reason codes:
+On top of that criterion, the check holds [the `ng:` block](#the-ng-block) to its
+listed values. The reason codes:
 
-| Reason                    | Meaning                                                               |
-| ------------------------- | --------------------------------------------------------------------- |
-| `no_frontmatter`          | The file opens with no `---` block at all                             |
-| `unparseable_frontmatter` | Malformed YAML, a missing closing sentinel, or a deleted status value |
-| `missing_type`            | A parseable block whose `type` is absent or empty                     |
+| Reason                         | Meaning                                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `no_frontmatter`               | The file opens with no `---` block at all                                    |
+| `unparseable_frontmatter`      | Malformed YAML, a missing closing sentinel, a wrong type or a deleted status |
+| `missing_type`                 | A parseable block whose `type` is absent or empty                            |
+| `ng_recorded_time`             | `recorded_from` or `recorded_to` is authored, in `ng:` or at the top level   |
+| `ng_unknown_value`             | `memory_type`, `classification` or `lifecycle` is not a listed value         |
+| `ng_invalid_scope`             | `scope` is not a slash path                                                  |
+| `ng_invalid_time`              | `valid_from` or `valid_to` is not RFC 3339; a bare date is not               |
+| `ng_inverted_validity`         | `valid_to` is before `valid_from`                                            |
+| `ng_lifecycle_status_mismatch` | The stored `lifecycle` requires another `status` than the entry has          |
+| `ng_unknown_capability`        | `capabilities.yaml` does not define `capability`, or does not load           |
+
+Each `ng_*` violation names the key, in `key` under `--json` and in the detail
+otherwise, and one entry can have several. `capability` is checked against the
+`capabilities.yaml` at the root of the checkout that holds the knowledge base, and
+not at all when that file does not exist.
 
 **Tolerance is deliberate.** Unknown keys, unknown `type` values and missing
 optional fields are never violations — the check and the parser have to agree
 about what the contract is, or an entry a future producer writes fails in one
-and passes in the other.
+and passes in the other. An authored recorded time is the one key the check
+rejects by name, because only a derivation may produce it.
 
 ```bash
 # Sweep the whole base
@@ -790,11 +870,13 @@ nightgauge knowledge validate 42
 ```
 
 `--fix` stamps a `type` inferred from the entry's path and
-`generated.by: process:knowledge-migrate` onto every entry missing them,
-leaving the body and any existing frontmatter untouched. An entry whose block
-cannot be **parsed** is reported rather than rewritten: repairing malformed
-YAML is not something to guess at, and a leftover deleted status value needs a
-human decision about what replaced it.
+`generated.by: process:knowledge-migrate` onto every entry reported as
+`no_frontmatter` or `missing_type`, leaving the body and any existing frontmatter
+untouched. An entry whose block cannot be **parsed** is reported rather than
+rewritten: repairing malformed YAML is not something to guess at, and a leftover
+deleted status value needs a human decision about what replaced it. The same goes
+for an entry that only has `ng_*` violations. An entry that cannot be stamped is
+named on stderr as `Not migrated`, and the rest are still migrated.
 
 #### Where it is enforced
 
@@ -847,6 +929,8 @@ and the two are re-joined.
   De-duplication is on the actor **alone** — `at` differs on every run, so a
   `by`+`at` key would append forever and make retro non-idempotent.
 - `sources` appends only when no existing entry has the same resource.
+- Setting `status` leaves a stored `ng.lifecycle` as it is. Edit the two together,
+  or the entry fails with `ng_lifecycle_status_mismatch`.
 - `status` and `stale_after` are set only when the flag is passed. An omitted
   flag leaves the value alone; nothing is ever cleared.
 
@@ -1000,7 +1084,8 @@ cannot resolve.
 The export directory must not be inside the knowledge root — exporting a bundle
 into itself would make the walk consume its own output — and the result is
 checked with `knowledge validate --conformance` before the command exits, so a
-bundle that would fail an external consumer's own check fails here first.
+bundle that would fail an external consumer's own check fails here first. So does
+an entry with an `ng_*` violation.
 
 ## Wiki-Link Format
 
@@ -1626,7 +1711,7 @@ the SDK.
 
 - Returns `nil, nil` when no `---` sentinel is found at the start of the file.
 - Returns a `*FrontmatterBlock` with `Repos: nil` when frontmatter is present but the `repos` field is absent (workspace-wide entry).
-- Returns an error when the YAML is malformed, the closing `---` sentinel is missing, or `repos` is not a list of strings.
+- Returns an error when the YAML is malformed, the closing `---` sentinel is missing, or a field has the wrong YAML type.
 
 **`ValidateRepos(repoNames []string, config *WorkspaceConfig) error`**
 
@@ -1641,6 +1726,8 @@ the SDK.
 | Malformed YAML           | `frontmatter: malformed YAML: <yaml error>`                    |
 | Missing closing sentinel | `frontmatter: missing closing '---' sentinel`                  |
 | `repos` not a list       | `frontmatter: repos must be a list of strings, got <type>`     |
+| `ng` not a mapping       | `frontmatter: ng must be a mapping, got <type>`                |
+| Wrong type inside `ng`   | `frontmatter: ng.<key> must be a <type>, got <type>`           |
 | Unknown repo names       | `unknown repository names in frontmatter repos field: <names>` |
 
 ### File Schema

@@ -72,7 +72,8 @@ Merge rules:
   generated    replaced; it names the last producer, it is not a log
   verified     appended, unless an event with the same actor already exists
   sources      appended, unless an entry with the same resource already exists
-  status       set only when --status is given; never cleared
+  status       set only when --status is given; never cleared. A stored
+               ng.lifecycle is left as it is and must be edited to agree
   stale_after  set only when --stale-after is given; never cleared
 
 Actors take one of three forms: <producer>/<version> for an agent stage and

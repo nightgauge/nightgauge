@@ -23,6 +23,8 @@ type (
 	Provenance = okf.Provenance
 	// Source records material an entry was derived from.
 	Source = okf.Source
+	// NGBlock is the optional `ng:` memory metadata of an entry.
+	NGBlock = okf.NGBlock
 )
 
 const (

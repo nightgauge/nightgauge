@@ -22,11 +22,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// registryFilename is the registry's fixed name at the repository root. It is
-// authored, reviewed and public-facing, which is why it lives at the root
-// rather than under .nightgauge/ with the generated and gitignored state.
-const registryFilename = "capabilities.yaml"
-
 func capabilitiesCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "capabilities",
@@ -42,7 +37,7 @@ func capabilitiesValidateCmd() *cobra.Command {
 		Use:   "validate",
 		Short: "Validate capabilities.yaml against its schema and the tree",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			reg, err := capabilities.Load(filepath.Join(root, registryFilename))
+			reg, err := capabilities.Load(filepath.Join(root, capabilities.FileName))
 			if err != nil {
 				return err
 			}
@@ -76,7 +71,7 @@ func capabilitiesMatrixCmd() *cobra.Command {
 		Use:   "matrix",
 		Short: "Render the capability × surface matrix",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			reg, err := capabilities.Load(filepath.Join(root, registryFilename))
+			reg, err := capabilities.Load(filepath.Join(root, capabilities.FileName))
 			if err != nil {
 				return err
 			}

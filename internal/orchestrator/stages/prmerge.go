@@ -89,10 +89,10 @@ const (
 	// for a block the deterministic path actually diagnosed.
 	ReasonNoChecksCreated = "no-checks-created"
 	// ReasonKnowledgeNonConformant is recorded when an entry in the issue's
-	// knowledge directory does not carry the frontmatter contract (a
-	// parseable block with a `type`). A contract that is not enforced drifts
-	// back into two contracts within a month, and the merge is the only
-	// chokepoint every change passes through.
+	// knowledge directory does not carry the frontmatter contract (a parseable
+	// block with a `type`, and a valid `ng:` block if there is one). A contract
+	// that is not enforced drifts back into two contracts within a month, and the
+	// merge is the only chokepoint every change passes through.
 	//
 	// The gate is deliberately scoped to THIS issue's directory. The
 	// knowledge base is local, gitignored, per-machine state, so a stale
@@ -845,8 +845,9 @@ func (r *DeterministicRunner) Run(ctx context.Context, issueNumber int, repo str
 	// normal run, because the skill is reached only when this runner punts.
 	//
 	// A violation punts rather than erroring: the LLM path gets its turn and
-	// can repair the entry with `knowledge stamp`, which is a better outcome
-	// than failing the run outright. What it must not do is merge.
+	// can repair the entry (`knowledge stamp` for a missing block or type, an edit
+	// for an `ng_*` violation), which is a better outcome than failing the run
+	// outright. What it must not do is merge.
 	ph.complete("freshness-check")
 
 	// The conformance gate maps to no registry phase — the pr-merge skill has
@@ -1673,7 +1674,11 @@ func conformanceSummary(conf *knowledge.ConformanceResult) string {
 			names = append(names, fmt.Sprintf("+%d more", len(conf.Violations)-maxNamed))
 			break
 		}
-		names = append(names, fmt.Sprintf("%s (%s)", v.Path, v.Reason))
+		reason := v.Reason
+		if v.Key != "" {
+			reason += " " + v.Key
+		}
+		names = append(names, fmt.Sprintf("%s (%s)", v.Path, reason))
 	}
 	return strings.Join(names, ", ")
 }

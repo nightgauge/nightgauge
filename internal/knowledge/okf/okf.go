@@ -26,7 +26,8 @@ import (
 //
 // The contract is: type (required on every non-reserved entry), title,
 // description, tags, related, repos, status, superseded_by, generated,
-// verified, sources, stale_after. Unknown keys and unknown type values are
+// verified, sources, stale_after, and the optional `ng:` mapping of memory
+// metadata (see NGBlock). Unknown keys and unknown type values are
 // accepted — an OKF consumer tolerates what it does not understand.
 
 // OKFVersion is the Open Knowledge Format revision whose field vocabulary this

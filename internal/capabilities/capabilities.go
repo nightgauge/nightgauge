@@ -24,6 +24,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// FileName is the registry's fixed name at the repository root. It is authored,
+// reviewed and public-facing, which is why it lives at the root rather than
+// under .nightgauge/ with the generated and gitignored state.
+const FileName = "capabilities.yaml"
+
 // SchemaVersion is the registry format this package understands. A file
 // declaring anything else is refused rather than best-effort parsed.
 const SchemaVersion = 1

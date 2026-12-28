@@ -9482,7 +9482,7 @@ nightgauge knowledge validate --conformance [--fix] [--json] [--workdir <path>]
 | Flag | Type | Description |
 | --- | --- | --- |
 | `--conformance` | bool | Sweep the whole knowledge base; no issue number |
-| `--fix` | bool | With `--conformance`: stamp a type and `process:knowledge-migrate` provenance onto non-conformant entries |
+| `--fix` | bool | With `--conformance`: stamp a type and `process:knowledge-migrate` provenance onto entries without a frontmatter block or type |
 | `--workdir` | string | Workspace root (default: cwd) |
 | `--json` | bool | Output as JSON |
 
@@ -9490,12 +9490,15 @@ Conformance means: every non-reserved `.md` under the knowledge root carries a
 parseable frontmatter block with a non-empty `type`. Reserved names
 (`index.md`, `log.md`, `README.md`, `_template.md`) and dot-directories are
 skipped. Unknown keys, unknown `type` values and missing optional fields are
-never violations. Violation reasons are `no_frontmatter`,
-`unparseable_frontmatter` and `missing_type`; paths are relative to the checked
-root so output is stable across machines.
+never violations; an authored `recorded_from` or `recorded_to` is, even without an
+`ng:` block. Violation reasons are `no_frontmatter`,
+`unparseable_frontmatter` and `missing_type`, plus seven `ng_*` reasons for the
+optional `ng:` block, which also name the `key`; see
+[KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md#conformance-enforcing-the-contract). Paths
+are relative to the checked root so output is stable across machines.
 
-`--fix` never rewrites a block it could not parse — repairing malformed YAML is
-not something to guess at.
+`--fix` never rewrites a block it could not parse, or an entry that only has
+`ng_*` violations — what the author meant is not something to guess at.
 
 **Exit codes**: `0` when everything conforms; `1` on any violation. This holds
 under `--json` too: the JSON branch encodes the result and *then* returns the
@@ -9549,7 +9552,8 @@ the knowledge root.
 
 The exported bundle is run through the conformance check before the command
 exits, so a bundle that would fail an external consumer's check fails here
-first.
+first. So does an entry with an `ng_*` violation; `ng.capability` is checked
+against the source workspace's `capabilities.yaml`.
 
 **Exit codes**: `0` on a clean export; `1` on a missing base, a rejected target
 directory, or a conformance violation in the result. Warnings alone do not fail
@@ -9592,7 +9596,8 @@ a log). `verified` appends unless an event with the same actor exists, and
 de-duplication is on the actor **alone** — `at` differs on every run, so a
 `by`+`at` key would append forever and make retro non-idempotent. `sources`
 appends unless an entry with the same resource exists. `status` and
-`stale_after` are set only when passed, never cleared.
+`stale_after` are set only when passed, never cleared. Setting `status` leaves a
+stored `ng.lifecycle` as it is, so edit the two together.
 
 **Actors** take one of three forms: `<producer>/<version>` for an agent stage
 and its model (`feature-dev/claude-sonnet-5`), `human:<id>` for a person,

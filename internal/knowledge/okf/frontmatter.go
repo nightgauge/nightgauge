@@ -15,8 +15,9 @@ import (
 // FrontmatterBlock holds parsed YAML frontmatter from a knowledge file.
 // When Repos is nil or empty, the entry applies to all repositories in the workspace.
 //
-// The field set is the single knowledge frontmatter contract and is mirrored
-// exactly by KnowledgeEntrySchema in the TypeScript SDK.
+// The field set is the single knowledge frontmatter contract and is mirrored by
+// KnowledgeEntrySchema in the TypeScript SDK, which does not declare NG yet and
+// passes it through as an unknown key.
 type FrontmatterBlock struct {
 	// Type is the entry kind (prd, decisions, architecture, glossary,
 	// runbook, adr, reference, note, ...). Required on every non-reserved
@@ -59,6 +60,10 @@ type FrontmatterBlock struct {
 	// StaleAfter is an RFC3339 timestamp past which the entry is no longer
 	// treated as current guidance.
 	StaleAfter string `yaml:"stale_after" json:"stale_after,omitempty"`
+
+	// NG holds the optional `ng:` memory metadata. Nil when the key is absent or
+	// null; EffectiveNG applies the defaults.
+	NG *NGBlock `yaml:"ng" json:"ng,omitempty"`
 
 	// Raw holds the full parsed frontmatter as a map for forward-compatibility
 	// with future frontmatter fields.
@@ -264,6 +269,15 @@ func ParseFrontmatter(content string) (*FrontmatterBlock, error) {
 		}
 	}
 
+	// ng: {memory_type, scope, ...}
+	if v, ok := raw["ng"]; ok && v != nil {
+		ng, err := parseNG(v, yamlContent)
+		if err != nil {
+			return nil, err
+		}
+		block.NG = ng
+	}
+
 	return block, nil
 }
 
@@ -361,6 +375,8 @@ func nestedNode(known []MapItem, extra map[string]interface{}) (*yaml.Node, erro
 // their own encoders so nested unknown keys survive the round trip.
 func encodeValue(v interface{}) (*yaml.Node, error) {
 	switch t := v.(type) {
+	case *NGBlock:
+		return t.yamlNode()
 	case *Provenance:
 		return t.yamlNode()
 	case Provenance:
@@ -497,6 +513,7 @@ func RenderFrontmatter(b *FrontmatterBlock) (string, error) {
 		{"verified", b.Verified, len(b.Verified) > 0},
 		{"sources", b.Sources, len(b.Sources) > 0},
 		{"stale_after", b.StaleAfter, b.StaleAfter != ""},
+		{"ng", b.NG, b.NG != nil},
 	}
 	for _, f := range fields {
 		if !f.emit {
@@ -513,6 +530,8 @@ func RenderFrontmatter(b *FrontmatterBlock) (string, error) {
 		"type": true, "title": true, "description": true, "tags": true,
 		"related": true, "repos": true, "status": true, "superseded_by": true,
 		"generated": true, "verified": true, "sources": true, "stale_after": true,
+		// `ng: null` parses to no block and keeps rendering as it was written.
+		"ng": b.NG != nil,
 	}
 	var extras []string
 	for k := range b.Raw {

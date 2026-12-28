@@ -16,6 +16,16 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Knowledge entries can carry checked memory metadata.** An optional `ng:` block
+  in an entry's frontmatter holds its memory type, scope, classification, validity
+  window, superseded entries, capability and lifecycle.
+  `nightgauge knowledge validate --conformance` checks it and names the file and
+  the key for a value outside the contract, a lifecycle that disagrees with
+  `status`, or a capability `capabilities.yaml` does not define. The same
+  check runs in `knowledge validate <issue>`, `knowledge export --okf` and before
+  a pipeline merge. `--fix` does not repair these violations. Entries without the
+  block are checked as before, except that a hand-written top-level
+  `recorded_from` or `recorded_to` is now a violation (#4500).
 - **Nightgauge can ask which funding source to use when one runs out.** Set
   `on_plan_exhausted: ask` (with `prefer: subscription`) or `on_exhausted: ask`
   in a stored provider key's scope. When the subscription plan reaches its

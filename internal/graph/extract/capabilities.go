@@ -11,8 +11,6 @@ import (
 	"github.com/nightgauge/nightgauge/internal/graph"
 )
 
-const capabilitiesFile = "capabilities.yaml"
-
 // Capabilities extracts the capability registry: one node per capability, an
 // owns-file edge per `owns` glob, a documents edge per `docs` entry, and a
 // part-of edge per `depends_on` ID.
@@ -25,15 +23,15 @@ const capabilitiesFile = "capabilities.yaml"
 // line so `graph explain` lands a reader on the entry to edit.
 func Capabilities(root string) Result {
 	res := Result{Extractor: "capabilities", Graph: graph.New()}
-	path := filepath.Join(root, capabilitiesFile)
+	path := filepath.Join(root, capabilities.FileName)
 
 	if _, err := os.Stat(path); err != nil {
-		res.Skipped = fmt.Sprintf("no %s in %s", capabilitiesFile, root)
+		res.Skipped = fmt.Sprintf("no %s in %s", capabilities.FileName, root)
 		return res
 	}
 	reg, err := capabilities.Load(path)
 	if err != nil {
-		res.Skipped = fmt.Sprintf("%s: %v", capabilitiesFile, err)
+		res.Skipped = fmt.Sprintf("%s: %v", capabilities.FileName, err)
 		return res
 	}
 
@@ -47,7 +45,7 @@ func Capabilities(root string) Result {
 	for _, c := range reg.Capabilities {
 		prov := graph.Provenance{
 			Extractor:  res.Extractor,
-			Source:     capabilitiesFile,
+			Source:     capabilities.FileName,
 			SourceLine: lines[c.ID],
 		}
 		surfaces := make([]string, 0, len(c.Surfaces))

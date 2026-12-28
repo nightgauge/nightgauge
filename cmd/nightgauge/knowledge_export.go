@@ -64,7 +64,9 @@ The export directory must not be inside the knowledge root: exporting a bundle
 into itself would make the walk consume its own output.
 
 The result is checked for conformance before the command exits, so a bundle
-that would fail an external consumer's own check fails here first.`,
+that would fail an external consumer's own check fails here first. So does an
+entry that breaks the ng: contract; ng.capability is checked against the source
+workspace's capabilities.yaml.`,
 		Example: `  nightgauge knowledge export --okf /tmp/okf-out
   nightgauge knowledge export --okf /tmp/okf-out --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -99,7 +101,7 @@ that would fail an external consumer's own check fails here first.`,
 				return err
 			}
 
-			conf, confErr := knowledge.ValidateConformance(target)
+			conf, confErr := knowledge.ValidateConformance(target, workdir)
 			if confErr != nil {
 				return confErr
 			}
@@ -133,9 +135,7 @@ that would fail an external consumer's own check fails here first.`,
 			fmt.Printf("Exported %d entr%s to %s (%d link(s) resolved)\n",
 				res.FilesCopied, pluralEntries(res.FilesCopied), target, res.LinksResolved)
 			if !conf.Valid {
-				for _, v := range conf.Violations {
-					fmt.Fprintf(os.Stderr, "  %s: %s\n", v.Path, v.Reason)
-				}
+				printConformanceViolations(conf.Violations)
 				return fmt.Errorf("exported bundle has %d conformance violation(s)", len(conf.Violations))
 			}
 			return nil
