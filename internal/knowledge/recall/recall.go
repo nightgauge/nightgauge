@@ -396,9 +396,12 @@ func scanRefs(workdir string, refs []docRef) []*Document {
 
 // listObservations lists the entries directly in the observations directory. The
 // issue number stays 0: in a flat filename it cannot be told from a title that
-// starts with digits. A symlink is not followed: it could quote a file from
-// outside the knowledge base.
+// starts with digits. No symlink is followed, the directory included: it could
+// quote a file from outside the knowledge base.
 func listObservations(dir string) []docRef {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil

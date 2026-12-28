@@ -31,7 +31,12 @@ func ValidateSource(resource, repoRoot string) (string, error) {
 	if strings.Contains(resource, "://") {
 		// Entries are committed and recalled, so a credential must not be recorded,
 		// and the error must not repeat it.
-		if u, err := url.Parse(resource); err == nil && u.User != nil {
+		// A URL that does not parse can hold one too, and url.Error quotes its input.
+		u, err := url.Parse(resource)
+		if err != nil {
+			return "", errors.New("source: malformed URL")
+		}
+		if u.User != nil {
 			return "", errors.New("source: a URL must not contain a user name or password")
 		}
 		if err := checkSourceURL(resource); err != nil {

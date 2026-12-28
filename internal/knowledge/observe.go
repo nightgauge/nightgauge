@@ -48,6 +48,11 @@ type ObservationResult struct {
 func WriteObservation(workdir string, in ObservationInput) (ObservationResult, error) {
 	var none ObservationResult
 
+	// Before the UTF-8 check: a caller that stops reading at the limit can cut a
+	// character in half.
+	if len(in.Body) > MaxObservationBytes {
+		return none, fmt.Errorf("observation: body is larger than %d bytes", MaxObservationBytes)
+	}
 	if !utf8.ValidString(in.Title) || !utf8.ValidString(in.Body) {
 		return none, errors.New("observation: title and body must be valid UTF-8")
 	}
@@ -58,9 +63,6 @@ func WriteObservation(workdir string, in ObservationInput) (ObservationResult, e
 	}
 	if strings.TrimSpace(in.Body) == "" {
 		return none, errors.New("observation: empty body")
-	}
-	if len(in.Body) > MaxObservationBytes {
-		return none, fmt.Errorf("observation: body is larger than %d bytes", MaxObservationBytes)
 	}
 	if in.IssueNumber < 0 {
 		return none, fmt.Errorf("observation: invalid issue number %d", in.IssueNumber)

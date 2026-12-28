@@ -144,6 +144,7 @@ func TestKnowledgeObserve_FailuresWriteNothing(t *testing.T) {
 		{"empty title", "", "b", []string{"--title", ""}, "empty title"},
 		{"empty body", "", "", []string{"--title", "t"}, "empty body"},
 		{"body too large", "", strings.Repeat("a", knowledge.MaxObservationBytes+1), []string{"--title", "t"}, "larger than"},
+		{"body too large, cut inside a character", "", strings.Repeat("é", knowledge.MaxObservationBytes), []string{"--title", "t"}, "larger than"},
 		{"zero issue", "", "b", []string{"--title", "t", "--issue", "0"}, "--issue"},
 		{"invalid source", "", "b", []string{"--title", "t", "--source", "http://example.com"}, "https://"},
 		{"positional argument", "", "b", []string{"--title", "t", "text"}, "unknown command"},
@@ -298,5 +299,24 @@ func TestKnowledgeRecall_SkipsWhatIsNotAnObservation(t *testing.T) {
 	}
 	if len(res.Hits) != 1 || filepath.Base(res.Hits[0].Path) != "2026-03-05-real.md" {
 		t.Errorf("hits = %+v, want only the real entry", res.Hits)
+	}
+}
+
+func TestKnowledgeRecall_SkipsASymlinkedObservationsDirectory(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", t.TempDir())
+	root, outside := nonGitRoot(t), t.TempDir()
+	writeIndexFixtureFile(t, filepath.Join(outside, "secret.md"), "# X\n\nzebracorn\n")
+	kb := filepath.Join(root, ".nightgauge", "knowledge")
+	if err := os.MkdirAll(kb, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(kb, okf.ObservationsDir)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	cmd := knowledgeRecallCmd()
+	cmd.SetArgs([]string{"zebracorn", "--workdir", root, "--json"})
+	if out := captureKBStdout(t, cmd.Execute); strings.Contains(out, "secret.md") {
+		t.Errorf("recall followed a symlink out of the knowledge base: %s", out)
 	}
 }

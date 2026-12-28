@@ -277,7 +277,13 @@ func TestInferEntryType_Observation(t *testing.T) {
 }
 
 func TestValidateSource_RejectsCredentialsWithoutRepeatingThem(t *testing.T) {
-	for _, raw := range []string{"https://user:hunter2@example.com/a", "http://hunter2@example.com/a"} {
+	for _, raw := range []string{
+		"https://user:hunter2@example.com/a",
+		"http://hunter2@example.com/a",
+		// These do not parse.
+		"https://user:hunter2/x@example.com/a",
+		"https://user:hunter2%zz@example.com/a",
+	} {
 		got, err := okf.ValidateSource(raw, t.TempDir())
 		if err == nil {
 			t.Errorf("accepted as %q", got)
