@@ -16,8 +16,7 @@ import (
 // When Repos is nil or empty, the entry applies to all repositories in the workspace.
 //
 // The field set is the single knowledge frontmatter contract and is mirrored by
-// KnowledgeEntrySchema in the TypeScript SDK, which does not declare NG yet and
-// passes it through as an unknown key.
+// KnowledgeEntrySchema in the TypeScript SDK; NG is KnowledgeNGSchema there.
 type FrontmatterBlock struct {
 	// Type is the entry kind (prd, decisions, architecture, glossary,
 	// runbook, adr, reference, note, ...). Required on every non-reserved

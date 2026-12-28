@@ -1,0 +1,119 @@
+{
+  "description": "The `ng:` frontmatter block, read by the Go and the TypeScript test. In a case, `ng` holds every key with its default applied: an absent string is \"\", an absent list [] and an absent time null.",
+  "keys": [
+    "memory_type",
+    "scope",
+    "classification",
+    "history_only",
+    "valid_from",
+    "valid_to",
+    "supersedes",
+    "capability",
+    "lifecycle"
+  ],
+  "values": {
+    "memory_type": ["semantic", "episodic", "procedural", "decision"],
+    "classification": ["public", "internal", "confidential", "restricted"],
+    "lifecycle": ["draft", "current", "superseded", "invalidated", "archived", "tombstoned"]
+  },
+  "cases": [
+    {
+      "file": "every-key.md",
+      "ng": {
+        "memory_type": "decision",
+        "scope": "nightgauge/auth",
+        "classification": "confidential",
+        "history_only": true,
+        "valid_from": "2027-01-01T00:00:00Z",
+        "valid_to": "2027-06-01T00:00:00.5+02:00",
+        "supersedes": ["features/12-old/decisions.md", "features/9-older/decisions.md"],
+        "capability": "knowledge-base",
+        "lifecycle": "superseded"
+      }
+    },
+    {
+      "file": "no-block.md",
+      "ng": {
+        "memory_type": "semantic",
+        "scope": "",
+        "classification": "internal",
+        "history_only": false,
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": [],
+        "capability": "",
+        "lifecycle": "current"
+      }
+    },
+    {
+      "file": "unknown-key.md",
+      "ng": {
+        "memory_type": "episodic",
+        "scope": "",
+        "classification": "internal",
+        "history_only": false,
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": [],
+        "capability": "",
+        "lifecycle": "current"
+      },
+      "unknown": { "future_key": "kept", "future_list": ["a", "b"] }
+    },
+    {
+      "file": "draft-defaults.md",
+      "ng": {
+        "memory_type": "semantic",
+        "scope": "nightgauge",
+        "classification": "internal",
+        "history_only": false,
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": [],
+        "capability": "",
+        "lifecycle": "draft"
+      }
+    },
+    {
+      "file": "deprecated-defaults.md",
+      "ng": {
+        "memory_type": "semantic",
+        "scope": "",
+        "classification": "public",
+        "history_only": false,
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": [],
+        "capability": "",
+        "lifecycle": "archived"
+      }
+    },
+    {
+      "file": "null-keys.md",
+      "ng": {
+        "memory_type": "semantic",
+        "scope": "",
+        "classification": "internal",
+        "history_only": false,
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": [],
+        "capability": "",
+        "lifecycle": "current"
+      }
+    }
+  ],
+  "invalid": [
+    { "key": "memory_type", "value": "working" },
+    { "key": "memory_type", "value": "Semantic" },
+    { "key": "memory_type", "value": "" },
+    { "key": "classification", "value": "secret" },
+    { "key": "classification", "value": "PUBLIC" },
+    { "key": "classification", "value": "" },
+    { "key": "lifecycle", "value": "active" },
+    { "key": "lifecycle", "value": "stale" },
+    { "key": "lifecycle", "value": "premise-suspect" },
+    { "key": "lifecycle", "value": "Current" },
+    { "key": "lifecycle", "value": "" }
+  ]
+}

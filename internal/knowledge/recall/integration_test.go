@@ -168,6 +168,20 @@ func TestIntegration_GraduatedADRSuppressed(t *testing.T) {
 func TestIntegration_LocationFilter(t *testing.T) {
 	root := mkTempRoot(t)
 	scaffoldFixtures(t, root)
+	// One entry in each of the other two locations, for the filter to exclude.
+	for rel, content := range map[string]string{
+		".nightgauge/knowledge/architecture/layering.md": "---\ntype: architecture\n---\n\n# Layering decision\n",
+		"sibling/.nightgauge/knowledge/glossary/ring.md": "---\ntype: glossary\n---\n\n# Ring decision\n",
+		".vscode/nightgauge-workspace.yaml":              "repositories:\n  - name: sibling\n    path: sibling\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	cfg := &config.KnowledgeConfig{}
 	idx, err := recall.BuildIndex(root, nil, cfg)
@@ -175,10 +189,27 @@ func TestIntegration_LocationFilter(t *testing.T) {
 		t.Fatalf("BuildIndex: %v", err)
 	}
 
-	// Query with local-only location should return only issue-kind docs.
-	result, err := recall.Query(idx, "decision", 10, []string{"local"})
+	all, err := recall.Query(idx, "decision", 50, nil)
 	if err != nil {
 		t.Fatalf("Query: %v", err)
+	}
+	kinds := map[string]bool{}
+	for _, h := range all.Hits {
+		kinds[h.Kind] = true
+	}
+	for _, kind := range []string{"issue", "repo-topic", "workspace"} {
+		if !kinds[kind] {
+			t.Fatalf("unfiltered query found no %s doc, so the filter has nothing to exclude: %+v", kind, all.Hits)
+		}
+	}
+
+	// Query with local-only location should return only issue-kind docs.
+	result, err := recall.Query(idx, "decision", 50, []string{"local"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if len(result.Hits) == 0 {
+		t.Fatal("local location returned nothing")
 	}
 	for _, h := range result.Hits {
 		if h.Kind != "issue" {

@@ -165,20 +165,26 @@ func TestTagBoost_Applied(t *testing.T) {
 }
 
 func TestLocationFilter_LocalOnly(t *testing.T) {
-	idx := makeMinimalIndex([]string{"query"})
+	idx := makeMinimalIndex([]string{"queri"})
 	local := &Document{Path: "a.md", Kind: "issue", Tokens: []string{"queri"}, TermFreq: map[string]int{"queri": 1}}
 	crossRepo := &Document{Path: "b.md", Kind: "repo-topic", Tokens: []string{"queri"}, TermFreq: map[string]int{"queri": 1}}
 	idx.Docs = []*Document{local, crossRepo}
 	idx.AvgDocLen = 1
 
+	all, err := Query(idx, "query", 10, nil)
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if len(all.Hits) != 2 {
+		t.Fatalf("unfiltered query found %d docs, want both", len(all.Hits))
+	}
+
 	result, err := Query(idx, "query", 10, []string{"local"})
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
-	for _, h := range result.Hits {
-		if h.Kind != "issue" {
-			t.Errorf("location=local should only return issue-kind docs, got %s", h.Kind)
-		}
+	if len(result.Hits) != 1 || result.Hits[0].Path != "a.md" {
+		t.Errorf("location=local returned %+v, want only a.md", result.Hits)
 	}
 }
 

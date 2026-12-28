@@ -53,6 +53,8 @@ describe("KnowledgeService", () => {
     vi.mocked(fs.mkdir).mockResolvedValue(undefined);
     // Default: fs.writeFile succeeds
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
+    // Default: directories list as empty
+    vi.mocked(fs.readdir).mockResolvedValue([]);
   });
 
   // ──────────────────────────────────────────────────────────────
@@ -497,6 +499,22 @@ Implement widget rendering in the dashboard view using the existing component fr
       expect(written).toContain("---");
       expect(written).toContain("title:");
       expect(written).toContain("New body");
+    });
+
+    it.each([
+      [
+        "an ng value outside the contract",
+        "type: note\nstatus: deprecated\nng:\n  lifecycle: stale",
+      ],
+      ["malformed YAML", "type: [note"],
+    ])("refuses to replace frontmatter with %s", async (_name, block) => {
+      vi.mocked(fs.readFile).mockResolvedValue(`---\n${block}\n---\n\n# Body\n`);
+
+      expect((await service.read("/workspace/test.md")).entry).toBeNull();
+      await expect(service.update("/workspace/test.md", "New body", {})).rejects.toThrow(
+        "Invalid frontmatter, not updated: /workspace/test.md"
+      );
+      expect(fs.writeFile).not.toHaveBeenCalled();
     });
   });
 

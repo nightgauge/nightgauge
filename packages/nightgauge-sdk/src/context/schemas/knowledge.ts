@@ -97,6 +97,97 @@ export type KnowledgeStatus = z.infer<typeof KnowledgeStatusSchema>;
 /** Status an entry has when its frontmatter omits the field. */
 export const DEFAULT_KNOWLEDGE_STATUS: KnowledgeStatus = "stable";
 
+/** The kind of long-term memory an entry holds (`ng.memory_type`). */
+export const MemoryTypeSchema = z.enum(["semantic", "episodic", "procedural", "decision"]);
+
+export type MemoryType = z.infer<typeof MemoryTypeSchema>;
+
+/** Memory type of an entry that stores none. */
+export const DEFAULT_MEMORY_TYPE: MemoryType = "semantic";
+
+/**
+ * How sensitive an entry is (`ng.classification`). Recorded, not enforced:
+ * recall and export do not filter on it.
+ */
+export const KnowledgeClassificationSchema = z.enum([
+  "public",
+  "internal",
+  "confidential",
+  "restricted",
+]);
+
+export type KnowledgeClassification = z.infer<typeof KnowledgeClassificationSchema>;
+
+/** Classification of an entry that stores none. */
+export const DEFAULT_KNOWLEDGE_CLASSIFICATION: KnowledgeClassification = "internal";
+
+/**
+ * Stored lifecycle of an entry (`ng.lifecycle`). Computed states such as
+ * `stale` and `premise-suspect` are not values: they are derived, never authored.
+ */
+export const KnowledgeLifecycleSchema = z.enum([
+  "draft",
+  "current",
+  "superseded",
+  "invalidated",
+  "archived",
+  "tombstoned",
+]);
+
+export type KnowledgeLifecycle = z.infer<typeof KnowledgeLifecycleSchema>;
+
+/** Slash path with no empty, `.` or `..` segment. An empty string names no area, as in Go. */
+const NGScopeSchema = z
+  .string()
+  .refine(
+    (s) => s === "" || s.split("/").every((seg) => seg !== "" && seg !== "." && seg !== ".."),
+    {
+      message: "scope must be segments joined by /, none of them empty, . or ..",
+    }
+  );
+
+/** RFC 3339 time, with seconds and with `Z` or an offset. */
+export const Rfc3339TimeSchema = z.string().datetime({ offset: true });
+
+/**
+ * KnowledgeNGSchema — the optional `ng:` mapping, memory metadata the Open
+ * Knowledge Format has no field for.
+ *
+ * Mirrors NGBlock in internal/knowledge/okf/ng.go. Both sides are compared with
+ * internal/knowledge/testdata/ng/contract.json, so a key added to one fails a
+ * test until the other has it.
+ *
+ * A null key counts as absent. Parsing adds no defaults, because
+ * KnowledgeService.update() writes a parsed entry back; read them through
+ * {@link effectiveNG}. Each key is checked on its own: `lifecycle` against
+ * `status`, an inverted validity window, authored `recorded_*` times and an
+ * undefined `capability` are found by `nightgauge knowledge validate`.
+ */
+export const KnowledgeNGSchema = z
+  .object({
+    /** Kind of memory the entry holds */
+    memory_type: MemoryTypeSchema.nullish(),
+    /** Slash path of the area the entry applies to */
+    scope: NGScopeSchema.nullish(),
+    /** How sensitive the entry is */
+    classification: KnowledgeClassificationSchema.nullish(),
+    /** True for an entry kept as a record, not as current guidance */
+    history_only: z.boolean().nullish(),
+    /** Start of the time the entry's content holds true */
+    valid_from: Rfc3339TimeSchema.nullish(),
+    /** End of the time the entry's content holds true */
+    valid_to: Rfc3339TimeSchema.nullish(),
+    /** Entries this one replaces */
+    supersedes: z.array(z.string()).nullish(),
+    /** The capabilities.yaml id the entry is about */
+    capability: z.string().nullish(),
+    /** Stored state; must agree with the entry's `status` */
+    lifecycle: KnowledgeLifecycleSchema.nullish(),
+  })
+  .passthrough();
+
+export type KnowledgeNG = z.infer<typeof KnowledgeNGSchema>;
+
 /** Open Knowledge Format revision whose field vocabulary this contract implements. */
 export const OKF_VERSION = "0.2";
 
@@ -107,8 +198,7 @@ export const OKF_VERSION = "0.2";
  * `type` required. The field set mirrors FrontmatterBlock in
  * internal/knowledge/okf/frontmatter.go — the two layers had drifted into
  * disagreeing contracts, and this schema is the TypeScript half of the one that
- * replaced them. The optional `ng` mapping is not declared here yet; it passes
- * through as an unknown key.
+ * replaced them. The optional `ng` mapping is KnowledgeNGSchema.
  *
  * Unknown keys pass through: an OKF consumer tolerates what it does not
  * understand. `created`, `updated` and `superseded` are deleted — `generated`
@@ -144,10 +234,64 @@ export const KnowledgeEntrySchema = z
     sources: z.array(SourceSchema).optional(),
     /** ISO 8601 datetime past which the entry is no longer current guidance */
     stale_after: z.string().datetime().optional(),
+    /** Memory metadata; read it with defaults through effectiveNG */
+    ng: KnowledgeNGSchema.nullish(),
   })
   .passthrough();
 
 export type KnowledgeEntry = z.infer<typeof KnowledgeEntrySchema>;
+
+/** An entry's memory metadata with every default applied. */
+export interface EffectiveNG {
+  memory_type: MemoryType;
+  /** Empty when the entry names no area */
+  scope: string;
+  classification: KnowledgeClassification;
+  history_only: boolean;
+  valid_from: string | null;
+  valid_to: string | null;
+  supersedes: string[];
+  /** Empty when the entry names no capability */
+  capability: string;
+  lifecycle: KnowledgeLifecycle;
+  /** Unknown keys, as authored */
+  [key: string]: unknown;
+}
+
+/**
+ * Return an entry's memory metadata with every default applied, the counterpart
+ * of FrontmatterBlock.EffectiveNG in internal/knowledge/okf/ng.go. Safe on a
+ * missing entry and on one without an `ng` block; the entry is not changed.
+ */
+export function effectiveNG(
+  entry: Pick<KnowledgeEntry, "ng" | "status"> | null | undefined
+): EffectiveNG {
+  const ng = entry?.ng;
+  return {
+    ...ng,
+    memory_type: ng?.memory_type ?? DEFAULT_MEMORY_TYPE,
+    scope: ng?.scope ?? "",
+    classification: ng?.classification ?? DEFAULT_KNOWLEDGE_CLASSIFICATION,
+    history_only: ng?.history_only ?? false,
+    valid_from: ng?.valid_from ?? null,
+    valid_to: ng?.valid_to ?? null,
+    supersedes: [...(ng?.supersedes ?? [])],
+    capability: ng?.capability ?? "",
+    lifecycle: ng?.lifecycle ?? lifecycleForStatus(entry?.status ?? DEFAULT_KNOWLEDGE_STATUS),
+  };
+}
+
+/** Lifecycle of an entry that stores none. */
+function lifecycleForStatus(status: KnowledgeStatus): KnowledgeLifecycle {
+  switch (status) {
+    case "draft":
+      return "draft";
+    case "deprecated":
+      return "archived";
+    default:
+      return "current";
+  }
+}
 
 /**
  * KnowledgeIndexSchema — validates the auto-generated README index structure.
