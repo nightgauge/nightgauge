@@ -19,6 +19,14 @@ import (
 func fixtureRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := gittest.InitRepo(t, t.TempDir(), "-q", "-b", "main")
+	writeFixture(t, dir, files)
+	gittest.Run(t, dir, "add", "-A")
+	gittest.Run(t, dir, "commit", "-m", "fixture")
+	return dir
+}
+
+func writeFixture(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
 	for rel, content := range files {
 		p := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -28,9 +36,6 @@ func fixtureRepo(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	gittest.Run(t, dir, "add", "-A")
-	gittest.Run(t, dir, "commit", "-m", "fixture")
-	return dir
 }
 
 // golden renders a graph as stable, diffable text: every node and every edge
@@ -364,19 +369,20 @@ func TestIssuesWrapsDepgraphRatherThanReimplementingIt(t *testing.T) {
 
 func TestAllMergesAndDeduplicates(t *testing.T) {
 	dir := fixtureRepo(t, map[string]string{
-		"capabilities.yaml":       fixtureCapabilities,
-		"docs/ALPHA.md":           "# Alpha\n",
-		"docs/BETA.md":            "# Beta\n",
-		"internal/alpha/a.go":     "package alpha\n",
-		modelRegistryPath:         fixtureModels,
-		"docs/decisions/001-x.md": "# ADR-001 — X\n",
+		"capabilities.yaml":                       fixtureCapabilities,
+		"docs/ALPHA.md":                           "# Alpha\n",
+		"docs/BETA.md":                            "# Beta\n",
+		"internal/alpha/a.go":                     "package alpha\n",
+		modelRegistryPath:                         fixtureModels,
+		"docs/decisions/001-x.md":                 "# ADR-001 — X\n",
+		".nightgauge/knowledge/architecture/a.md": "---\ntype: architecture\n---\n",
 	})
 	g, results, err := All(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 5 {
-		t.Fatalf("expected 5 wave-A extractors without a depgraph source, got %d", len(results))
+	if len(results) != 6 {
+		t.Fatalf("expected 6 wave-A extractors without a depgraph source, got %d", len(results))
 	}
 	// docs/ALPHA.md is seen by BOTH the docs extractor and the files
 	// extractor. Node identity must collapse them, and first-writer-wins must
@@ -395,6 +401,9 @@ func TestAllMergesAndDeduplicates(t *testing.T) {
 	if file.Prov.Extractor != "files" {
 		t.Errorf("file node provenance = %q, want %q", file.Prov.Extractor, "files")
 	}
+	if _, ok := g.Node(graph.MakeNodeID(graph.NodeKnowledge, "architecture/a.md")); !ok {
+		t.Error("the merged graph has no knowledge node")
+	}
 	if g.NodeCount() == 0 || g.EdgeCount() == 0 {
 		t.Fatal("merged graph is empty")
 	}
@@ -402,7 +411,7 @@ func TestAllMergesAndDeduplicates(t *testing.T) {
 
 func TestExtractorsSkipRatherThanFailOnAbsentSources(t *testing.T) {
 	dir := fixtureRepo(t, map[string]string{"README.md": "# only\n"})
-	for _, r := range []Result{Capabilities(dir), Models(dir), ADRs(dir)} {
+	for _, r := range []Result{Capabilities(dir), Models(dir), ADRs(dir), Knowledge(dir)} {
 		if r.Skipped == "" {
 			t.Errorf("%s: an absent source must SKIP with a reason, not silently succeed", r.Extractor)
 		}

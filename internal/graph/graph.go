@@ -54,6 +54,8 @@ const (
 	NodeProvider   NodeKind = "provider"
 	NodeModel      NodeKind = "model"
 	NodeStage      NodeKind = "stage"
+	// NodeKnowledge is an entry in the knowledge base (#4502).
+	NodeKnowledge NodeKind = "knowledge"
 )
 
 // nodeKinds is the closed set. ADR-005 Decision 3 fixes it; extending it is an
@@ -65,6 +67,7 @@ var nodeKinds = map[NodeKind]bool{
 	NodeSymbol: true, NodeContract: true, NodeDoc: true, NodeADR: true,
 	NodeIssue: true, NodeEpic: true, NodeRun: true, NodeOutcome: true,
 	NodeProvider: true, NodeModel: true, NodeStage: true,
+	NodeKnowledge: true,
 }
 
 // Valid reports whether k is one of ADR-005 Decision 3's node kinds.
@@ -93,6 +96,9 @@ const (
 	// EdgeReferences joins an issue to a path its body mentions (#139). It is
 	// dangling by design until a file set is merged in.
 	EdgeReferences EdgeKind = "references"
+	// EdgeDerivedFrom joins a knowledge entry to a file or entry it lists as a
+	// source (#4502).
+	EdgeDerivedFrom EdgeKind = "derived-from"
 )
 
 var edgeKinds = map[EdgeKind]bool{
@@ -100,7 +106,7 @@ var edgeKinds = map[EdgeKind]bool{
 	EdgeDocuments: true, EdgeTests: true, EdgeConsumes: true,
 	EdgeProduces: true, EdgeBlocks: true, EdgeSupersedes: true,
 	EdgeDiscoveredIn: true, EdgeViolates: true, EdgeServesBand: true,
-	EdgeRunsOn: true, EdgeReferences: true,
+	EdgeRunsOn: true, EdgeReferences: true, EdgeDerivedFrom: true,
 }
 
 // Valid reports whether k is one of ADR-005 Decision 3's edge kinds.

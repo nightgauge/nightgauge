@@ -30,8 +30,9 @@ restated here; no code in this repository cites them.
 ### Decision 1 — The graph is derived, never authored
 
 Every node and edge is produced by an extractor from a source that already
-exists: the tree, git's file list, the ADR directory, the model registry, the
-dependency graph, or the forge. Nothing reads a hand-written node list.
+exists: the tree, git's file list, the ADR directory, the knowledge base, the
+model registry, the dependency graph, or the forge. Nothing reads a hand-written
+node list.
 
 - Provenance is mandatory. `graph.NewNode` and `graph.NewEdge` take it as a
   required argument, so an extractor cannot omit which source and line produced
@@ -65,12 +66,13 @@ change.
 
 - **Node kinds:** `capability`, `repo`, `package`, `file`, `symbol`,
   `contract`, `doc`, `adr`, `issue`, `epic`, `run`, `outcome`, `provider`,
-  `model`, `stage`.
+  `model`, `stage`, `knowledge`.
 - **Edge kinds:** `part-of`, `owns-file`, `implements`, `documents`, `tests`,
   `consumes`, `produces`, `blocks`, `supersedes`, `discovered-in`, `violates`,
-  `serves-band`, `runs-on`, `references`. `references` (#139) joins an issue
-  to a repository path its body mentions; it is dangling by design until a
-  file set is merged in.
+  `serves-band`, `runs-on`, `references`, `derived-from`. `references` (#139)
+  joins an issue to a repository path its body mentions; it is dangling by
+  design until a file set is merged in. `derived-from` (#4502) joins a
+  knowledge entry to each file or entry its `sources` name.
 - **Store:** `StoreDir` is `.nightgauge/graph`, workspace-relative and ignored
   by git.
 - Extractors reuse existing parsers rather than reimplementing them: issue

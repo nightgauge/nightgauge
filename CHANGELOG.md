@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Knowledge entries are part of the workspace knowledge graph.** The graph package
+  gives each entry a `knowledge` node, joined by `derived-from` edges to the
+  files and entries in its `sources` and by `supersedes` edges to the entries it
+  replaces. A source or replaced entry that does not exist is reported as a dangling
+  edge. No command builds this graph yet (#4502).
 - **Knowledge entries can carry checked memory metadata.** An optional `ng:` block
   in an entry's frontmatter holds its memory type, scope, classification, validity
   window, superseded entries, capability and lifecycle.

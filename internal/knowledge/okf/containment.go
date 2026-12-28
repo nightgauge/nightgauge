@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -28,12 +29,8 @@ func ValidateSource(resource, repoRoot string) (string, error) {
 	}
 
 	if strings.Contains(resource, "://") {
-		u, err := url.Parse(resource)
-		if err != nil {
+		if err := checkSourceURL(resource); err != nil {
 			return "", fmt.Errorf("source %q: %w", resource, err)
-		}
-		if u.Scheme != "https" || u.Host == "" {
-			return "", fmt.Errorf("source %q: only https:// URLs are accepted", resource)
 		}
 		return resource, nil
 	}
@@ -58,6 +55,18 @@ func ValidateSource(resource, repoRoot string) (string, error) {
 		return "", fmt.Errorf("source %q: %w", resource, err)
 	}
 	return rel, nil
+}
+
+// checkSourceURL reports why a URL may not be a source, or nil when it may.
+func checkSourceURL(resource string) error {
+	u, err := url.Parse(resource)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "https" || u.Host == "" {
+		return errors.New("only https:// URLs are accepted")
+	}
+	return nil
 }
 
 // ContainedPath resolves candidate against root and returns the slash-separated
@@ -115,10 +124,13 @@ func resolveExisting(p string) string {
 	}
 }
 
+// KnowledgeDir is the slash path of the knowledge root within a workspace.
+const KnowledgeDir = ".nightgauge/knowledge"
+
 // KnowledgeRoot is the directory every knowledge entry lives under, relative
 // to a workspace root.
 func KnowledgeRoot(workspaceRoot string) string {
-	return filepath.Join(workspaceRoot, ".nightgauge", "knowledge")
+	return filepath.Join(workspaceRoot, filepath.FromSlash(KnowledgeDir))
 }
 
 // ResolveEntryPath resolves a caller-supplied entry path against workspaceRoot

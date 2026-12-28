@@ -1,0 +1,27 @@
+NODE knowledge:architecture/new.md [knowledge@.nightgauge/knowledge/architecture/new.md] label=New design external_sources=2 path=.nightgauge/knowledge/architecture/new.md
+NODE knowledge:architecture/old.md [knowledge@.nightgauge/knowledge/architecture/old.md] external_sources=0 path=.nightgauge/knowledge/architecture/old.md
+NODE knowledge:architecture/plain.md [knowledge@.nightgauge/knowledge/architecture/plain.md] external_sources=0 path=.nightgauge/knowledge/architecture/plain.md
+NODE knowledge:features/1-a/PRD.md [knowledge@.nightgauge/knowledge/features/1-a/PRD.md] external_sources=0 path=.nightgauge/knowledge/features/1-a/PRD.md
+NODE knowledge:features/1-a/decisions.md [knowledge@.nightgauge/knowledge/features/1-a/decisions.md] label=Decisions of 1 external_sources=0 path=.nightgauge/knowledge/features/1-a/decisions.md
+EDGE derived-from knowledge:architecture/new.md -> file:.nightgauge/knowledge/architecture/diagram.png [knowledge@.nightgauge/knowledge/architecture/new.md:12]
+EDGE derived-from knowledge:architecture/new.md -> file:docs/A.md [knowledge@.nightgauge/knowledge/architecture/new.md:5]
+EDGE derived-from knowledge:architecture/new.md -> file:docs/B.md [knowledge@.nightgauge/knowledge/architecture/new.md:7]
+EDGE derived-from knowledge:architecture/new.md -> file:docs/GONE.md [knowledge@.nightgauge/knowledge/architecture/new.md:13]
+EDGE derived-from knowledge:architecture/new.md -> file:docs/UNTRACKED.md [knowledge@.nightgauge/knowledge/architecture/new.md:14]
+EDGE derived-from knowledge:architecture/new.md -> knowledge:architecture/gone-too.md [knowledge@.nightgauge/knowledge/architecture/new.md:16]
+EDGE derived-from knowledge:architecture/new.md -> knowledge:architecture/gone.md [knowledge@.nightgauge/knowledge/architecture/new.md:15]
+EDGE supersedes knowledge:architecture/new.md -> knowledge:architecture/never.md [knowledge@.nightgauge/knowledge/architecture/new.md:20]
+EDGE derived-from knowledge:architecture/new.md -> knowledge:architecture/old.md [knowledge@.nightgauge/knowledge/architecture/new.md:10]
+EDGE supersedes knowledge:architecture/new.md -> knowledge:architecture/old.md [knowledge@.nightgauge/knowledge/architecture/new.md:19]
+EDGE derived-from knowledge:architecture/new.md -> knowledge:architecture/plain.md [knowledge@.nightgauge/knowledge/architecture/new.md:11]
+EDGE derived-from knowledge:architecture/old.md -> file:Makefile [knowledge@.nightgauge/knowledge/architecture/old.md:4]
+EDGE derived-from knowledge:architecture/old.md -> file:src/a.go [knowledge@.nightgauge/knowledge/architecture/old.md:4]
+EDGE derived-from knowledge:architecture/old.md -> file:src/gone.go [knowledge@.nightgauge/knowledge/architecture/old.md:4]
+EDGE derived-from knowledge:features/1-a/PRD.md -> file:.nightgauge/knowledge/index.md [knowledge@.nightgauge/knowledge/features/1-a/PRD.md:4]
+EDGE derived-from knowledge:features/1-a/decisions.md -> file:../outside.md [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:8]
+EDGE derived-from knowledge:features/1-a/decisions.md -> file:assets.png [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:6]
+EDGE derived-from knowledge:features/1-a/decisions.md -> file:http://example.com/insecure [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:7]
+EDGE supersedes knowledge:features/1-a/decisions.md -> knowledge:#12 [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:10]
+EDGE supersedes knowledge:features/1-a/decisions.md -> knowledge:/architecture/old.md [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:10]
+EDGE supersedes knowledge:features/1-a/decisions.md -> knowledge:architecture/plain.md [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:10]
+EDGE derived-from knowledge:features/1-a/decisions.md -> knowledge:features/1-a/PRD.md [knowledge@.nightgauge/knowledge/features/1-a/decisions.md:5]
