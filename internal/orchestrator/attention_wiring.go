@@ -302,6 +302,15 @@ func noopOption(id, label string) attention.Option {
 	return attention.Option{ID: id, Label: label, Verb: attention.VerbNoop, Style: attention.StyleDefault}
 }
 
+// attentionClock reads attentionNow, or time.Now when it is nil. The terminal
+// prune and the unvalidated-dependency wait use it.
+func (as *AutonomousScheduler) attentionClock() time.Time {
+	if as.attentionNow != nil {
+		return as.attentionNow()
+	}
+	return time.Now()
+}
+
 // attentionPruneInterval bounds how often sweepAttentionExpired runs
 // PruneTerminal (#3842).
 const attentionPruneInterval = time.Hour
@@ -324,11 +333,7 @@ func (as *AutonomousScheduler) sweepAttentionExpired(ctx context.Context) {
 	} else if n > 0 {
 		log.Printf("attention: expired %d stale DecisionRequest(s)", n)
 	}
-	now := time.Now
-	if as.attentionNow != nil {
-		now = as.attentionNow
-	}
-	t := now()
+	t := as.attentionClock()
 	if !as.lastAttentionPrune.IsZero() && t.Sub(as.lastAttentionPrune) < attentionPruneInterval {
 		return
 	}

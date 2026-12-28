@@ -33,6 +33,9 @@ and this project adheres to
 
 ### Fixed
 
+- **The "closed without its validation marker" card waits for the post-merge hook.** The
+  Action Center shows it only after the dependent issue has been held for 25 minutes, not
+  while the hook is still waiting for `main` (#4517).
 - **The doctor panel shows an error a fix reported even when its check passes.** A card said
   only "Fixed" or "Still present" when the fix had partly failed, and the error appeared only
   in terminal `doctor` output. The card text now ends with that error (#4479).
