@@ -66,21 +66,29 @@ func knowledgeRecallCmd() *cobra.Command {
 		limit       int
 		budget      int
 		updateCache bool
+		asOf        string
+		namespace   string
+		classMax    string
 	)
 
 	cmd := &cobra.Command{
 		Use:          "recall <query>",
 		Short:        "Find and rank prior decisions by semantic similarity",
-		Long:         "Search all knowledge base documents using BM25 scoring with tag and path boosting. Caches the index under the user cache directory (recall/<root-key>/; NIGHTGAUGE_CACHE_HOME overrides the root), never in the working tree.\n\nWith --budget-tokens the output is a scope card and then one card per entry, best first, that together never exceed the budget. A card has no body text; read an entry with 'knowledge get <id>'.",
+		Long:         "Search all knowledge base documents using BM25 scoring with tag and path boosting. Caches the index under the user cache directory (recall/<root-key>/; NIGHTGAUGE_CACHE_HOME overrides the root), never in the working tree.\n\nWith --budget-tokens the output is a scope card and then one card per entry, best first, that together never exceed the budget. A card has no body text; read an entry with 'knowledge get <id>'.\n\nOnly entries that hold now are searched, up to the classification " + recall.DefaultClassificationMax + ". --as-of, --namespace and --classification-max change that. An entry they leave out has no effect on the ranking.",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		Example: `  nightgauge knowledge recall "BM25 scoring" --json
   nightgauge knowledge recall "auth flow" --locations local --limit 5
   nightgauge knowledge recall "auth flow" --budget-tokens 800
+  nightgauge knowledge recall "auth flow" --as-of 2026-06-01T00:00:00Z --namespace nightgauge/auth
   nightgauge knowledge recall "deployment strategy" --update-cache --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			query := args[0]
 			locationList, err := parseLocationList(locations)
+			if err != nil {
+				return err
+			}
+			filter, err := parseRecallFilter(cmd, asOf, namespace, classMax)
 			if err != nil {
 				return err
 			}
@@ -119,7 +127,7 @@ func knowledgeRecallCmd() *cobra.Command {
 
 			start := time.Now()
 
-			idx, err := recall.BuildIndex(workdir, locationList, knowledgeCfg)
+			idx, err := recall.BuildFilteredIndex(workdir, locationList, knowledgeCfg, filter)
 			if err != nil {
 				return fmt.Errorf("build recall index: %w", err)
 			}
@@ -205,6 +213,9 @@ func knowledgeRecallCmd() *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 10, "Maximum number of results to return")
 	cmd.Flags().IntVar(&budget, "budget-tokens", 0, fmt.Sprintf("Print cards that fit this many estimated tokens (minimum %d); not with --limit", recall.MinBudgetTokens))
 	cmd.Flags().BoolVar(&updateCache, "update-cache", false, "Force cache rebuild before querying")
+	cmd.Flags().StringVar(&asOf, "as-of", "", "Search what was recorded and valid at this RFC 3339 time (default: now)")
+	cmd.Flags().StringVar(&namespace, "namespace", "", "Search only entries whose ng.scope is this path or below it")
+	cmd.Flags().StringVar(&classMax, "classification-max", recall.DefaultClassificationMax, "Highest classification to search: "+strings.Join(okf.Classifications(), ", "))
 	cmd.MarkFlagsMutuallyExclusive("budget-tokens", "limit")
 
 	return cmd
@@ -292,6 +303,27 @@ func parseLocationList(s string) ([]string, error) {
 		out = append(out, location)
 	}
 	return out, nil
+}
+
+// parseRecallFilter checks recall's filter flags. An empty value is an error too:
+// it would silently search more than the caller meant to.
+func parseRecallFilter(cmd *cobra.Command, asOf, namespace, classMax string) (recall.Filter, error) {
+	filter := recall.Filter{Namespace: namespace, ClassificationMax: classMax}
+	if cmd.Flags().Changed("as-of") {
+		t, err := time.Parse(time.RFC3339, asOf)
+		if err != nil {
+			return filter, fmt.Errorf("--as-of: %q is not an RFC 3339 time such as 2026-06-01T00:00:00Z", asOf)
+		}
+		filter.AsOf = &t
+	}
+	if cmd.Flags().Changed("namespace") && !okf.ValidScope(namespace) {
+		return filter, fmt.Errorf("--namespace: %q is not a slash path such as nightgauge/auth", namespace)
+	}
+	if !slices.Contains(okf.Classifications(), classMax) {
+		return filter, fmt.Errorf("--classification-max: unknown classification %q; must be one of: %s",
+			classMax, strings.Join(okf.Classifications(), ", "))
+	}
+	return filter, nil
 }
 
 func knowledgeNewCmd() *cobra.Command {

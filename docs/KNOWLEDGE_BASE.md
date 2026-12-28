@@ -608,9 +608,10 @@ unknown status; migrate those to `status: deprecated` alongside
 ### The `ng:` block
 
 `ng:` is one optional mapping for the memory metadata that OKF has no field for.
-Every key in it is optional. The block is recorded and checked, and nothing acts
-on it yet: a `restricted` entry is still recalled and exported, so do not use
-`classification` as access control.
+Every key in it is optional. Recall [filters](#which-entries-recall-returns) on
+`scope`, `classification`, `valid_from`, `valid_to`, `supersedes` and `lifecycle`; nothing
+acts on `history_only`, `memory_type` or `capability` yet. `knowledge get` and
+`knowledge export` do not filter, so do not use `classification` as access control.
 
 | Key                      | Value                                                                       | Default when absent |
 | ------------------------ | --------------------------------------------------------------------------- | ------------------- |
@@ -770,6 +771,42 @@ composed from the tier, `status` and `stale_after` — see
 factors and the config keys. Every hit carries `trust_tier`, `status`, `stale`
 and `lifecycle_multiplier` in `--json`, so the ranking explains itself instead
 of being magic.
+
+#### Which entries recall returns
+
+`knowledge recall` first leaves out the entries that the query may not see, and then ranks
+the rest. An entry that is left out has no effect on the hits, their scores or any count.
+
+- **Without `--as-of`** recall returns what holds now. It leaves out an entry whose
+  `ng.lifecycle` is `superseded`, `invalidated` or `tombstoned`, an entry that another entry
+  names in `ng.supersedes`, and an entry whose `valid_from` is in the future or whose
+  `valid_to` has passed. `status: deprecated` alone does not remove an entry; it only lowers
+  its score.
+- **`--as-of T`** returns what was known at T: an entry recorded at or before T and valid at
+  T, unless an entry recorded at or before T names it in `ng.supersedes`. An absent
+  `valid_from` or `valid_to` is an open bound. An entry is valid at exactly `valid_from` and
+  no longer at exactly `valid_to`. The stored lifecycle is not used, except that
+  a `tombstoned` entry is never returned. The text searched is always the present text.
+- **`--namespace P`** returns entries whose `ng.scope` is P or starts with P and a `/`. An
+  entry without a scope is in no namespace.
+- **`--classification-max C`** returns entries at or below C, in the order `public`,
+  `internal`, `confidential`, `restricted`. The default is `confidential`, so a `restricted`
+  entry is returned only when asked for by name. An unknown classification, or frontmatter
+  that does not parse, counts as `restricted`. An entry above C does not supersede anything
+  in that query, because that would show that it exists.
+
+**Recorded time** is never authored. It is the committer date of the commit that added the
+entry's file, when git tracks it, and `generated.at` otherwise. An entry with neither counts
+as always recorded. Rebasing a commit or renaming a file moves the date.
+
+An id in `ng.supersedes` names an entry of the same knowledge base, so an entry cannot
+supersede one in another repository. A time that is not RFC 3339 counts as absent.
+
+Knowledge search and Related Decisions in VS Code use these rules without any flags. The limit of 200 files for a
+sibling repository or the workspace categories counts files before the filters apply, so at
+that limit an entry that is left out can still take the place of another.
+
+#### Token budgets and metrics
 
 **Recall can fit a token budget.** `nightgauge knowledge recall "<query>" --budget-tokens 800`
 prints short cards for the best entries and never more than the budget. A card has the

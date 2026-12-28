@@ -108,8 +108,8 @@ export type MemoryType = z.infer<typeof MemoryTypeSchema>;
 export const DEFAULT_MEMORY_TYPE: MemoryType = "semantic";
 
 /**
- * How sensitive an entry is (`ng.classification`). Recorded, not enforced:
- * recall and export do not filter on it.
+ * How sensitive an entry is (`ng.classification`), lowest first. Recall filters
+ * on it, but it is not access control: `knowledge get` and export ignore it.
  */
 export const KnowledgeClassificationSchema = z.enum([
   "public",

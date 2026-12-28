@@ -9954,6 +9954,9 @@ Find and rank prior knowledge base decisions by BM25 semantic similarity.
 nightgauge knowledge recall "<query>" \
   [--locations local,cross-repo,workspace] \
   [--limit N | --budget-tokens N] \
+  [--as-of <RFC 3339>] \
+  [--namespace <path>] \
+  [--classification-max <class>] \
   [--update-cache] \
   [--workdir <path>] \
   [--json]
@@ -9964,9 +9967,23 @@ nightgauge knowledge recall "<query>" \
 | `--locations`    | string | `"local,cross-repo,workspace"`   | Comma-separated location filter: `local` (issue-level ADRs and observations), `cross-repo` (sibling repo KB), `workspace` (workspace categories). An unknown location is an error |
 | `--limit`        | int    | `10`                             | Maximum results to return                                       |
 | `--budget-tokens` | int   | none                             | Print [cards](#cards-within-a-token-budget) that fit this many estimated tokens; at least `300`. Not with `--limit` |
+| `--as-of`        | string | now                              | Search what was recorded and valid at this RFC 3339 time |
+| `--namespace`    | string | none                             | Search only entries whose `ng.scope` is this path or below it: `a/b` matches `a/b/c` and not `a/bc` |
+| `--classification-max` | string | `confidential`             | Highest classification to search: `public`, `internal`, `confidential` or `restricted` |
 | `--update-cache` | bool   | `false`                          | Force cache rebuild before querying                             |
 | `--workdir`      | string | cwd                              | Workspace root override                                         |
 | `--json`         | bool   | `false`                          | Output `RecallResult` as JSON, or the cards with `--budget-tokens` |
+
+**Filters**: an entry that a filter leaves out has no effect on the hits, their scores or
+any count. The rules are in
+[KNOWLEDGE_BASE.md § Which entries recall returns](KNOWLEDGE_BASE.md#which-entries-recall-returns).
+Without filter flags recall searches what holds now, up to `confidential`. The filters apply
+with and without `--budget-tokens`. An invalid or empty value is an error. The ranking
+weights below always use the entry's present state, also with `--as-of`.
+
+`--as-of` starts at most one more git process, for all repositories together, to read when
+entries were committed. It fails when a repository's history cannot be read in full: a
+shallow clone, a repository that stores its refs as a reftable, or an error from git.
 
 **Scoring**: BM25 (Okapi BM25, `k1=1.5` `b=0.75` defaults) with:
 - **Path boost** (×1.5): when a query term appears as a substring of the document path
@@ -9993,7 +10010,8 @@ expired" ranks below either alone:
 
 `status_deprecated` is deliberately non-zero: a deprecated decision is still
 the record of what was decided and why it changed, so it ranks last rather than
-vanishing.
+vanishing. `status: deprecated` alone never removes an entry;
+[the filters](KNOWLEDGE_BASE.md#which-entries-recall-returns) do.
 
 **Expiry is evaluated at query time**, not cached. An entry expiring is a clock
 event with no file change, and the cache is keyed on mtime — a flag frozen at
@@ -10007,7 +10025,7 @@ ranking change ends up applying to one caller and not the other.
 
 **Graduated ADR de-duplication**: when a `decisions.md` has a `<!-- graduated-to: docs/path.md -->` marker and the graduation target also appears in results, the source is suppressed. The stable `docs/` location always wins. If the target is below `--limit`, the source appears with `"graduated": true`.
 
-**Cache**: index stored at `<cache home>/recall/<root-key>/index.jsonl` (JSONL), never in the working tree. The cache home is `internal/layout.CacheHome` (ADR-024 § 6): `NIGHTGAUGE_CACHE_HOME`, else `$XDG_CACHE_HOME/nightgauge`, else the OS user cache directory's `nightgauge` (`%LOCALAPPDATA%\nightgauge\cache` on Windows); `<root-key>` is a hash of the canonical checkout root. Directories are created 0700 and no symlink is followed out of the cache home; with no usable cache home the index is rebuilt in memory for the call and nothing is written. The cache is at `cacheVersion: 3`. Version 2 added the lifecycle fields (`trust_tier`, `status`, and the raw `stale_after` stamp), and version 3 the card fields (`title`, `description`, `memory_type`, `lifecycle`, `classification`). A version bump is load-bearing: without it an existing warm cache with unchanged mtimes loads as valid and every document lacks the new fields forever. Invalidation is by **document set plus per-file mtime**: the cache is rebuilt when a cached file's mtime changes, when a cached file is gone, **and when a document exists on disk that the cache has no entry for**. Full rebuild on `--update-cache` or BM25 parameter change.
+**Cache**: index stored at `<cache home>/recall/<root-key>/index.jsonl` (JSONL), never in the working tree. The cache home is `internal/layout.CacheHome` (ADR-024 § 6): `NIGHTGAUGE_CACHE_HOME`, else `$XDG_CACHE_HOME/nightgauge`, else the OS user cache directory's `nightgauge` (`%LOCALAPPDATA%\nightgauge\cache` on Windows); `<root-key>` is a hash of the canonical checkout root. Directories are created 0700 and no symlink is followed out of the cache home; with no usable cache home the index is rebuilt in memory for the call and nothing is written. The cache is at `cacheVersion: 4`. Version 2 added the lifecycle fields (`trust_tier`, `status`, and the raw `stale_after` stamp), and version 3 the card fields (`title`, `description`, `memory_type`, `lifecycle`, `classification`), and version 4 the filter fields (`scope`, `valid_from`, `valid_to`, `supersedes`, `generated_at`). Commit dates are not cached, because they change with `HEAD` and not with the files. A version bump is load-bearing: without it an existing warm cache with unchanged mtimes loads as valid and every document lacks the new fields forever. Invalidation is by **document set plus per-file mtime**: the cache is rebuilt when a cached file's mtime changes, when a cached file is gone, **and when a document exists on disk that the cache has no entry for**. Full rebuild on `--update-cache` or BM25 parameter change.
 
 The membership half is load-bearing, not belt-and-braces. Validating only the entries the cache already holds answers "did anything I know about change?", which is structurally silent about *additions* — an unindexed file is never stat-ed, so it can never be found stale. A newly scaffolded knowledge document would then stay unreachable until some unrelated indexed file happened to change, and "nothing new was indexed" and "nothing new exists" would share one observable value: zero hits, exit 0. Membership is checked by directory enumeration only — no file reads, no tokenisation — so the warm path keeps the saving it exists for, and `BuildIndex` hands the same enumeration to both the cache validator and the scanner so the two cannot disagree about what belongs in the index.
 
@@ -10107,7 +10125,8 @@ With `--json` the output is one compact line, shown here with line breaks:
   without them has a card without them. Read an entry with `knowledge get <id>`.
 - **Unknown values.** `memory_type`, `lifecycle` and `classification` are the entry's `ng:`
   values with defaults applied. A value outside the contract, or frontmatter that does not
-  parse, shows as `unknown`.
+  parse, shows as `unknown`. An entry with an unknown classification counts as `restricted`,
+  so it has a card only with `--classification-max restricted`.
 - **Warnings** say what the search could not cover: the config did not load, so
   default ranking was used; the workspace config could not be read, so `cross-repo` was not
   searched; the scan limit was reached, which is 200 entries for each sibling repository

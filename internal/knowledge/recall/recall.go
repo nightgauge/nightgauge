@@ -66,6 +66,14 @@ type Document struct {
 	MemoryType     string
 	Lifecycle      string
 	Classification string
+
+	// Filter fields, as authored; see Filter. The times stay text for the same
+	// reason as StaleAfter.
+	Scope       string
+	ValidFrom   string
+	ValidTo     string
+	Supersedes  []string
+	GeneratedAt string
 }
 
 // Index is the in-memory BM25 index.
@@ -168,12 +176,15 @@ type RecallResult struct {
 
 var graduatedToRe = regexp.MustCompile(`<!--\s*graduated-to:\s*([^\s>]+)\s*-->`)
 
-// BuildIndex scans all KB locations and builds an in-memory index.
-// It checks the cache first and rebuilds only stale entries.
+// BuildIndex builds the index of a plain query: BuildFilteredIndex with the zero
+// Filter.
 func BuildIndex(workdir string, locations []string, cfg *config.KnowledgeConfig) (*Index, error) {
-	k1 := cfg.RecallBM25K1()
-	b := cfg.RecallBM25B()
+	return BuildFilteredIndex(workdir, locations, cfg, Filter{})
+}
 
+// loadDocs returns the documents of every location, unfiltered. It checks the
+// cache first and rescans everything when the cache is stale.
+func loadDocs(workdir string, k1, b float64) ([]*Document, scanReport) {
 	// Enumerate once and hand the same list to both the cache validator and the
 	// scanner, so index membership cannot differ between the two paths.
 	refs, scan := enumerateDocs(workdir)
@@ -181,27 +192,12 @@ func BuildIndex(workdir string, locations []string, cfg *config.KnowledgeConfig)
 	docs, err := loadFromCache(workdir, k1, b, refs)
 	if err != nil {
 		// Cache miss, corrupt, or stale — full scan.
-		docs = nil
-	}
-
-	if docs == nil {
 		docs = scanRefs(workdir, refs)
-		if saveErr := saveToCache(workdir, docs, k1, b); saveErr != nil {
-			// Non-fatal: with no usable cache home the index lives in memory
-			// for this call, and nothing is written into the working tree.
-			_ = saveErr
-		}
+		// Non-fatal: with no usable cache home the index lives in memory for this
+		// call, and nothing is written into the working tree.
+		_ = saveToCache(workdir, docs, k1, b)
 	}
-
-	// Filter by location.
-	if len(locations) > 0 && !allLocations(locations) {
-		docs = filterByLocation(docs, locations)
-	}
-
-	idx := buildIndexFromDocs(workdir, docs, k1, b)
-	idx.Weights = cfg.ResolveRecallWeights()
-	idx.scan = scan
-	return idx, nil
+	return docs, scan
 }
 
 // scored is one matching document with its final score.
@@ -220,7 +216,7 @@ func rankDocs(idx *Index, queryTerms, locations []string, now time.Time) (ranked
 
 	var candidates []scored
 	for _, doc := range idx.Docs {
-		// Location filter (secondary guard — primary is in BuildIndex).
+		// Location filter (secondary guard — primary is in filterDocs).
 		if len(locations) > 0 && !allLocations(locations) && !matchesLocation(doc, locations) {
 			continue
 		}
@@ -384,11 +380,12 @@ type docRef struct {
 // across the workspace categories.
 const maxScanEntries = 200
 
-// scanReport is what enumerateDocs could not cover.
+// scanReport is what enumerateDocs could not cover, and where it looked.
 type scanReport struct {
-	crossRepoFailed bool // the workspace config could not be read
-	crossRepoCapped bool // a sibling reached maxScanEntries
-	workspaceCapped bool // the workspace categories reached maxScanEntries
+	shared          string // the checkout the shared locations were read from
+	crossRepoFailed bool   // the workspace config could not be read
+	crossRepoCapped bool   // a sibling reached maxScanEntries
+	workspaceCapped bool   // the workspace categories reached maxScanEntries
 }
 
 // enumerateDocs lists every knowledge document across all KB locations WITHOUT
@@ -408,6 +405,7 @@ func enumerateDocs(workdir string) ([]docRef, scanReport) {
 	// Cross-repo knowledge via workspace config. Like the workspace-level KB
 	// below, it is found from the primary checkout.
 	shared := knowledge.SharedRoot(workdir)
+	scan.shared = shared
 	crossEntries, err := knowledge.ScanCrossRepoKnowledge(shared, maxScanEntries)
 	scan.crossRepoFailed = err != nil
 	for _, entry := range crossEntries {
@@ -507,6 +505,18 @@ func walkKBPaths(dir, defaultKind string) []docRef {
 	return refs
 }
 
+// hidesFrontmatter reports whether content has frontmatter that the parser did not
+// see, because a byte order mark or a line of spaces comes before it. Its values
+// are unknown then, not absent: defaults would show an entry marked restricted.
+func hidesFrontmatter(content string, parsed *okf.FrontmatterBlock) bool {
+	if parsed != nil {
+		return false
+	}
+	trimmed := strings.TrimLeft(content, "\ufeff \t\r\n")
+	fm, err := knowledge.ParseFrontmatter(trimmed)
+	return trimmed != content && (fm != nil || err != nil)
+}
+
 // indexFile reads a markdown file and produces a Document for the index.
 func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error) {
 	data, err := os.ReadFile(absPath)
@@ -521,10 +531,10 @@ func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error
 	trustTier := okf.TrustUnverified
 	status := okf.DefaultStatus
 	staleAfter := ""
-	title, description := "", ""
+	title, description, generatedAt := "", "", ""
 	var ng okf.NGBlock
 	fm, fmErr := knowledge.ParseFrontmatter(content)
-	if fmErr == nil {
+	if fmErr == nil && !hidesFrontmatter(content, fm) {
 		ng = fm.EffectiveNG()
 	}
 	if fmErr == nil && fm != nil {
@@ -535,6 +545,9 @@ func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error
 		trustTier = fm.TrustTier()
 		status = fm.EffectiveStatus()
 		staleAfter = fm.StaleAfter
+		if fm.Generated != nil {
+			generatedAt = fm.Generated.At
+		}
 	}
 
 	// Detect graduation marker.
@@ -578,6 +591,12 @@ func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error
 		MemoryType:     ng.MemoryType,
 		Lifecycle:      ng.Lifecycle,
 		Classification: ng.Classification,
+
+		Scope:       ng.Scope,
+		ValidFrom:   ng.ValidFrom,
+		ValidTo:     ng.ValidTo,
+		Supersedes:  ng.Supersedes,
+		GeneratedAt: generatedAt,
 	}, nil
 }
 
@@ -587,21 +606,6 @@ func allLocations(locations []string) bool {
 		locationSet[strings.TrimSpace(s)] = true
 	}
 	return locationSet[LocationLocal] && locationSet[LocationCrossRepo] && locationSet[LocationWorkspace]
-}
-
-func filterByLocation(docs []*Document, locations []string) []*Document {
-	locationSet := map[string]bool{}
-	for _, s := range locations {
-		locationSet[strings.TrimSpace(strings.ToLower(s))] = true
-	}
-	var out []*Document
-	for _, d := range docs {
-		if matchesLocation(d, locations) {
-			_ = locationSet
-			out = append(out, d)
-		}
-	}
-	return out
 }
 
 func matchesLocation(doc *Document, locations []string) bool {

@@ -41,6 +41,17 @@ func buildIndex(t *testing.T, root string) *Index {
 	return idx
 }
 
+// buildFullIndex also holds restricted entries, which include those whose
+// frontmatter does not parse.
+func buildFullIndex(t *testing.T, root string) *Index {
+	t.Helper()
+	idx, err := BuildFilteredIndex(root, nil, &config.KnowledgeConfig{}, Filter{ClassificationMax: "restricted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return idx
+}
+
 type cardsJSON struct {
 	Scope   scopeCard   `json:"scope"`
 	Entries []entryCard `json:"entries"`
@@ -367,7 +378,7 @@ func TestRenderCards_NeverShowsTheBody(t *testing.T) {
 	writeEntry(t, root, "features/1-a/PRD.md", "# HEADMARK zebracorn\n\nBODYMARK zebracorn\n")
 	writeEntry(t, root, "features/2-b/PRD.md", "---\ntype: prd\ntitle: Fine\n---\n\n# HEADMARK zebracorn\n\nBODYMARK\n")
 	writeEntry(t, root, "features/3-c/PRD.md", "---\ntitle: [broken\n---\n\n# HEADMARK zebracorn\n\nBODYMARK\n")
-	idx := buildIndex(t, root)
+	idx := buildFullIndex(t, root)
 	for _, asJSON := range []bool{false, true} {
 		res, err := RenderCards(idx, "zebracorn", CardOptions{BudgetTokens: 5000, JSON: asJSON})
 		if err != nil {
@@ -383,7 +394,7 @@ func TestRenderCards_ValuesOutsideTheContractAreUnknown(t *testing.T) {
 	root := t.TempDir()
 	writeEntry(t, root, "features/1-a/PRD.md", "---\ntype: prd\nng:\n  memory_type: gossip\n  lifecycle: gone\n  classification: secret\n---\nzebracorn\n")
 	writeEntry(t, root, "features/2-b/PRD.md", "---\ntitle: [broken\n---\nzebracorn\n")
-	got := renderJSON(t, buildIndex(t, root), CardOptions{BudgetTokens: 1000})
+	got := renderJSON(t, buildFullIndex(t, root), CardOptions{BudgetTokens: 1000})
 	if len(got.Entries) != 2 {
 		t.Fatalf("entries = %+v", got.Entries)
 	}

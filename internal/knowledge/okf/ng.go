@@ -3,6 +3,7 @@ package okf
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,8 +21,8 @@ const (
 	DefaultMemoryType = MemoryTypeSemantic
 )
 
-// Classifications: how sensitive an entry is. The value is recorded and checked,
-// not enforced: recall and export do not filter on it.
+// Classifications: how sensitive an entry is, lowest first. Recall filters on the
+// value, but it is not access control: `knowledge get` and export ignore it.
 const (
 	ClassificationPublic       = "public"
 	ClassificationInternal     = "internal"
@@ -48,9 +49,22 @@ func MemoryTypes() []string {
 	return []string{MemoryTypeSemantic, MemoryTypeEpisodic, MemoryTypeProcedural, MemoryTypeDecision}
 }
 
-// Classifications returns the values ng.classification accepts.
+// Classifications returns the values ng.classification accepts, least sensitive
+// first.
 func Classifications() []string {
 	return []string{ClassificationPublic, ClassificationInternal, ClassificationConfidential, ClassificationRestricted}
+}
+
+// ClassificationWithin reports whether value is at or below max, one of
+// Classifications. A value outside the contract counts as restricted, so a typo
+// never makes an entry less protected.
+func ClassificationWithin(value, max string) bool {
+	order := Classifications()
+	rank := slices.Index(order, value)
+	if rank < 0 {
+		rank = len(order) - 1
+	}
+	return rank <= slices.Index(order, max)
 }
 
 // Lifecycles returns the values ng.lifecycle accepts.
