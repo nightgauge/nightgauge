@@ -143,9 +143,9 @@ type RecallResult struct {
 
 var graduatedToRe = regexp.MustCompile(`<!--\s*graduated-to:\s*([^\s>]+)\s*-->`)
 
-// BuildIndex scans all KB scopes and builds an in-memory index.
+// BuildIndex scans all KB locations and builds an in-memory index.
 // It checks the cache first and rebuilds only stale entries.
-func BuildIndex(workdir string, scopes []string, cfg *config.KnowledgeConfig) (*Index, error) {
+func BuildIndex(workdir string, locations []string, cfg *config.KnowledgeConfig) (*Index, error) {
 	k1 := cfg.RecallBM25K1()
 	b := cfg.RecallBM25B()
 
@@ -168,9 +168,9 @@ func BuildIndex(workdir string, scopes []string, cfg *config.KnowledgeConfig) (*
 		}
 	}
 
-	// Filter by scope.
-	if len(scopes) > 0 && !allScopes(scopes) {
-		docs = filterByScope(docs, scopes)
+	// Filter by location.
+	if len(locations) > 0 && !allLocations(locations) {
+		docs = filterByLocation(docs, locations)
 	}
 
 	idx := buildIndexFromDocs(workdir, docs, k1, b)
@@ -179,7 +179,7 @@ func BuildIndex(workdir string, scopes []string, cfg *config.KnowledgeConfig) (*
 }
 
 // Query scores all documents against query and returns the top limit hits.
-func Query(idx *Index, query string, limit int, scopes []string) (RecallResult, error) {
+func Query(idx *Index, query string, limit int, locations []string) (RecallResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -196,8 +196,8 @@ func Query(idx *Index, query string, limit int, scopes []string) (RecallResult, 
 
 	var candidates []scored
 	for _, doc := range idx.Docs {
-		// Scope filter (secondary guard — primary is in BuildIndex).
-		if len(scopes) > 0 && !allScopes(scopes) && !matchesScope(doc, scopes) {
+		// Location filter (secondary guard — primary is in BuildIndex).
+		if len(locations) > 0 && !allLocations(locations) && !matchesLocation(doc, locations) {
 			continue
 		}
 		s := ScoreDoc(idx, doc, queryTerms, idx.K1, idx.B)
@@ -345,7 +345,7 @@ type docRef struct {
 	issueNum int
 }
 
-// enumerateDocs lists every knowledge document across all KB scopes WITHOUT
+// enumerateDocs lists every knowledge document across all KB locations WITHOUT
 // reading or tokenising any of them. It costs directory reads only, which is
 // the part the cache was never saving.
 func enumerateDocs(workdir string) []docRef {
@@ -489,41 +489,41 @@ func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error
 	}, nil
 }
 
-func allScopes(scopes []string) bool {
-	scopeSet := map[string]bool{}
-	for _, s := range scopes {
-		scopeSet[strings.TrimSpace(s)] = true
+func allLocations(locations []string) bool {
+	locationSet := map[string]bool{}
+	for _, s := range locations {
+		locationSet[strings.TrimSpace(s)] = true
 	}
-	return scopeSet["local"] && scopeSet["cross-repo"] && scopeSet["workspace"]
+	return locationSet["local"] && locationSet["cross-repo"] && locationSet["workspace"]
 }
 
-func filterByScope(docs []*Document, scopes []string) []*Document {
-	scopeSet := map[string]bool{}
-	for _, s := range scopes {
-		scopeSet[strings.TrimSpace(strings.ToLower(s))] = true
+func filterByLocation(docs []*Document, locations []string) []*Document {
+	locationSet := map[string]bool{}
+	for _, s := range locations {
+		locationSet[strings.TrimSpace(strings.ToLower(s))] = true
 	}
 	var out []*Document
 	for _, d := range docs {
-		if matchesScope(d, scopes) {
-			_ = scopeSet
+		if matchesLocation(d, locations) {
+			_ = locationSet
 			out = append(out, d)
 		}
 	}
 	return out
 }
 
-func matchesScope(doc *Document, scopes []string) bool {
-	scopeSet := map[string]bool{}
-	for _, s := range scopes {
-		scopeSet[strings.TrimSpace(strings.ToLower(s))] = true
+func matchesLocation(doc *Document, locations []string) bool {
+	locationSet := map[string]bool{}
+	for _, s := range locations {
+		locationSet[strings.TrimSpace(strings.ToLower(s))] = true
 	}
 	switch doc.Kind {
 	case "issue":
-		return scopeSet["local"]
+		return locationSet["local"]
 	case "repo-topic":
-		return scopeSet["cross-repo"]
+		return locationSet["cross-repo"]
 	case "workspace":
-		return scopeSet["workspace"]
+		return locationSet["workspace"]
 	}
 	return true
 }

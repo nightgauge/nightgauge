@@ -61,7 +61,7 @@ func knowledgeRecallCmd() *cobra.Command {
 	var (
 		workdir     string
 		outputJSON  bool
-		scopes      string
+		locations   string
 		limit       int
 		updateCache bool
 	)
@@ -73,7 +73,7 @@ func knowledgeRecallCmd() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		Example: `  nightgauge knowledge recall "BM25 scoring" --json
-  nightgauge knowledge recall "auth flow" --scopes local --limit 5
+  nightgauge knowledge recall "auth flow" --locations local --limit 5
   nightgauge knowledge recall "deployment strategy" --update-cache --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			query := args[0]
@@ -99,8 +99,8 @@ func knowledgeRecallCmd() *cobra.Command {
 				}
 			}
 
-			// Parse scopes flag.
-			scopeList := parseScopeList(scopes)
+			// Parse locations flag.
+			locationList := parseLocationList(locations)
 
 			// Invalidate cache if --update-cache.
 			if updateCache {
@@ -109,12 +109,12 @@ func knowledgeRecallCmd() *cobra.Command {
 
 			start := time.Now()
 
-			idx, err := recall.BuildIndex(workdir, scopeList, knowledgeCfg)
+			idx, err := recall.BuildIndex(workdir, locationList, knowledgeCfg)
 			if err != nil {
 				return fmt.Errorf("build recall index: %w", err)
 			}
 
-			result, err := recall.Query(idx, query, limit, scopeList)
+			result, err := recall.Query(idx, query, limit, locationList)
 			if err != nil {
 				return fmt.Errorf("recall query: %w", err)
 			}
@@ -170,7 +170,7 @@ func knowledgeRecallCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output result as JSON")
-	cmd.Flags().StringVar(&scopes, "scopes", "local,cross-repo,workspace", "Comma-separated scopes: local, cross-repo, workspace")
+	cmd.Flags().StringVar(&locations, "locations", "local,cross-repo,workspace", "Comma-separated locations: local, cross-repo, workspace")
 	cmd.Flags().IntVar(&limit, "limit", 10, "Maximum number of results to return")
 	cmd.Flags().BoolVar(&updateCache, "update-cache", false, "Force cache rebuild before querying")
 
@@ -239,7 +239,7 @@ func knowledgeReindexCmd() *cobra.Command {
 	return cmd
 }
 
-func parseScopeList(s string) []string {
+func parseLocationList(s string) []string {
 	parts := strings.Split(s, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {

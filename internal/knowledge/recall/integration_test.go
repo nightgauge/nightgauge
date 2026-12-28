@@ -165,7 +165,7 @@ func TestIntegration_GraduatedADRSuppressed(t *testing.T) {
 	}
 }
 
-func TestIntegration_ScopeFilter(t *testing.T) {
+func TestIntegration_LocationFilter(t *testing.T) {
 	root := mkTempRoot(t)
 	scaffoldFixtures(t, root)
 
@@ -175,14 +175,14 @@ func TestIntegration_ScopeFilter(t *testing.T) {
 		t.Fatalf("BuildIndex: %v", err)
 	}
 
-	// Query with local-only scope should return only issue-kind docs.
+	// Query with local-only location should return only issue-kind docs.
 	result, err := recall.Query(idx, "decision", 10, []string{"local"})
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
 	for _, h := range result.Hits {
 		if h.Kind != "issue" {
-			t.Errorf("local scope should only return issue docs, got kind=%s path=%s", h.Kind, h.Path)
+			t.Errorf("local location should only return issue docs, got kind=%s path=%s", h.Kind, h.Path)
 		}
 	}
 }
