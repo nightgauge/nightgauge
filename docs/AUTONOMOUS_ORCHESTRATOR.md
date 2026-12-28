@@ -1876,7 +1876,24 @@ agent and `anthropics/claude-code-action` use.
   distinct author. An issue's label history is read only for an issue by a
   non-writer that carries `pipeline:approved` in an App-mode repository.
 - **Report**: `nightgauge autonomous eligibility --all-open --json` runs the
-  gate over a repository's open issues without dispatching anything.
+  gate over a repository's open issues without dispatching anything. It also
+  applies the scan's board checks and, through the same evaluator, its
+  dependency checks (#4501). A board issue held by a dependency is not
+  eligible, with one of these codes: `blocked-by-open-dep`;
+  `blocked-by-offboard-dep` (the blocker is on no board read, and is open,
+  undelivered, nonexistent or cannot be confirmed);
+  `blocked-by-unvalidated-dep` (a program issue without its post-merge
+  validation marker); or `blocked-by-epic-dep` and
+  `blocked-by-offboard-epic-dep`, for a dependency of its open epic. The reason
+  names the blocker and the source: a blocked-by link, the issue's own text
+  (with the line), or its epic. The boards read are those of the checkouts
+  beside the current one, as for `autonomous run`, plus the reported
+  repository's. A closed issue, or one whose board item is archived, is
+  reported as `not-on-board`. When the graph or an issue's text cannot be read,
+  the command exits non-zero and prints no report. It does **not** check
+  concurrency limits, retry back-off or open pull requests, nor the scheduler's
+  own holds (such as a pending human decision, an unresolved blocked finding or
+  the self-repo guard), so an eligible issue can still wait on any of these.
 - **Recommended organisation setup**: base permission **Read**; helpers who
   triage on **Triage**; engineers whose issues the pipeline may work on
   **Write**. Only Write and above can approve, because approving hands an

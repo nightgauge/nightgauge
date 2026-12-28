@@ -106,6 +106,10 @@ type Graph struct {
 	CriticalPath []NodeID         `json:"criticalPath"`     // longest weighted path
 	Cycles       [][]NodeID       `json:"cycles,omitempty"` // detected cycles
 	Stats        GraphStats       `json:"stats"`
+	// UnreadBodies lists, sorted, the node keys whose issue body could not be
+	// read. A dependency declared in such a body has no edge, so the absence
+	// of an edge from one of these nodes proves nothing (#4501).
+	UnreadBodies []string `json:"unreadBodies,omitempty"`
 }
 
 // GraphStats summarizes graph properties.

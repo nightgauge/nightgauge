@@ -77,9 +77,9 @@ func (c readinessChecker) evaluate(owner, repo string, number int, p gh.BoardPla
 	}, orchestrator.ReadinessTarget{Repo: owner + "/" + repo, Number: number, Project: c.project})
 }
 
-// formatSkipReason renders one reason for a human: "code: detail — run: remedy".
+// formatSkipReason renders one reason for a human: "code: detail — fix: remedy".
 func formatSkipReason(r orchestrator.SkipReason) string {
-	return fmt.Sprintf("%s: %s — run: %s", r.Code, r.Detail, r.Remedy)
+	return fmt.Sprintf("%s: %s — fix: %s", r.Code, r.Detail, r.Remedy)
 }
 
 // hasLabelFold reports case-insensitive label membership.

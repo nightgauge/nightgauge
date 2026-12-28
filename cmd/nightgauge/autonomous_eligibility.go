@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/depgraph"
 	gh "github.com/nightgauge/nightgauge/internal/github"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/trust"
@@ -50,8 +51,12 @@ type openIssueLister interface {
 // costs one permission call per distinct author (#2130, #842). An issue is
 // eligible only when the gate trusts it AND the scheduler would not skip it:
 // the trust gate alone said "eligible" for issues stranded off the board
-// (#3278).
-func buildEligibilityReport(ctx context.Context, gate *trust.Gate, lister openIssueLister, ready readinessChecker, owner, repo string, numbers []int, allOpen bool) (eligibilityReport, error) {
+// (#3278). A dependency the scheduler holds an issue for is a skip reason too,
+// judged only for issues on the board, because an off-board issue is already
+// not eligible (#4501). A graph or an issue text
+// that cannot be read returns an error; a blocker whose state cannot be read
+// holds the issue. Neither is ever "eligible".
+func buildEligibilityReport(ctx context.Context, gate *trust.Gate, lister openIssueLister, ready readinessChecker, deps dependencyChecker, owner, repo string, numbers []int, allOpen bool) (eligibilityReport, error) {
 	rep := eligibilityReport{Repo: owner + "/" + repo, Issues: []eligibilityRow{}}
 	var subjects []trust.Subject
 	if allOpen {
@@ -80,7 +85,16 @@ func buildEligibilityReport(ctx context.Context, gate *trust.Gate, lister openIs
 		row.BoardStatus = res.Placement.Status
 		row.Refined = hasLabelFold(res.Placement.Labels, gh.LabelRefined)
 		row.SkipReasons = res.Reasons
-		if len(res.Reasons) > 0 {
+		if row.OnBoard {
+			held, err := deps.hold(ctx, owner, repo, s.Number)
+			if err != nil {
+				return rep, err
+			}
+			if held != nil {
+				row.SkipReasons = append(row.SkipReasons, *held)
+			}
+		}
+		if len(row.SkipReasons) > 0 {
 			row.Eligible = false
 		}
 		rep.Issues = append(rep.Issues, row)
@@ -108,12 +122,26 @@ func autonomousEligibilityCmd() *cobra.Command {
 eligible when a user with write access (or higher) to the repository authored
 it, or applied ` + "`pipeline:approved`" + ` after its last edit, or a bot listed in
 autonomous.trusted_bots authored it. Exit status 0 means every issue reported
-is eligible; 1 means at least one is not.
+is eligible; 1 means at least one is not, or that a read failed and there is no
+report.
 
 It also checks what the scheduler checks before dispatch: board membership
 on the repository's board, a dispatchable Status, human-only labels, and the
 refined gate. An issue the scheduler would skip is reported NOT eligible with
-each skip reason and the command that clears it.`,
+each skip reason and what clears it.
+
+For an issue on the board, dependencies are checked with the scheduler's own
+rules. An unsatisfied dependency of the issue, or of its open parent epic, makes
+it NOT eligible: one that is open, undelivered, nonexistent or cannot be
+confirmed, or a closed program issue without its post-merge validation marker. The reason names
+the blocking issue and where the dependency comes from: a blocked-by link, the
+issue's own text, or its epic. When an issue's dependencies cannot be read, the
+command fails and prints no report.
+
+It does not check concurrency limits, retry back-off, or open pull requests.
+Nor does it check the scheduler's own holds, such as a pending human decision,
+an unresolved blocked finding, or the self-repo guard. An eligible issue can still
+wait on any of these.`,
 		Example: `  nightgauge autonomous eligibility --all-open --json
   nightgauge autonomous eligibility 2130 2131 --repo nightgauge/nightgauge`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -155,7 +183,13 @@ each skip reason and the command that clears it.`,
 				project = n
 			}
 			ready := newReadinessChecker(cfg, ghPlacementReader{client: client}, project)
-			rep, err := buildEligibilityReport(cmd.Context(), gate, forge, ready, ownerPart, repoPart, numbers, allOpen)
+			scope := numbers
+			if allOpen {
+				scope = nil
+			}
+			deps := newGraphDependencyChecker(client, gate, cfg, depgraph.RepoConfig{
+				Owner: ownerPart, OwnerType: getOwnerType(cmd), Name: repoPart, Project: project}, scope)
+			rep, err := buildEligibilityReport(cmd.Context(), gate, forge, ready, deps, ownerPart, repoPart, numbers, allOpen)
 			if err != nil {
 				return err
 			}

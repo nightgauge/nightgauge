@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/forge"
@@ -359,6 +360,8 @@ func buildGraphFromFetcherWithBatch(
 	for _, node := range g.Nodes {
 		body, ok := bodiesByKey[fmt.Sprintf("%s#%d", node.Repo, node.Number)]
 		if !ok {
+			// A failed read, or a number the bulk answer left out.
+			g.UnreadBodies = append(g.UnreadBodies, g.NodeKey(node.ID()))
 			continue
 		}
 		// ParseDependencyRefs, not ParseCrossRepoRefs: the same-repo spellings
@@ -385,6 +388,8 @@ func buildGraphFromFetcherWithBatch(
 			}
 		}
 	}
+
+	sort.Strings(g.UnreadBodies)
 
 	// Compute topology
 	g.Waves, g.Cycles = ComputeWaves(g)
