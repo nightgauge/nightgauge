@@ -406,13 +406,17 @@ export class KnowledgeService {
   private async dirFreshness(dir: string, name: string): Promise<Freshness> {
     const fresh: Freshness = { generated: -Infinity, modified: -Infinity, name };
     for (const file of FRESHNESS_FILES) {
-      const filePath = path.join(dir, file);
+      let handle: fs.FileHandle | undefined;
       try {
-        fresh.modified = Math.max(fresh.modified, (await fs.stat(filePath)).mtimeMs);
-        const content = await fs.readFile(filePath, "utf-8");
+        // One handle, so the time and the content come from the same file.
+        handle = await fs.open(path.join(dir, file), "r");
+        fresh.modified = Math.max(fresh.modified, (await handle.stat()).mtimeMs);
+        const content = await handle.readFile("utf-8");
         fresh.generated = Math.max(fresh.generated, generatedAt(content));
       } catch {
         // Absent or unreadable: it says nothing about which directory is current.
+      } finally {
+        await handle?.close();
       }
     }
     return fresh;
