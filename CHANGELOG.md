@@ -129,8 +129,10 @@ changelog, and the release workflow refuses a tag that does not.
   with a code span after the words "no longer" is not passed to the rules that look for
   that text in the change: when no earlier rule decides the clause, the
   feature-validate verdict stands (#4431).
-- **Four criterion wordings no longer get a wrong verdict from `pr-create`.** "A
-  call-site-only change" is not read as "only these files change". A criterion that
+- **Five criterion wordings no longer get a wrong verdict from `pr-create`.** "A
+  call-site-only change" is not read as "only these files change", and a
+  criterion that only quotes such a phrase (the docs say "only `a.go` changes") keeps the
+  feature-validate verdict. A criterion that
   "stays", "remains" or is "still" met or unmet, and one that excludes a section
   ("outside", "except in" or "except under" before a heading), keep the feature-validate
   verdict. A directory said to be unchanged is unmet when the change touches a file under

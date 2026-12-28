@@ -626,9 +626,12 @@ type acHeading struct {
 func (h acHeading) String() string { return strings.Repeat("#", h.Level) + " " + h.Text }
 
 type acClause struct {
-	Raw      string
-	Prose    string // Raw with code spans removed
-	Paths    []string
+	Raw   string
+	Prose string // Raw with code spans removed
+	Paths []string
+	// Quoted holds the double-quoted ranges as offsets into Prose. They are paired
+	// over the whole criterion, so one can start or end outside the clause (#4440).
+	Quoted   [][2]int
 	Headings []acHeading
 	Tokens   []string // code spans that are not paths or headings
 	// Refs are #NNN issue/PR references in the prose. They name context ("the
@@ -877,11 +880,18 @@ func splitACClauses(text string) []string {
 func parseACClauses(text string) []acClause {
 	var out []acClause
 	namesDoc := acNamesMarkdownRE.MatchString(text)
-	namesUses := acGoUseRE.MatchString(acStripCodeSpans(text))
+	prose := acStripCodeSpans(text)
+	namesUses := acGoUseRE.MatchString(prose)
+	quoted := acQuotedRanges(prose, nil)
 	pos, afterAnd := 0, false
 	for _, raw := range splitACClauses(text) {
 		c := parseACClause(raw)
 		c.AfterAnd, c.NamesDoc, c.NamesUses = afterAnd, namesDoc, namesUses
+		c.Quoted = nil
+		at := len(acStripCodeSpans(text[:pos]))
+		for _, q := range quoted {
+			c.Quoted = append(c.Quoted, [2]int{q[0] - at, q[1] - at})
+		}
 		if afterAnd && acNoLongerLeadRE.MatchString(raw) {
 			c.Lead = out[len(out)-1].Raw
 		}
@@ -918,6 +928,7 @@ func acRevisionCtx(raw, h string) bool {
 
 func parseACClause(raw string) acClause {
 	c := acClause{Raw: raw, Prose: acStripCodeSpans(raw), NamesDoc: acNamesMarkdownRE.MatchString(raw)}
+	c.Quoted = acQuotedRanges(c.Prose, nil)
 	c.NamesUses = acGoUseRE.MatchString(c.Prose)
 	var hexes []string
 	seen := map[string]bool{}
@@ -1187,6 +1198,10 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 	}
 	switch {
 	case acScopeRE.MatchString(c.Prose) && len(c.Paths) > 0:
+		if !acClaimsScope(c) {
+			// The later rules would read the quoted path as a file the clause names.
+			return acResult{}
+		}
 		return acScope(c, d)
 	case acIsPreservation(c) && !preflight.ACAsksAddition(c.Raw):
 		// A preservation names a span to keep, so it is judged on the span
@@ -1601,6 +1616,15 @@ func acPathAllowed(path string, allowed []string) bool {
 		}
 	}
 	return false
+}
+
+// acClaimsScope reports whether c has a scope phrase that is not inside double
+// quotation marks: a quoted one is text the clause talks about (#4440). The offset
+// after the start is tested, because a match may begin with the mark before "only".
+func acClaimsScope(c acClause) bool {
+	return slices.ContainsFunc(acScopeRE.FindAllStringIndex(c.Prose, -1), func(m []int) bool {
+		return !acInRanges(c.Quoted, m[0]+1) || !acInRanges(c.Quoted, m[1]-1)
+	})
 }
 
 // acScope: "no file other than X is modified", "only X changes".
