@@ -27,7 +27,7 @@ const (
 type Document struct {
 	ID           string         // workspace-relative path (same as Path)
 	Path         string         // workspace-relative path to .md file
-	Kind         string         // "issue" | "repo-topic" | "workspace"
+	Kind         string         // "issue" | "observation" | "repo-topic" | "workspace"
 	IssueNumber  int            // 0 when not issue-scoped
 	Tags         []string       // from frontmatter
 	Repos        []string       // from frontmatter (workspace entries)
@@ -355,6 +355,9 @@ func enumerateDocs(workdir string) []docRef {
 	featuresDir := filepath.Join(workdir, ".nightgauge", "knowledge", "features")
 	refs = append(refs, walkKBPaths(featuresDir, "issue")...)
 
+	// Local observations/ directory.
+	refs = append(refs, listObservations(filepath.Join(workdir, ".nightgauge", "knowledge", okf.ObservationsDir))...)
+
 	// Cross-repo knowledge via workspace config. Like the workspace-level KB
 	// below, it is found from the primary checkout.
 	shared := knowledge.SharedRoot(workdir)
@@ -389,6 +392,28 @@ func scanRefs(workdir string, refs []docRef) []*Document {
 		}
 	}
 	return docs
+}
+
+// listObservations lists the entries directly in the observations directory. The
+// issue number stays 0: in a flat filename it cannot be told from a title that
+// starts with digits. No symlink is followed, the directory included: it could
+// quote a file from outside the knowledge base.
+func listObservations(dir string) []docRef {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var refs []docRef
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".md") || okf.IsReservedEntry(e.Name()) {
+			continue
+		}
+		refs = append(refs, docRef{absPath: filepath.Join(dir, e.Name()), kind: "observation"})
+	}
+	return refs
 }
 
 // walkKBPaths lists all indexable .md files in a knowledge directory tree.
@@ -518,7 +543,7 @@ func matchesLocation(doc *Document, locations []string) bool {
 		locationSet[strings.TrimSpace(strings.ToLower(s))] = true
 	}
 	switch doc.Kind {
-	case "issue":
+	case "issue", "observation":
 		return locationSet["local"]
 	case "repo-topic":
 		return locationSet["cross-repo"]

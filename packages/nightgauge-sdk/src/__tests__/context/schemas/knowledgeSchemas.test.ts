@@ -22,6 +22,7 @@ describe("KnowledgeTypeSchema", () => {
     "glossary",
     "runbook",
     "post-mortem",
+    "observation",
     "conversation",
     "reference",
     "note",

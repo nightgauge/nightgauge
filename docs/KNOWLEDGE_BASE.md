@@ -173,11 +173,11 @@ specific issue — the decision is born in `knowledge/` and **graduates** to
 The knowledge base has three nested tiers. Pick the smallest tier that still
 captures the audience.
 
-| Tier            | Path                                                                   | Holds                                               |
-| --------------- | ---------------------------------------------------------------------- | --------------------------------------------------- |
-| Issue tier      | `.nightgauge/knowledge/features/{N}-{slug}/`                           | Per-issue PRD, ADRs, outcomes (this lifecycle only) |
-| Repo-topic tier | `.nightgauge/knowledge/{architecture,glossary,runbooks,post-mortems}/` | Repo-wide reference material the agent built up     |
-| Workspace tier  | `.nightgauge/knowledge/{product,cross-repo,architecture}/`             | Cross-repo material at the workspace root           |
+| Tier            | Path                                                                                | Holds                                                             |
+| --------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Issue tier      | `.nightgauge/knowledge/features/{N}-{slug}/`                                        | Per-issue PRD, ADRs, outcomes (this lifecycle only)               |
+| Repo-topic tier | `.nightgauge/knowledge/{architecture,glossary,runbooks,post-mortems,observations}/` | Repo-wide reference material the agent built up, and observations |
+| Workspace tier  | `.nightgauge/knowledge/{product,cross-repo,architecture}/`                          | Cross-repo material at the workspace root                         |
 
 > `epics/`, `features/`, `architecture/`, `glossary/`, `runbooks/`, and
 > `post-mortems/` are all implemented. See
@@ -231,6 +231,8 @@ repository root:
 │   └── {N}-{slug}/
 │       ├── PRD.md
 │       └── decisions.md
+├── observations/
+│   └── {YYYY-MM-DD}[-{N}]-{slug}.md
 ├── architecture/
 │   ├── index.md
 │   ├── _template.md
@@ -255,6 +257,7 @@ repository root:
 | --------------- | ---------- | --------------------------------------------------------------- |
 | `epics/`        | Issue      | Issues with the `type:epic` label                               |
 | `features/`     | Issue      | All other issues (features, bugs, docs, chores)                 |
+| `observations/` | Repo-topic | Append-only records of what was seen during a run               |
 | `architecture/` | Repo-topic | Cross-issue architectural principles and patterns (agent notes) |
 | `glossary/`     | Repo-topic | One-file-per-term domain vocabulary definitions                 |
 | `runbooks/`     | Repo-topic | Operational procedures for recurring maintenance tasks          |
@@ -263,7 +266,8 @@ repository root:
 **Issue-tier** entries use `{N}-{slug}/` subdirectories. **Repo-topic** entries
 use flat `{slug}.md` files directly inside the category directory. When a new
 repo-topic category is first created, `index.md` and `_template.md` are
-auto-scaffolded alongside the first entry.
+auto-scaffolded alongside the first entry. **Observations** are flat files too; see
+[Recording an observation](#recording-an-observation-knowledge-observe).
 
 ### Directory Naming
 
@@ -706,13 +710,14 @@ worthless.
 
 ### Which stage stamps what
 
-| Stage                | Writes                                   | Field       | Actor                        |
-| -------------------- | ---------------------------------------- | ----------- | ---------------------------- |
-| `knowledge scaffold` | `PRD.md`, `decisions.md`                 | `generated` | `process:knowledge-scaffold` |
-| `feature-planning`   | both, after enrichment                   | `generated` | `<stage>/<dispatched-model>` |
-| `feature-dev`        | `decisions.md`, **only when it changed** | `generated` | `<stage>/<dispatched-model>` |
-| `retro`              | `decisions.md`                           | `verified`  | `process:retro`              |
-| `knowledge graduate` | the source entry                         | `verified`  | `process:knowledge-graduate` |
+| Stage                | Writes                                   | Field       | Actor                                                                     |
+| -------------------- | ---------------------------------------- | ----------- | ------------------------------------------------------------------------- |
+| `knowledge scaffold` | `PRD.md`, `decisions.md`                 | `generated` | `process:knowledge-scaffold`                                              |
+| `feature-planning`   | both, after enrichment                   | `generated` | `<stage>/<dispatched-model>`                                              |
+| `feature-dev`        | `decisions.md`, **only when it changed** | `generated` | `<stage>/<dispatched-model>`                                              |
+| `retro`              | `decisions.md`                           | `verified`  | `process:retro`                                                           |
+| `knowledge graduate` | the source entry                         | `verified`  | `process:knowledge-graduate`                                              |
+| `knowledge observe`  | a new `observations/` entry              | `generated` | `<stage>/<dispatched-model>` in a stage, else `process:knowledge-observe` |
 
 A stage records its own provenance with `knowledge stamp --stage
 "$NIGHTGAUGE_STAGE"`. The binary reads `NIGHTGAUGE_DISPATCH_MODEL` — which the
@@ -918,8 +923,8 @@ standalone audit form.
 
 ### Recording provenance: `knowledge stamp`
 
-`nightgauge knowledge stamp <path>` is the **only** writer of the provenance
-fields. Skills and stages call it instead of editing frontmatter with `sed` or
+`nightgauge knowledge stamp <path>` is the **only** way to change the provenance
+fields of an existing entry. Skills and stages call it instead of editing frontmatter with `sed` or
 a heredoc, so every value that lands in the base has been through the same
 validation — an entry can never claim a provenance the binary did not
 construct.
@@ -958,10 +963,41 @@ and the two are re-joined.
 Every other knowledge verb derives its path internally from an issue number or
 a slug, so this is the first that could be pointed at an arbitrary file;
 without the check, `knowledge stamp ../../../.zshrc --status stable` would
-prepend a YAML block to a shell config. A `--source` is an `https://` URL, a
-bundle-absolute path beginning with `/`, or a repository-relative path that
+prepend a YAML block to a shell config. A `--source` is an `https://` URL
+without a user name or password, a bundle-absolute path beginning with `/`, or a repository-relative path that
 resolves inside the repository after cleaning and symlink evaluation — a
 symlink pointing out of the tree is rejected. A rejected stamp writes nothing.
+
+### Recording an observation: `knowledge observe`
+
+`nightgauge knowledge observe` writes one new entry to `observations/` with the body
+from standard input:
+
+```bash
+echo "The suite needs Docker running." | nightgauge knowledge observe \
+  --title "Integration tests need Docker" --issue 42
+```
+
+An observation is an episodic memory: a record of what was seen at one time, not
+guidance. Put a decision in the issue's `decisions.md`, and lasting reference material
+in a repo-topic entry.
+
+- **Append-only.** The command never changes an existing entry, and a second write to
+  the same path fails.
+- **Provenance is not an input.** The binary builds `generated.by`: the stage's actor
+  inside a pipeline stage, and `process:knowledge-observe` elsewhere. No flag sets an
+  actor, a verification or a classification, and frontmatter in the title or body is
+  stored as text.
+- **It has no `status`.** The record is finished, so it is not a draft. Its trust tier is
+  `unverified`, which lowers its recall score.
+- **Recall finds it** under the location `local`, with the kind `observation`. The issue
+  number is in `related`, not in the hit.
+
+In a repository that commits its knowledge base, `pr-create` commits only the issue's own
+directory under `features/`. Commit an observation yourself before the worktree is
+removed.
+
+See [GO_BINARY.md](GO_BINARY.md) for the flags and exit codes.
 
 ### The two automatic verification points
 

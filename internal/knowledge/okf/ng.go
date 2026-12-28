@@ -69,7 +69,8 @@ func Lifecycles() []string {
 // the conformance check's question.
 //
 // A parsed block is read-only for rendering: RenderFrontmatter writes back what
-// was authored, not changes made to these fields.
+// was authored, not changes made to these fields. A block built in Go renders the
+// fields that are set; Raw is not rendered.
 type NGBlock struct {
 	// MemoryType is the kind of memory the entry holds; see MemoryTypes.
 	MemoryType string `yaml:"memory_type" json:"memory_type,omitempty"`
@@ -271,9 +272,7 @@ func parseNG(v interface{}, yamlContent string) (*NGBlock, error) {
 // yamlNode returns the node a render emits for the block.
 func (n *NGBlock) yamlNode() (*yaml.Node, error) {
 	if n.source == "" {
-		// Nothing builds this block in Go yet. Dropping it silently would lose
-		// data, so say so instead.
-		return nil, errors.New("an ng block that was not parsed from an entry cannot be rendered")
+		return n.builtNode()
 	}
 	var authored struct {
 		NG yaml.Node `yaml:"ng"`
@@ -282,6 +281,27 @@ func (n *NGBlock) yamlNode() (*yaml.Node, error) {
 		return nil, fmt.Errorf("malformed YAML: %w", err)
 	}
 	return (&aliasExpander{open: map[*yaml.Node]bool{}}).expand(&authored.NG, false)
+}
+
+// builtNode renders a block that Go code built: the fields that are set, in the
+// contract's order. A zero value is left out, because every key is optional.
+func (n *NGBlock) builtNode() (*yaml.Node, error) {
+	var items []MapItem
+	add := func(key string, value interface{}, set bool) {
+		if set {
+			items = append(items, MapItem{Key: key, Value: value})
+		}
+	}
+	add("memory_type", n.MemoryType, n.MemoryType != "")
+	add("scope", n.Scope, n.Scope != "")
+	add("classification", n.Classification, n.Classification != "")
+	add("history_only", n.HistoryOnly, n.HistoryOnly)
+	add("valid_from", n.ValidFrom, n.ValidFrom != "")
+	add("valid_to", n.ValidTo, n.ValidTo != "")
+	add("supersedes", n.Supersedes, len(n.Supersedes) > 0)
+	add("capability", n.Capability, n.Capability != "")
+	add("lifecycle", n.Lifecycle, n.Lifecycle != "")
+	return nestedNode(items, nil)
 }
 
 func resolveAlias(n *yaml.Node) *yaml.Node {

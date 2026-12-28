@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,13 +25,20 @@ type stampResult struct {
 // adapters export it alongside NIGHTGAUGE_STAGE.
 const dispatchModelEnvVar = "NIGHTGAUGE_DISPATCH_MODEL"
 
+// stageEnvVar carries the name of the pipeline stage a command runs in.
+const stageEnvVar = "NIGHTGAUGE_STAGE"
+
+// errNoDispatchModel means a stage actor cannot be built, because the model half
+// of it is missing.
+var errNoDispatchModel = errors.New(dispatchModelEnvVar + " is not set, so the stage's actor cannot be built")
+
 // stageActorFromEnv builds the provenance actor for a stage from its name and
 // the dispatched model, both of which the binary controls. Neither is ever
 // taken from model output.
 func stageActorFromEnv(stage string) (string, error) {
 	model := strings.TrimSpace(os.Getenv(dispatchModelEnvVar))
 	if model == "" {
-		return "", fmt.Errorf("--stage needs %s to build the actor; it is exported by the adapters, so this is an out-of-pipeline invocation — pass --generated-by explicitly", dispatchModelEnvVar)
+		return "", errNoDispatchModel
 	}
 	actor, err := okf.StageActor(stage, model)
 	if err != nil {
@@ -59,9 +67,9 @@ func knowledgeStampCmd() *cobra.Command {
 		SilenceUsage: true,
 		Long: `Merge provenance fields into a knowledge entry's YAML frontmatter.
 
-This is the ONLY writer of the provenance fields. Skills and stages call it
-instead of editing frontmatter with sed or a heredoc, so every value that
-lands in the base has been through the same validation.
+This is the ONLY way to change the provenance fields of an existing entry.
+Skills and stages call it instead of editing frontmatter with sed or a heredoc,
+so every value that lands in the base has been through the same validation.
 
 The body is never inspected or modified — the file is split, only the
 frontmatter block is rebuilt, and the two are re-joined.
@@ -125,6 +133,9 @@ is rejected and nothing is written.
 					return fmt.Errorf("--stage and --generated-by are alternatives; pass one")
 				}
 				generatedBy, err = stageActorFromEnv(stage)
+				if errors.Is(err, errNoDispatchModel) {
+					return fmt.Errorf("--stage: %w; the adapters export it, so outside a pipeline pass --generated-by instead", err)
+				}
 				if err != nil {
 					return err
 				}

@@ -348,9 +348,28 @@ ng:
 	}
 }
 
-func TestRenderFrontmatter_RefusesAnNGBlockItCannotRender(t *testing.T) {
-	_, err := okf.RenderFrontmatter(&okf.FrontmatterBlock{Type: "prd", NG: &okf.NGBlock{Scope: "a"}})
-	if err == nil || !strings.Contains(err.Error(), "encode ng") {
-		t.Errorf("err = %v, want an error rather than a dropped block", err)
+func TestRenderFrontmatter_NGBlockBuiltInGo(t *testing.T) {
+	built := okf.NGBlock{
+		MemoryType: okf.MemoryTypeDecision, Scope: "a/b", Classification: okf.ClassificationPublic,
+		HistoryOnly: true, ValidFrom: "2027-01-01T00:00:00Z", ValidTo: "2027-06-01T00:00:00Z",
+		Supersedes: []string{"features/1-x/PRD.md"}, Capability: "cap", Lifecycle: okf.LifecycleCurrent,
+	}
+	out, err := okf.RenderFrontmatter(&okf.FrontmatterBlock{Type: "prd", NG: &built})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := okf.ParseFrontmatter(out)
+	if err != nil {
+		t.Fatalf("reparse: %v\n%s", err, out)
+	}
+	parsed := *block.NG
+	parsed.Raw = nil // the parser fills it; a built block has none
+	if !sameNG(parsed, built) {
+		t.Errorf("NG = %+v\nwant %+v", parsed, built)
+	}
+
+	out, err = okf.RenderFrontmatter(&okf.FrontmatterBlock{Type: "prd", NG: &okf.NGBlock{MemoryType: okf.MemoryTypeEpisodic}})
+	if want := "---\ntype: prd\nng:\n  memory_type: episodic\n---\n"; err != nil || out != want {
+		t.Errorf("render = %q, %v, want unset fields left out: %q", out, err, want)
 	}
 }

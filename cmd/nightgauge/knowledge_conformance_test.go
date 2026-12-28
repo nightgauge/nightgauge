@@ -296,3 +296,19 @@ func TestKnowledgeValidate_TextReportNamesTheKeyAndHintsOnlyWhenItHelps(t *testi
 		})
 	}
 }
+
+// Without a plan file the decisions check returns no result, and the command
+// used to dereference it (#4503).
+func TestKnowledgeValidate_MissingPlanIsAnErrorNotAPanic(t *testing.T) {
+	root := t.TempDir()
+	layouttest.MkPlansDir(t, root)
+	writeIndexFixtureFile(t, filepath.Join(root, ".nightgauge", "config.yaml"),
+		"owner: nightgauge\nrepo: nightgauge\nknowledge:\n  require_decisions: true\n")
+	writeKB(t, root, "features/999-x/PRD.md", "---\ntype: prd\n---\n\n# PRD\n")
+
+	for _, args := range [][]string{{"999"}, {"999", "--json"}} {
+		if stderr := validateStderr(t, append(args, "--workdir", root)...); !strings.Contains(stderr, "no plan file found") {
+			t.Errorf("%v: stderr = %q, want it to name the missing plan", args, stderr)
+		}
+	}
+}

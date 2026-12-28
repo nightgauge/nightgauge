@@ -11,6 +11,7 @@ import { z } from "zod";
  * - glossary: A domain term definition
  * - runbook: An operational procedure
  * - post-mortem: An incident write-up
+ * - observation: An append-only record of something seen during a run
  * - conversation: A recorded design conversation
  * - reference: External reference or link
  * - note: Freeform technical note
@@ -32,6 +33,7 @@ export const KnowledgeTypeSchema = z.enum([
   "glossary",
   "runbook",
   "post-mortem",
+  "observation",
   "conversation",
   "reference",
   "note",

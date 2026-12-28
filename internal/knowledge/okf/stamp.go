@@ -72,7 +72,7 @@ func (in StampInput) Validate() error {
 }
 
 // Stamp merges in's provenance fields into the frontmatter of the entry at
-// path and rewrites the file. It is the only writer of provenance fields;
+// path and rewrites the file. It is the only way to change an existing entry's provenance fields;
 // skills and stages call it rather than editing frontmatter themselves.
 //
 // The body is never inspected or modified: the file is split, only the block

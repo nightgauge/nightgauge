@@ -75,3 +75,32 @@ func TestKnowledgeRecall_LocationsSelectsKinds(t *testing.T) {
 		}
 	}
 }
+
+// A typo used to match nothing, print "No results" and exit 0 (#4503).
+func TestKnowledgeRecall_UnknownLocationFails(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", cache)
+	cmd := knowledgeRecallCmd()
+	cmd.SetArgs([]string{"query", "--workdir", t.TempDir(), "--locations", "local,worksapce"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err := cmd.Execute()
+	if err == nil {
+		t.Fatal("an unknown location was accepted")
+	}
+	for _, want := range []string{`"worksapce"`, "local, cross-repo, workspace"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to contain %s", err, want)
+		}
+	}
+	if left, _ := os.ReadDir(cache); len(left) != 0 {
+		t.Errorf("the index was built before the check: %v", left)
+	}
+}
+
+func TestParseLocationList(t *testing.T) {
+	got, err := parseLocationList(" Local, ,CROSS-REPO,workspace,")
+	if want := []string{"local", "cross-repo", "workspace"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+}
