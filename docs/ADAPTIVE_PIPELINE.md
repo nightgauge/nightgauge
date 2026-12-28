@@ -340,11 +340,12 @@ branch with commits is skipped with a logged error. Commit hooks such as
 commits of its own fast-forwards to the base itself, so the next preserved-resume
 decision does not count a merge commit as dev work. The refresh never rebases or
 pushes the branch. Conflicts only in `CHANGELOG.md` files are resolved as a
-union. Any other conflict, or (on a branch with commits of its own) an
-uncommitted file the base also changed, ends the run `merge_conflict`, naming
-the files, with the worktree untouched. A failed fetch is logged and the run
-continues. A pr-merge resume is skipped, because that stage brings an open PR up
-to date itself.
+union when both sides still have the file. Any other conflict, including a
+`CHANGELOG.md` deleted on one side and edited on the other, or (on a branch with
+commits of its own) an uncommitted file the base also changed, ends the run
+`merge_conflict`, naming the files, with the worktree untouched. A failed
+fetch is logged and the run continues. A pr-merge resume is skipped, because that
+stage brings an open PR up to date itself.
 
 A partial delivery's re-run is the exception (#4080). When the worktree is
 clean, the forge reports a merged PR whose head is exactly `HEAD`, and

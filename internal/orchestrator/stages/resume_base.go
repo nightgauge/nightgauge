@@ -31,7 +31,8 @@ type BaseRefresh struct {
 	ConflictFiles []string `json:"conflict_files,omitempty"`
 	// Reason is git's own explanation when the merge stopped without
 	// conflicted paths (an untracked file in the way, an autostash that would
-	// not reapply).
+	// not reapply), or why a conflicted CHANGELOG.md could not be resolved,
+	// such as a deletion on one side (#4374).
 	Reason string `json:"reason,omitempty"`
 	// MergedPR is the merged PR whose head the branch sat on when the refresh
 	// reset it to the base (git.BaseMergeResetToBase, #4080).
@@ -99,8 +100,10 @@ func (r BaseRefresh) ConflictReason() string {
 // setAside. A branch with commits still stops on such an overlap.
 //
 // Conflicts confined to CHANGELOG.md files are resolved as a union
-// (git.ResolveChangelogUnion, #2560). Any other conflict returns
-// git.BaseMergeConflict naming the files, with the worktree untouched.
+// (git.ResolveChangelogUnion, #2560) when both sides still have the file. Any
+// other conflict, including a CHANGELOG.md deleted on one side and changed on
+// the other (#4374), returns git.BaseMergeConflict naming the files, with the
+// worktree untouched.
 //
 // A command that fails because another git process holds the index lock runs
 // again until the lock is released, for at most 10 s over the whole refresh

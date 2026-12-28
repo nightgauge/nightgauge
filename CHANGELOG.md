@@ -128,6 +128,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A resumed run no longer brings back a deleted `CHANGELOG.md`.** When one side deleted the
+  file and the other edited it, the base refresh reported the conflict as resolved and
+  restored the file. The run now stops with `merge_conflict` and names the side that deleted
+  it (#4374).
 - **The "closed without its validation marker" card waits for the post-merge hook.** It was
   raised while the hook was still waiting for `main`, and asked for a second hook run. It
   now appears only after the scheduler has seen the hold for 25 minutes. The dependent

@@ -752,6 +752,152 @@ func TestRefreshResumedBase_ChangelogConflictThatStillStops(t *testing.T) {
 	}
 }
 
+// With the CHANGELOG.md gone on one side there is nothing to union: git leaves
+// the edited file in the merged tree without markers, which read as resolved
+// and restored the deleted file (#4374).
+func TestRefreshResumedBase_ChangelogDeletedOnOneSideStops(t *testing.T) {
+	const edited = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- base entry\n- new entry\n"
+	for _, tc := range []struct {
+		name, deletedBy string
+		onBranch        bool
+	}{
+		{"deleted on the branch, edited on the base", "the issue branch", true},
+		{"edited on the branch, deleted on the base", "origin/main", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, clone := baseRefreshRepos(t)
+			deleter := upstream
+			if tc.onBranch {
+				deleter = clone
+				advanceUpstream(t, upstream, "CHANGELOG.md", edited)
+			} else {
+				commitFile(t, clone, "CHANGELOG.md", edited)
+			}
+			gitT(t, deleter, "rm", "-q", "CHANGELOG.md")
+			gitT(t, deleter, "commit", "-q", "-m", "drop the changelog")
+			before := gitT(t, clone, "rev-parse", "HEAD")
+
+			res, err := RefreshResumedBase(context.Background(), clone, 42)
+			want := "CHANGELOG.md: deleted on one side (" + tc.deletedBy + ") and changed on the other"
+			if err != nil || res.Outcome != gitpkg.BaseMergeConflict ||
+				strings.Join(res.ConflictFiles, ",") != "CHANGELOG.md" || res.Reason != want {
+				t.Fatalf("got %+v, %v; want a conflict in CHANGELOG.md, reason %q", res, err, want)
+			}
+			if after := gitT(t, clone, "rev-parse", "HEAD"); after != before {
+				t.Fatalf("HEAD moved %s -> %s", before, after)
+			}
+			if st := gitT(t, clone, "status", "--porcelain"); st != "" {
+				t.Fatalf("status = %q, want clean", st)
+			}
+			b, err := os.ReadFile(filepath.Join(clone, "CHANGELOG.md"))
+			if tc.onBranch {
+				if !os.IsNotExist(err) {
+					t.Fatalf("CHANGELOG.md came back (%v):\n%s", err, b)
+				}
+			} else if err != nil || string(b) != edited {
+				t.Fatalf("CHANGELOG.md = %q, %v; want the branch's edit", b, err)
+			}
+			assertNoMergeInProgress(t, clone)
+		})
+	}
+}
+
+// Both sides adding the file leaves no common ancestor, but two versions to
+// union all the same.
+func TestRefreshResumedBase_ChangelogAddedOnBothSidesIsUnioned(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	const head = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n"
+	path := filepath.Join("pkg", "CHANGELOG.md")
+	for _, dir := range []string{upstream, clone} {
+		if err := os.MkdirAll(filepath.Join(dir, "pkg"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitFile(t, clone, path, head+"- branch entry\n")
+	advanceUpstream(t, upstream, path, head+"- blocker entry\n")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil || res.Outcome != gitpkg.BaseMergeChangelogResolved {
+		t.Fatalf("got %+v, %v; want changelog_resolved", res, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(clone, path))
+	if !strings.Contains(string(b), "- branch entry") || !strings.Contains(string(b), "- blocker entry") ||
+		strings.Contains(string(b), "<<<<<<<") {
+		t.Fatalf("CHANGELOG not unioned:\n%s", b)
+	}
+	assertNoMergeInProgress(t, clone)
+}
+
+// Every conflicted changelog is checked, not only the first: here the root one
+// could be unioned and the one after it was deleted (#4374).
+func TestRefreshResumedBase_OneDeletedChangelogStopsTheOthers(t *testing.T) {
+	upstream, clone := changelogConflictRepos(t, "")
+	path := filepath.Join("pkg", "CHANGELOG.md")
+	if err := os.MkdirAll(filepath.Join(upstream, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	advanceUpstream(t, upstream, path, "# Changelog\n\n- package entry\n")
+	gitT(t, clone, "fetch", "-q", "origin")
+	gitT(t, clone, "checkout", "-q", "origin/main", "--", path)
+	gitT(t, clone, "commit", "-q", "-m", "add the package changelog")
+	gitT(t, clone, "merge", "-q", "-s", "ours", "-m", "take the base", "origin/main")
+	gitT(t, clone, "rm", "-q", path)
+	gitT(t, clone, "commit", "-q", "-m", "drop the package changelog")
+	advanceUpstream(t, upstream, path, "# Changelog\n\n- package entry\n- new entry\n")
+	advanceUpstream(t, upstream, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- another base entry\n")
+	head := gitT(t, clone, "rev-parse", "HEAD")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	want := "pkg/CHANGELOG.md: deleted on one side (the issue branch) and changed on the other"
+	if err != nil || res.Outcome != gitpkg.BaseMergeConflict ||
+		strings.Join(res.ConflictFiles, ",") != "CHANGELOG.md,pkg/CHANGELOG.md" || res.Reason != want {
+		t.Fatalf("got %+v, %v; want a conflict in both, reason %q", res, err, want)
+	}
+	if got := gitT(t, clone, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved to %s", got)
+	}
+	assertNoMergeInProgress(t, clone)
+}
+
+// A changelog each side moved elsewhere has no path with two versions.
+func TestRefreshResumedBase_ChangelogMovedTwoWaysStops(t *testing.T) {
+	upstream, clone := baseRefreshRepos(t)
+	for dir, to := range map[string]string{clone: "x", upstream: "y"} {
+		if err := os.Mkdir(filepath.Join(dir, to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, dir, "mv", "CHANGELOG.md", to+"/CHANGELOG.md")
+		gitT(t, dir, "commit", "-q", "-m", "move the changelog")
+	}
+	head := gitT(t, clone, "rev-parse", "HEAD")
+
+	res, err := RefreshResumedBase(context.Background(), clone, 42)
+	if err != nil || res.Outcome != gitpkg.BaseMergeConflict ||
+		strings.Join(res.ConflictFiles, ",") != "CHANGELOG.md,x/CHANGELOG.md,y/CHANGELOG.md" ||
+		res.Reason != "CHANGELOG.md: only one side of the merge has this file, or neither" {
+		t.Fatalf("got %+v, %v; want a conflict in all three with a reason", res, err)
+	}
+	if got := gitT(t, clone, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved to %s", got)
+	}
+	assertNoMergeInProgress(t, clone)
+}
+
+func TestParseConflictEntries(t *testing.T) {
+	paths, stages, err := parseConflictEntries([]string{
+		"100644 aa 1\tb c", "100644 bb 3\tb c", "100644 cc 2\ta"})
+	if err != nil || strings.Join(paths, ",") != "b c,a" ||
+		stages["b c"] != (conflictStages{stageAncestor: true, stageBase: true}) ||
+		stages["a"] != (conflictStages{stageBranch: true}) {
+		t.Fatalf("got %q, %v, %v", paths, stages, err)
+	}
+	for _, bad := range []string{"", "a.txt", "100644 aa 2\t", "100644 2\ta", "100644 aa 0\ta", "100644 aa 4\ta"} {
+		if _, _, err := parseConflictEntries([]string{bad}); err == nil || !strings.Contains(err.Error(), "unexpected merge-tree entry") {
+			t.Errorf("%q: err = %v, want it refused", bad, err)
+		}
+	}
+}
+
 // A directory the branch split in two leaves git no single place for the base's
 // new file there: a conflict that names no path, not a merge that failed to run.
 func TestRefreshResumedBase_ConflictWithoutAPathStops(t *testing.T) {
