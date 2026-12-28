@@ -9862,7 +9862,7 @@ Find and rank prior knowledge base decisions by BM25 semantic similarity.
 
 ```bash
 nightgauge knowledge recall "<query>" \
-  [--scopes local,cross-repo,workspace] \
+  [--locations local,cross-repo,workspace] \
   [--limit N] \
   [--update-cache] \
   [--workdir <path>] \
@@ -9871,7 +9871,7 @@ nightgauge knowledge recall "<query>" \
 
 | Flag             | Type   | Default                          | Description                                                     |
 | ---------------- | ------ | -------------------------------- | --------------------------------------------------------------- |
-| `--scopes`       | string | `"local,cross-repo,workspace"`   | Comma-separated scope filter: `local` (issue-level ADRs), `cross-repo` (sibling repo KB), `workspace` (workspace categories) |
+| `--locations`    | string | `"local,cross-repo,workspace"`   | Comma-separated location filter: `local` (issue-level ADRs), `cross-repo` (sibling repo KB), `workspace` (workspace categories) |
 | `--limit`        | int    | `10`                             | Maximum results to return                                       |
 | `--update-cache` | bool   | `false`                          | Force cache rebuild before querying                             |
 | `--workdir`      | string | cwd                              | Workspace root override                                         |

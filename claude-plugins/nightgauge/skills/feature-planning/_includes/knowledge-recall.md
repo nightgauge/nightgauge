@@ -136,7 +136,7 @@ else
   RECALL_RESULT=$("${NIGHTGAUGE_BIN:-nightgauge}" knowledge recall "$RECALL_QUERY" \
     --json \
     --limit "$RECALL_LIMIT" \
-    --scopes "local,cross-repo,workspace" \
+    --locations "local,cross-repo,workspace" \
     2>/dev/null || echo '{"hits":[],"total_hits":0,"query_id":""}')
 
   RECALL_HITS=$(printf '%s\n' "$RECALL_RESULT" | jq -c '.hits // []')

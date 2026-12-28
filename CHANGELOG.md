@@ -76,6 +76,9 @@ changelog, and the release workflow refuses a tag that does not.
 - `nightgauge followup materialize` reads an issue's comments once when it
   comments there for several near-duplicates of the findings it appends (#4468)
   or files as a new issue (#4475), instead of once for each.
+- `nightgauge knowledge recall --scopes` is now `--locations`, with the same values
+  and the same default. The old name has no alias, so a script that passes
+  `--scopes` fails with an unknown flag error and must change (#4505).
 
 ### Fixed
 

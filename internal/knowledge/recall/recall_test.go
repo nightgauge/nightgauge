@@ -164,7 +164,7 @@ func TestTagBoost_Applied(t *testing.T) {
 	}
 }
 
-func TestScopeFilter_LocalOnly(t *testing.T) {
+func TestLocationFilter_LocalOnly(t *testing.T) {
 	idx := makeMinimalIndex([]string{"query"})
 	local := &Document{Path: "a.md", Kind: "issue", Tokens: []string{"queri"}, TermFreq: map[string]int{"queri": 1}}
 	crossRepo := &Document{Path: "b.md", Kind: "repo-topic", Tokens: []string{"queri"}, TermFreq: map[string]int{"queri": 1}}
@@ -177,7 +177,7 @@ func TestScopeFilter_LocalOnly(t *testing.T) {
 	}
 	for _, h := range result.Hits {
 		if h.Kind != "issue" {
-			t.Errorf("scope=local should only return issue-kind docs, got %s", h.Kind)
+			t.Errorf("location=local should only return issue-kind docs, got %s", h.Kind)
 		}
 	}
 }
