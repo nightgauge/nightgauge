@@ -109,12 +109,17 @@ ISSUE_NUMBER="${NIGHTGAUGE_ISSUE_NUMBER:-$(git branch --show-current | sed -n 's
 if [ -d ".nightgauge/knowledge" ]; then
   KNOWLEDGE_CONF=$("${NIGHTGAUGE_BIN:-nightgauge}" knowledge validate "$ISSUE_NUMBER" --json 2>/dev/null) || true
   if [ -n "$KNOWLEDGE_CONF" ]; then
-    CONF_VIOLATIONS=$(printf '%s\n' "$KNOWLEDGE_CONF" | jq -r '.conformance.violations[]? | "\(.path): \(.reason)"')
+    CONF_VIOLATIONS=$(printf '%s\n' "$KNOWLEDGE_CONF" | jq -r '.conformance.violations[]? | "\(.path): \(.reason)\(if (.detail // "") != "" then " (\(.detail))" else "" end)"')
+    CONF_STAMPABLE=$(printf '%s\n' "$KNOWLEDGE_CONF" | jq -r '.conformance.violations[]? | select(.reason == "no_frontmatter" or .reason == "missing_type") | .path')
     if [ -n "$CONF_VIOLATIONS" ]; then
       echo "BLOCKED: knowledge entries do not satisfy the frontmatter contract:" >&2
       printf '%s\n' "$CONF_VIOLATIONS" >&2
-      echo "Repair each entry with:" >&2
-      echo "  nightgauge knowledge stamp <path> --type <type> --generated-by <stage>/<model>" >&2
+      if [ -n "$CONF_STAMPABLE" ]; then
+        echo "Stamp only an entry reported as no_frontmatter or missing_type:" >&2
+        echo "  nightgauge knowledge stamp <path> --type <type> --generated-by <stage>/<model>" >&2
+      fi
+      echo "Any other reason needs an edit to the entry: for ng_*, the key the detail names." >&2
+      echo "Stamping cannot fix it and would replace the entry's provenance." >&2
       echo "Do NOT merge until this is clean." >&2
       exit 1
     fi

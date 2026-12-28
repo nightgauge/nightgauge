@@ -171,3 +171,43 @@ func frontmatterOf(content string) string {
 	}
 	return content[4 : 4+i]
 }
+
+func TestKnowledgeExportOKF_KeepsAnNGBlockByteForByte(t *testing.T) {
+	root := t.TempDir()
+	// Everything a re-render would normalise: comments, odd spacing, quoting,
+	// flow style, an unknown key, an anchor and an explicit offset.
+	block := "type: decisions\n" +
+		"ng:   # memory metadata\n" +
+		"    lifecycle:   'current'\n" +
+		"    valid_from: 2027-01-01T00:00:00+02:00\n" +
+		"    supersedes: [ \"a\",b ]\n" +
+		"    future: &x {k: [[1]]}\n" +
+		"title: After the block"
+	writeKB(t, root, "features/1-x/decisions.md", "---\n"+block+"\n---\n\n# D\n\nSee [[#1]].\n")
+
+	out := filepath.Join(t.TempDir(), "bundle")
+	if err := runExport(t, out, "--okf", "--workdir", root); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "features", "1-x", "decisions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := frontmatterOf(string(data)); got != block {
+		t.Errorf("frontmatter changed:\n--- got ---\n%s\n--- want ---\n%s", got, block)
+	}
+}
+
+func TestKnowledgeExportOKF_ChecksCapabilityAgainstTheSourceWorkspace(t *testing.T) {
+	root := t.TempDir()
+	registry := "schema_version: 1\ncapabilities:\n  - id: known\n    title: Known\n    status: ga\n" +
+		"    disposition: core\n    surfaces: [cli]\n    docs: [README.md]\n    owns: [cmd/**]\n"
+	if err := os.WriteFile(filepath.Join(root, "capabilities.yaml"), []byte(registry), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeKB(t, root, "architecture/a.md", "---\ntype: architecture\nng: {capability: gone}\n---\n\n# A\n")
+	err := runExport(t, filepath.Join(t.TempDir(), "bundle"), "--okf", "--workdir", root)
+	if err == nil || !strings.Contains(err.Error(), "1 conformance violation") {
+		t.Errorf("err = %v, want the undefined capability reported", err)
+	}
+}

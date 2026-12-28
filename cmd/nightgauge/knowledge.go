@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -1582,13 +1583,17 @@ With --conformance and no issue number, sweeps the whole knowledge base: every
 non-reserved .md file must carry a parseable frontmatter block with a non-empty
 type. Reserved names (index.md, log.md, README.md, _template.md) are skipped.
 Unknown keys, unknown type values and missing optional fields are never
-violations — this is exactly the check an external Open Knowledge Format
-consumer applies.
+violations. That is the check an external Open Knowledge Format consumer
+applies. An entry's optional ng: block must also use the values the contract
+lists, and ng.capability must name an id in the workspace's capabilities.yaml
+when there is one. Its times must be RFC 3339 and in order, and its lifecycle must
+agree with status. recorded_from and recorded_to must not be authored.
 
---fix stamps a type and process:knowledge-migrate provenance onto every
-non-conformant entry, migrating a base written before the contract existed.
-An entry whose frontmatter cannot be parsed is reported rather than rewritten:
-repairing malformed YAML is not something to guess at.
+--fix stamps a type and process:knowledge-migrate provenance onto every entry
+without a frontmatter block or a type, migrating a base written before the
+contract existed. An entry whose frontmatter cannot be parsed, or that only
+breaks the ng: contract, is reported rather than rewritten: what its author
+meant is not something to guess at.
 
 Exits 0 when validation passes, 1 when it fails with an actionable message.
 
@@ -1680,10 +1685,10 @@ To disable the decisions gate: set knowledge.require_decisions: false in .nightg
 			}
 			if !conf.Valid {
 				fmt.Fprintln(os.Stderr, conf.Message)
-				for _, v := range conf.Violations {
-					fmt.Fprintf(os.Stderr, "  %s: %s\n", v.Path, v.Reason)
+				printConformanceViolations(conf.Violations)
+				if anyRepairable(conf.Violations) {
+					fmt.Fprintln(os.Stderr, "Fix with: nightgauge knowledge stamp <path> --generated-by <actor>")
 				}
-				fmt.Fprintln(os.Stderr, "Fix with: nightgauge knowledge stamp <path> --generated-by <actor>")
 			}
 			if failed {
 				return fmt.Errorf("validation failed for issue #%d", issueNumber)
@@ -1698,7 +1703,7 @@ To disable the decisions gate: set knowledge.require_decisions: false in .nightg
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Workspace root (default: cwd)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output result as JSON")
 	cmd.Flags().BoolVar(&conformance, "conformance", false, "Sweep the whole knowledge base for frontmatter contract violations (no issue number)")
-	cmd.Flags().BoolVar(&fix, "fix", false, "With --conformance: stamp type and process:knowledge-migrate provenance onto non-conformant entries")
+	cmd.Flags().BoolVar(&fix, "fix", false, "With --conformance: stamp type and process:knowledge-migrate provenance onto entries without a frontmatter block or type")
 
 	return cmd
 }
@@ -1709,7 +1714,7 @@ func runKnowledgeConformanceSweep(workdir string, fix, outputJSON bool) error {
 	root := okf.KnowledgeRoot(workdir)
 
 	start := time.Now()
-	result, err := knowledge.ValidateConformance(root)
+	result, err := knowledge.ValidateConformance(root, workdir)
 	if err != nil {
 		return err
 	}
@@ -1721,7 +1726,7 @@ func runKnowledgeConformanceSweep(workdir string, fix, outputJSON bool) error {
 			return err
 		}
 		// Re-check so the reported result reflects the repaired tree.
-		result, err = knowledge.ValidateConformance(root)
+		result, err = knowledge.ValidateConformance(root, workdir)
 		if err != nil {
 			return err
 		}
@@ -1761,21 +1766,35 @@ func runKnowledgeConformanceSweep(workdir string, fix, outputJSON bool) error {
 		return nil
 	}
 	fmt.Fprintln(os.Stderr, result.Message)
-	for _, v := range result.Violations {
+	printConformanceViolations(result.Violations)
+	if !fix && anyRepairable(result.Violations) {
+		fmt.Fprintln(os.Stderr, "Repair the missing blocks with: nightgauge knowledge validate --conformance --fix")
+	}
+	return fmt.Errorf("knowledge conformance: %d violation(s)", len(result.Violations))
+}
+
+// printConformanceViolations writes one line per violation to stderr.
+func printConformanceViolations(violations []knowledge.ConformanceViolation) {
+	for _, v := range violations {
 		if v.Detail != "" {
 			fmt.Fprintf(os.Stderr, "  %s: %s (%s)\n", v.Path, v.Reason, v.Detail)
 		} else {
 			fmt.Fprintf(os.Stderr, "  %s: %s\n", v.Path, v.Reason)
 		}
 	}
-	fmt.Fprintln(os.Stderr, "Repair the missing blocks with: nightgauge knowledge validate --conformance --fix")
-	return fmt.Errorf("knowledge conformance: %d violation(s)", len(result.Violations))
+}
+
+// anyRepairable reports whether a repair hint applies to any violation.
+func anyRepairable(violations []knowledge.ConformanceViolation) bool {
+	return slices.ContainsFunc(violations, knowledge.ConformanceViolation.Repairable)
 }
 
 // repairConformance stamps a type and migration provenance onto entries that
 // carry no frontmatter or no type. An unparseable block is left alone and
 // reported: repairing malformed YAML is not something to guess at, and a
-// `superseded` leftover needs a human decision about what replaced it.
+// `superseded` leftover needs a human decision about what replaced it. So does
+// an `ng:` violation, where a stamp would also replace the entry's real
+// provenance.
 func repairConformance(root string, result *knowledge.ConformanceResult) ([]string, error) {
 	actor, err := okf.ProcessActor("knowledge-migrate")
 	if err != nil {
@@ -1784,13 +1803,17 @@ func repairConformance(root string, result *knowledge.ConformanceResult) ([]stri
 
 	var repaired []string
 	for _, v := range result.Violations {
-		if v.Reason == knowledge.ReasonUnparseableFrontmatter {
+		if !v.Repairable() {
 			continue
 		}
 		path := filepath.Join(root, filepath.FromSlash(v.Path))
 		entryType := okf.InferEntryType(v.Path)
 		if _, _, err := okf.Stamp(path, okf.StampInput{GeneratedBy: actor, Type: entryType}); err != nil {
-			return nil, fmt.Errorf("migrate %s: %w", v.Path, err)
+			// The entry stays a violation, so the re-check still fails the run. The
+			// error names the absolute path; keep that out of pasted output.
+			cause := strings.TrimPrefix(err.Error(), "stamp "+path+": ")
+			fmt.Fprintf(os.Stderr, "Not migrated: %s: %s\n", v.Path, cause)
+			continue
 		}
 		repaired = append(repaired, v.Path)
 	}

@@ -10,6 +10,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The knowledge conformance gate prints each violation's detail and suggests
+  `nightgauge knowledge stamp` only for an entry without a frontmatter block or
+  `type`. An `ng_*` violation needs an edit to the key it names (#4500).
 - Step 7.2.6 refreshes the knowledge index with `nightgauge knowledge index`
   whatever the merge changed, from a worktree too. It commits nothing and
   honours `false` for `knowledge.auto_index` and `knowledge.enabled` (#4396).

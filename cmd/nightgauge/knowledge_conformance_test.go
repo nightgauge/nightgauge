@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/knowledge/okf"
+	"github.com/nightgauge/nightgauge/internal/layout/layouttest"
 )
 
 func writeKB(t *testing.T, root, rel, content string) {
@@ -158,5 +160,139 @@ func TestKnowledgeValidate_RejectsInvalidFlagCombinations(t *testing.T) {
 	}
 	if _, err := runValidate(t, "1", "--fix", "--workdir", root); err == nil {
 		t.Error("--fix on the per-issue path should be an error")
+	}
+}
+
+func TestKnowledgeValidateConformance_FixLeavesNGViolationsAlone(t *testing.T) {
+	root := t.TempDir()
+	authored := "---\ntype: decisions\ngenerated:\n  by: human:octocat\nng:\n  lifecycle: stale\n---\n\n# D\n"
+	writeKB(t, root, "features/1-ng/decisions.md", authored)
+	writeKB(t, root, "features/2-bare/PRD.md", "# PRD\n")
+	writeKB(t, root, "features/3-both/PRD.md", "---\nng:\n  lifecycle: stale\n---\n\n# PRD\n")
+
+	out, err := runValidate(t, "--conformance", "--fix", "--json", "--workdir", root)
+	if err == nil {
+		t.Fatal("the ng violation should still fail the run after --fix")
+	}
+	var decoded struct {
+		Violations []struct {
+			Path   string `json:"path"`
+			Reason string `json:"reason"`
+			Key    string `json:"key"`
+		} `json:"violations"`
+		Repaired []string `json:"repaired"`
+	}
+	if jerr := json.Unmarshal([]byte(out), &decoded); jerr != nil {
+		t.Fatalf("decode %q: %v", out, jerr)
+	}
+	if got := strings.Join(decoded.Repaired, " "); got != "features/2-bare/PRD.md features/3-both/PRD.md" {
+		t.Errorf("repaired = %v, want only the entries without a block or a type", decoded.Repaired)
+	}
+	// Both ng violations remain, also on the entry that did get its type.
+	if len(decoded.Violations) != 2 {
+		t.Errorf("violations = %+v, want 2", decoded.Violations)
+	}
+	for _, v := range decoded.Violations {
+		if v.Reason != "ng_unknown_value" || v.Key != "ng.lifecycle" {
+			t.Errorf("violation = %+v", v)
+		}
+	}
+
+	data, rerr := os.ReadFile(filepath.Join(root, ".nightgauge", "knowledge", "features", "1-ng", "decisions.md"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if string(data) != authored {
+		t.Errorf("--fix rewrote an entry that only breaks the ng contract:\n%s", data)
+	}
+}
+
+func TestKnowledgeValidateConformance_ReadsTheWorkspaceRegistry(t *testing.T) {
+	root := t.TempDir()
+	registry := "schema_version: 1\ncapabilities:\n  - id: known\n    title: Known\n    status: ga\n" +
+		"    disposition: core\n    surfaces: [cli]\n    docs: [README.md]\n    owns: [cmd/**]\n"
+	if err := os.WriteFile(filepath.Join(root, "capabilities.yaml"), []byte(registry), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeKB(t, root, "architecture/a.md", "---\ntype: architecture\nng: {capability: known}\n---\n\n# A\n")
+	if out, err := runValidate(t, "--conformance", "--json", "--workdir", root); err != nil {
+		t.Fatalf("a defined capability should pass: %v (%s)", err, out)
+	}
+
+	writeKB(t, root, "architecture/b.md", "---\ntype: architecture\nng: {capability: unknown}\n---\n\n# B\n")
+	for _, args := range [][]string{{"--conformance"}, {"--conformance", "--fix"}} {
+		out, err := runValidate(t, append(args, "--json", "--workdir", root)...)
+		if err == nil || !strings.Contains(out, "ng_unknown_capability") {
+			t.Errorf("%v: err = %v, out = %s; want ng_unknown_capability", args, err, out)
+		}
+	}
+}
+
+func TestKnowledgeValidateConformance_FixGoesOnPastAnEntryItCannotStamp(t *testing.T) {
+	root := t.TempDir()
+	writeKB(t, root, "features/1-x/PRD.md", "---\nng: {scope: a, <<: {scope: &x [*x]}}\n---\n\n# PRD\n")
+	writeKB(t, root, "features/2-bare/PRD.md", "# PRD\n")
+	out, err := runValidate(t, "--conformance", "--fix", "--json", "--workdir", root)
+	if err == nil {
+		t.Error("the entry that could not be stamped should still fail the run")
+	}
+	if !strings.Contains(out, `"repaired": [
+    "features/2-bare/PRD.md"
+  ]`) || !strings.Contains(out, "missing_type") {
+		t.Errorf("out = %s", out)
+	}
+}
+
+// validateStderr runs the command for its human-readable report.
+func validateStderr(t *testing.T, args ...string) string {
+	t.Helper()
+	orig := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { os.Stderr = orig }()
+	if _, err := runValidate(t, args...); err == nil {
+		t.Error("expected a non-zero exit")
+	}
+	_ = w.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestKnowledgeValidate_TextReportNamesTheKeyAndHintsOnlyWhenItHelps(t *testing.T) {
+	for _, form := range []struct {
+		name, hint string
+		args       []string
+	}{
+		{"sweep", "--conformance --fix", []string{"--conformance"}},
+		{"issue", "knowledge stamp <path>", []string{"1"}},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			root := t.TempDir()
+			// The per-issue form also reads the issue's plan.
+			plan := filepath.Join(layouttest.MkPlansDir(t, root), "1-x.md")
+			if err := os.WriteFile(plan, []byte("# Plan\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			args := append(form.args, "--workdir", root)
+			writeKB(t, root, "features/1-x/decisions.md", "---\ntype: decisions\nng: {lifecycle: stale}\n---\n\n# D\n")
+			out := validateStderr(t, args...)
+			if !strings.Contains(out, `ng_unknown_value (ng.lifecycle is "stale"`) {
+				t.Errorf("the report does not name the key:\n%s", out)
+			}
+			if strings.Contains(out, form.hint) {
+				t.Errorf("a repair hint that would not help:\n%s", out)
+			}
+
+			writeKB(t, root, "features/1-x/PRD.md", "# PRD\n")
+			if out := validateStderr(t, args...); !strings.Contains(out, form.hint) {
+				t.Errorf("no repair hint for an entry without a block:\n%s", out)
+			}
+		})
 	}
 }

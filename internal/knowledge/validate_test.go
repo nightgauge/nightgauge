@@ -284,7 +284,7 @@ func TestValidateConformance(t *testing.T) {
 	// Non-markdown files are ignored.
 	writeEntry(t, root, "features/1-ok/notes.txt", "text\n")
 
-	res, err := knowledge.ValidateConformance(root)
+	res, err := knowledge.ValidateConformance(root, "")
 	if err != nil {
 		t.Fatalf("ValidateConformance: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestValidateConformance_ReportsUnparseableBlocksWithoutAbsolutePaths(t *tes
 	// silently ranking as an unknown status.
 	writeEntry(t, root, "features/2-legacy/decisions.md", "---\ntype: decisions\nstatus: superseded\n---\n\n# Decisions\n")
 
-	res, err := knowledge.ValidateConformance(root)
+	res, err := knowledge.ValidateConformance(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestValidateConformance_CleanBaseAndMissingRoot(t *testing.T) {
 	root := t.TempDir()
 	writeEntry(t, root, "features/1-ok/PRD.md", "---\ntype: prd\n---\n\n# PRD\n")
 
-	res, err := knowledge.ValidateConformance(root)
+	res, err := knowledge.ValidateConformance(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestValidateConformance_CleanBaseAndMissingRoot(t *testing.T) {
 	}
 
 	// A repository with no knowledge base is trivially conformant, not an error.
-	res, err = knowledge.ValidateConformance(filepath.Join(root, "does-not-exist"))
+	res, err = knowledge.ValidateConformance(filepath.Join(root, "does-not-exist"), root)
 	if err != nil {
 		t.Fatalf("missing root must not be an error: %v", err)
 	}
@@ -383,7 +383,7 @@ func TestValidateConformance_FreshScaffoldPasses(t *testing.T) {
 		}
 	}
 
-	res, err := knowledge.ValidateConformance(filepath.Join(root, ".nightgauge", "knowledge"))
+	res, err := knowledge.ValidateConformance(filepath.Join(root, ".nightgauge", "knowledge"), root)
 	if err != nil {
 		t.Fatal(err)
 	}

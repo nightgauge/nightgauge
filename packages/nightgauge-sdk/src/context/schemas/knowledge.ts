@@ -105,9 +105,10 @@ export const OKF_VERSION = "0.2";
  *
  * Every non-reserved `.md` under the knowledge root carries this block, with
  * `type` required. The field set mirrors FrontmatterBlock in
- * internal/knowledge/okf/frontmatter.go exactly — the two layers had drifted
- * into disagreeing contracts, and this schema is the TypeScript half of the
- * one that replaced them.
+ * internal/knowledge/okf/frontmatter.go — the two layers had drifted into
+ * disagreeing contracts, and this schema is the TypeScript half of the one that
+ * replaced them. The optional `ng` mapping is not declared here yet; it passes
+ * through as an unknown key.
  *
  * Unknown keys pass through: an OKF consumer tolerates what it does not
  * understand. `created`, `updated` and `superseded` are deleted — `generated`

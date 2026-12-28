@@ -214,11 +214,22 @@ type ConformanceViolation struct {
 	// Path is relative to the root that was checked, so output is stable
 	// across machines and safe to paste into a PR.
 	Path string `json:"path"`
-	// Reason is one of the Reason* constants above.
+	// Reason is one of the Reason* constants.
 	Reason string `json:"reason"`
-	// Detail carries the parser's message for unparseable blocks, with the
-	// absolute path stripped.
+	// Key is the offending frontmatter key, e.g. `ng.valid_to`. Set for the
+	// ReasonNG* reasons only.
+	Key string `json:"key,omitempty"`
+	// Detail says what is wrong: the parser's message for unparseable blocks,
+	// with the absolute path stripped, or the key and value of an `ng:`
+	// violation.
 	Detail string `json:"detail,omitempty"`
+}
+
+// Repairable reports whether `knowledge validate --conformance --fix` can
+// migrate the entry because it lacks a block or a type. Every other violation
+// needs a decision about what the author meant.
+func (v ConformanceViolation) Repairable() bool {
+	return v.Reason == ReasonNoFrontmatter || v.Reason == ReasonMissingType
 }
 
 // ConformanceResult is the outcome of a conformance sweep.
@@ -232,25 +243,31 @@ type ConformanceResult struct {
 }
 
 // ValidateConformance walks root and reports every non-reserved `.md` file
-// that does not carry a parseable frontmatter block with a non-empty `type`.
+// that does not carry a parseable frontmatter block with a non-empty `type`, or
+// whose memory metadata breaks the `ng:` contract (see validate_ng.go).
 //
-// This is the check an external Open Knowledge Format consumer would apply,
-// and it is the single place that keeps every writer honest — including
-// model-driven stages. A contract that is not enforced drifts back into two
-// contracts within a month.
+// The first half is the check an external Open Knowledge Format consumer would
+// apply, and this is the single place that keeps every writer honest —
+// including model-driven stages. A contract that is not enforced drifts back
+// into two contracts within a month.
+//
+// workspaceRoot locates capabilities.yaml, which defines the ids ng.capability
+// may name. When it is empty or holds no such file, that key is not checked.
 //
 // Tolerance is deliberate and matches the parser: unknown keys, unknown `type`
-// values and missing optional fields are never violations.
+// values and missing optional fields are never violations. The one exception is
+// an authored recorded_from or recorded_to, which only a derivation may produce.
 //
 // A missing root is not an error — a repository with no knowledge base is
 // trivially conformant.
-func ValidateConformance(root string) (*ConformanceResult, error) {
+func ValidateConformance(root, workspaceRoot string) (*ConformanceResult, error) {
 	result := &ConformanceResult{
 		Root:       root,
 		Valid:      true,
 		Violations: []ConformanceViolation{},
 	}
 
+	caps := &capabilityLookup{workspaceRoot: workspaceRoot}
 	err := WalkEntries(root, func(rel, abs string, block *FrontmatterBlock, parseErr error) {
 		result.FilesChecked++
 		switch {
@@ -274,6 +291,9 @@ func ValidateConformance(root string) (*ConformanceResult, error) {
 				Reason: ReasonMissingType,
 			})
 		}
+		if parseErr == nil && block != nil {
+			result.Violations = append(result.Violations, ngViolations(rel, block, caps)...)
+		}
 	}, &result.Skipped)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -283,7 +303,8 @@ func ValidateConformance(root string) (*ConformanceResult, error) {
 		return nil, err
 	}
 
-	sort.Slice(result.Violations, func(i, j int) bool {
+	// Stable: the violations of one entry keep the order they were checked in.
+	sort.SliceStable(result.Violations, func(i, j int) bool {
 		return result.Violations[i].Path < result.Violations[j].Path
 	})
 
@@ -291,8 +312,16 @@ func ValidateConformance(root string) (*ConformanceResult, error) {
 	if result.Valid {
 		result.Message = fmt.Sprintf("%d entr%s conform to the frontmatter contract", result.FilesChecked, plural(result.FilesChecked))
 	} else {
-		result.Message = fmt.Sprintf("%d of %d entr%s do not carry a parseable frontmatter block with a type",
-			len(result.Violations), result.FilesChecked, plural(result.FilesChecked))
+		problem := "do not carry a parseable frontmatter block with a type"
+		entries := map[string]bool{}
+		for _, v := range result.Violations {
+			entries[v.Path] = true
+			if v.Key != "" {
+				problem = "do not conform to the frontmatter contract"
+			}
+		}
+		result.Message = fmt.Sprintf("%d of %d entr%s %s",
+			len(entries), result.FilesChecked, plural(result.FilesChecked), problem)
 	}
 	return result, nil
 }
@@ -376,5 +405,5 @@ func ValidateConformanceForIssue(workspaceRoot string, issueNumber int) (*Confor
 			Message:    fmt.Sprintf("no knowledge directory for issue #%d — nothing to check", issueNumber),
 		}, nil
 	}
-	return ValidateConformance(dir)
+	return ValidateConformance(dir, workspaceRoot)
 }
