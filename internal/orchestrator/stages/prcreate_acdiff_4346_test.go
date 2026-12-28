@@ -45,7 +45,7 @@ func TestVerifyACAgainstDiff_Issue4346MarkdownMention(t *testing.T) {
 			"`other` is unchanged and `minClientVersion` is unchanged", map[string]string{src: srcBase, log: logBase},
 			map[string]string{log: logNew + "`other`\n", src: srcNew}, ACTestState{}, ACUnmet, "src/a.go:3"},
 		{"span only in Markdown", field, map[string]string{log: logBase, page: "`minClientVersion` a\n"},
-			map[string]string{page: "`minClientVersion` b\n"}, ACTestState{}, ACUnmet, "docs/page.md"},
+			map[string]string{page: "`minClientVersion` b\n"}, ACTestState{}, "", ""}, // no Go definition (#4439)
 		{"clause about the docs", "`minClientVersion` remains as documented", base, map[string]string{log: logNew}, ACTestState{}, ACUnmet, log},
 		{"glob over Markdown", "`minClientVersion` is unchanged in `docs/**`", base,
 			map[string]string{page: pageOld + "`minClientVersion`\n"}, ACTestState{}, ACUnmet, "docs/page.md:4"},

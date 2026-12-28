@@ -994,7 +994,7 @@ func TestACUnchangedAboutTarget(t *testing.T) {
 		"`t.js` covers the boundary (`a === b` is unchanged).":                      false,
 		"`t.js` covers the boundary `a === b` is unchanged.":                        false,
 	} {
-		if got := acUnchangedAboutTarget(raw); got != want {
+		if got := acUnchangedAboutTarget(parseACClause(raw)); got != want {
 			t.Errorf("acUnchangedAboutTarget(%q) = %v, want %v", raw, got, want)
 		}
 	}

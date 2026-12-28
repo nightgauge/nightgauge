@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/ci"
@@ -631,9 +632,11 @@ type acClause struct {
 	Paths []string
 	// Quoted holds the double-quoted ranges as offsets into Prose. They are paired
 	// over the whole criterion, so one can start or end outside the clause (#4440).
-	Quoted   [][2]int
-	Headings []acHeading
-	Tokens   []string // code spans that are not paths or headings
+	Quoted [][2]int
+	// RawQuoted is Quoted as offsets into Raw (#4439).
+	RawQuoted [][2]int
+	Headings  []acHeading
+	Tokens    []string // code spans that are not paths or headings
 	// Refs are #NNN issue/PR references in the prose. They name context ("the
 	// case PR #3225 hit"), not text the diff must add: one the diff adds is
 	// cited as evidence, one it lacks leaves the clause to validate (#3233).
@@ -656,6 +659,9 @@ type acClause struct {
 	// Lead is the clause before one split off at ", and" that opens with "no
 	// longer", because the subject stands there (#4431).
 	Lead string
+	// AfterHasNo reports that the clause is the last member, split off at ", and", of
+	// the list "has no" governs in the clause before (#4439).
+	AfterHasNo bool
 	// Joined reports that another clause of the criterion is more than a
 	// command's result, so what this one keeps may continue there (#3501).
 	Joined bool
@@ -883,11 +889,15 @@ func parseACClauses(text string) []acClause {
 	prose := acStripCodeSpans(text)
 	namesUses := acGoUseRE.MatchString(prose)
 	quoted := acQuotedRanges(prose, nil)
+	rawQuoted := acQuotedRanges(text, acCodeSpans(text))
 	pos, afterAnd := 0, false
 	for _, raw := range splitACClauses(text) {
 		c := parseACClause(raw)
 		c.AfterAnd, c.NamesDoc, c.NamesUses = afterAnd, namesDoc, namesUses
-		c.Quoted = nil
+		c.Quoted, c.RawQuoted = nil, nil
+		for _, q := range rawQuoted {
+			c.RawQuoted = append(c.RawQuoted, [2]int{q[0] - pos, q[1] - pos})
+		}
 		at := len(acStripCodeSpans(text[:pos]))
 		for _, q := range quoted {
 			c.Quoted = append(c.Quoted, [2]int{q[0] - at, q[1] - at})
@@ -895,6 +905,7 @@ func parseACClauses(text string) []acClause {
 		if afterAnd && acNoLongerLeadRE.MatchString(raw) {
 			c.Lead = out[len(out)-1].Raw
 		}
+		c.AfterHasNo = afterAnd && acHasNoTailRE.MatchString(raw) && acEndsInHasNo(out[len(out)-1])
 		out = append(out, c)
 		pos += len(raw)
 		sep := acClauseSplitRE.FindString(text[pos:])
@@ -928,7 +939,7 @@ func acRevisionCtx(raw, h string) bool {
 
 func parseACClause(raw string) acClause {
 	c := acClause{Raw: raw, Prose: acStripCodeSpans(raw), NamesDoc: acNamesMarkdownRE.MatchString(raw)}
-	c.Quoted = acQuotedRanges(c.Prose, nil)
+	c.Quoted, c.RawQuoted = acQuotedRanges(c.Prose, nil), acQuotedRanges(raw, acCodeSpans(raw))
 	c.NamesUses = acGoUseRE.MatchString(c.Prose)
 	var hexes []string
 	seen := map[string]bool{}
@@ -1214,7 +1225,7 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 		c = acAdditionPart(c)
 	}
 	switch {
-	case acUnchangedAboutTarget(c.Raw):
+	case acUnchangedAboutTarget(c):
 		return acUnchanged(c, d)
 	case acChangelogRE.MatchString(c.Prose) && len(c.Paths) == 0 && len(c.Headings) > 0:
 		return acChangelog(c, d)
@@ -1262,11 +1273,16 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 			}
 		}
 	}
-	if pattern, ok := acRunPattern(c); ok {
+	testClause := acWithoutHasNo(c)
+	if pattern, ok := acRunPattern(testClause); ok {
 		return acRunTest(pattern, d, tests)
 	}
-	if name, re, ok := acTestName(c); ok {
+	if name, re, ok := acTestName(testClause); ok {
 		return acTest(name, re, d, tests)
+	}
+	c, r, ok := acWithoutGoverned(c, d)
+	if ok {
+		return r
 	}
 	if acSpanAfterNoLonger(c.Raw) {
 		// The presence rules below would answer "no longer" inverted (#4431).
@@ -1287,7 +1303,6 @@ func verifyACClause(c acClause, inherited []string, d *ACDiff, tests ACTestState
 		}
 	}
 	fromInherited := len(named) == 0 && len(inherited) > 0
-	var r acResult
 	switch {
 	case len(named) > 0 && len(c.Headings) > 0:
 		r = acSection(c, named, d)
@@ -1627,12 +1642,63 @@ func acClaimsScope(c acClause) bool {
 	})
 }
 
+// acScopePaths is the paths a scope clause allows to change: the ones it names, but
+// for a path that stands only inside a quoted scope phrase ("Unlike "only `b.md`
+// changes", only `a.go` changes", #4439). A quoted path alone is still allowed.
+func acScopePaths(c acClause) []string {
+	masked := []byte(c.Raw)
+	blank := func(from, to int) {
+		for i := from; i < to; i++ {
+			masked[i] = ' '
+		}
+	}
+	for _, sp := range acCodeSpans(c.Raw) {
+		blank(sp[0], sp[1])
+	}
+	for _, m := range acProsePathRE.FindAllSubmatchIndex(masked, -1) {
+		blank(m[2], m[3])
+	}
+	var phrases [][2]int
+	for _, q := range c.RawQuoted {
+		if from, to := max(q[0], 0), min(q[1], len(masked)); from < to && acScopeRE.Match(masked[from:to]) {
+			phrases = append(phrases, q)
+		}
+	}
+	if len(phrases) == 0 {
+		return c.Paths
+	}
+	return slices.DeleteFunc(slices.Clone(c.Paths), func(p string) bool {
+		quoted := false
+		for from := 0; ; {
+			i := strings.Index(c.Raw[from:], p)
+			if i < 0 {
+				return quoted
+			}
+			at, end := from+i, from+i+len(p)
+			from = end
+			// A part of a longer path is not this path.
+			if at > 0 && acPathCharRE.MatchString(c.Raw[at-1:at]) ||
+				end < len(c.Raw) && c.Raw[end] != '.' && acPathCharRE.MatchString(c.Raw[end:end+1]) {
+				continue
+			}
+			if !acInRanges(phrases, at) {
+				return false
+			}
+			quoted = true
+		}
+	})
+}
+
 // acScope: "no file other than X is modified", "only X changes".
 func acScope(c acClause, d *ACDiff) acResult {
+	allowed := acScopePaths(c)
+	if len(allowed) == 0 {
+		return acResult{}
+	}
 	var extra []string
 	all := d.sortedPaths()
 	for _, p := range all {
-		if !acPathAllowed(p, c.Paths) {
+		if !acPathAllowed(p, allowed) {
 			extra = append(extra, p)
 		}
 	}
@@ -2125,7 +2191,8 @@ var (
 // deletes holds nothing, and a command-and-flag span is also present with
 // arguments in between (#4357). Without one, a `git grep` span is run over the
 // branch tree. An unreadable file, a failed grep, or a span it cannot parse
-// returns the empty result, leaving the clause to the judge.
+// returns the empty result, leaving the clause to the judge. So does a span still
+// held when the clause is about one row of the file, which is not looked up (#4439).
 func acAbsent(c acClause, d *ACDiff) acResult {
 	if len(c.Paths) == 0 {
 		for _, tok := range c.Tokens {
@@ -2166,6 +2233,9 @@ func acAbsent(c acClause, d *ACDiff) acResult {
 		for ti, match := range matchers {
 			for i, l := range lines {
 				if match(l) {
+					if acAboutRow(c.Raw) {
+						return acResult{}
+					}
 					return acAnswer(ACUnmet, fmt.Sprintf("`%s` still present at `%s:%d`", targets[ti], p, i+1), p)
 				}
 			}
@@ -2186,6 +2256,49 @@ func acAbsent(c acClause, d *ACDiff) acResult {
 		ev += fmt.Sprintf("; the diff removed it from `%s`", strings.Join(acUniq(removedFrom), "`, `"))
 	}
 	return acAnswer(ACMet, ev, c.Paths...)
+}
+
+var (
+	// acRowRE matches a row, line or entry named by the code span before it.
+	acRowRE = regexp.MustCompile(`(?i)^[\s*_]+(?:rows?|lines?|entry|entries)\b`)
+	// acRowDoneRE matches text after the row that gives it a predicate and then
+	// names another code span ("the `X` row is updated and `b.md` no longer lists").
+	acRowDoneRE = regexp.MustCompile(`(?i)\b(?:is|are|has|have|stays?|remains?|keeps?|gains?|says?|shows?|lists?|names?)\b.*` +
+		"\\b(?:and|but|then|while)\\b[^`]*`")
+)
+
+// acAboutRow reports whether a negative-content clause speaks of a row, line or
+// entry named by a code span ("the `X` row in `a.md` no longer lists `Y`"). The
+// file may hold the other span in another row (#4439).
+func acAboutRow(raw string) bool {
+	loc := acNegContentRE.FindStringIndex(raw)
+	if loc == nil {
+		return false
+	}
+	spans := acCodeSpans(raw)
+	for i, sp := range spans {
+		if sp[1] > loc[0] {
+			break
+		}
+		m := acRowRE.FindStringIndex(raw[sp[1]:loc[0]])
+		if m == nil {
+			continue
+		}
+		var gap strings.Builder // with each code span as one mark
+		at := sp[1] + m[1]
+		for _, next := range spans[i+1:] {
+			if next[1] > loc[0] {
+				break
+			}
+			gap.WriteString(raw[at:next[0]] + "`")
+			at = next[1]
+		}
+		gap.WriteString(raw[at:loc[0]])
+		if !acRowDoneRE.MatchString(gap.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 // acNoLongerVerb is one verb of "no longer uses", acNoLongerVerbs several joined ones ("uses
@@ -2295,8 +2408,8 @@ func acNoLongerPhrases(raw string) []acNoLongerPhrase {
 
 // acNoLongerObject reports whether a "no longer uses" phrase governs the code
 // span after words, and whether that is certain. after is the text behind the span.
-// The presence rules judge a span the phrase does not govern, and nothing judges
-// one that is not certain, so a wording that can be read both ways is the latter.
+// A span the phrase does not govern gets no verdict, because the presence rules never
+// judge a span after "no longer" (#4431), and neither does one that is not certain.
 func acNoLongerObject(phrase, words, after string) (governs, certain bool) {
 	words = acExampleRE.ReplaceAllString(strings.TrimLeft(words, "*_ \t\n"), "")
 	if strings.Contains(words, ";") || acSentenceEndRE.MatchString(words) {
@@ -2315,8 +2428,8 @@ func acNoLongerObject(phrase, words, after string) (governs, certain bool) {
 	if loc := acQualifierJoinRE.FindStringIndex(words); loc != nil {
 		// Only after "uses" does the form of a joined word show whether it is a
 		// verb; after "use" and "using" it may always be one. Without an article
-		// the words read as a second action ("runs twice and logs `X`"), which the
-		// presence rules judge. After one they may be either, so nothing judges it.
+		// the words read as a second action ("runs twice and logs `X`"), so the phrase
+		// does not govern the span. After one they may be either. Neither gets a verdict.
 		joined := words[loc[1]:]
 		if !strings.HasSuffix(strings.ToLower(phrase), "s") || acJoinedVerbRE.MatchString(joined) {
 			return article || remark, false
@@ -3629,15 +3742,14 @@ func acIsPatternSpan(tok string) bool {
 // be about: a colon, a parenthesis, a semicolon or a sentence end.
 var acUnchangedBreakRE = regexp.MustCompile(`[:();]|\.(?:\s|$)`)
 
-// acUnchangedAboutTarget reports whether an unchanged word in raw is about a
+// acUnchangedAboutTarget reports whether an unchanged word in c is about a
 // named path or heading (#3049): the nearest code span before the word is a
 // path or heading, and no clause break or expression span lies between them.
 // "`p` is unchanged", "leaves `p` unchanged" and "with `p` untouched" are;
 // "covers: unchanged when short" and "(`a === b` is unchanged)" are not, nor is
 // a word inside double quotation marks, which is quoted text (#4346).
-func acUnchangedAboutTarget(raw string) bool {
-	spans := acCodeSpans(raw)
-	quoted := acQuotedRanges(raw, spans)
+func acUnchangedAboutTarget(c acClause) bool {
+	raw, spans, quoted := c.Raw, acCodeSpans(c.Raw), c.RawQuoted
 	for _, w := range acUnchangedRE.FindAllStringIndex(raw, -1) {
 		if acInSpan(spans, w[0]) || acInRanges(quoted, w[0]) {
 			continue
@@ -4057,7 +4169,15 @@ type acPreservedSpan struct {
 	tok        string
 	testScoped bool
 	testsOnly  bool
+	// unchanged reports that a verb says the span is unchanged, and not only kept (#4439).
+	unchanged bool
 }
+
+// acUnchangedVerbRE matches the preservation verbs that say a span is unchanged.
+var acUnchangedVerbRE = regexp.MustCompile(`(?i)^(?:unchanged|untouched|(?:is|are) not .*|do(?:es)? not change)$`)
+
+// acSameAfterRE matches the words that make "stays" and "remains" mean unchanged.
+var acSameAfterRE = regexp.MustCompile(`(?i)^[\s*_]+(?:the\s+same|as[\s-]is|as\s+(?:it|they)\s+(?:is|are|was|were))\b`)
 
 // acPreservedTokens returns the distinct text of acPreservedSpans.
 func acPreservedTokens(c acClause) []string {
@@ -4184,13 +4304,23 @@ func acPreservedSpans(c acClause) []acPreservedSpan {
 		}
 	}
 	spans := acCodeSpans(c.Raw)
-	quoted := acQuotedRanges(c.Raw, spans)
 	near := func(gap string) bool {
 		return !acUnchangedBreakRE.MatchString(gap) && !strings.Contains(gap, ",") && len(strings.Fields(gap)) <= 3
 	}
-	seen := map[acPreservedSpan]bool{}
+	// A span "has no" governs is not kept, and one "still reads" governs is not said to
+	// keep its lines (#4439).
+	_, hasNo := acGovernedSpans(c, spans, acHasNoRE)
+	_, still := acGovernedSpans(c, spans, acStillUsesRE)
+	in := func(lists [][]int, sp [4]int) bool {
+		return slices.ContainsFunc(slices.Concat(lists...), func(i int) bool { return spans[i] == sp })
+	}
+	seen := map[acPreservedSpan]int{} // the index in out, by the span without unchanged
 	var out []acPreservedSpan
-	take := func(sp [4]int, verb int) {
+	take := func(sp [4]int, verb int, unchanged bool) {
+		if in(hasNo, sp) {
+			return
+		}
+		unchanged = unchanged || in(still, sp)
 		s := acPreservedSpan{tok: strings.TrimSpace(acSpanContent(c.Raw[sp[2]:sp[3]]))}
 		if noun, ok := acTestScopeAt(c, sp); ok {
 			s.testScoped = true
@@ -4200,20 +4330,27 @@ func acPreservedSpans(c acClause) []acPreservedSpan {
 		if s.testScoped && acCommandFlagMatcher(s.tok) != nil {
 			return
 		}
-		if literal[s.tok] && !seen[s] {
-			seen[s] = true
+		if !literal[s.tok] {
+			return
+		}
+		i, ok := seen[s]
+		if !ok {
+			i = len(out)
+			seen[s] = i
 			out = append(out, s)
 		}
+		out[i].unchanged = out[i].unchanged || unchanged
 	}
 	for _, v := range preflight.ACPreservationVerbs(c.Raw) {
-		if acInRanges(quoted, v[0]) {
+		if acInRanges(c.RawQuoted, v[0]) {
 			continue
 		}
+		unchanged := acUnchangedVerbRE.MatchString(c.Raw[v[0]:v[1]]) || acSameAfterRE.MatchString(c.Raw[v[1]:])
 		for i := len(spans) - 1; i >= 0; i-- {
 			if spans[i][1] <= v[0] {
 				from, _ := acTestScopeAt(c, spans[i]) // past any qualifiers
 				if near(c.Raw[from:v[0]]) {
-					take(spans[i], v[0])
+					take(spans[i], v[0], unchanged)
 				}
 				break
 			}
@@ -4224,7 +4361,7 @@ func acPreservedSpans(c acClause) []acPreservedSpan {
 		for _, sp := range spans {
 			if sp[0] >= v[1] {
 				if near(c.Raw[v[1]:sp[0]]) {
-					take(sp, v[0])
+					take(sp, v[0], unchanged)
 				}
 				break
 			}
@@ -4233,11 +4370,10 @@ func acPreservedSpans(c acClause) []acPreservedSpan {
 	return out
 }
 
-// acUnquotedPreservation reports whether raw holds a preservation verb outside
+// acUnquotedPreservation reports whether c holds a preservation verb outside
 // double quotation marks.
-func acUnquotedPreservation(raw string) bool {
-	quoted := acQuotedRanges(raw, acCodeSpans(raw))
-	return slices.ContainsFunc(preflight.ACPreservationVerbs(raw), func(v []int) bool { return !acInRanges(quoted, v[0]) })
+func acUnquotedPreservation(c acClause) bool {
+	return slices.ContainsFunc(preflight.ACPreservationVerbs(c.Raw), func(v []int) bool { return !acInRanges(c.RawQuoted, v[0]) })
 }
 
 // acRequiredTokens is acLiteralSpans over the clause's tokens without quoted
@@ -4249,7 +4385,7 @@ func acRequiredTokens(c acClause) (tokens []string, partial bool) {
 	literal, partial := acLiteralSpans(c.Tokens)
 	spans := acCodeSpans(c.Raw)
 	verbs := preflight.ACPreservationVerbs(c.Raw)
-	quoted := slices.DeleteFunc(acQuotedRanges(c.Raw, spans), func(q [2]int) bool {
+	quoted := slices.DeleteFunc(slices.Clone(c.RawQuoted), func(q [2]int) bool {
 		return !slices.ContainsFunc(verbs, func(v []int) bool { return v[0] > q[0] && v[0] < q[1] })
 	})
 	for _, tok := range literal {
@@ -4363,6 +4499,8 @@ func acAdditionPart(c acClause) acClause {
 // tests.Passed exempts test-file lines from the strict check only when no span
 // is test-scoped: a clause about tests stays strict about them. A merged diff
 // has no test state, so its callers pass ACTestState{} (#4219).
+// A changed line about a span with no Go definition may get no verdict instead
+// (acUnchangedUnproven).
 func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 	spans := acPreservedSpans(c)
 	if len(spans) == 0 {
@@ -4386,7 +4524,11 @@ func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 		}
 	}
 	if len(scoped) == 0 {
-		return acPreservedStrict(tokens, c, d, tests.Passed)
+		r := acPreservedStrict(tokens, c, d, tests.Passed)
+		if r.status == ACUnmet {
+			return acUnchangedUnproven(r, spans, c, d, tests.Passed)
+		}
+		return r
 	}
 	strict := func() acResult { return acPreservedStrict(acPreservedTokens(c), c, d, false) }
 
@@ -4434,6 +4576,80 @@ func acPreserved(c acClause, d *ACDiff, tests ACTestState) acResult {
 		testEv = append(testEv, r.evidence)
 	}
 	return acAnswer(ACMet, strings.Join(testEv, "; "))
+}
+
+// acTestNounRE matches prose about tests. "Spec" alone is often a field or a document.
+var acTestNounRE = regexp.MustCompile(`(?i)\b(?:tests?|suites?|specs|spec\s+files?)\b`)
+
+// acIncidentalTestsRE matches a mention of tests that does not say the tests are unchanged.
+var acIncidentalTestsRE = regexp.MustCompile(`(?i)\b(?:and|while|with)\s+(?:(?:the|its|all|existing|unit|full|test)\s+)*(?:tests?|suites?)\s+(?:still\s+)?pass(?:es)?\b` +
+	`|\bcovered\s+by\s+(?:(?:an?|the|its)\s+)?(?:[\w-]+\s+)?tests?\b|\bas\s+the\s+tests?\s+(?:expects?|requires?)\b`)
+
+// acUnchangedUnproven takes the strict unmet r of a clause and gives no verdict when
+// it rests on spans that are said to be unchanged and have no Go definition: a
+// changed line that holds such a span may only refer to it (#4439). Another span's
+// unmet still decides, and so does the absence of the span itself (acKeptGone). A
+// merged diff, a command-and-flag span, whose unmet means that no line is left, and
+// a clause that says tests are unchanged (#3501) keep r.
+func acUnchangedUnproven(r acResult, spans []acPreservedSpan, c acClause, d *ACDiff, testsPassed bool) acResult {
+	if d.FromRev != "" || d.Workdir == "" ||
+		acTestNounRE.MatchString(acIncidentalTestsRE.ReplaceAllString(acIncidentalDocsRE.ReplaceAllString(c.Prose, " "), " ")) {
+		return r
+	}
+	var judged, open []string
+	for _, s := range spans {
+		if s.unchanged && acCommandFlagMatcher(s.tok) == nil && !acMayHaveGoDefinition(s.tok, d) {
+			open = append(open, s.tok)
+		} else {
+			judged = append(judged, s.tok)
+		}
+	}
+	if len(open) == 0 {
+		return r
+	}
+	if len(judged) > 0 {
+		if other := acPreservedStrict(judged, c, d, testsPassed); other.status == ACUnmet {
+			return other
+		}
+	}
+	for _, tok := range open {
+		if gone := acKeptGone(tok, c, d); gone.ok {
+			return gone
+		}
+	}
+	return acResult{}
+}
+
+// acKeptGone is unmet when a kept span is nowhere on the branch, or when the diff
+// removed it from a file and it is left neither there nor, for a file the clause
+// does not name, anywhere outside Markdown. A changelog line that reports the
+// deletion does not keep the span. A search that did not run gives no answer.
+func acKeptGone(tok string, c acClause, d *ACDiff) acResult {
+	holds := acSpanMatcher(tok)
+	elsewhere := sync.OnceValue(func() bool { // left outside Markdown, or not known
+		_, found, err := acGrepSpan(d, d.ToRev, tok, holds, acNotMarkdown)
+		return found || err != nil
+	})
+	for _, p := range d.sortedPaths() {
+		f, named := d.Files[p], acContains(c.Paths, p)
+		if !named && acIsMarkdown(p) || !slices.ContainsFunc(f.Removed, holds) {
+			continue
+		}
+		var left bool
+		if named {
+			lines, ok := d.lines(p)
+			left = !ok || slices.ContainsFunc(lines, holds)
+		} else {
+			left = elsewhere()
+		}
+		if !left {
+			return acAnswer(ACUnmet, fmt.Sprintf("the diff removes the last line holding `%s` from `%s`", tok, p), p)
+		}
+	}
+	if _, found, err := acPresentAnywhere(tok, c.Paths, d); err != nil || found {
+		return acResult{}
+	}
+	return acAnswer(ACUnmet, fmt.Sprintf("`%s` is not on the branch, so nothing keeps it", tok), c.Paths...)
 }
 
 // acPreservedStrict answers preserved spans by their text (#3423): met when
@@ -5281,7 +5497,7 @@ func acJudgeOnMerge(c acClause, d *ACDiff) (bool, string) {
 			return false, r.evidence
 		}
 		return true, r.evidence
-	case preflight.ACAsksPreservation(c.Raw) && acUnquotedPreservation(c.Raw) && len(c.Paths) > 0 && len(c.Headings) == 0 && len(c.Globs) == 0:
+	case preflight.ACAsksPreservation(c.Raw) && acUnquotedPreservation(c) && len(c.Paths) > 0 && len(c.Headings) == 0 && len(c.Globs) == 0:
 		return acPathsPreservedOnMerge(c, d)
 	case preflight.ACAsksRemoval(c.Raw):
 		return acRemovedOnMerge(c, d)

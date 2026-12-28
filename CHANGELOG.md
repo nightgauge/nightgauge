@@ -79,6 +79,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **pr-create no longer reports finished work unmet for wordings the diff cannot decide.**
+  "`F` has no `X`" is not judged by whether the diff adds `X`. "Still reads `X`", and
+  "`X` is unchanged" for a span with no Go definition, are not unmet because a changed line
+  mentions `X`. "The `K` row no longer lists `X`" is not unmet because another row
+  holds it. The feature-validate verdict stands instead, unless the diff proves the
+  criterion unmet: the named file `F` still holds `X`, or the unchanged `X` is gone. A quotation split
+  at a semicolon is read as quoted, and a path inside a quoted "only … changes" no longer
+  counts as allowed to change (#4439).
 - **A criterion the pull request met is ticked when it ends in a code span with
   a trailing space or dots.** After a merge, a criterion ending in text such as
   `` `pr-merge failed: `. `` or `` `go test ./...` `` stayed unticked and was
