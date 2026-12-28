@@ -182,9 +182,52 @@ describe("KnowledgeEntrySchema", () => {
         "verified",
         "sources",
         "stale_after",
+        "ng",
       ])
     );
-    expect(shape).toHaveLength(12);
+    expect(shape).toHaveLength(13);
+  });
+
+  // The enum values and defaults of `ng` are covered by knowledgeNgContract.test.ts.
+  it.each([
+    ["scope", "a/../b"],
+    ["scope", "/a"],
+    ["scope", "a/"],
+    ["scope", "."],
+    ["valid_from", "2027-01-01"],
+    ["valid_from", "2027-13-01T00:00:00Z"],
+    ["valid_from", "2027-01-01T00:00Z"],
+    ["valid_from", "2027-01-01T00:00:00"],
+    ["valid_to", ""],
+    ["valid_to", "2027-01-01T1:00:00Z"],
+    ["valid_to", "2027-01-01T00:00:00,25Z"],
+    ["history_only", "true"],
+    ["supersedes", "a"],
+    ["supersedes", [1]],
+    ["capability", 1],
+  ])("rejects ng.%s = %j", (key, value) => {
+    const result = KnowledgeEntrySchema.safeParse({ type: "note", ng: { [key]: value } });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path.slice(0, 2)).toEqual(["ng", key]);
+  });
+
+  it.each([
+    ["scope", ""],
+    ["scope", "nightgauge/auth"],
+    ["valid_from", "2027-01-01T00:00:00Z"],
+    ["valid_from", "2027-01-01T00:00:00.25Z"],
+    ["valid_to", "2027-01-01T00:00:00+02:00"],
+    ["supersedes", []],
+  ])("accepts ng.%s = %j", (key, value) => {
+    expect(KnowledgeEntrySchema.safeParse({ type: "note", ng: { [key]: value } }).success).toBe(
+      true
+    );
+  });
+
+  it("accepts a null ng block and rejects one that is not a mapping", () => {
+    expect(KnowledgeEntrySchema.safeParse({ type: "note", ng: null }).success).toBe(true);
+    expect(KnowledgeEntrySchema.safeParse({ type: "note", ng: "x" }).success).toBe(false);
+    expect(KnowledgeEntrySchema.safeParse({ type: "note", ng: [] }).success).toBe(false);
   });
 });
 

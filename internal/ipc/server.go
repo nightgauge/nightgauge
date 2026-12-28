@@ -6318,9 +6318,9 @@ func (s *Server) registerMethods() {
 		if limit <= 0 {
 			limit = 10
 		}
-		scopes := p.Scope
-		if len(scopes) == 0 {
-			scopes = []string{"local", "cross-repo", "workspace"}
+		locations := p.Locations
+		if len(locations) == 0 {
+			locations = []string{"local", "cross-repo", "workspace"}
 		}
 
 		var knowledgeCfg *config.KnowledgeConfig
@@ -6331,11 +6331,11 @@ func (s *Server) registerMethods() {
 			knowledgeCfg = &config.KnowledgeConfig{}
 		}
 
-		idx, err := recall.BuildIndex(root, scopes, knowledgeCfg)
+		idx, err := recall.BuildIndex(root, locations, knowledgeCfg)
 		if err != nil {
 			return nil, fmt.Errorf("build recall index: %w", err)
 		}
-		res, err := recall.Query(idx, p.Query, limit, scopes)
+		res, err := recall.Query(idx, p.Query, limit, locations)
 		if err != nil {
 			return nil, fmt.Errorf("recall query: %w", err)
 		}
@@ -6395,8 +6395,8 @@ func (s *Server) registerMethods() {
 			knowledgeCfg = &config.KnowledgeConfig{}
 		}
 
-		scopes := []string{"local", "cross-repo", "workspace"}
-		idx, err := recall.BuildIndex(root, scopes, knowledgeCfg)
+		locations := []string{"local", "cross-repo", "workspace"}
+		idx, err := recall.BuildIndex(root, locations, knowledgeCfg)
 		if err != nil {
 			return nil, fmt.Errorf("build recall index: %w", err)
 		}
@@ -6413,7 +6413,7 @@ func (s *Server) registerMethods() {
 		if query == "" {
 			return KnowledgeRelatedToIssueResult{Hits: []KnowledgeRecallHit{}}, nil
 		}
-		res, err := recall.Query(idx, query, limit*2, scopes)
+		res, err := recall.Query(idx, query, limit*2, locations)
 		if err != nil {
 			return nil, fmt.Errorf("recall query: %w", err)
 		}

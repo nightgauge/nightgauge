@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // exportWorkspace builds a small but complete bundle: entries with every
@@ -209,5 +211,40 @@ func TestKnowledgeExportOKF_ChecksCapabilityAgainstTheSourceWorkspace(t *testing
 	err := runExport(t, filepath.Join(t.TempDir(), "bundle"), "--okf", "--workdir", root)
 	if err == nil || !strings.Contains(err.Error(), "1 conformance violation") {
 		t.Errorf("err = %v, want the undefined capability reported", err)
+	}
+}
+
+// A consumer that knows only the Open Knowledge Format never sees ng.lifecycle,
+// so the exported status has to say that the entry was replaced.
+func TestKnowledgeExportOKF_SupersededReadsAsDeprecatedWithoutNG(t *testing.T) {
+	root := t.TempDir()
+	const rel = "features/1-x/decisions.md"
+	writeKB(t, root, rel,
+		"---\ntype: decisions\nstatus: deprecated\nng:\n  lifecycle: superseded\n---\n\n# D\n")
+
+	out := filepath.Join(t.TempDir(), "bundle")
+	if err := runExport(t, out, "--okf", "--workdir", root); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reader struct {
+		Status string `yaml:"status"`
+	}
+	if err := yaml.Unmarshal([]byte(frontmatterOf(string(data))), &reader); err != nil {
+		t.Fatal(err)
+	}
+	if reader.Status != "deprecated" {
+		t.Errorf("status = %q, want deprecated", reader.Status)
+	}
+
+	// Without a status the same reader would take the entry for current, so the
+	// export refuses it.
+	writeKB(t, root, rel, "---\ntype: decisions\nng:\n  lifecycle: superseded\n---\n\n# D\n")
+	err = runExport(t, filepath.Join(t.TempDir(), "bundle"), "--okf", "--workdir", root)
+	if err == nil || !strings.Contains(err.Error(), "1 conformance violation") {
+		t.Errorf("err = %v, want the missing status reported", err)
 	}
 }

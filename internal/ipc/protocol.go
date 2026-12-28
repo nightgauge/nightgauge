@@ -2087,10 +2087,12 @@ type KnowledgeRecallHit struct {
 
 // KnowledgeSearchParams is the payload for knowledge.search (#2964).
 type KnowledgeSearchParams struct {
-	Query string   `json:"query"`
-	Scope []string `json:"scope,omitempty"` // ["local","cross-repo","workspace"]
-	Tags  []string `json:"tags,omitempty"`
-	Limit int      `json:"limit,omitempty"` // defaults to 10
+	Query string `json:"query"`
+	// Locations selects where to look: "local", "cross-repo", "workspace".
+	// Empty means all of them.
+	Locations []string `json:"locations,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Limit     int      `json:"limit,omitempty"` // defaults to 10
 }
 
 // KnowledgeSearchResult is the response for knowledge.search.

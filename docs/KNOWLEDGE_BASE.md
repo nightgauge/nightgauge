@@ -275,8 +275,8 @@ Each issue gets a single subdirectory named `{issueNumber}-{slug}`:
 
 The `{slug}` is derived from the issue title using the algorithm described in
 [Naming Conventions](#naming-conventions). The number identifies the directory:
-pickup and `nightgauge knowledge scaffold` reuse the one an issue has after it is
-retitled.
+pickup, `nightgauge knowledge scaffold` and `KnowledgeService.scaffoldForIssue()`
+reuse the one an issue has after it is retitled.
 
 ---
 
@@ -668,10 +668,20 @@ inside the block or at the top level.
 
 A key with the wrong YAML type fails parsing with an error that names it. Unknown
 keys in the block are accepted. `knowledge stamp` keeps the order, the values and
-the comments inside the block; it writes an alias out as a copy of what it points
-to. The Go side reads the block through `FrontmatterBlock.NG`, or `EffectiveNG` for
-values with the defaults applied. The TypeScript schema does not declare it yet and
-passes it through as an unknown key.
+the comments inside the block; it writes an alias out as a copy of what it points to.
+
+The Go side reads the block through `FrontmatterBlock.NG`, or `EffectiveNG` for values
+with the defaults applied. In TypeScript it is `ng` on `KnowledgeEntrySchema`, and
+`effectiveNG(entry)` applies the defaults; parsing adds none, so an update never writes
+a value nobody authored. The schema rejects a value outside the first table, and
+`KnowledgeService` then reads the entry as having no metadata and refuses to update
+it. Four checks belong to `knowledge validate --conformance` alone: `lifecycle`
+against `status`, a `valid_to` before `valid_from`, an authored `recorded_*` time and
+an undefined `capability`.
+
+`internal/knowledge/testdata/ng/contract.json` lists the keys, the values and the
+expected defaults. A Go and a TypeScript test both read it, so change it together with
+both sides.
 
 ### The actor convention
 
@@ -1503,9 +1513,10 @@ section locations:
 
 ### Idempotency
 
-Scaffolding is idempotent. If the knowledge directory already exists when
-`scaffoldForIssue()` is called, the method returns the existing path without
-error and without overwriting any files.
+Scaffolding is idempotent. If the issue already has a `{issueNumber}-*` directory
+under `features/` or `epics/` when `scaffoldForIssue()` is called, the method returns
+that path, whatever the current title, without error and without overwriting any
+files. A missing `PRD.md` or `decisions.md` is added.
 
 ---
 

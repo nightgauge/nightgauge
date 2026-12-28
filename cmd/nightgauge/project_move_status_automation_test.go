@@ -165,7 +165,9 @@ automations:
 		t.Fatalf("events = %q, want the write", log)
 	}
 	if got := automationField(t, stdout); got != automationOK {
-		t.Fatalf("automation = %q, want %q; stderr:\n%s", got, automationOK, stderr)
+		// The action's own output goes only to the audit log.
+		audit, _ := os.ReadFile(logFile)
+		t.Fatalf("automation = %q, want %q; stderr:\n%s\naudit log:\n%s", got, automationOK, stderr, audit)
 	}
 	data, err := os.ReadFile(fired)
 	if err != nil {
