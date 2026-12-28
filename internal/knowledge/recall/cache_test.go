@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nightgauge/nightgauge/internal/config"
@@ -172,5 +173,46 @@ func TestCacheFileSymlinkIsReplacedNotFollowed(t *testing.T) {
 	}
 	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("cache path is not a regular file after the build: %v", err)
+	}
+}
+
+// A version 2 cache has no card fields. With unchanged mtimes it would otherwise
+// load as valid and every card would lack its title (#4506).
+func TestOldCacheVersionIsRebuiltWithCardFields(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", t.TempDir())
+	root := mkTempRoot(t)
+	writeKnowledgeDoc(t, root, "1-a", "PRD.md", "---\ntype: prd\ntitle: Kept title\ndescription: Kept text\nng:\n  memory_type: decision\n  lifecycle: current\n  classification: public\n---\n\nzebracorn\n")
+	build := func() *recall.Index {
+		t.Helper()
+		idx, err := recall.BuildIndex(root, nil, &config.KnowledgeConfig{})
+		if err != nil || len(idx.Docs) != 1 {
+			t.Fatalf("BuildIndex = %+v, %v", idx, err)
+		}
+		return idx
+	}
+	build()
+	path, err := recall.CachePath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := build().Docs[0]; got.Title != "Kept title" || got.Description != "Kept text" ||
+		got.MemoryType != "decision" || got.Lifecycle != "current" || got.Classification != "public" {
+		t.Errorf("a warm cache lost the card fields: %+v", got)
+	}
+
+	old := strings.Replace(string(data), `"version":3`, `"version":2`, 1)
+	old = strings.Replace(old, `"title":"Kept title",`, "", 1)
+	if strings.Contains(old, "Kept title") || !strings.Contains(old, `"version":2`) {
+		t.Fatalf("the fixture is not a version 2 cache: %s", old)
+	}
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := build().Docs[0].Title; got != "Kept title" {
+		t.Errorf("title = %q after reading a version 2 cache", got)
 	}
 }

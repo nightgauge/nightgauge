@@ -54,7 +54,7 @@ func knowledgeCmd() *cobra.Command {
 		Short: "Knowledge base operations",
 		Long:  "Manage the .nightgauge/knowledge/ directory: scaffold entries, prune empty files, generate the index, and scaffold workspace-level entries.",
 	}
-	cmd.AddCommand(knowledgeScaffoldCmd(), knowledgePruneCmd(), knowledgeIndexCmd(), knowledgeWorkspaceCreateCmd(), knowledgeWorkspaceInitCmd(), knowledgeGraduateCmd(), knowledgeGraduateCandidatesCmd(), knowledgeStatsCmd(), knowledgeRenderCmd(), knowledgeRenderPRSectionCmd(), knowledgeNewCmd(), knowledgeValidateCmd(), knowledgeRecordOutcomeCmd(), knowledgeStampCmd(), knowledgeObserveCmd(), knowledgeExportCmd(), knowledgeTelemetryCmd(), knowledgeMetricsCmd(), knowledgeRecallCmd(), knowledgeReindexCmd(), knowledgeTrackedCmd())
+	cmd.AddCommand(knowledgeScaffoldCmd(), knowledgePruneCmd(), knowledgeIndexCmd(), knowledgeWorkspaceCreateCmd(), knowledgeWorkspaceInitCmd(), knowledgeGraduateCmd(), knowledgeGraduateCandidatesCmd(), knowledgeStatsCmd(), knowledgeRenderCmd(), knowledgeRenderPRSectionCmd(), knowledgeNewCmd(), knowledgeValidateCmd(), knowledgeRecordOutcomeCmd(), knowledgeStampCmd(), knowledgeObserveCmd(), knowledgeGetCmd(), knowledgeExportCmd(), knowledgeTelemetryCmd(), knowledgeMetricsCmd(), knowledgeRecallCmd(), knowledgeReindexCmd(), knowledgeTrackedCmd())
 	return cmd
 }
 
@@ -64,23 +64,31 @@ func knowledgeRecallCmd() *cobra.Command {
 		outputJSON  bool
 		locations   string
 		limit       int
+		budget      int
 		updateCache bool
 	)
 
 	cmd := &cobra.Command{
 		Use:          "recall <query>",
 		Short:        "Find and rank prior decisions by semantic similarity",
-		Long:         "Search all knowledge base documents using BM25 scoring with tag and path boosting. Caches the index under the user cache directory (recall/<root-key>/; NIGHTGAUGE_CACHE_HOME overrides the root), never in the working tree.",
+		Long:         "Search all knowledge base documents using BM25 scoring with tag and path boosting. Caches the index under the user cache directory (recall/<root-key>/; NIGHTGAUGE_CACHE_HOME overrides the root), never in the working tree.\n\nWith --budget-tokens the output is a scope card and then one card per entry, best first, that together never exceed the budget. A card has no body text; read an entry with 'knowledge get <id>'.",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		Example: `  nightgauge knowledge recall "BM25 scoring" --json
   nightgauge knowledge recall "auth flow" --locations local --limit 5
+  nightgauge knowledge recall "auth flow" --budget-tokens 800
   nightgauge knowledge recall "deployment strategy" --update-cache --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			query := args[0]
 			locationList, err := parseLocationList(locations)
 			if err != nil {
 				return err
+			}
+			budgeted := cmd.Flags().Changed("budget-tokens")
+			if budgeted {
+				if err := recall.CheckBudget(budget); err != nil {
+					return err
+				}
 			}
 
 			if workdir == "" {
@@ -116,7 +124,23 @@ func knowledgeRecallCmd() *cobra.Command {
 				return fmt.Errorf("build recall index: %w", err)
 			}
 
-			result, err := recall.Query(idx, query, limit, locationList)
+			var (
+				result      recall.RecallResult
+				cards       recall.CardResult
+				resultCount int
+			)
+			if budgeted {
+				cards, err = recall.RenderCards(idx, query, recall.CardOptions{
+					BudgetTokens: budget,
+					Locations:    locationList,
+					JSON:         outputJSON,
+					ConfigFailed: loadErr != nil,
+				})
+				resultCount = cards.Matching
+			} else {
+				result, err = recall.Query(idx, query, limit, locationList)
+				resultCount = result.TotalHits
+			}
 			if err != nil {
 				return fmt.Errorf("recall query: %w", err)
 			}
@@ -125,7 +149,6 @@ func knowledgeRecallCmd() *cobra.Command {
 			result.QueryID = queryID
 
 			durationMs := time.Since(start).Milliseconds()
-			resultCount := result.TotalHits
 			querySummary := query
 			if len(querySummary) > telemetry.QuerySummaryMaxChars {
 				querySummary = querySummary[:telemetry.QuerySummaryMaxChars]
@@ -140,6 +163,12 @@ func knowledgeRecallCmd() *cobra.Command {
 				DurationMs:   durationMs,
 				Status:       "success",
 			})
+
+			// The budget covers these exact bytes, so nothing may be added to them.
+			if budgeted {
+				_, err := os.Stdout.Write(cards.Output)
+				return err
+			}
 
 			if outputJSON {
 				enc := json.NewEncoder(os.Stdout)
@@ -174,7 +203,9 @@ func knowledgeRecallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output result as JSON")
 	cmd.Flags().StringVar(&locations, "locations", strings.Join(recallLocations, ","), "Comma-separated locations: "+strings.Join(recallLocations, ", "))
 	cmd.Flags().IntVar(&limit, "limit", 10, "Maximum number of results to return")
+	cmd.Flags().IntVar(&budget, "budget-tokens", 0, fmt.Sprintf("Print cards that fit this many estimated tokens (minimum %d); not with --limit", recall.MinBudgetTokens))
 	cmd.Flags().BoolVar(&updateCache, "update-cache", false, "Force cache rebuild before querying")
+	cmd.MarkFlagsMutuallyExclusive("budget-tokens", "limit")
 
 	return cmd
 }
@@ -242,7 +273,7 @@ func knowledgeReindexCmd() *cobra.Command {
 }
 
 // recallLocations are the values recall's --locations accepts.
-var recallLocations = []string{"local", "cross-repo", "workspace"}
+var recallLocations = recall.Locations()
 
 // parseLocationList splits a --locations value, skipping empty items. An unknown
 // value is an error: it would match nothing and read as "no results".

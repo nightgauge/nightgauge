@@ -23,6 +23,18 @@ const (
 	tagBoostPerMatch = 0.5
 )
 
+// The locations recall can search; see enumerateDocs.
+const (
+	LocationLocal     = "local"
+	LocationCrossRepo = "cross-repo"
+	LocationWorkspace = "workspace"
+)
+
+// Locations returns every location, in the order they are reported.
+func Locations() []string {
+	return []string{LocationLocal, LocationCrossRepo, LocationWorkspace}
+}
+
 // Document is an indexed knowledge file.
 type Document struct {
 	ID           string         // workspace-relative path (same as Path)
@@ -44,6 +56,16 @@ type Document struct {
 	// index time would stay false forever for every entry indexed before its
 	// stale_after — and the cache is keyed on mtime.
 	StaleAfter string
+
+	// Card fields. Title and Description come from frontmatter only: the H1 is
+	// part of the body, which a card must not show. The other three carry the
+	// `ng:` values as authored, defaults applied, and are empty when the
+	// frontmatter does not parse.
+	Title          string
+	Description    string
+	MemoryType     string
+	Lifecycle      string
+	Classification string
 }
 
 // Index is the in-memory BM25 index.
@@ -68,6 +90,9 @@ type Index struct {
 	Weights config.RecallWeights
 	// Now supplies the clock expiry is evaluated against. Nil means time.Now.
 	Now func() time.Time
+
+	// scan records what enumeration could not cover, for the scope card.
+	scan scanReport
 }
 
 // weights returns the index's multipliers, substituting defaults for a
@@ -151,7 +176,7 @@ func BuildIndex(workdir string, locations []string, cfg *config.KnowledgeConfig)
 
 	// Enumerate once and hand the same list to both the cache validator and the
 	// scanner, so index membership cannot differ between the two paths.
-	refs := enumerateDocs(workdir)
+	refs, scan := enumerateDocs(workdir)
 
 	docs, err := loadFromCache(workdir, k1, b, refs)
 	if err != nil {
@@ -175,24 +200,23 @@ func BuildIndex(workdir string, locations []string, cfg *config.KnowledgeConfig)
 
 	idx := buildIndexFromDocs(workdir, docs, k1, b)
 	idx.Weights = cfg.ResolveRecallWeights()
+	idx.scan = scan
 	return idx, nil
 }
 
-// Query scores all documents against query and returns the top limit hits.
-func Query(idx *Index, query string, limit int, locations []string) (RecallResult, error) {
-	if limit <= 0 {
-		limit = 10
-	}
-	queryTerms := TokenizeQuery(query)
+// scored is one matching document with its final score.
+type scored struct {
+	doc        *Document
+	score      float64
+	multiplier float64
+}
 
-	type scored struct {
-		doc        *Document
-		score      float64
-		multiplier float64
-	}
-
+// rankDocs scores every document against queryTerms and returns the matches best
+// first, without the graduated sources whose target also matched. total counts
+// the matches before that suppression. It is the only ranking: Query and
+// RenderCards both use it.
+func rankDocs(idx *Index, queryTerms, locations []string, now time.Time) (ranked []scored, total int) {
 	weights := idx.weights()
-	now := idx.now()
 
 	var candidates []scored
 	for _, doc := range idx.Docs {
@@ -243,19 +267,33 @@ func Query(idx *Index, query string, limit int, locations []string) (RecallResul
 		pathSet[c.doc.Path] = true
 	}
 
-	var hits []RecallHit
-	rank := 1
 	for _, c := range candidates {
-		if rank > limit {
-			break
-		}
-		doc := c.doc
 		// Suppress graduated source when the graduation target is in the result set.
-		if doc.Graduated && doc.GraduateDest != "" && pathSet[doc.GraduateDest] {
+		if c.doc.Graduated && c.doc.GraduateDest != "" && pathSet[c.doc.GraduateDest] {
 			continue
 		}
+		ranked = append(ranked, c)
+	}
+	return ranked, len(candidates)
+}
+
+// Query scores all documents against query and returns the top limit hits.
+func Query(idx *Index, query string, limit int, locations []string) (RecallResult, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	queryTerms := TokenizeQuery(query)
+	now := idx.now()
+	ranked, totalHits := rankDocs(idx, queryTerms, locations, now)
+	if len(ranked) > limit {
+		ranked = ranked[:limit]
+	}
+
+	var hits []RecallHit
+	for i, c := range ranked {
+		doc := c.doc
 		hits = append(hits, RecallHit{
-			Rank:        rank,
+			Rank:        i + 1,
 			Score:       math.Round(c.score*1000) / 1000,
 			Path:        doc.Path,
 			Kind:        doc.Kind,
@@ -269,10 +307,7 @@ func Query(idx *Index, query string, limit int, locations []string) (RecallResul
 			Stale:               okf.IsExpiredStamp(doc.StaleAfter, now),
 			LifecycleMultiplier: math.Round(c.multiplier*1000) / 1000,
 		})
-		rank++
 	}
-
-	totalHits := len(candidates)
 
 	return RecallResult{
 		Query:     query,
@@ -345,11 +380,23 @@ type docRef struct {
 	issueNum int
 }
 
+// maxScanEntries bounds the entries read per sibling repository, and in total
+// across the workspace categories.
+const maxScanEntries = 200
+
+// scanReport is what enumerateDocs could not cover.
+type scanReport struct {
+	crossRepoFailed bool // the workspace config could not be read
+	crossRepoCapped bool // a sibling reached maxScanEntries
+	workspaceCapped bool // the workspace categories reached maxScanEntries
+}
+
 // enumerateDocs lists every knowledge document across all KB locations WITHOUT
 // reading or tokenising any of them. It costs directory reads only, which is
 // the part the cache was never saving.
-func enumerateDocs(workdir string) []docRef {
+func enumerateDocs(workdir string) ([]docRef, scanReport) {
 	var refs []docRef
+	var scan scanReport
 
 	// Local features/ directory.
 	featuresDir := filepath.Join(workdir, ".nightgauge", "knowledge", "features")
@@ -361,8 +408,12 @@ func enumerateDocs(workdir string) []docRef {
 	// Cross-repo knowledge via workspace config. Like the workspace-level KB
 	// below, it is found from the primary checkout.
 	shared := knowledge.SharedRoot(workdir)
-	crossEntries, _ := knowledge.ScanCrossRepoKnowledge(shared, 200)
+	crossEntries, err := knowledge.ScanCrossRepoKnowledge(shared, maxScanEntries)
+	scan.crossRepoFailed = err != nil
 	for _, entry := range crossEntries {
+		if len(entry.Entries) >= maxScanEntries {
+			scan.crossRepoCapped = true
+		}
 		absPath := filepath.Join(shared, entry.Path)
 		for _, relEntry := range entry.Entries {
 			refs = append(refs, docRef{absPath: filepath.Join(absPath, relEntry), kind: "repo-topic"})
@@ -370,15 +421,18 @@ func enumerateDocs(workdir string) []docRef {
 	}
 
 	// Workspace-level KB (product/, cross-repo/, architecture/).
-	wsEntries, _ := knowledge.ScanWorkspaceKB(shared, 200)
+	wsEntries, _ := knowledge.ScanWorkspaceKB(shared, maxScanEntries)
+	wsCount := 0
 	for _, entry := range wsEntries {
 		catDir := filepath.Join(shared, entry.Path)
+		wsCount += len(entry.Entries)
 		for _, fname := range entry.Entries {
 			refs = append(refs, docRef{absPath: filepath.Join(catDir, fname), kind: "workspace"})
 		}
 	}
+	scan.workspaceCapped = wsCount >= maxScanEntries
 
-	return refs
+	return refs, scan
 }
 
 // scanRefs reads and indexes every enumerated document. A file that cannot be
@@ -467,8 +521,15 @@ func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error
 	trustTier := okf.TrustUnverified
 	status := okf.DefaultStatus
 	staleAfter := ""
+	title, description := "", ""
+	var ng okf.NGBlock
 	fm, fmErr := knowledge.ParseFrontmatter(content)
+	if fmErr == nil {
+		ng = fm.EffectiveNG()
+	}
 	if fmErr == nil && fm != nil {
+		title = fm.Title
+		description = fm.Description
 		tags = fm.Tags
 		repos = fm.Repos
 		trustTier = fm.TrustTier()
@@ -511,6 +572,12 @@ func indexFile(workdir, absPath, kind string, issueNumber int) (*Document, error
 		TermFreq:     termFreq,
 		Graduated:    graduated,
 		GraduateDest: graduateDest,
+
+		Title:          title,
+		Description:    description,
+		MemoryType:     ng.MemoryType,
+		Lifecycle:      ng.Lifecycle,
+		Classification: ng.Classification,
 	}, nil
 }
 
@@ -519,7 +586,7 @@ func allLocations(locations []string) bool {
 	for _, s := range locations {
 		locationSet[strings.TrimSpace(s)] = true
 	}
-	return locationSet["local"] && locationSet["cross-repo"] && locationSet["workspace"]
+	return locationSet[LocationLocal] && locationSet[LocationCrossRepo] && locationSet[LocationWorkspace]
 }
 
 func filterByLocation(docs []*Document, locations []string) []*Document {
@@ -544,11 +611,11 @@ func matchesLocation(doc *Document, locations []string) bool {
 	}
 	switch doc.Kind {
 	case "issue", "observation":
-		return locationSet["local"]
+		return locationSet[LocationLocal]
 	case "repo-topic":
-		return locationSet["cross-repo"]
+		return locationSet[LocationCrossRepo]
 	case "workspace":
-		return locationSet["workspace"]
+		return locationSet[LocationWorkspace]
 	}
 	return true
 }

@@ -771,6 +771,12 @@ factors and the config keys. Every hit carries `trust_tier`, `status`, `stale`
 and `lifecycle_multiplier` in `--json`, so the ranking explains itself instead
 of being magic.
 
+**Recall can fit a token budget.** `nightgauge knowledge recall "<query>" --budget-tokens 800`
+prints short cards for the best entries and never more than the budget. A card has the
+entry's id, title, description and state, and no body text. When a card is not enough,
+`nightgauge knowledge get <id>` prints that one entry. See
+[GO_BINARY.md § Cards within a token budget](GO_BINARY.md#cards-within-a-token-budget).
+
 **Metrics report it.** `nightgauge knowledge metrics` emits
 `trust_distribution` (how much of the base anything has confirmed),
 `expired_entries` and `deprecated_entries`.

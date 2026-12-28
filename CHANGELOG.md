@@ -16,6 +16,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Knowledge recall can fit a token budget.**
+  `nightgauge knowledge recall <query> --budget-tokens N` prints a scope card and then
+  one short card per entry, best first, and never more than N estimated tokens. The
+  scope card says how many matching entries were left out. A card has no body text;
+  `nightgauge knowledge get <id>` prints one entry's body, and its sources with
+  `--sources`. Without the flag, recall prints what it did before (#4506).
 - **Agents can record what they saw without choosing their own provenance.**
   `nightgauge knowledge observe --title <text>` reads a body from standard input and
   writes one append-only entry to `.nightgauge/knowledge/observations/`. The binary
