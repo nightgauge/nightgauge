@@ -839,8 +839,8 @@ export class IpcClientGenerated extends IpcClientBase {
     return this.call<KnowledgeMetricsResult>('knowledge.metrics', { windowDays, staleDays }, callOptions);
   }
 
-  async knowledgeSearch(query: string, scope?: string[], tags?: string[], limit?: number, callOptions?: IpcCallOptions): Promise<KnowledgeSearchResult> {
-    return this.call<KnowledgeSearchResult>('knowledge.search', { query, scope, tags, limit }, callOptions);
+  async knowledgeSearch(query: string, locations?: string[], tags?: string[], limit?: number, callOptions?: IpcCallOptions): Promise<KnowledgeSearchResult> {
+    return this.call<KnowledgeSearchResult>('knowledge.search', { query, locations, tags, limit }, callOptions);
   }
 
   async knowledgeBacklinks(path: string, callOptions?: IpcCallOptions): Promise<KnowledgeBacklinksResult> {

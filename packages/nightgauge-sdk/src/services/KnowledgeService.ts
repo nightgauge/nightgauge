@@ -14,6 +14,7 @@
  * @see docs/ARCHITECTURE.md - SDK utility pattern (pure TS, no VSCode deps)
  */
 
+import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as yaml from "js-yaml";
@@ -21,6 +22,7 @@ import {
   KnowledgeEntrySchema,
   KnowledgeIndexSchema,
   RepoTopicTypeSchema,
+  Rfc3339TimeSchema,
   OKF_VERSION,
   type KnowledgeEntry,
   type KnowledgeIndex,
@@ -63,7 +65,7 @@ export interface KnowledgeConfig {
 }
 
 export interface KnowledgeReadResult {
-  /** Parsed frontmatter metadata (null when file has no frontmatter) */
+  /** Parsed frontmatter metadata (null when the file has none, or it is invalid) */
   entry: KnowledgeEntry | null;
   /** Markdown body content (everything after frontmatter block) */
   body: string;
@@ -187,6 +189,56 @@ const TYPE_FILENAME_MAP: Record<string, string> = {
   note: "note.md",
 };
 
+const FEATURES_CATEGORY = "features";
+const EPICS_CATEGORY = "epics";
+
+/** Categories with one directory per issue, in lookup order. */
+const ISSUE_CATEGORIES = [FEATURES_CATEGORY, EPICS_CATEGORY];
+
+/** Entries whose provenance and mtime decide which same-numbered directory is current. */
+const FRESHNESS_FILES = ["PRD.md", "decisions.md"] as const;
+
+/** Orders same-numbered issue directories; see KnowledgeService.resolveIssueDir. */
+interface Freshness {
+  generated: number;
+  modified: number;
+  name: string;
+}
+
+function isFresher(a: Freshness, b: Freshness): boolean {
+  if (a.generated !== b.generated) return a.generated > b.generated;
+  if (a.modified !== b.modified) return a.modified > b.modified;
+  return a.name > b.name;
+}
+
+/** Split a leading `---` block from the body; null when there is none. */
+function splitFrontmatter(content: string): { block: string; body: string } | null {
+  if (!content.startsWith("---\n") && !content.startsWith("---\r\n")) return null;
+  const endIndex = content.indexOf("\n---", 3);
+  if (endIndex === -1) return null;
+  return {
+    block: content.slice(4, endIndex),
+    body: content.slice(endIndex + 4).replace(/^\r?\n/, ""),
+  };
+}
+
+/**
+ * Read `generated.at` as epoch milliseconds; -Infinity when it is absent or not
+ * RFC 3339. Reads the raw YAML, so an entry with a value KnowledgeEntrySchema
+ * rejects, such as an unknown `ng.lifecycle`, still counts by its stamp.
+ */
+function generatedAt(content: string): number {
+  const split = splitFrontmatter(content);
+  if (split === null) return -Infinity;
+  try {
+    const parsed = yaml.load(split.block) as { generated?: { at?: unknown } } | null | undefined;
+    const at = Rfc3339TimeSchema.safeParse(parsed?.generated?.at);
+    return at.success ? Date.parse(at.data) : -Infinity;
+  } catch {
+    return -Infinity;
+  }
+}
+
 export class KnowledgeService {
   constructor(private workspaceRoot: string) {}
 
@@ -196,11 +248,13 @@ export class KnowledgeService {
    * Creates `.nightgauge/knowledge/{epics|features}/{N}-{slug}/` with
    * `PRD.md` and `decisions.md`. Operation is idempotent — re-running when the
    * directory already exists returns the path without error or overwriting.
+   * The number identifies the directory: an issue that was retitled, or that
+   * became an epic, keeps the one it has.
    *
    * @param issueNumber  - GitHub issue number
-   * @param issueTitle   - Issue title (used for slug generation)
+   * @param issueTitle   - Issue title (used for the slug of a new directory)
    * @param issueBody    - Full issue body (used for PRD template)
-   * @param isEpic       - Whether this is an epic issue (epics/ vs features/ path)
+   * @param isEpic       - Whether a new directory goes under epics/ or features/
    * @param config       - Knowledge config flags (enabled, auto_scaffold)
    */
   async scaffoldForIssue(
@@ -260,16 +314,15 @@ export class KnowledgeService {
       }
     }
 
-    const slug = this.generateSlug(issueTitle);
-    const category = isEpic ? "epics" : "features";
-    const dirName = `${issueNumber}-${slug}`;
-    const knowledgePath = path.join(
-      this.workspaceRoot,
-      ".nightgauge",
-      "knowledge",
-      category,
-      dirName
-    );
+    const knowledgePath =
+      (await this.findIssueDir(issueNumber)) ??
+      path.join(
+        this.workspaceRoot,
+        ".nightgauge",
+        "knowledge",
+        isEpic ? EPICS_CATEGORY : FEATURES_CATEGORY,
+        `${issueNumber}-${this.generateSlug(issueTitle)}`
+      );
 
     await fs.mkdir(knowledgePath, { recursive: true });
 
@@ -309,6 +362,60 @@ export class KnowledgeService {
       skipped: false,
       substantive: hasExtractableContent,
     };
+  }
+
+  /**
+   * Find the directory an issue already has, under features/ and then epics/.
+   * Mirrors findIssueDir in internal/knowledge/issue_dir.go.
+   */
+  private async findIssueDir(issueNumber: number): Promise<string | null> {
+    for (const category of ISSUE_CATEGORIES) {
+      const dir = await this.resolveIssueDir(
+        path.join(this.workspaceRoot, ".nightgauge", "knowledge", category),
+        issueNumber
+      );
+      if (dir !== null) return dir;
+    }
+    return null;
+  }
+
+  /**
+   * Return the `<number>-*` directory under categoryDir. When a retitled issue
+   * left several behind, the current one is the one with the newest
+   * `generated.at`, then the newest modification time, then the greatest name.
+   */
+  private async resolveIssueDir(categoryDir: string, issueNumber: number): Promise<string | null> {
+    let entries: Dirent[];
+    try {
+      entries = await fs.readdir(categoryDir, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+
+    const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(`${issueNumber}-`));
+    let best: Freshness | null = null;
+    for (const { name } of matches) {
+      const fresh = await this.dirFreshness(path.join(categoryDir, name), name);
+      if (best === null || isFresher(fresh, best)) best = fresh;
+    }
+    return best === null ? null : path.join(categoryDir, best.name);
+  }
+
+  /** Newest stamp and modification time across a directory's entries; missing files are skipped. */
+  private async dirFreshness(dir: string, name: string): Promise<Freshness> {
+    const fresh: Freshness = { generated: -Infinity, modified: -Infinity, name };
+    for (const file of FRESHNESS_FILES) {
+      const filePath = path.join(dir, file);
+      try {
+        fresh.modified = Math.max(fresh.modified, (await fs.stat(filePath)).mtimeMs);
+        const content = await fs.readFile(filePath, "utf-8");
+        fresh.generated = Math.max(fresh.generated, generatedAt(content));
+      } catch {
+        // Absent or unreadable: it says nothing about which directory is current.
+      }
+    }
+    return fresh;
   }
 
   /**
@@ -367,18 +474,18 @@ export class KnowledgeService {
    * @throws Error if file does not exist
    */
   async read(filePath: string): Promise<KnowledgeReadResult> {
+    return this.parseFrontmatter(await this.readContent(filePath));
+  }
+
+  private async readContent(filePath: string): Promise<string> {
     const resolvedPath = path.isAbsolute(filePath)
       ? filePath
       : path.join(this.workspaceRoot, filePath);
-
-    let content: string;
     try {
-      content = await fs.readFile(resolvedPath, "utf-8");
+      return await fs.readFile(resolvedPath, "utf-8");
     } catch {
       throw new Error(`File not found: ${resolvedPath}`);
     }
-
-    return this.parseFrontmatter(content);
   }
 
   /**
@@ -388,6 +495,8 @@ export class KnowledgeService {
    * naming the actor that produced the entry. Provenance fields other than the
    * timestamp are written only by `nightgauge knowledge stamp`.
    * If the file has no existing frontmatter, injects a new frontmatter block.
+   * Throws when it has a block that does not parse: replacing it would lose
+   * every field in it.
    *
    * @param filePath - Absolute path or path relative to workspaceRoot
    * @param content - New markdown body content
@@ -402,7 +511,11 @@ export class KnowledgeService {
       ? filePath
       : path.join(this.workspaceRoot, filePath);
 
-    const existing = await this.read(resolvedPath);
+    const current = await this.readContent(resolvedPath);
+    const existing = this.parseFrontmatter(current);
+    if (existing.entry === null && splitFrontmatter(current)?.block.trim()) {
+      throw new Error(`Invalid frontmatter, not updated: ${resolvedPath}`);
+    }
 
     const merged: Partial<KnowledgeEntry> = {
       ...(existing.entry ?? {}),
@@ -1250,21 +1363,14 @@ ${outOfScope || "<!-- TODO: What this issue explicitly will NOT do — names the
    * or null if no frontmatter is detected or parsing fails.
    */
   private parseFrontmatter(content: string): KnowledgeReadResult {
-    if (!content.startsWith("---\n") && !content.startsWith("---\r\n")) {
+    const split = splitFrontmatter(content);
+    if (split === null) {
       return { entry: null, body: content };
     }
-
-    // Find the closing --- delimiter
-    const endIndex = content.indexOf("\n---", 3);
-    if (endIndex === -1) {
-      return { entry: null, body: content };
-    }
-
-    const yamlBlock = content.slice(4, endIndex);
-    const body = content.slice(endIndex + 4).replace(/^\r?\n/, "");
+    const { block, body } = split;
 
     try {
-      const parsed = yaml.load(yamlBlock);
+      const parsed = yaml.load(block);
       if (typeof parsed !== "object" || parsed === null) {
         return { entry: null, body };
       }

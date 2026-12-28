@@ -26,6 +26,11 @@ changelog, and the release workflow refuses a tag that does not.
   a pipeline merge. `--fix` does not repair these violations. Entries without the
   block are checked as before, except that a hand-written top-level
   `recorded_from` or `recorded_to` is now a violation (#4500).
+- **The SDK reads the `ng:` memory metadata of a knowledge entry.**
+  `KnowledgeEntrySchema` declares the block, and the new `effectiveNG(entry)`
+  returns it with every default applied. A value outside the contract now fails
+  the schema, so `KnowledgeService` reads such an entry as having no
+  metadata (#1996).
 - **Nightgauge can ask which funding source to use when one runs out.** Set
   `on_plan_exhausted: ask` (with `prefer: subscription`) or `on_exhausted: ask`
   in a stored provider key's scope. When the subscription plan reaches its
@@ -89,9 +94,16 @@ changelog, and the release workflow refuses a tag that does not.
 - `nightgauge knowledge recall --scopes` is now `--locations`, with the same values
   and the same default. The old name has no alias, so a script that passes
   `--scopes` fails with an unknown flag error and must change (#4505).
+- The `knowledge.search` IPC method takes `locations` instead of `scope` to choose
+  where it searches. The old name has no alias and is ignored (#1996).
 
 ### Fixed
 
+- **The SDK no longer makes a second knowledge directory for a retitled issue.**
+  `KnowledgeService.scaffoldForIssue()` now finds an issue's directory by number under
+  `features/` or `epics/`, as the CLI does (#1996).
+- `KnowledgeService.update()` fails when a file's frontmatter is invalid. It used to
+  replace the whole block, which lost every field in it (#1996).
 - **pr-create no longer reports finished work unmet for wordings the diff cannot decide.**
   "`F` has no `X`" is not judged by whether the diff adds `X`. "Still reads `X`", and
   "`X` is unchanged" for a span with no Go definition, are not unmet because a changed line
