@@ -143,7 +143,7 @@ func TestVerifyACAgainstDiff_Issue4416GoDefinition(t *testing.T) {
 			map[string]string{use: usesNew, script: scripted + scripted}, ACTestState{}, ACUnmet, script},
 		{"branch file does not parse", one, base, map[string]string{use: usesNew + "}\n"}, ACTestState{}, ACUnmet, use},
 		{"no Go definition", "`evidence` is unchanged", base, map[string]string{use: sub(uses, "(evidence)", "(evidence + checked)")},
-			ACTestState{}, ACUnmet, use},
+			ACTestState{}, "", ""}, // a changed line may only refer to it (#4439)
 		{"keeps", "`failed` keeps `acFailureEvidenceRE`", base, map[string]string{use: usesNew}, ACTestState{}, ACUnmet, ""},
 		{"calls to it", "Calls to `acFailureEvidenceRE` are unchanged", base, map[string]string{use: usesNew}, ACTestState{}, ACUnmet, use},
 	} {

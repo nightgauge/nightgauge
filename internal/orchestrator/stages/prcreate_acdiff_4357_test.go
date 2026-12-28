@@ -142,7 +142,7 @@ func TestVerifyACAgainstDiff_Issue4357Kept(t *testing.T) {
 		{"a tool's behaviour", "The `mytool --json` format is unchanged", script4357("a\n"), script4357("b\n"), "", ""},
 		{"only in Markdown", tree, map[string]string{"docs/a.md": loose4357, "x": "a\n"}, map[string]string{"x": "b\n"}, "", ""},
 		{"beside a changed span", "`unzip -d` is unchanged and `keepMe` is unchanged", script4357("keepMe\n" + loose4357),
-			script4357("keepMe 2\n" + loose4357), ACUnmet, "keepMe"},
+			script4357("keepMe 2\n" + loose4357), "", ""}, // no Go definition (#4439)
 		{"a result is not kept text", "`tsc --noEmit` still passes", script4357("a\n"), script4357("b\n"), "", ""},
 		{"nor is a clean run", "`tsc --noEmit` stays clean", script4357("a\n"), script4357("b\n"), "", ""},
 		{"kept and an addition", keeps + " and adds `newFlag`", held, script4357("a\n" + loose4357 + "newFlag\n"), ACMet, "scripts/a.sh:3"},
@@ -215,7 +215,7 @@ func TestVerifyACAgainstDiff_Issue4357CallOutsideMarkdown(t *testing.T) {
 		return map[string]string{"docs/a.md": "`foo()` a\n", "src/a.go": src}
 	}
 	run4357(t, []case4357{
-		{"longer name", crit, base("foobar()\n"), doc, ACUnmet, "docs/a.md"},
+		{"longer name", crit, base("foobar()\n"), doc, "", ""}, // no Go definition (#4439)
 		{"real call after a longer name", crit, base("foobar()\nfoo(1)\n"), doc, ACMet, "src/a.go:2"},
 	})
 }

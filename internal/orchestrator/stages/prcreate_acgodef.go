@@ -2,11 +2,13 @@ package stages
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"os/exec"
 	"path"
 	"regexp"
 	"slices"
@@ -216,6 +218,52 @@ func acGoJudgeSymbol(name string, paths []string, diffed map[string]bool, wantKe
 			name, base[0].path, base[0].line), base[0].path
 	}
 	return "", "", ""
+}
+
+// acMayHaveGoDefinition reports whether a Go file at the base or in the diff defines
+// tok at package level, so that acGoDefinitions has something to compare (#4439). A
+// search, read or parse that fails counts as a definition, which keeps the strict
+// line check.
+func acMayHaveGoDefinition(tok string, d *ACDiff) bool {
+	name := strings.TrimSuffix(tok, "()")
+	if !token.IsIdentifier(name) {
+		return false
+	}
+	if d.BaseRev == "" || strings.HasPrefix(d.BaseRev, "-") {
+		return true
+	}
+	var grepErr bytes.Buffer
+	hits, err := acGitList(d.Workdir, &grepErr, "grep", "--no-color", "-l", "-z", "-w", "-F", "-e", name, d.BaseRev, "--", "*.go")
+	var ee *exec.ExitError
+	if grepErr.Len() > 0 || err != nil && (!errors.As(err, &ee) || ee.ExitCode() != 1) {
+		return true // exit 1 alone means no match
+	}
+	defined := func(p, src string) bool {
+		defs, _, ok := acGoNamed(name, p, src)
+		return !ok || len(defs) > 0
+	}
+	for i := range hits {
+		hits[i] = strings.TrimPrefix(hits[i], d.BaseRev+":")
+	}
+	blobs := acBlobs(d.Workdir, d.BaseRev, hits)
+	for _, p := range hits {
+		if src, ok := blobs[p]; !ok || defined(p, string(src)) {
+			return true
+		}
+	}
+	for _, p := range d.sortedPaths() {
+		if !acIsGo(p) || d.Files[p].Status == "deleted" {
+			continue
+		}
+		lines, ok := d.lines(p)
+		if !ok {
+			return true
+		}
+		if src := strings.Join(lines, "\n"); strings.Contains(src, name) && defined(p, src) {
+			return true
+		}
+	}
+	return false
 }
 
 func acIsGo(p string) bool { return strings.HasSuffix(p, ".go") }
