@@ -22,6 +22,15 @@ and this project adheres to
   limit, the status bar shows autonomous mode as running instead of in cooldown,
   and the start prompt names those repositories (#4387).
 
+### Changed
+
+- **Knowledge search and Related Decisions leave out entries that no longer hold.** They
+  no longer return entries
+  whose `ng.lifecycle` is `superseded`, `invalidated` or `tombstoned`; entries that another
+  entry names in `ng.supersedes`; entries that are not yet or no longer valid; and
+  `restricted` entries, which include those with an unknown classification or frontmatter
+  that does not parse (#4507).
+
 ### Fixed
 
 - **The doctor panel shows an error a fix reported even when its check passes.** A card said

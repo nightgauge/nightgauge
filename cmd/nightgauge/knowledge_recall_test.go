@@ -178,3 +178,62 @@ func TestKnowledgeRecall_WithoutABudgetIsUnchanged(t *testing.T) {
 		t.Errorf("json = %s\nwant %s", got, wantJSON)
 	}
 }
+
+func TestKnowledgeRecall_InvalidFilterFails(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", cache)
+	for flag, values := range map[string][]string{
+		"--as-of":              {"", "yesterday", "2026-06-01", "2026-06-01T00:00:00"},
+		"--namespace":          {"", "/a", "a/", "a//b", "../a"},
+		"--classification-max": {"", "secret", "Public"},
+	} {
+		for _, value := range values {
+			out, err := runKB(t, knowledgeRecallCmd(), "q", "--workdir", t.TempDir(), flag+"="+value)
+			if err == nil || !strings.Contains(err.Error(), flag+": ") || out != "" {
+				t.Errorf("%s=%q: %q, %v; want an error that names the flag", flag, value, out, err)
+			}
+		}
+	}
+	if left, _ := os.ReadDir(cache); len(left) != 0 {
+		t.Errorf("the index was built before the check: %v", left)
+	}
+}
+
+func TestKnowledgeRecall_FiltersWithAndWithoutABudget(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_CACHE_HOME", t.TempDir())
+	root := nonGitRoot(t)
+	entry := func(name, frontmatter string) {
+		writeKB(t, root, "features/"+name+"/PRD.md", "---\ntype: prd\n"+frontmatter+"---\n\nzebracorn\n")
+	}
+	entry("1-old", "generated:\n  by: human:t\n  at: \"2026-01-01T00:00:00Z\"\nng:\n  scope: a/b\n")
+	entry("2-new", "generated:\n  by: human:t\n  at: \"2026-03-01T00:00:00Z\"\nng:\n  scope: a/bc\n  supersedes: [features/1-old/PRD.md]\n")
+	entry("3-secret", "generated:\n  by: human:t\n  at: \"2026-03-01T00:00:00Z\"\nng:\n  classification: restricted\n")
+
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{nil, []string{"2-new"}},
+		{[]string{"--as-of", "2026-02-01T00:00:00Z"}, []string{"1-old"}},
+		{[]string{"--namespace", "a/b"}, nil},
+		{[]string{"--namespace", "a/b", "--as-of", "2026-02-01T00:00:00Z"}, []string{"1-old"}},
+		{[]string{"--classification-max", "restricted"}, []string{"2-new", "3-secret"}},
+	} {
+		for _, budget := range [][]string{nil, {"--budget-tokens", "1000"}} {
+			args := slices.Concat([]string{"zebracorn", "--workdir", root, "--json"}, tc.args, budget)
+			out, err := runKB(t, knowledgeRecallCmd(), args...)
+			if err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
+			var got []string
+			for _, name := range []string{"1-old", "2-new", "3-secret"} {
+				if strings.Contains(out, "features/"+name+"/PRD.md") {
+					got = append(got, name)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%v %v: entries = %q, want %q", tc.args, budget, got, tc.want)
+			}
+		}
+	}
+}

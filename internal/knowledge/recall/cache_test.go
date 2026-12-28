@@ -176,12 +176,12 @@ func TestCacheFileSymlinkIsReplacedNotFollowed(t *testing.T) {
 	}
 }
 
-// A version 2 cache has no card fields. With unchanged mtimes it would otherwise
-// load as valid and every card would lack its title (#4506).
-func TestOldCacheVersionIsRebuiltWithCardFields(t *testing.T) {
+// A version 3 cache has no filter fields. With unchanged mtimes it would otherwise
+// load as valid, and a filter would find nothing to act on (#4506, #4507).
+func TestOldCacheVersionIsRebuilt(t *testing.T) {
 	t.Setenv("NIGHTGAUGE_CACHE_HOME", t.TempDir())
 	root := mkTempRoot(t)
-	writeKnowledgeDoc(t, root, "1-a", "PRD.md", "---\ntype: prd\ntitle: Kept title\ndescription: Kept text\nng:\n  memory_type: decision\n  lifecycle: current\n  classification: public\n---\n\nzebracorn\n")
+	writeKnowledgeDoc(t, root, "1-a", "PRD.md", "---\ntype: prd\ntitle: Kept title\ndescription: Kept text\nng:\n  memory_type: decision\n  lifecycle: current\n  classification: public\n  scope: a/b\n---\n\nzebracorn\n")
 	build := func() *recall.Index {
 		t.Helper()
 		idx, err := recall.BuildIndex(root, nil, &config.KnowledgeConfig{})
@@ -200,19 +200,19 @@ func TestOldCacheVersionIsRebuiltWithCardFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := build().Docs[0]; got.Title != "Kept title" || got.Description != "Kept text" ||
-		got.MemoryType != "decision" || got.Lifecycle != "current" || got.Classification != "public" {
-		t.Errorf("a warm cache lost the card fields: %+v", got)
+		got.MemoryType != "decision" || got.Lifecycle != "current" || got.Classification != "public" || got.Scope != "a/b" {
+		t.Errorf("a warm cache lost fields: %+v", got)
 	}
 
-	old := strings.Replace(string(data), `"version":3`, `"version":2`, 1)
-	old = strings.Replace(old, `"title":"Kept title",`, "", 1)
-	if strings.Contains(old, "Kept title") || !strings.Contains(old, `"version":2`) {
-		t.Fatalf("the fixture is not a version 2 cache: %s", old)
+	old := strings.Replace(string(data), `"version":4`, `"version":3`, 1)
+	old = strings.Replace(old, `,"scope":"a/b"`, "", 1)
+	if strings.Contains(old, "a/b") || !strings.Contains(old, `"version":3`) {
+		t.Fatalf("the fixture is not a version 3 cache: %s", old)
 	}
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := build().Docs[0].Title; got != "Kept title" {
-		t.Errorf("title = %q after reading a version 2 cache", got)
+	if got := build().Docs[0].Scope; got != "a/b" {
+		t.Errorf("scope = %q after reading a version 3 cache", got)
 	}
 }

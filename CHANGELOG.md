@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **Knowledge recall filters by time, namespace and classification.**
+  `nightgauge knowledge recall` accepts `--as-of <RFC 3339>` for what was recorded and valid
+  at an earlier time, `--namespace <path>` for entries whose `ng.scope` is that path or below
+  it, and `--classification-max <class>`. An entry that is left out no longer affects the
+  scores or counts of the others. `--as-of` fails in a shallow clone (#4507).
 - **Knowledge recall can fit a token budget.**
   `nightgauge knowledge recall <query> --budget-tokens N` prints a scope card and then
   one short card per entry, best first, and never more than N estimated tokens. The
@@ -95,6 +100,13 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **A plain knowledge recall returns fewer entries.** It no longer returns entries whose
+  `ng.lifecycle` is `superseded`, `invalidated` or `tombstoned`; entries that another entry
+  names in `ng.supersedes`; entries whose `valid_from` is in the future or whose `valid_to`
+  has passed; and `restricted` entries, which include those with an unknown classification
+  or frontmatter that does not parse. `--classification-max restricted` returns that last
+  group, and `--as-of` can return the others, except tombstoned ones. Knowledge search and
+  Related Decisions in VS Code follow the same rules (#4507).
 - The VS Code host smoke tier now runs VS Code 1.151.1, up from 1.151.0, the
   latest stable release the weekly pin-drift check reported.
 - The Linux amd64 release CLI compiles Nightgauge's own packages without inlining,

@@ -21,8 +21,9 @@ const (
 	// existing warm cache with unchanged mtimes loads as valid and every
 	// document reads unverified/stable forever — the exact silent wrong
 	// answer lifecycle weighting exists to prevent. Version 3 added the card
-	// fields (title, description and the ng: values) for the same reason.
-	cacheVersion = 3
+	// fields (title, description and the ng: values) for the same reason, and
+	// version 4 the filter fields: without them a filter acts on empty values.
+	cacheVersion = 4
 	// cacheName is this cache's directory under the cache home (ADR-024 § 6):
 	// the index lives at <cache home>/recall/<root-key>/index.jsonl, never in
 	// the working tree.
@@ -62,6 +63,12 @@ type CacheEntry struct {
 	MemoryType     string `json:"memory_type,omitempty"`
 	Lifecycle      string `json:"lifecycle,omitempty"`
 	Classification string `json:"classification,omitempty"`
+
+	Scope       string   `json:"scope,omitempty"`
+	ValidFrom   string   `json:"valid_from,omitempty"`
+	ValidTo     string   `json:"valid_to,omitempty"`
+	Supersedes  []string `json:"supersedes,omitempty"`
+	GeneratedAt string   `json:"generated_at,omitempty"`
 }
 
 // RootKey is the <root-key> the recall cache is filed under: a stable hash of
@@ -197,6 +204,12 @@ func loadFromCache(workdir string, k1, b float64, refs []docRef) ([]*Document, e
 			MemoryType:     entry.MemoryType,
 			Lifecycle:      entry.Lifecycle,
 			Classification: entry.Classification,
+
+			Scope:       entry.Scope,
+			ValidFrom:   entry.ValidFrom,
+			ValidTo:     entry.ValidTo,
+			Supersedes:  entry.Supersedes,
+			GeneratedAt: entry.GeneratedAt,
 		})
 	}
 
@@ -294,6 +307,12 @@ func saveToCache(workdir string, docs []*Document, k1, b float64) (err error) {
 			MemoryType:     doc.MemoryType,
 			Lifecycle:      doc.Lifecycle,
 			Classification: doc.Classification,
+
+			Scope:       doc.Scope,
+			ValidFrom:   doc.ValidFrom,
+			ValidTo:     doc.ValidTo,
+			Supersedes:  doc.Supersedes,
+			GeneratedAt: doc.GeneratedAt,
 		}
 		if err := enc.Encode(entry); err != nil {
 			return fmt.Errorf("write cache entry %s: %w", doc.Path, err)
