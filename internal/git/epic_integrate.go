@@ -29,7 +29,8 @@ const (
 	// resolved by union and the result was pushed.
 	BaseMergeChangelogResolved = "changelog_resolved"
 	// BaseMergeConflict: a non-CHANGELOG path conflicted; the merge was aborted
-	// and nothing was pushed.
+	// and nothing was pushed. stages.RefreshResumedBase also reports it for a
+	// CHANGELOG.md it could not union, such as one deleted on one side (#4374).
 	BaseMergeConflict = "conflict"
 	// BaseMergeResetToBase: the branch sat on a merged PR's head, so it was
 	// reset to the base instead of merged (#4080). Only the resumed-worktree

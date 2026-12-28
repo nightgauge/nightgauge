@@ -20,6 +20,13 @@ const (
 	gitUsageExit = 129
 )
 
+// The index stages git gives the versions of a conflicted path.
+const (
+	stageAncestor = 1
+	stageBranch   = 2
+	stageBase     = 3
+)
+
 // detachedMerge is a merge of the base computed without touching the worktree
 // or its index (#4345).
 type detachedMerge struct {
@@ -28,8 +35,8 @@ type detachedMerge struct {
 	// conflicts names the conflicted paths. With a commit they are the
 	// CHANGELOGs that were resolved.
 	conflicts []string
-	// reason says why a CHANGELOG could not be resolved, why the base was
-	// refused, or that the conflict names no path.
+	// reason says why a CHANGELOG could not be resolved (such as a deletion on
+	// one side), why the base was refused, or that the conflict names no path.
 	reason string
 }
 
@@ -39,8 +46,10 @@ type detachedMerge struct {
 // so a held lock could leave the merge in progress. Here MERGE_HEAD is never
 // written and the worktree's index lock is never taken.
 //
-// Conflicts confined to CHANGELOG.md files are resolved as a union. An error
-// means the merge could not be computed, not that it conflicts.
+// Conflicts confined to CHANGELOG.md files are resolved as a union, provided
+// both sides still have the file: one deleted on one side and changed on the
+// other is stopped with a reason, as either choice would lose work (#4374). An
+// error means the merge could not be computed, not that it conflicts.
 func mergeDetached(ctx context.Context, workdir, remote, msg string) (detachedMerge, error) {
 	// Resolved once: a concurrent fetch may move remote between commands.
 	head, err := gitOutput(ctx, workdir, "rev-parse", "--verify", "HEAD^{commit}")
@@ -68,14 +77,14 @@ func mergeDetached(ctx context.Context, workdir, remote, msg string) (detachedMe
 	}
 
 	out, err := gitPlumbing(ctx, workdir, nil, nil,
-		"merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", head, base)
+		"merge-tree", "--write-tree", "-z", "--no-messages", head, base)
 	if ctx.Err() != nil {
 		return detachedMerge{}, ctx.Err()
 	}
 	if exitedWith(err, gitUsageExit) {
 		return detachedMerge{}, fmt.Errorf("compute the merge of %s (needs git 2.38 or later): %w", remote, err)
 	}
-	// On a conflict it still prints a tree, then the conflicted paths.
+	// On a conflict it still prints a tree, then the conflicted entries.
 	conflicted := exitedWith(err, mergeTreeConflictExit)
 	if err != nil && !conflicted {
 		return detachedMerge{}, fmt.Errorf("compute the merge of %s: %w", remote, err)
@@ -88,13 +97,23 @@ func mergeDetached(ctx context.Context, workdir, remote, msg string) (detachedMe
 
 	var m detachedMerge
 	if conflicted {
-		m.conflicts = fields[1:]
+		var stages map[string]conflictStages
+		if m.conflicts, stages, err = parseConflictEntries(fields[1:]); err != nil {
+			return detachedMerge{}, fmt.Errorf("compute the merge of %s: %w", remote, err)
+		}
 		if len(m.conflicts) == 0 {
 			m.reason = "git reports a conflict in no particular file, such as a directory renamed two ways"
 			return m, nil
 		}
 		for _, p := range m.conflicts {
 			if filepath.Base(p) != "CHANGELOG.md" {
+				return m, nil
+			}
+		}
+		// The merged tree holds the surviving version without markers, so its
+		// content alone would look resolved.
+		for _, p := range m.conflicts {
+			if m.reason = stages[p].missingSide(p, remote); m.reason != "" {
 				return m, nil
 			}
 		}
@@ -129,6 +148,47 @@ func mergeDetached(ctx context.Context, workdir, remote, msg string) (detachedMe
 	}
 	m.commit = strings.TrimSpace(string(commit))
 	return m, nil
+}
+
+// conflictStages records, by index stage, which versions of a conflicted path
+// git has.
+type conflictStages [stageBase + 1]bool
+
+// missingSide says which side lacks path, or "" when both have it. The common
+// ancestor is not needed: a file both sides added has two versions to union.
+func (s conflictStages) missingSide(path, remote string) string {
+	switch {
+	case s[stageBranch] && s[stageBase]:
+		return ""
+	case s[stageAncestor] && s[stageBranch]:
+		return fmt.Sprintf("%s: deleted on one side (%s) and changed on the other", path, remote)
+	case s[stageAncestor] && s[stageBase]:
+		return path + ": deleted on one side (the issue branch) and changed on the other"
+	default: // a rename conflict
+		return path + ": only one side of the merge has this file, or neither"
+	}
+}
+
+// parseConflictEntries reads merge-tree's "<mode> <object> <stage>\t<path>"
+// entries into the conflicted paths, once each in git's order, and the stages
+// of each.
+func parseConflictEntries(entries []string) ([]string, map[string]conflictStages, error) {
+	var paths []string
+	stages := map[string]conflictStages{}
+	for _, entry := range entries {
+		info, path, ok := strings.Cut(entry, "\t")
+		meta := strings.Split(info, " ")
+		if !ok || path == "" || len(meta) != 3 || len(meta[2]) != 1 || meta[2] < "1" || meta[2] > "3" {
+			return nil, nil, fmt.Errorf("unexpected merge-tree entry %q", entry)
+		}
+		s, seen := stages[path]
+		if !seen {
+			paths = append(paths, path)
+		}
+		s[meta[2][0]-'0'] = true
+		stages[path] = s
+	}
+	return paths, stages, nil
 }
 
 // replaceBlobs returns tree with the content of the given paths replaced and
