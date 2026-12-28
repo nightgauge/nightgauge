@@ -652,14 +652,23 @@ record rather than as guidance, `valid_from` and `valid_to` bound when its conte
 holds true, and `supersedes` lists the entries it replaces, the reverse of
 `superseded_by`.
 
+An entry id is the entry's slash path relative to `.nightgauge/knowledge`, for
+example `features/42-title/decisions.md`. It has no leading slash and is not an issue
+reference. The conformance check looks at neither the form of an id in `supersedes`
+nor whether a source exists.
+
+In the workspace knowledge graph each entry is a node, joined to its sources and to
+the entries it replaces. An id or a source path that does not resolve is a dangling
+edge there, and so is a path to a file git does not track. An `https://` source is
+only counted, never checked. No command builds that graph yet.
+
 `stale` and `premise-suspect` are computed states, so they are not valid values.
 Recorded times are derived too: never write `recorded_from` or `recorded_to`,
 inside the block or at the top level.
 
 A key with the wrong YAML type fails parsing with an error that names it. Unknown
-keys in the block are accepted. The form of an entry id in `supersedes` is not
-checked. `knowledge stamp` keeps the order, the values and the comments inside the
-block; it writes an alias out as a copy of what it points to.
+keys in the block are accepted. `knowledge stamp` keeps the order, the values and
+the comments inside the block; it writes an alias out as a copy of what it points to.
 
 The Go side reads the block through `FrontmatterBlock.NG`, or `EffectiveNG` for values
 with the defaults applied. In TypeScript it is `ng` on `KnowledgeEntrySchema`, and

@@ -4,10 +4,10 @@
 //
 // Contract: ADR-005 Decision 3's extractor table, and Decision 1 — the graph is
 // DERIVED. Every function here reads something that already exists (the
-// capability registry, the model registry, the ADR directory, git's own file
-// list, the dependency graph) and emits nodes and edges from it. Nothing here
-// accepts a hand-authored node list, and nothing here asks a model anything
-// (Decision 10).
+// capability registry, the model registry, the ADR directory, the knowledge
+// base, git's own file list, the dependency graph) and emits nodes and edges
+// from it. Nothing here accepts a hand-authored node list, and nothing here
+// asks a model anything (Decision 10).
 //
 // Two rules bind every extractor in this package:
 //
@@ -62,6 +62,7 @@ func All(root string, dg DepGraphSource) (*graph.Graph, []Result, error) {
 		Capabilities(root),
 		Docs(root),
 		Files(root),
+		Knowledge(root),
 		Models(root),
 	}
 	results = append(results, ADRs(root))

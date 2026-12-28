@@ -25,7 +25,7 @@ func mustNode(t *testing.T, kind NodeKind, ref string) Node {
 func TestNodeKindsAreExactlyTheADRSet(t *testing.T) {
 	want := []NodeKind{
 		"adr", "capability", "contract", "doc", "epic", "file", "issue",
-		"model", "outcome", "package", "provider", "repo", "run", "stage",
+		"knowledge", "model", "outcome", "package", "provider", "repo", "run", "stage",
 		"symbol",
 	}
 	got := NodeKinds()
@@ -41,7 +41,7 @@ func TestNodeKindsAreExactlyTheADRSet(t *testing.T) {
 
 func TestEdgeKindsAreExactlyTheADRSet(t *testing.T) {
 	want := []EdgeKind{
-		"blocks", "consumes", "discovered-in", "documents", "implements",
+		"blocks", "consumes", "derived-from", "discovered-in", "documents", "implements",
 		"owns-file", "part-of", "produces", "references", "runs-on", "serves-band",
 		"supersedes", "tests", "violates",
 	}
