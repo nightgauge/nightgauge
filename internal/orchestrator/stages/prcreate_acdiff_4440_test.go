@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// #4440: "only" after a hyphen, a kept verdict and an excluded section get no
-// verdict, and the wordings beside them keep theirs.
+// #4440: "only" after a hyphen, a quoted scope phrase, a kept verdict and an
+// excluded section get no verdict, and the wordings beside them keep theirs.
 func TestVerifyACAgainstDiff_Issue4440Undecidable(t *testing.T) {
 	const doc = "# A\n\n## Setup\n\nrun git add -A\n\n## Usage\n\nrun git add -A\n"
 	left := strings.Replace(doc, "## Usage\n\nrun git add -A", "## Usage\n\nrun git add b", 1)
@@ -31,6 +31,34 @@ func TestVerifyACAgainstDiff_Issue4440Undecidable(t *testing.T) {
 		cases = append(cases,
 			case4357{crit + ": met", crit, base, one, ACMet, "a.go"},
 			case4357{crit + ": unmet", crit, base, two, ACUnmet, "CHANGELOG.md"})
+	}
+	for _, crit := range []string{
+		"A clause that says \"only `a.go` changes\" or \"only `a.go` is modified\" still gets its verdict from `acScope`.",
+		"A table test in `internal/orchestrator/stages` covers the three criteria in the Evidence table and the two controls above (\"only `a.go` changes\", and a directory that is itself said to be unchanged).",
+		"The docs say \"only `a.go` changes\"",
+		"The docs say “only `a.go` changes”",
+		"The docs say \"no file other than `a.go` is modified\"",
+		"The docs say \"only `a.go` changes; the rest stays\"",
+		"The docs say \"only `a.go` changes, and the rest stays\"",
+		"The docs say \"the rest stays; only `a.go` changes\"",
+		"The docs say \"the rest stays, and only `a.go` changes\"",
+		"The docs say “the rest stays; only `a.go` changes”",
+	} {
+		cases = append(cases,
+			case4357{"quoted, one file: " + crit, crit, base, one, "", ""},
+			case4357{"quoted, two files: " + crit, crit, base, two, "", ""})
+	}
+	for _, crit := range []string{
+		"For the \"small\" fix only `a.go` changes",
+		"For the 5\" fix only `a.go` changes",
+		"No file other than `a.go` is modified for the \"other than\" fix",
+		"\"No file\" other than `a.go` is modified",
+		"As \"only `a.go` changes\" says, only `a.go` changes",
+		"The `log` says \"done; ok\"; only `a.go` changes",
+	} {
+		cases = append(cases,
+			case4357{"not quoted, one file: " + crit, crit, base, one, ACMet, "a.go"},
+			case4357{"not quoted, two files: " + crit, crit, base, two, ACUnmet, "CHANGELOG.md"})
 	}
 	for _, verb := range []string{"stays", "remains", "still", "_stays_"} {
 		for _, verdict := range []string{"met", "unmet", "`unmet`", "**met**", "\"unmet\""} {
@@ -139,4 +167,18 @@ func longList4440(n int) string {
 		dirs[i] = fmt.Sprintf("`d%d/`", i)
 	}
 	return strings.Join(dirs, ", ")
+}
+
+// #4440: the quotation is paired over the whole criterion, with code spans before
+// the clause left out of its offsets.
+func TestACClaimsScope_QuoteSpansClauses(t *testing.T) {
+	for crit, want := range map[string]bool{
+		"`a/long/span/name` says \"done; only `a.go` changes\" here":    false,
+		"`a/long/span/name` says \"done\"; only `a.go` changes \"now\"": true,
+	} {
+		cs := parseACClauses(crit)
+		if len(cs) != 2 || acClaimsScope(cs[1]) != want {
+			t.Errorf("%s: %d clauses, want 2 and claims scope %v", crit, len(cs), want)
+		}
+	}
 }
