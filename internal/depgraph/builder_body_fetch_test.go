@@ -3,10 +3,12 @@ package depgraph
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"sync"
@@ -151,5 +153,60 @@ func TestBuildGraphWithBoards_BodyFetchHonorsRateLimitFloor(t *testing.T) {
 	defer mu.Unlock()
 	if requests != 0 {
 		t.Fatalf("body fetch sent %d requests below the rate-limit floor, want 0", requests)
+	}
+}
+
+// TestBuildGraph_RecordsUnreadBodies: a body that was not read drops any
+// dependency it declares, so the graph names the issue (#4501). An empty body
+// that was read is not unread.
+func TestBuildGraph_RecordsUnreadBodies(t *testing.T) {
+	items := func(context.Context, RepoConfig) ([]types.BoardItem, int, error) {
+		return []types.BoardItem{
+			{Number: 30, State: "OPEN", Repo: "O/a"},
+			{Number: 20, State: "OPEN", Repo: "O/a"},
+			{Number: 10, State: "OPEN", Repo: "O/a"},
+		}, 3, nil
+	}
+	// Per issue: 10 reads as empty, 20 and 30 fail.
+	perIssue := func(_ context.Context, _, _ string, number int) (string, error) {
+		if number == 10 {
+			return "", nil
+		}
+		return "", errors.New("HTTP 502")
+	}
+	for name, tc := range map[string]struct {
+		batch issueBodiesBatchFetcher
+		want  []string
+	}{
+		"per-issue read fails": {nil, []string{"O/a#20", "O/a#30"}},
+		"bulk read fails, then the per-issue read": {
+			func(context.Context, string, string, []int) (map[int]string, error) {
+				return nil, errors.New("HTTP 502")
+			},
+			[]string{"O/a#20", "O/a#30"},
+		},
+		"number missing from the bulk answer": {
+			func(context.Context, string, string, []int) (map[int]string, error) {
+				return map[int]string{10: "", 20: "text"}, nil
+			},
+			[]string{"O/a#30"},
+		},
+		"every body read": {
+			func(context.Context, string, string, []int) (map[int]string, error) {
+				return map[int]string{10: "", 20: "", 30: ""}, nil
+			},
+			nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, err := buildGraphFromFetcherWithBatch(context.Background(), items, perIssue, tc.batch,
+				[]RepoConfig{{Owner: "O", Name: "a", Project: 1}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(g.UnreadBodies, tc.want) {
+				t.Errorf("UnreadBodies = %v, want %v", g.UnreadBodies, tc.want)
+			}
+		})
 	}
 }

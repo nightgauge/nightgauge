@@ -128,6 +128,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **`nightgauge autonomous eligibility` reports issues held by a dependency.** It called an
+  issue eligible while the scheduler was holding it for an open dependency. The issue is now
+  not eligible, and the reason names the blocking issue and where the dependency comes from:
+  a blocked-by link, the issue's own text, or its epic. The command fails when it cannot
+  read an issue's dependencies. Its help says which scheduler checks it does not
+  make. A closed issue, or one whose board item is archived, is reported as `not-on-board`.
+  A skip reason's remedy now follows `fix:` instead of `run:`, also in `queue add`.
+  `nightgauge graph build --json` lists issues whose text it could not read as
+  `unreadBodies` (#4501).
 - **A resumed run no longer brings back a deleted `CHANGELOG.md`.** When one side deleted the
   file and the other edited it, the base refresh reported the conflict as resolved and
   restored the file. The run now stops with `merge_conflict` and names the side that deleted

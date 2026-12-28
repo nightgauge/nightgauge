@@ -5286,7 +5286,7 @@ func describeEdgeSource(g *depgraph.Graph, fromKey, toKey string) string {
 			continue
 		}
 		if e.Type == "blockedBy" {
-			return "blockedBy"
+			return edgeBlockedByLink
 		}
 		if e.SourceLine != "" {
 			return fmt.Sprintf("%s from issue body line %q", e.Source, e.SourceLine)
@@ -5430,54 +5430,37 @@ func evaluateDeps(depKeys []string, g *depgraph.Graph, resolved map[string]strin
 	return depBlockResult{}
 }
 
-// resolveDepValidation resolves the validation standing (ResolveValidationByKey)
-// of every dependency in adj that is CLOSED and could be a program member: an
-// on-board node with a `program:` label, or an off-board dep resolved CLOSED.
-// Keys already seen validated come from the cache without a read.
-func (as *AutonomousScheduler) resolveDepValidation(ctx context.Context, g *depgraph.Graph, adj map[string][]string, resolved map[string]string) map[string]ValidationState {
+// resolveDepValidation is the scheduler's DependencyValidationResolver:
+// resolveValidationFn behind the validatedDeps cache, so a key already seen
+// validated costs no read.
+func (as *AutonomousScheduler) resolveDepValidation(ctx context.Context, known map[string][]string, unknown []string) map[string]ValidationState {
 	out := map[string]ValidationState{}
-	known := map[string][]string{}
-	var unknown []string
-	seen := map[string]bool{}
+	unread := make(map[string][]string, len(known))
+	var unreadUnknown []string
 	as.mu.Lock()
-	cached := as.validatedDeps
-	as.mu.Unlock()
-	for _, targets := range adj {
-		for _, t := range targets {
-			if seen[t] {
-				continue
-			}
-			seen[t] = true
-			if node, ok := g.Nodes[t]; ok {
-				if strings.EqualFold(node.State, "OPEN") || !workorder.IsProgramMember(node.Labels) {
-					continue
-				}
-				if cached[t] {
-					out[t] = ValidationState{Program: true, Validated: true}
-					continue
-				}
-				known[t] = node.Labels
-				continue
-			}
-			if !strings.EqualFold(resolved[t], "CLOSED") {
-				continue
-			}
-			if cached[t] {
-				out[t] = ValidationState{Program: true, Validated: true}
-				continue
-			}
-			unknown = append(unknown, t)
+	for k, labels := range known {
+		if as.validatedDeps[k] {
+			out[k] = ValidationState{Program: true, Validated: true}
+		} else {
+			unread[k] = labels
 		}
 	}
-	if len(known) == 0 && len(unknown) == 0 {
+	for _, k := range unknown {
+		if as.validatedDeps[k] {
+			out[k] = ValidationState{Program: true, Validated: true}
+		} else {
+			unreadUnknown = append(unreadUnknown, k)
+		}
+	}
+	as.mu.Unlock()
+	if len(unread) == 0 && len(unreadUnknown) == 0 {
 		return out
 	}
-	sort.Strings(unknown)
 	if as.resolveValidationFn == nil {
-		log.Printf("autonomous: WARNING no validation resolver wired — %d closed dependency key(s) will fail closed", len(known)+len(unknown))
+		log.Printf("autonomous: WARNING no validation resolver wired — %d closed dependency key(s) will fail closed", len(unread)+len(unreadUnknown))
 		return out
 	}
-	got := as.resolveValidationFn(ctx, known, unknown)
+	got := as.resolveValidationFn(ctx, unread, unreadUnknown)
 	as.mu.Lock()
 	for k, v := range got {
 		out[k] = v
@@ -5594,57 +5577,11 @@ func (as *AutonomousScheduler) prioritize(ctx context.Context, g *depgraph.Graph
 
 	now := time.Now()
 
-	// Adjacency: From -> []To (what does this node depend on?). Raw (i.e.
-	// NOT g.Adjacency()) so dangling dependency edges — pointing at an issue
-	// with no node in the graph, because the graph only creates nodes from
-	// project-board items — are still visible here instead of silently
-	// vanishing. g.Adjacency() drops those edges entirely, which is correct
-	// for topology (an absent node can't be topologically ordered) but was
-	// exactly how an off-board blocker went unnoticed and let a blocked issue
-	// dispatch (#306).
-	adj := rawAdjacency(g)
-
-	// Collect every dangling dep key referenced anywhere in adj — both the
-	// direct blockedBy check and the epic-cascade check below read from this
-	// same map, keyed by each edge's own From, so one scan over its values
-	// finds all of them regardless of which check will consume them — and
-	// batch-resolve their true GitHub state ONCE for this pass. This mirrors
-	// the per-repo batching discipline of refreshBlockerStates (scheduler.go):
-	// N candidates that all share one off-board blocker cost a single lookup,
-	// not N. The cache is local to this prioritize() call only — scoped to the
-	// current scan/tick, never held across cycles, since blocker state can
-	// change between scans.
-	danglingDepKeys := make(map[string]bool)
-	for _, targets := range adj {
-		for _, t := range targets {
-			if _, ok := g.Nodes[t]; !ok {
-				danglingDepKeys[t] = true
-			}
-		}
-	}
-	resolvedDepStates := map[string]string{}
-	if len(danglingDepKeys) > 0 {
-		keys := make([]string, 0, len(danglingDepKeys))
-		for k := range danglingDepKeys {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		if as.resolveDepStatesFn != nil {
-			if r := as.resolveDepStatesFn(ctx, keys); r != nil {
-				resolvedDepStates = r
-			}
-			log.Printf("autonomous: resolved %d/%d off-board dependency key(s) not on any project board: %v",
-				countConfirmedDeps(resolvedDepStates), len(keys), keys)
-		} else {
-			log.Printf("autonomous: WARNING no issue-state resolver wired — %d off-board dependency key(s) will fail closed (treated as blocked): %v",
-				len(keys), keys)
-		}
-	}
-
-	// (#2574) Resolve the post-merge validation standing of every CLOSED
-	// dependency that needs it — an on-board program member, or an off-board
-	// dep resolved CLOSED (its labels are unknown) — once for this pass.
-	depValidation := as.resolveDepValidation(ctx, g, adj, resolvedDepStates)
+	// Every dependency verdict of this pass, shared with `autonomous
+	// eligibility` (#4501). Off-board states and validation standings are
+	// resolved once here, for the direct check and the epic cascade alike.
+	deps := NewDependencyEvaluator(ctx, g, as.resolveDepStatesFn, as.resolveDepValidation,
+		as.config.DisableEpicBlockedByCascade)
 
 	// Build an allowed-repos set from as.repos. When non-empty, only nodes
 	// belonging to those repos are dispatched. Cross-repo edges are still
@@ -5659,7 +5596,6 @@ func (as *AutonomousScheduler) prioritize(ctx context.Context, g *depgraph.Graph
 	// silently drops items at multiple gates and the only debugging path is to
 	// add ad-hoc prints. See #fix-zero-candidates-blackbox.
 	rejected := map[string]int{}
-	ownSubEdgeLogged := map[string]bool{}
 	bump := func(reason string) { rejected[reason]++ }
 
 	// Per-REPO contribution accounting (#280). The aggregate breakdown above
@@ -5736,7 +5672,7 @@ func (as *AutonomousScheduler) prioritize(ctx context.Context, g *depgraph.Graph
 		// releases the operator hold its run left, so the issue runs now.
 		finding, hasFinding := as.blockedFindingFor(node.Repo, node.Number)
 		if hasFinding {
-			if blockers, closed := nativeBlockersAllClosed(g, key, resolvedDepStates); closed {
+			if blockers, closed := nativeBlockersAllClosed(g, key, deps.resolved); closed {
 				if err := as.autoClearBlockedFinding(node.Repo, node.Number, blockers, openCards); err != nil {
 					log.Printf("autonomous: %s — could not clear its blocked finding: %v", key, err)
 				} else {
@@ -5875,73 +5811,11 @@ func (as *AutonomousScheduler) prioritize(ctx context.Context, g *depgraph.Graph
 			continue
 		}
 
-		// Check if all dependencies are satisfied. An OPEN dep blocks dispatch
-		// whatever its board status (#2706); see evaluateDeps.
-		blocked := false
-		var blocker, blockerStatus, blockerEdge string
-		offBoard, unvalidated := false, false
-		if res := evaluateDeps(adj[key], g, resolvedDepStates, depValidation); res.blocked {
-			blocked = true
-			blocker = res.blocker
-			blockerStatus = res.status
-			offBoard = res.offBoard
-			unvalidated = res.unvalidated
-			blockerEdge = describeEdgeSource(g, key, res.blocker)
-		}
-		if blocked {
-			reason := "blocked-by-open-dep"
-			if unvalidated {
-				reason = "blocked-by-unvalidated-dep"
-				log.Printf("autonomous: blocked %s by dep %s (%s, edge=%s)", key, blocker, blockerStatus, blockerEdge)
-			} else if offBoard {
-				reason = "blocked-by-offboard-dep"
-				log.Printf("autonomous: blocked %s by off-board dep %s (%s, edge=%s) — this blocker is not on any project board; fix board hygiene (add it to a board, or correct/remove the blockedBy edge)",
-					key, blocker, blockerStatus, blockerEdge)
-			} else {
-				log.Printf("autonomous: blocked %s by open dep %s (status=%q, edge=%s)",
-					key, blocker, blockerStatus, blockerEdge)
-			}
-			bump(reason)
-			continue
-		}
-
-		// Epic-level cascade: if this node's parent epic has an open blockedBy,
-		// treat the sub-issue as blocked too. This prevents out-of-order
-		// execution when epics are wired with blockedBy dependencies but their
-		// sub-issues have no individual blockers. Opt-out via
-		// DisableEpicBlockedByCascade in AutonomousConfig. The epic is keyed
-		// in its own repository (Node.EpicID), never by number in the
-		// sub-issue's (#2350).
-		if epicID, isSub := node.EpicID(); !as.config.DisableEpicBlockedByCascade && isSub {
-			epicKey := g.NodeKey(epicID)
-			if epicNode, ok := g.Nodes[epicKey]; ok && strings.EqualFold(epicNode.State, "OPEN") {
-				gating, ownSubs := epicCascadeDeps(g, adj, epicKey)
-				if len(ownSubs) > 0 && !ownSubEdgeLogged[epicKey] {
-					ownSubEdgeLogged[epicKey] = true
-					log.Printf("autonomous: ignoring epic %s's edges to its own sub-issues %v in the cascade — an epic blocked by its child is a data defect, not a gate (#1937)",
-						epicKey, ownSubs)
-				}
-				if res := evaluateDeps(gating, g, resolvedDepStates, depValidation); res.blocked {
-					blocked = true
-					blocker = res.blocker
-					offBoard = res.offBoard
-					blockerEdge = describeEdgeSource(g, epicKey, res.blocker)
-					prefix := "(via epic " + epicRefFor(node, epicID) + ") "
-					if res.offBoard {
-						prefix = "(via epic " + epicRefFor(node, epicID) + ", off-board) "
-					}
-					blockerStatus = prefix + res.status
-				}
-			}
-		}
-		if blocked {
-			reason := "blocked-by-epic-dep"
-			if offBoard {
-				reason = "blocked-by-offboard-epic-dep"
-			}
-			bump(reason)
-			log.Printf("autonomous: blocked %s by epic dep %s (status=%q, edge=%s)",
-				key, blocker, blockerStatus, blockerEdge)
+		// Check that no dependency, the issue's own or its open epic's, holds
+		// it. An OPEN dep blocks dispatch whatever its board status (#2706).
+		if hold, held := deps.Hold(key); held {
+			bump(hold.Code)
+			hold.logHold(key)
 			continue
 		}
 
@@ -5979,7 +5853,7 @@ func (as *AutonomousScheduler) prioritize(ctx context.Context, g *depgraph.Graph
 	// blockedBy edges. Both read the whole graph, not just the nodes this loop
 	// reached, so their observed sets are complete and their cards retract
 	// soundly.
-	as.reconcileUnvalidatedDependencies(g, adj, resolvedDepStates, depValidation)
+	as.reconcileUnvalidatedDependencies(g, deps.adj, deps.resolved, deps.validation)
 	as.reconcileDependencyCycles(g, now)
 
 	// Dangling epic gate warning: when cascade is disabled, warn if an epic has
@@ -6005,8 +5879,8 @@ func (as *AutonomousScheduler) prioritize(ctx context.Context, g *depgraph.Graph
 				continue
 			}
 			epicKey := g.NodeKey(node.ID())
-			gating, _ := epicCascadeDeps(g, adj, epicKey)
-			hasOpenBlocker := evaluateDeps(gating, g, resolvedDepStates, depValidation).blocked
+			gating, _ := epicCascadeDeps(g, deps.adj, epicKey)
+			hasOpenBlocker := evaluateDeps(gating, g, deps.resolved, deps.validation).blocked
 			if !hasOpenBlocker {
 				continue
 			}

@@ -16,8 +16,8 @@ import (
 // `issue create` filed issues off the board, `autonomous eligibility` reported
 // only the trust gate, and `queue add` accepted anything. They now all ask
 // DispatchSkipReasons, which is built from the scheduler's own predicates and
-// skip-class names, so the CLI cannot say "eligible" for an issue the scan
-// will skip.
+// skip-class names, so the CLI cannot say "eligible" for an issue the scan's
+// board-level gates will skip.
 
 // Skip codes reported by DispatchSkipReasons. The three shared with the
 // refinement scan are its own constants, so a log line and a CLI warning name
@@ -55,8 +55,8 @@ type ReadinessTarget struct {
 	Project int
 }
 
-// SkipReason is one reason the scheduler will not dispatch an issue, with the
-// command that clears it.
+// SkipReason is one reason the scheduler will not dispatch an issue. Remedy is
+// what clears it: a command, or a short instruction that can end in one.
 type SkipReason struct {
 	Code   string `json:"code"`
 	Detail string `json:"detail"`
@@ -70,8 +70,12 @@ func (r SkipReason) String() string {
 
 // DispatchSkipReasons returns every reason the autonomous scheduler would skip
 // the issue, in the order the scan checks them. An empty result means the
-// board-level gates pass; dependency, concurrency and PR-state gates are
-// runtime conditions this function does not judge.
+// board-level gates pass. Dependencies are not judged here, because they need
+// the cross-repo graph and `issue create` and `queue add` need one board read:
+// DependencyEvaluator judges them, for the scan and for `autonomous
+// eligibility` (#4501). Concurrency, back-off, PR state and
+// the scan's own holds (a human decision, a blocked finding, the self-repo
+// guard) are runtime conditions no CLI path judges.
 func DispatchSkipReasons(in ReadinessInput, t ReadinessTarget) []SkipReason {
 	var out []SkipReason
 	issueRef := fmt.Sprintf("%d --repo %s", t.Number, t.Repo)
