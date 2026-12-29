@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/scan"
 )
 
 // knowledgePathspec matches every file inside the issue's knowledge
@@ -91,7 +92,7 @@ func (r *DeterministicPRCreateRunner) commitKnowledge(ctx context.Context, workd
 
 	findings, err := r.scanKnowledge(ctx, workdir, files)
 	switch {
-	case errors.Is(err, errGitleaksUnavailable):
+	case errors.Is(err, scan.ErrGitleaksUnavailable):
 		log.Printf("pr-create: gitleaks is not installed; committing knowledge for #%d unscanned", snap.IssueNumber)
 	case err != nil:
 		return skip("secret scan did not run: %s", truncateErr(err, 200))
@@ -254,7 +255,7 @@ func defaultScanKnowledge(ctx context.Context, workdir string, files []string) (
 	bin, err := exec.LookPath("gitleaks")
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return 0, errGitleaksUnavailable
+			return 0, scan.ErrGitleaksUnavailable
 		}
 		return 0, fmt.Errorf("find gitleaks: %w", err)
 	}
@@ -317,7 +318,7 @@ func defaultScanKnowledge(ctx context.Context, workdir string, files []string) (
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = tmp
 	out, err := cmd.CombinedOutput()
-	return gitleaksFindings(out, err)
+	return scan.GitleaksFindings(out, err)
 }
 
 // copyForScan writes what git would store for src to dst, after a newline. It

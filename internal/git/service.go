@@ -121,8 +121,15 @@ func (s *Service) gitExec(args ...string) (string, error) {
 // returns its standard output. Standard error is kept out of the result, so a
 // warning git prints cannot corrupt the parse, and is quoted in the error.
 func (s *Service) gitOutput(args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	return s.gitOutputEnv(context.Background(), nil, args...)
+}
+
+// gitOutputEnv is gitOutput with a context and with env added to the process
+// environment.
+func (s *Service) gitOutputEnv(ctx context.Context, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = s.repoPath
+	cmd.Env = append(cmd.Environ(), env...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -1049,8 +1056,16 @@ func (s *Service) AbortPipeline(featureBranch string) error {
 // verdict now commits the whole tree as a checkpoint instead, and if even that
 // fails ResetPipeline refuses to run rather than falling through to the
 // destructive path.
+//
+// Both rescue commits are scanned with gitleaks first (#4434). A finding, or a
+// scan that cannot run, refuses the reset and leaves the work staged. When
+// gitleaks is not installed the commit is made and the log says so.
 func (s *Service) ResetPipeline() error {
 	verdict, err := s.preserveUnlandedDeliverable()
+	if errors.Is(err, errCommitRefused) {
+		// The checkpoint would scan the same tree and be refused again.
+		return fmt.Errorf("refusing to hard-reset %s: %w", s.repoPath, err)
+	}
 	if err != nil {
 		log.Printf("git: ResetPipeline: could not establish what the working tree holds: %v", err)
 	}
@@ -1299,7 +1314,8 @@ func (s *Service) checkpointUncommitted() error {
 }
 
 // commitAll stages and commits everything in the working tree, then makes sure
-// the resulting commit is reachable by name.
+// the resulting commit is reachable by name. It refuses, leaving the work
+// staged and uncommitted, when the staged changes hold a secret.
 func (s *Service) commitAll(message string) error {
 	addCmd := exec.Command("git", "add", "-A")
 	addCmd.Dir = s.repoPath
@@ -1309,6 +1325,10 @@ func (s *Service) commitAll(message string) error {
 	// Never publish the ephemeral Codex steering block (issue 1675).
 	if _, err := codexprovision.SanitizeStagedAgentsMd(context.Background(), s.repoPath); err != nil {
 		return fmt.Errorf("refusing to commit generated steering: %w", err)
+	}
+	// A later push publishes this commit, so scan it before it exists (#4434).
+	if err := s.refuseStagedSecrets(context.Background()); err != nil {
+		return err
 	}
 	commitCmd := exec.Command("git", "commit", "-m", message)
 	commitCmd.Dir = s.repoPath

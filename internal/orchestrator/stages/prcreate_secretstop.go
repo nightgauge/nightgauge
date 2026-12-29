@@ -17,7 +17,6 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/scan"
 )
 
@@ -169,7 +168,7 @@ func (r *DeterministicPRCreateRunner) rescanSecurityStop(ctx context.Context, wo
 	// Re-judge scans: gitleaks over the history, then the changed files.
 	leaks, err := r.gitleaksScan(ctx, workdir, base)
 	if err != nil {
-		if errors.Is(err, errGitleaksUnavailable) {
+		if errors.Is(err, scan.ErrGitleaksUnavailable) {
 			return blocked("gitleaks is not installed; the stop cannot be re-judged")
 		}
 		return blocked(fmt.Sprintf("gitleaks rescan of %s..HEAD could not run: %s", base, truncateErr(err, 200)))
@@ -256,43 +255,11 @@ func gitAnsweredNo(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
-// errGitleaksUnavailable marks a missing gitleaks binary, so the stop detail
-// can tell "not installed" apart from "failed to run".
-var errGitleaksUnavailable = errors.New("gitleaks is not installed")
-
-// defaultGitleaksScan runs gitleaks over <base>..HEAD with the invocation and
-// output parsing of the pre-push security gate (internal/hooks/pre_push.go)
-// and returns the finding count. A non-zero exit without leak output is an
-// error: the scan did not run. hooks.GitleaksDetectArgs neutralizes the
-// repository's diff attributes and drivers, which could otherwise hide the
-// branch's added lines from gitleaks (#3828).
+// defaultGitleaksScan runs gitleaks over <base>..HEAD and returns the finding
+// count. scan.GitleaksDetectArgs neutralizes the repository's diff attributes
+// and drivers, which could otherwise hide the branch's added lines (#3828).
 func defaultGitleaksScan(ctx context.Context, workdir, base string) (int, error) {
-	bin, err := exec.LookPath("gitleaks")
-	if err != nil {
-		return 0, errGitleaksUnavailable
-	}
-	cmd := exec.CommandContext(ctx, bin, hooks.GitleaksDetectArgs(base+"..HEAD")...)
-	cmd.Dir = workdir
-	out, err := cmd.CombinedOutput()
-	return gitleaksFindings(out, err)
-}
-
-// gitleaksFindings reads the finding count from a finished gitleaks run.
-func gitleaksFindings(out []byte, err error) (int, error) {
-	if err == nil {
-		return 0, nil
-	}
-	text := string(out)
-	if strings.Contains(text, "leaks found") || strings.Contains(text, "RuleID:") {
-		n := strings.Count(text, "RuleID:")
-		if n == 0 {
-			n = 1
-		}
-		return n, nil
-	}
-	// The output is not echoed: a partial run may have printed finding lines,
-	// and this error reaches stage failure text.
-	return 0, fmt.Errorf("gitleaks exited without a leak report: %w", err)
+	return scan.RunGitleaks(ctx, workdir, base+"..HEAD", nil)
 }
 
 // defaultSecretStopHooks fills any hook a runner built without

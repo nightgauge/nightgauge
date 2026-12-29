@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/layout"
+	"github.com/nightgauge/nightgauge/internal/scan"
 )
 
 // PrePushInput holds parameters for the pre-push validation gate.
@@ -369,42 +370,15 @@ func runMergedStateValidation(ctx context.Context, runner CmdRunner, workDir, ta
 	}
 }
 
-// GitleaksDetectArgs returns the gitleaks arguments that scan the commits in
-// logRange. gitleaks reads patches through `git log -p`, which honours
-// repository-controlled attributes and config, so a branch could hide its own
-// added lines from the scan (#3828). The git-log options:
-//   - --text: a `-diff` or `binary` attribute would print "Binary files differ".
-//   - --no-textconv: a diff.<driver>.textconv command would replace the content
-//     (and run a repository-chosen command during the scan).
-//   - --no-color: color.ui/color.diff=always would wrap lines in escapes
-//     gitleaks cannot parse.
-//   - --no-ext-diff: a precaution; git log runs external diff drivers only
-//     with --ext-diff, which a future default must not turn on.
-//
-// The pre-push gate and the pr-create secret-stop rescan both use it.
-func GitleaksDetectArgs(logRange string) []string {
-	return []string{
-		"detect",
-		"--source", ".",
-		"--log-opts", "--no-color --text --no-textconv --no-ext-diff " + logRange,
-		"--no-banner",
-	}
-}
-
 // runPrePushSecurityGate performs Phase 2: secret scanning via gitleaks + grep fallback.
 func runPrePushSecurityGate(ctx context.Context, runner CmdRunner, workDir, targetBranch string, result *PrePushResult) {
 	result.ValidationPhases["security"] = "passed"
 
 	// Try gitleaks first
 	gitleaksOutput, err := runner.Run(ctx, workDir, "gitleaks",
-		GitleaksDetectArgs("origin/"+targetBranch+"..HEAD")...)
+		scan.GitleaksDetectArgs("origin/"+targetBranch+"..HEAD")...)
 	if err != nil {
-		outputStr := string(gitleaksOutput)
-		if strings.Contains(outputStr, "leaks found") || strings.Contains(outputStr, "RuleID:") {
-			findings := strings.Count(outputStr, "RuleID:")
-			if findings == 0 {
-				findings = 1
-			}
+		if findings, scanErr := scan.GitleaksFindings(gitleaksOutput, err); scanErr == nil {
 			result.CriticalFindings += findings
 			result.ValidationPhases["security"] = "failed"
 			result.Decision = "block"
@@ -417,7 +391,7 @@ func runPrePushSecurityGate(ctx context.Context, runner CmdRunner, workDir, targ
 	}
 
 	// Grep fallback: scan diff for common secret patterns
-	// Same neutralizing options as GitleaksDetectArgs (#3828).
+	// Same neutralizing options as scan.GitleaksDetectArgs (#3828).
 	diffOutput, err := runner.Run(ctx, workDir, "git", "diff", "--no-color", "--text",
 		"--no-textconv", "--no-ext-diff", "--unified=0", fmt.Sprintf("origin/%s...HEAD", targetBranch))
 	if err != nil {

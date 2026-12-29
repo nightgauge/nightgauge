@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -466,14 +465,5 @@ func TestEvaluatePrePush_BlocksInvalidBranchName(t *testing.T) {
 				t.Errorf("expected decision=block for branch %q, got %q", tt.branch, result.Decision)
 			}
 		})
-	}
-}
-
-func TestGitleaksDetectArgs(t *testing.T) {
-	got := GitleaksDetectArgs("origin/main..HEAD")
-	want := []string{"detect", "--source", ".",
-		"--log-opts", "--no-color --text --no-textconv --no-ext-diff origin/main..HEAD", "--no-banner"}
-	if !slices.Equal(got, want) {
-		t.Errorf("GitleaksDetectArgs = %q, want %q", got, want)
 	}
 }

@@ -128,6 +128,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A pipeline reset no longer commits a secret.** Before its hard reset, the reset commits
+  unlanded work, including tracked knowledge files. It now scans the staged changes with
+  gitleaks first. On a finding, or when the scan cannot run, it makes no commit and refuses
+  the reset, and the work stays in the tree. Without gitleaks installed, it commits and logs
+  that the changes were not scanned (#4434).
 - **A branch can no longer clear a secret stop by editing a config that `.gitleaks.toml`
   extends.** The `pr-create` retry refused a clean rescan only when `.gitleaks.toml` or
   `.gitleaksignore` had changed. It now also checks the files reached through a relative `path`

@@ -2994,6 +2994,22 @@ stage-exit record carries `unreclaimed_stashes` (see
 [STAGE_EXIT_DIAGNOSTIC.md](STAGE_EXIT_DIAGNOSTIC.md)), and `nightgauge doctor`
 reports them per repo with age.
 
+### Pipeline Reset Secret Scan (Issue #4434)
+
+`nightgauge git reset-pipeline` (IPC method `git.resetPipeline`) commits
+unlanded work before its hard reset. It first runs gitleaks over the staged
+changes, with the same arguments as the pre-push gate:
+
+| Scan result            | What the reset does                                       |
+| ---------------------- | --------------------------------------------------------- |
+| No finding             | Commits the work, then resets                             |
+| A finding              | Refuses; makes no commit, and the work stays staged       |
+| The scan cannot run    | Refuses in the same way                                   |
+| gitleaks not installed | Commits the work, logs that it was not scanned and resets |
+
+After a refusal, remove the secret, or add a false positive to
+`.gitleaksignore` as `<file>:<rule>:<line>`, and reset again.
+
 ### Preserved-WIP Reclamation (Issue #1105)
 
 The third leak in the same family, and the only one that had a writer and no

@@ -213,7 +213,7 @@ func TestSecretStop_GitleaksMissingKeepsStop(t *testing.T) {
 	recPath := writeStop(t, stateDir, scannerGitleaks, old)
 	before := readBytes(t, recPath)
 	prc := &fakePRClient{createdPR: &CreatedPR{Number: 9}}
-	r := stopRunner(richSnap(), prc, &fakeGit{branch: "feat/42-pr-create"}, &fakeGitleaks{err: errGitleaksUnavailable})
+	r := stopRunner(richSnap(), prc, &fakeGit{branch: "feat/42-pr-create"}, &fakeGitleaks{err: scan.ErrGitleaksUnavailable})
 	r.diffScan = func(context.Context, scan.DiffSecretsOptions) (*scan.DiffSecretsResult, error) {
 		t.Fatal("diffScan must not run when gitleaks cannot")
 		return nil, nil
@@ -369,13 +369,13 @@ func TestDefaultGitleaksScan(t *testing.T) {
 	}
 
 	fakeGitleaksBin(t, "echo 'fatal: bad revision'; exit 2")
-	if _, err := defaultGitleaksScan(ctx, wd, "main"); err == nil || errors.Is(err, errGitleaksUnavailable) {
+	if _, err := defaultGitleaksScan(ctx, wd, "main"); err == nil || errors.Is(err, scan.ErrGitleaksUnavailable) {
 		t.Errorf("failed run: err=%v, want a run error", err)
 	}
 
 	t.Setenv("PATH", t.TempDir())
-	if _, err := defaultGitleaksScan(ctx, wd, "main"); !errors.Is(err, errGitleaksUnavailable) {
-		t.Errorf("missing: err=%v, want errGitleaksUnavailable", err)
+	if _, err := defaultGitleaksScan(ctx, wd, "main"); !errors.Is(err, scan.ErrGitleaksUnavailable) {
+		t.Errorf("missing: err=%v, want scan.ErrGitleaksUnavailable", err)
 	}
 }
 
