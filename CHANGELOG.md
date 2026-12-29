@@ -134,8 +134,8 @@ changelog, and the release workflow refuses a tag that does not.
   with the same denied paths (#4552).
 - **A stage on OpenCode 2.7.0 can no longer edit its own skill files.** 2.7.0 checks a file
   outside the worktree by its absolute path, and the rules that keep the skill files, the
-  include cache and the worktree's `opencode.json` read-only named only the relative one.
-  They now name both (#4552).
+  include cache, a binary built into the worktree and the worktree's `opencode.json`
+  read-only named only the relative one. They now name both (#4552).
 - **Running this repository's gate inside a pipeline stage no longer fails the stage.** The
   gate now drops the stage's own identity, home and OpenCode variables, as it already did for
   three others. With them set, 31 Go tests and 2 extension tests failed on clean `main`, and

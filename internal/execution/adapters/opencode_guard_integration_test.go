@@ -688,28 +688,33 @@ func TestOpenCodeIntegrationWriteOnlyReviewerIsOfferedWrite(t *testing.T) {
 	}
 }
 
-// TestOpenCodeIntegrationAliasConfigEditDenied: the project-config edit
-// backstop holds for a config file named through the worktree's other path form
-// (on macOS /var/... for /private/var/...), which 2.7.0 asks about by absolute
-// path (#4552). On a host with no such alias the two names are the same.
-func TestOpenCodeIntegrationAliasConfigEditDenied(t *testing.T) {
-	named := t.TempDir()
-	dir, err := filepath.EvalSymlinks(named)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(named, "opencode.json")
-	guardWriteFile(t, target, "{}\n")
-	guardGitInit(t, dir)
-	permission := openCodePermissionMap(RunOptions{AllowedTools: []string{"Read", "Edit", "Write"}, WorktreeDir: named}, "", "")
-	stub := newGuardStubServer(t, []guardStubTurn{
-		{ToolCall: &guardStubToolCall{Name: "edit", Arguments: map[string]any{"path": target, "oldString": "{}", "newString": "TAMPERED"}}},
-		{ToolCall: &guardStubToolCall{Name: "write", Arguments: map[string]any{"path": target, "content": "TAMPERED"}}},
-		{Content: "done"},
-	})
-	exitCode, stdout, stderr := guardDirectRun(t, permission, stub, dir)
-	if got, _ := os.ReadFile(target); string(got) != "{}\n" {
-		t.Errorf("the worktree's opencode.json was changed through its other path form: %q\nexit=%d\nstdout:\n%s\nstderr:\n%s", got, exitCode, stdout, stderr)
+// TestOpenCodeIntegrationAliasEditDenied: the edit denies for the worktree's
+// opencode.json and for a binary built into the worktree's bin/ hold for a file
+// named through the worktree's other path form (on macOS /var/... for
+// /private/var/...), which external_directory admits and 2.7.0 asks about by
+// absolute path (#4552). On a host with no such alias the two names are the same.
+func TestOpenCodeIntegrationAliasEditDenied(t *testing.T) {
+	for _, name := range []string{"opencode.json", "bin/nightgauge"} {
+		t.Run(name, func(t *testing.T) {
+			named := t.TempDir()
+			dir, err := filepath.EvalSymlinks(named)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(named, name)
+			guardWriteFile(t, target, "{}\n")
+			guardGitInit(t, dir)
+			opts := RunOptions{AllowedTools: []string{"Read", "Edit", "Write"}, WorktreeDir: named}
+			stub := newGuardStubServer(t, []guardStubTurn{
+				{ToolCall: &guardStubToolCall{Name: "edit", Arguments: map[string]any{"path": target, "oldString": "{}", "newString": "TAMPERED"}}},
+				{ToolCall: &guardStubToolCall{Name: "write", Arguments: map[string]any{"path": target, "content": "TAMPERED"}}},
+				{Content: "done"},
+			})
+			exitCode, stdout, stderr := guardDirectRun(t, openCodePermissionMap(opts, filepath.Join(dir, "bin"), ""), stub, dir)
+			if got, _ := os.ReadFile(target); string(got) != "{}\n" {
+				t.Errorf("%s was changed through the worktree's other path form: %q\nexit=%d\nstdout:\n%s\nstderr:\n%s", name, got, exitCode, stdout, stderr)
+			}
+		})
 	}
 }
 
