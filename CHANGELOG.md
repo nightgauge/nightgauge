@@ -128,6 +128,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The local gate no longer times out in `internal/orchestrator/stages` on a busy
+  machine.** `scripts/ci-local.sh` ran that package's tests in one process, which could
+  reach the 20-minute `go test` limit. It now runs them as five processes in both the
+  plain and the race pass (#4528).
 - **Automatic refinement no longer adds a dependency by accident.** An example in the refined
   text, such as `Blocked by #12` in the reproduction steps, was read as a real dependency and
   the issue was deferred. A dependency that refinement adds now counts only under
