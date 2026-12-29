@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -231,16 +232,22 @@ func TestRunStageProcessGroupReapedAfterNormalExit(t *testing.T) {
 	}
 }
 
-// zombie reports whether pid is a zombie, read from Linux's /proc/<pid>/stat
-// (state is the field after the parenthesised command). It reports false
-// where /proc does not exist; there, launchd reaps an orphan at once.
+// zombie reports whether pid is a zombie, by its ps state.
 func zombie(pid int) bool {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return false
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+}
+
+// waitZombie waits for the unreaped child pid to exit.
+func waitZombie(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !zombie(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d never became a zombie", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	_, rest, ok := strings.Cut(string(raw), ") ")
-	return ok && strings.HasPrefix(rest, "Z")
 }
 
 // pipeHolderAdapter backgrounds a child that KEEPS the stage's stdout and
@@ -336,6 +343,21 @@ func TestLeadsForeignGroup(t *testing.T) {
 		t.Error("a non-leader was accepted as a group leader")
 	}
 
+	// An exited, unreaped leader whose group has no member to signal. Linux
+	// still counts the zombie as a member, so only darwin rejects it (#4529).
+	if runtime.GOOS == "darwin" {
+		empty := exec.Command("true")
+		empty.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := empty.Start(); err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		t.Cleanup(func() { _, _ = empty.Process.Wait() })
+		waitZombie(t, empty.Process.Pid)
+		if leadsForeignGroup(empty.Process) {
+			t.Error("a zombie leader with an empty group was accepted")
+		}
+	}
+
 	init, err := os.FindProcess(1)
 	if err != nil {
 		t.Fatalf("find 1: %v", err)
@@ -378,6 +400,40 @@ func TestSignalProcessTree_ReapedLeaderStillReachesSurvivors(t *testing.T) {
 	}
 	if !processGroupGone(pgid, 2*time.Second) {
 		t.Errorf("survivor %d of reaped leader %d's group was not signalled", child, pgid)
+	}
+}
+
+// TestSignalProcessTree_UnreapedExitedLeaderStillReachesSurvivors (#4529): a
+// leader that has exited but is not yet reaped still pins its group. darwin's
+// getpgid fails with ESRCH for such a zombie, which used to turn every grace,
+// timeout and cancel kill into a no-op while a survivor held the stage's pipes.
+func TestSignalProcessTree_UnreapedExitedLeaderStillReachesSurvivors(t *testing.T) {
+	leader := exec.Command("sh", "-c", "sleep 300 & exit 0")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := leader.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pgid := leader.Process.Pid
+	t.Cleanup(func() {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		_, _ = leader.Process.Wait()
+	})
+
+	waitZombie(t, pgid)
+
+	// signalProcessTree's result cannot show the bug: its per-pid fallback
+	// reports success on the zombie. This and the survivor check below do.
+	if !leadsForeignGroup(leader.Process) {
+		t.Error("an unreaped exited leader with a survivor was rejected")
+	}
+	if !signalProcessTree(leader.Process, syscall.SIGKILL) {
+		t.Error("signalProcessTree reported nothing signalled with a survivor in the group")
+	}
+	// Reap the leader, so that only a survivor can keep the group alive. The
+	// check sends signal 0 only: processGroupGone would kill the survivor itself.
+	_, _ = leader.Process.Wait()
+	if !waitGone(-pgid, 5*time.Second) {
+		t.Errorf("a survivor of unreaped leader %d's group was not signalled", pgid)
 	}
 }
 

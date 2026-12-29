@@ -2,7 +2,11 @@
 
 package procgroup
 
-import "golang.org/x/sys/unix"
+import (
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
 
 // waitLeaderExitNoReap blocks until the process pid has exited, leaving it a
 // zombie: WNOWAIT keeps it unreaped, so its pid, and the process-group id it
@@ -15,4 +19,12 @@ func waitLeaderExitNoReap(pid int) error {
 			return err
 		}
 	}
+}
+
+// killGroup SIGKILLs the group led by pid, an exited and unreaped leader. One
+// kill is enough: Linux aborts a fork whose parent has a signal pending, so no
+// child joins the group after it. Repeating it until it failed, as darwin
+// does, would never end, because kill succeeds on a group of zombies.
+func killGroup(pid int) {
+	_ = syscall.Kill(-pid, syscall.SIGKILL) // ESRCH: the group is already empty
 }

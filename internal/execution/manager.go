@@ -1538,7 +1538,9 @@ func openCodePluginHandshakeMarker(err error, ocBinary string) string {
 // direct child, and every grandchild survived, reparented to PID 1.
 //
 // The group signal is sent only while proc is unreaped and leads a group other
-// than the caller's (leadsForeignGroup, #3443). A reaped leader's pid number
+// than the caller's (leadsForeignGroup, #3443). That includes a leader that has
+// exited but is not reaped yet, whose survivors may hold the stage's pipes
+// (#4529). A reaped leader's pid number
 // can be reused under fork load, and kill(-pid) would then reach an unrelated
 // group or the caller's own. A reaped leader's surviving group members are
 // still group-signalled (orphanedForeignGroup): the kernel never hands out a
@@ -1556,7 +1558,7 @@ func signalProcessTree(proc *os.Process, sig syscall.Signal) bool {
 	// startProcess made the child a group leader, and only while it still is
 	// (#3443): once the leader is reaped its pid number can be reused under
 	// fork load, and kill(-pid) would then hit whatever group that number now
-	// leads. So group-signal only a live process that leads a group other than
+	// leads. So group-signal only an unreaped process that leads a group other than
 	// ours; otherwise signal the pid alone, a no-op once reaped. Refusing our
 	// own group is defensive: a live group ID is never reused, so no known path
 	// aliases it, and the exit-241 sender is unidentified (#3446).
@@ -1570,6 +1572,11 @@ func signalProcessTree(proc *os.Process, sig syscall.Signal) bool {
 
 // leadsForeignGroup reports whether proc is unreaped and leads a process
 // group that is not the caller's own (#3443).
+//
+// An exited, unreaped leader still counts while its group has a member to
+// signal. darwin's getpgid fails with ESRCH for such a zombie, so the group is
+// looked up by the pid itself (#4529): an unreaped child pins its pid, so a
+// group with that ID can only be the one it led.
 func leadsForeignGroup(proc *os.Process) bool {
 	// pid <= 1 would make kill(-pid) broadcast or hit init's group.
 	if proc.Pid <= 1 {
@@ -1579,6 +1586,9 @@ func leadsForeignGroup(proc *os.Process) bool {
 		return false
 	}
 	pgid, err := syscall.Getpgid(proc.Pid)
+	if errors.Is(err, syscall.ESRCH) {
+		return proc.Pid != syscall.Getpgrp() && syscall.Kill(-proc.Pid, 0) == nil
+	}
 	if err != nil || pgid != proc.Pid {
 		return false
 	}
@@ -1785,6 +1795,11 @@ var operatorInstallWatchdogObserver func(armed bool, bound time.Duration, end op
 // and more than enough to catch a fork landing within a few milliseconds of
 // the first one, without blocking a non-racing kill on a signal that will
 // never arrive.
+//
+// procgroup's killGroup closes the same race at the leader's exit, where
+// darwin's EPERM can end the loop because the leader is known to be an
+// unreaped zombie. Here the leader may still be running, and Linux reports
+// success for a group of zombies, so the fixed burst stays (#4529).
 func killProcessTreeUntilGone(proc *os.Process, window time.Duration) {
 	if proc == nil {
 		return
