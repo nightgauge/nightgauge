@@ -11,6 +11,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/attention"
 	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/layout"
+	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/providerkey"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
@@ -26,6 +27,14 @@ const producerProviderKeyChoice = "provider-key-choice"
 // providerKeyHoldMarker opens every hold's reason after the blocked-dependency
 // marker, which makes the run a deferral on both delivery paths.
 const providerKeyHoldMarker = "provider-key decision"
+
+// isProviderKeyHoldDetail reports whether a run's failure detail is a hold's
+// reason. The detail of a blocked-by deferral quotes the blockers' titles and
+// the issue's own text (#4525), so only the part in front of the first quote,
+// which that text cannot reach, is trusted to carry the marker.
+func isProviderKeyHoldDetail(detail string) bool {
+	return pmstages.ReasonHeadHas(detail, BlockedDependencyMarker+" "+providerKeyHoldMarker)
+}
 
 // DecisionStore is the store the funding card lives in: the injected one, or the
 // workspace's own, opened on first use. Every command that can hold a stage

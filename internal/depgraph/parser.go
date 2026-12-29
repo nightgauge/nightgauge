@@ -319,9 +319,9 @@ const nonGatingMarker = "⏸"
 //
 // Precedence, strongest first:
 //
-//  1. The ⏸️ marker suppresses unconditionally. An author placed it there
-//     deliberately, so it wins even on a "Blocked by" line — writing both
-//     means the marker.
+//  1. The ⏸️ marker suppresses unconditionally. An author, or
+//     ReconcileRefinedBody, placed it there deliberately, so it wins even on
+//     a "Blocked by" line — writing both means the marker.
 //  2. An explicit dependency declaration ("Blocked by …" / "Depends on …")
 //     defeats the textual tokens. Those tokens are ordinary English words that
 //     appear incidentally — "Blocked by platform #491 — needed for the

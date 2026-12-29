@@ -128,6 +128,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Automatic refinement no longer adds a dependency by accident.** An example in the refined
+  text, such as `Blocked by #12` in the reproduction steps, was read as a real dependency and
+  the issue was deferred. A dependency that refinement adds now counts only under
+  "Related Issues". Anywhere else its line is marked `⏸️` and the log names the issue, the
+  reference and the line. Dependencies of the original text are kept. An issue whose text
+  cannot be read first is not refined (#4525).
+- **The deferral card names what blocks the issue.** It lists each blocking issue and, for a
+  dependency read from the issue's text, the line it was read from. When an unresolved
+  finding blocks the issue, the card names the finding instead (#4525).
 - **`nightgauge autonomous eligibility` reports issues held by a dependency.** It called an
   issue eligible while the scheduler was holding it for an open dependency. The issue is now
   not eligible, and the reason names the blocking issue and where the dependency comes from:

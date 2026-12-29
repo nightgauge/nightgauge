@@ -165,6 +165,7 @@ import type {
 } from "./PipelineStateService";
 import { isOrdinaryBacktrack } from "./PipelineStateService";
 import { unstageKnowledge } from "../utils/knowledgeStaging";
+import { describeBlockers } from "../utils/deferralDetail";
 import { countFailedStages } from "../utils/failedStages";
 import { createDeterministicPhaseReporter } from "../utils/deterministicPhases";
 import { SUCCESS_OUTCOMES } from "../utils/telemetryEventBuilder";
@@ -625,6 +626,12 @@ export interface PipelineRunResult {
    * (#4245): the daemon's hold reason. A queued issue then goes back to pending.
    */
   fundingHold?: string;
+  /**
+   * Set with `deferred`: the `[blocked-dependency]` reason line, which names
+   * each blocker when open dependencies caused it. Shown on the deferral card
+   * (#4525).
+   */
+  deferredReason?: string;
   totalDurationMs: number;
   /** Pipeline outcome classification for cost tracking (Issue #709) */
   outcomeType?: PipelineOutcomeType;
@@ -11958,6 +11965,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
       // No failedStage / error — a deferral is not a failure.
       totalDurationMs: Date.now() - startTime,
       outcomeType: "deferred",
+      deferredReason: opts.stderrLine.trim(),
       ...(opts.fundingHold ? { fundingHold: opts.fundingHold } : {}),
     };
 
@@ -13543,11 +13551,7 @@ export class HeadlessOrchestrator implements vscode.Disposable {
           // the LLM (which would re-derive the same answer at token cost),
           // and never proceed to planning on prose alone.
           if (deterministicGenerated.blockedBy?.length) {
-            const blockerList = deterministicGenerated.blockedBy
-              .map(
-                (d) => `${d.repo ? `${d.repo}#` : "#"}${d.number}${d.title ? ` (${d.title})` : ""}`
-              )
-              .join(", ");
+            const blockerList = describeBlockers(deterministicGenerated.blockedBy);
             // A dispatched issue whose native blockedBy edges are still open
             // must DEFER — not fail (#189/#305). Nothing crashed and no tokens
             // were spent; booking this as a failure (subagent_crash) both pauses
