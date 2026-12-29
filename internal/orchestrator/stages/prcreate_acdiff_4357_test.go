@@ -17,22 +17,27 @@ const deleted4357 = "\x00deleted"
 func run4357(t *testing.T, cases []case4357) {
 	t.Helper()
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := repo3042(t, tc.base)
-			for p, body := range tc.change {
-				if body == deleted4357 {
-					gitOut(t, dir, "rm", "-q", p)
-					continue
-				}
-				writeFile(t, dir, p, body)
-			}
-			got, ok := VerifyACAgainstDiff(tc.crit, nil, collect(t, dir), ACTestState{})
-			wantStatus(t, tc.name, got, ok, tc.status)
-			if !strings.Contains(got.Evidence, tc.evidence) {
-				t.Errorf("evidence %q does not hold %q", got.Evidence, tc.evidence)
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { verify4357(t, tc) })
 	}
+}
+
+// verify4357 checks one case and returns the verdict for further checks.
+func verify4357(t *testing.T, tc case4357) ACCheck {
+	t.Helper()
+	dir := repo3042(t, tc.base)
+	for p, body := range tc.change {
+		if body == deleted4357 {
+			gitOut(t, dir, "rm", "-q", p)
+			continue
+		}
+		writeFile(t, dir, p, body)
+	}
+	got, ok := VerifyACAgainstDiff(tc.crit, nil, collect(t, dir), ACTestState{})
+	wantStatus(t, tc.name, got, ok, tc.status)
+	if !strings.Contains(got.Evidence, tc.evidence) {
+		t.Errorf("evidence %q does not hold %q", got.Evidence, tc.evidence)
+	}
+	return got
 }
 
 func script4357(body string) map[string]string { return map[string]string{"scripts/a.sh": body} }

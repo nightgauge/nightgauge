@@ -363,6 +363,16 @@ verdict stands:
   the row no longer lists, names or contains `Y`, there is no verdict while the file
   still holds `Y`, because it may be in another row. "`a.md` no longer contains `Y`"
   is still `unmet`.
+- **A replaced place**: a span after "instead of" or "rather than" is what the change
+  replaces, so the diff need not add it. A short place phrase may stand in between: a
+  preposition, alone ("instead of in `X`") or with an article and at most two plain words
+  ("instead of in the unsharded `--rest` pass"). The prepositions are a closed list: in,
+  on, at, from, by, via, through, with, under, inside, within and as. After a longer
+  phrase, or one with a conjunction, a second preposition or a verb after the article
+  ("in the parser inside `X`", "in the parser sets `X`"), the span is still required (#4539).
+- **`i/N`**: inside a longer span, `i/N` as its own word stands for any ratio, so
+  `shard i/N` is found in `shard 1/5` and `shard i/4`. A bare `i/N` and a path such as
+  `a/i/N` are literal (#4539).
 
 The merged-diff judge reports a kept verdict, an excluded section and a directory that
 is only a place as undecidable. It names a changed file under a directory said to be
@@ -529,8 +539,8 @@ Removal and kept-text criteria use the same rule (#4357):
   `unzip -d` and adds `Y`" is `unmet` when either is missing. A clause about what a command does
   ("`tsc --noEmit` stays clean") is not kept text.
 
-A span directly after "instead of" or "rather than", or after a "not" that
-contrasts it with the span before, is not required once neither the scope nor the
+A span after "instead of" or "rather than", directly or with the short place phrase
+described above (#4539), or after a "not" that contrasts it with the span before, is not required once neither the scope nor the
 rest of the diff holds it. One still held is never evidence for `met`: held literally it gives no verdict,
 held only with arguments in between it is `unmet`. A negated command-and-flag
 span in wording the removal rule does not read ("does not run `unzip -d`") is
