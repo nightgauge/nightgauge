@@ -277,6 +277,9 @@ jobs:
       # non-zero exit. The artifact upload below is the second half of that:
       # `if: always()` so the three capture files survive even a cancellation
       # the shell never gets to handle.
+      # `-timeout 20m` is the per-package hang guard, the value ci-local.sh's
+      # GO_TEST_TIMEOUT uses, in place of go test's 10m default. On a slow runner
+      # the race pass of cmd/nightgauge reached 10m while still progressing (#4529).
       # The secret-stop rescan tests drive real gitleaks against repos whose
       # attributes try to hide patch text (#3828); without the binary they
       # skip, and check-go-test-skips.py fails the job.
@@ -287,9 +290,9 @@ jobs:
         id: test
         if: ${{ !cancelled() && needs.changes.outputs.run_heavy != 'false' }}
         run: |
-          timeout 25m go test -json ./... -count=1 > go-test.json 2> go-test.err &
+          timeout 25m go test -timeout 20m -json ./... -count=1 > go-test.json 2> go-test.err &
           plain=$!
-          timeout 25m go test -race -count=1 ./... > go-test-race.log 2>&1 &
+          timeout 25m go test -timeout 20m -race -count=1 ./... > go-test-race.log 2>&1 &
           race=$!
 
           plain_rc=0
