@@ -116,10 +116,11 @@ It makes no commit when:
   PR;
 - HEAD is not the issue's branch, or the files have merge conflicts;
 - gitleaks reports a finding in any of the files, or fails to run, or the
-  branch changes `.gitleaks.toml`, a file it extends by relative path, or
-  `.gitleaksignore`. One finding holds back
-  all of them. When gitleaks is not installed, the files are committed and the
-  log says they were not scanned.
+  branch changes `.gitleaks.toml`, another `.gitleaks.<ext>` config name
+  gitleaks looks up (`.gitleaks.json`, `.gitleaks.yaml` and so on), a file that
+  `.gitleaks.toml` or `.gitleaks.json` extends by relative path, or
+  `.gitleaksignore`. One finding holds back all of them. When gitleaks is not installed, the files are
+  committed and the log says they were not scanned.
 
 The work commit leaves these files out, and so do `feature-validate`'s commit and
 `feature-dev`'s checkpoint commit. The extension's budget-stop and guard-kill
@@ -803,16 +804,19 @@ its `scanner`:
   committed on top leaves the secret in the history the push would publish.
   Rewrite the branch history to drop that commit, then retry. A recorded
   commit that no longer exists in the object database is not an ancestor;
-- `.gitleaks.toml` or `.gitleaksignore` differs from the merge base of
-  `<base_branch>` and HEAD — committed, uncommitted, untracked or gitignored,
-  any letter case (#3431) — `blocked`, record untouched: the scanner reads
-  them from the working tree, so they could silence the finding. Land that
-  change separately, then retry. The same goes for a file `.gitleaks.toml`
-  names as `path` under `[extend]`, and the file that one extends (#4407). As in
-  gitleaks, paths resolve from the repository root and the chain stops after two
-  files. One that is missing on either side or is not valid TOML counts as
-  changed. A file named by an absolute path or outside the repository is not
-  compared, but the chain continues through it;
+- `.gitleaks.toml`, another `.gitleaks.<ext>` config name gitleaks looks up, or
+  `.gitleaksignore` differs from the merge base of `<base_branch>` and HEAD —
+  committed, uncommitted, untracked or gitignored, any letter case (#3431) —
+  `blocked`, record untouched: the scanner reads them from the working tree, so
+  they could silence the finding. Land that change separately, then retry.
+  `.gitleaks.json` matters most: gitleaks uses it instead of `.gitleaks.toml`
+  when both exist (#4547). The same goes for a file that `.gitleaks.toml` or
+  `.gitleaks.json` names as `path` under `[extend]`, and the file that one
+  extends (#4407). Both chains are checked. As in gitleaks, paths resolve from
+  the repository root and the chain stops after two files. One that is missing
+  on either side or is not valid TOML counts as changed. A file named by an
+  absolute path or outside the repository is not compared, but the chain
+  continues through it;
 - otherwise gitleaks runs over `<base_branch>..HEAD` (the pre-push hook's
   invocation, with `--no-color --text --no-textconv --no-ext-diff` so diff
   attributes and drivers cannot hide lines and binary files are scanned as
