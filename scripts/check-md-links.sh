@@ -74,6 +74,11 @@ cd "$REPO_ROOT" || exit 1
 
 CONFIG="${MD_LINK_CHECK_CONFIG:-.markdown-link-check.json}"
 MLC_VERSION="3.14.2"
+# Resolve transitive dependencies as of this date. The version pin alone lets
+# them float, so a dependency published seconds earlier, with its tarball not
+# yet served, failed this gate (#4529). Move it when bumping MLC_VERSION, and
+# keep both link-check scripts on the same date.
+MLC_DEPS_BEFORE="2026-12-28"
 
 # Install the pinned checker into a throwaway prefix. This deliberately avoids
 # both a committed devDependency (keeps the lean root lockfile untouched) and
@@ -91,8 +96,8 @@ MLC="${MD_LINK_CHECK_BIN:-}"
 if [ -z "$MLC" ]; then
   TMP_PREFIX="$(mktemp -d)"
   echo "Installing markdown-link-check@${MLC_VERSION} (throwaway prefix)…"
-  if ! npm install --no-save --no-audit --no-fund --loglevel=error \
-    --prefix "$TMP_PREFIX" "markdown-link-check@${MLC_VERSION}" >/dev/null 2>&1; then
+  if ! npm install --before="$MLC_DEPS_BEFORE" --no-save --no-audit --no-fund --loglevel=error \
+    --prefix "$TMP_PREFIX" "markdown-link-check@${MLC_VERSION}" >/dev/null; then
     echo "✗ Failed to install markdown-link-check@${MLC_VERSION}" >&2
     exit 1
   fi
