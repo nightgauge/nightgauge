@@ -296,10 +296,37 @@ func (r *DeterministicPRCreateRunner) defaultSecretStopHooks() {
 }
 
 // scannerConfigPaths are the gitleaks config and ignore files the scanner
-// reads from the root of the working tree.
-var scannerConfigPaths = []string{gitleaksConfigFile, ".gitleaksignore"}
+// can read from the root of the working tree. The .gitleaks.<ext> names are
+// those gitleaks 8.30.1 looks up (#4547); check them again when
+// scripts/install-gitleaks.sh changes the version. With a regular
+// .gitleaks.toml only .gitleaks.json wins over it; the others load when
+// .gitleaks.toml is not a regular file.
+//
+// gitleaks also looks up a bare .gitleaks, left out here: it too loads only when
+// .gitleaks.toml is not a regular file, and reading that already fails closed.
+// Listing it would make a .gitleaks/ directory a permanent read error.
+var scannerConfigPaths = []string{
+	gitleaksConfigFile,
+	gitleaksJSONConfigFile,
+	".gitleaks.yaml",
+	".gitleaks.yml",
+	".gitleaks.properties",
+	".gitleaks.props",
+	".gitleaks.prop",
+	".gitleaks.hcl",
+	".gitleaks.tfvars",
+	".gitleaks.dotenv",
+	".gitleaks.env",
+	".gitleaks.ini",
+	".gitleaksignore",
+}
 
-const gitleaksConfigFile = ".gitleaks.toml"
+const (
+	gitleaksConfigFile = ".gitleaks.toml"
+	// gitleaksJSONConfigFile wins over gitleaksConfigFile when both exist.
+	// Despite its name, gitleaks parses it as TOML.
+	gitleaksJSONConfigFile = ".gitleaks.json"
+)
 
 // defaultScannerConfigChanges lists the scanner config files that differ
 // between the merge base of base and HEAD and what gitleaks will read (#3431).
@@ -367,7 +394,7 @@ func defaultScannerConfigChanges(ctx context.Context, workdir, base string) ([]s
 				continue
 			}
 			onDisk = true
-			data, err := os.ReadFile(filepath.Join(workdir, e.Name()))
+			data, err := readRegularFile(filepath.Join(workdir, e.Name()))
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", e.Name(), err)
 			}
@@ -391,24 +418,37 @@ func defaultScannerConfigChanges(ctx context.Context, workdir, base string) ([]s
 // when scripts/install-gitleaks.sh changes the version.
 const gitleaksMaxExtend = 2
 
-// addExtendedConfigChanges calls add for each file the .gitleaks.toml on disk
+// addExtendedConfigChanges runs addExtendChainChanges from .gitleaks.json and
+// from .gitleaks.toml. Both, although gitleaks prefers the first (#4547): the
+// knowledge scan shares this check and names .gitleaks.toml explicitly.
+func addExtendedConfigChanges(ctx context.Context, workdir, mb string, add func(string)) error {
+	for _, root := range []string{gitleaksJSONConfigFile, gitleaksConfigFile} {
+		if err := addExtendChainChanges(ctx, workdir, mb, root, add); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addExtendChainChanges calls add for each file the config named root on disk
 // extends, directly or through another extended file, that differs from the
 // merge base mb: such a file can silence a finding as well as the root config
 // can (#4407). A file that is missing on either side, cannot be read, is not a
-// regular file or is not valid TOML counts as changed.
+// regular file or is not valid TOML counts as changed. A missing root extends
+// nothing.
 //
 // Paths resolve the way gitleaks resolves them: against its working directory,
 // the repository root, at every level, not against the config that names them.
 // The loop bound matches gitleaks and ends a cycle. A file that is named by an
 // absolute path or lies outside the repository is not reported, but is still
 // followed.
-func addExtendedConfigChanges(ctx context.Context, workdir, mb string, add func(string)) error {
-	data, err := os.ReadFile(filepath.Join(workdir, gitleaksConfigFile))
+func addExtendChainChanges(ctx context.Context, workdir, mb, root string, add func(string)) error {
+	data, err := readRegularFile(filepath.Join(workdir, root))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", gitleaksConfigFile, err)
+		return fmt.Errorf("read %s: %w", root, err)
 	}
 	// A root config that does not parse makes gitleaks fail, which keeps the stop.
 	next, parseErr := gitleaksExtendPath(data)
@@ -446,8 +486,8 @@ func addExtendedConfigChanges(ctx context.Context, workdir, mb string, add func(
 	return nil
 }
 
-// readRegularFile reads path, refusing a device or FIFO: the path comes from
-// the branch, and reading one could block or never end.
+// readRegularFile reads path, refusing a device or FIFO: the branch chooses the
+// path or what is at it, and reading one could block or never end.
 func readRegularFile(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {

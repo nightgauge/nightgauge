@@ -207,7 +207,8 @@ func newLoadedLMStudioStub(t *testing.T, model string, loadedContext int) *httpt
 
 // withMachineOpenCodeConfig writes body as the machine-tier config file and
 // points the real loader at it, so a test reads the opencode: block the way
-// a dispatch does.
+// a dispatch does. The path is process-wide, so a caller must not be parallel:
+// a test running beside it would load body as its own machine config.
 func withMachineOpenCodeConfig(t *testing.T, body string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -223,9 +224,9 @@ func withMachineOpenCodeConfig(t *testing.T, body string) {
 // with is the limit.context its OpenCode config is built with; read from a
 // real machine-tier config file, it engages the policy. A hosted model on
 // the same machine still resolves no window here.
+//
+// Serial: swaps config's process-wide machine config path (withMachineOpenCodeConfig).
 func TestOpenCodeDispatchWindow_LocalModelEngagesSubSessions(t *testing.T) {
-	t.Parallel()
-
 	server := newLoadedLMStudioStub(t, "qwen/qwen3.8-27b", 131072)
 	withMachineOpenCodeConfig(t, fmt.Sprintf("opencode:\n  provider: lm-studio\n  base_url: %s\n  limit:\n    context: 131072\n", server.URL))
 
