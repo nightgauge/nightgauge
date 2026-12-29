@@ -477,6 +477,7 @@ func (as *AutonomousScheduler) raiseCascadePause(repo string, issue int, reason 
 // raiseBlockedByDeferral surfaces a run deferred because a blockedBy dependency
 // is still open. choose kind.
 func (as *AutonomousScheduler) raiseBlockedByDeferral(repo string, issue int, title, detail string) {
+	detail = clipBytes(detail, attentionBlockerMaxBytes)
 	owner, name := splitRepo(repo)
 	as.raiseAttention(attention.DecisionRequest{
 		IdempotencyKey: fmt.Sprintf("blocked-by-deferral:%s#%d", repo, issue),

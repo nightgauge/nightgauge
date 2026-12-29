@@ -134,6 +134,7 @@ func TestRunRefinementCycle_RotatesScanStartAcrossCycles(t *testing.T) {
 	}, nil, cfg, t.TempDir())
 	as.trustGateOverride = allWritersGate()
 	as.state.Status = "running"
+	stubIssueBody(as)
 
 	var mu sync.Mutex
 	var dispatchedRepo string

@@ -1427,6 +1427,13 @@ type AutonomousScheduler struct {
 	// recorded as a failure. Defaulted in NewAutonomousScheduler.
 	markRefinedFn func(ctx context.Context, owner, repo string, number int) error
 
+	// readIssueBodyFn and writeIssueBodyFn read and replace an issue's body
+	// around a refinement, so that it cannot add a dependency by accident
+	// (#4525). NewAutonomousScheduler sets both when it has a client; without
+	// one they are nil and the body is not checked.
+	readIssueBodyFn  func(ctx context.Context, owner, repo string, number int) (nodeID, body string, err error)
+	writeIssueBodyFn func(ctx context.Context, nodeID, body string) error
+
 	// refinementLabelCheck caches the per-repo label preflight verdict.
 	//
 	// GetRepoLabels memoises per owner/repo, but only for the lifetime of ONE
@@ -1692,6 +1699,23 @@ func NewAutonomousScheduler(
 	// missing-label failure path without a live client (#993).
 	as.markRefinedFn = func(ctx context.Context, owner, repo string, number int) error {
 		return gh.NewIssueService(as.ghClient).MarkRefined(ctx, owner, repo, number)
+	}
+	if ghClient != nil {
+		as.readIssueBodyFn = func(ctx context.Context, owner, repo string, number int) (string, string, error) {
+			issues, err := gh.NewIssueService(as.ghClient).GetIssuesByNumbersWithoutRelations(ctx, owner, repo, []int{number})
+			if err != nil {
+				return "", "", err
+			}
+			issue := issues[number]
+			if issue == nil {
+				return "", "", fmt.Errorf("issue %s/%s#%d not found", owner, repo, number)
+			}
+			return issue.NodeID, issue.Body, nil
+		}
+		as.writeIssueBodyFn = func(ctx context.Context, nodeID, body string) error {
+			_, err := gh.NewIssueService(as.ghClient).EditIssue(ctx, nodeID, body)
+			return err
+		}
 	}
 
 	// Wire the default graph builder. Tests override this field to inject a fake
@@ -7125,7 +7149,7 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			as.recordFailureLocked(repo, issue, title, now, detail, terminalFailureKind)
 			priorAttempts := as.retryBackoff[key].Attempts
 			as.scheduleRetryLocked(key, terminalFailureKind, detail, time.Now().Add(blockedDependencyBackoff))
-			if strings.Contains(detail, providerKeyHoldMarker) {
+			if isProviderKeyHoldDetail(detail) {
 				// A funding hold (#4245) uses up none of the attempts the
 				// permission-denied and overload caps count.
 				plan := as.retryBackoff[key]
@@ -7155,7 +7179,7 @@ func (as *AutonomousScheduler) completeRun(repo string, issue int, c runCompleti
 			// detail names the hold on both paths; the live check covers a
 			// completion that carries only the generic text.
 			as.dispatchAttention(func() {
-				if strings.Contains(detail, providerKeyHoldMarker) {
+				if isProviderKeyHoldDetail(detail) {
 					return
 				}
 				if held, _ := as.scheduler.ProviderKeyHeld(repo); held {
@@ -10453,7 +10477,7 @@ const maxRefinementFailures = 3
 // recordRefinementFailure moves an in-flight refinement from Running → Failed
 // and increments the consecutive-failure counter the candidate loop reads.
 //
-// Shared by refineIssue's two failure paths so they cannot drift. Before #993
+// Shared by refineIssue's failure paths so they cannot drift. Before #993
 // only the skill-invocation path recorded a failure; a MarkRefined error fell
 // through to the SUCCESS path, which appends to RefinementCompleted and — in
 // the same critical section — DELETES this counter. That delete is why adding
@@ -10520,6 +10544,55 @@ func (o refinementOrigin) sourceLabel() string {
 	return o.source
 }
 
+// refinementBodyTimeout bounds reading the issue body before a refinement, and
+// reading and correcting it afterwards.
+const refinementBodyTimeout = 30 * time.Second
+
+// reconcileRefinedDependencies compares the dependencies the refined body
+// declares with those of oldBody and writes the body back without the ones the
+// refinement added by accident (#4525); depgraph.ReconcileRefinedBody has the
+// rule. It is best-effort: failing the refinement would retry it with the
+// uncorrected body as the baseline, so a failure is only logged.
+func (as *AutonomousScheduler) reconcileRefinedDependencies(ctx context.Context, owner, repo string, number int, oldBody string) {
+	fullRepo := owner + "/" + repo
+	// The refinement may have ended because ctx did, with the body written.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refinementBodyTimeout)
+	defer cancel()
+
+	nodeID, newBody, err := as.readIssueBodyFn(ctx, owner, repo, number)
+	if err != nil {
+		log.Printf("[refinement] %s#%d: dependencies not reconciled: read refined body: %v", fullRepo, number, err)
+		return
+	}
+	if newBody == oldBody {
+		return
+	}
+	result := depgraph.ReconcileRefinedBody(oldBody, newBody, fullRepo, number, as.repoAliases)
+	if result.Body == newBody {
+		return
+	}
+	if err := as.writeIssueBodyFn(ctx, nodeID, result.Body); err != nil {
+		log.Printf("[refinement] %s#%d: dependencies not reconciled: write body: %v", fullRepo, number, err)
+		for _, ref := range result.Discarded {
+			log.Printf("[refinement] %s#%d: dependency %s#%d that refinement added still gates, from line %q",
+				fullRepo, number, ref.Repo, ref.Number, ref.SourceLine)
+		}
+		for _, ref := range result.Restored {
+			log.Printf("[refinement] %s#%d: dependency %s#%d that refinement removed no longer gates, was line %q",
+				fullRepo, number, ref.Repo, ref.Number, ref.SourceLine)
+		}
+		return
+	}
+	for _, ref := range result.Restored {
+		log.Printf("[refinement] %s#%d: restored dependency %s#%d under Related Issues, was line %q",
+			fullRepo, number, ref.Repo, ref.Number, ref.SourceLine)
+	}
+	for _, ref := range result.Discarded {
+		log.Printf("[refinement] %s#%d: discarded dependency %s#%d that refinement added, from line %q",
+			fullRepo, number, ref.Repo, ref.Number, ref.SourceLine)
+	}
+}
+
 // refineIssue runs the refinement skill for a single issue. It manages state
 // transitions, label updates, and board status. Releases the refinement
 // semaphore when done — after the refinement itself has finished, in every
@@ -10570,6 +10643,22 @@ func (as *AutonomousScheduler) refineIssue(ctx context.Context, owner, repo stri
 	as.mu.Unlock()
 	as.persistState()
 
+	// The dependencies declared now are the baseline the refined body is
+	// checked against (#4525). Without it an accidental dependency could not be
+	// told from a real one, so an unreadable body is not refined.
+	checkBody := as.readIssueBodyFn != nil && as.writeIssueBodyFn != nil
+	var oldBody string
+	if checkBody {
+		readCtx, cancel := context.WithTimeout(ctx, refinementBodyTimeout)
+		_, body, err := as.readIssueBodyFn(readCtx, owner, repo, issue.Number)
+		cancel()
+		if err != nil {
+			as.recordRefinementFailure(fullRepo, key, issue, fmt.Errorf("read body before refinement: %w", err))
+			return
+		}
+		oldBody = body
+	}
+
 	// Run the refinement. Both arms are synchronous, so the deferred semaphore
 	// release above fires when the refinement has finished, not when it was
 	// handed to someone else (#503).
@@ -10580,6 +10669,12 @@ func (as *AutonomousScheduler) refineIssue(ctx context.Context, owner, repo stri
 	} else {
 		// CLI path — invoke skill directly via execution.Manager
 		refineErr = as.refineViaCLI(ctx, owner, repo, issue.Number)
+	}
+
+	// Before looking at refineErr: a refinement can rewrite the body and then
+	// fail or time out.
+	if checkBody {
+		as.reconcileRefinedDependencies(ctx, owner, repo, issue.Number, oldBody)
 	}
 
 	issueSvc := gh.NewIssueService(as.ghClient)

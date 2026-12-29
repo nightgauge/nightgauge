@@ -129,6 +129,36 @@ describe("ContextAssembler deterministic issue-pickup — blockedBy enforcement 
     expect(fs.existsSync(contextPath())).toBe(false);
   });
 
+  it("keeps how each dependency was declared and its body line (#4525)", async () => {
+    execFileResponses.checkDeps = JSON.stringify({
+      issue_number: 233,
+      has_open_dependencies: true,
+      open_dependencies: [
+        {
+          number: 47,
+          title: "A",
+          state: "OPEN",
+          repo: "acme/platform",
+          source: "body",
+          source_line: "Blocked by platform #47",
+        },
+      ],
+      open_count: 1,
+    });
+
+    const result = await assembler.generateDeterministicContext("issue-pickup", 233);
+    expect(result.blockedBy).toEqual([
+      {
+        number: 47,
+        title: "A",
+        state: "OPEN",
+        repo: "acme/platform",
+        source: "body",
+        sourceLine: "Blocked by platform #47",
+      },
+    ]);
+  });
+
   it("fails open when the binary is unavailable — pickup proceeds with empty deps", async () => {
     binaryPath.value = null;
 

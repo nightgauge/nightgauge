@@ -218,6 +218,37 @@ func TestProducerBlockedByDeferralEmitsChoose(t *testing.T) {
 	assertSteerSet(t, r)
 }
 
+// TestProducerBlockedByDeferralNamesBlockerAndLine: the card carries the
+// blocker and the body line it was read from (#4525).
+func TestProducerBlockedByDeferralNamesBlockerAndLine(t *testing.T) {
+	t.Parallel()
+
+	as := newAttentionProducerScheduler(t)
+	const detail = `[blocked-dependency] issue #77 deferred — blocked by open dependencies: ` +
+		`octocat/acme#70 "Login" — from issue body line "1. Write Blocked by #70"`
+	as.raiseBlockedByDeferral("octocat/acme", 77, "Add login flow", detail)
+
+	reqs := openRequests(t, as)
+	if len(reqs) != 1 {
+		t.Fatalf("got %d requests, want 1", len(reqs))
+	}
+	if got := reqs[0].Context.Blocker; got != detail {
+		t.Errorf("blocker = %q, want %q", got, detail)
+	}
+	if got := reqs[0].Body; !strings.Contains(got, attention.EscapeMarkdown(detail)) {
+		t.Errorf("body %q does not carry the blocker and its line", got)
+	}
+
+	// The platform mirror drops a card whose blocker is over its limit.
+	as.raiseBlockedByDeferral("octocat/acme", 78, "t", strings.Repeat("x", 2*attentionBlockerMaxBytes))
+	for _, r := range openRequests(t, as) {
+		if len(r.Context.Blocker) > attentionBlockerMaxBytes || len(r.Body) > attentionBodyMaxBytes {
+			t.Errorf("#%d: blocker %d bytes, body %d bytes: over the mirror's limits",
+				r.Context.Issue, len(r.Context.Blocker), len(r.Body))
+		}
+	}
+}
+
 // TestProducerArchitectureApprovalEmitsApprove covers the card that replaces
 // the transient VSCode toast: before this producer, a gate whose entire purpose
 // is a human decision left no durable trace, so missing the toast meant the
