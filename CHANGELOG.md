@@ -128,6 +128,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A branch can no longer clear a secret stop by editing a config that `.gitleaks.toml`
+  extends.** The `pr-create` retry refused a clean rescan only when `.gitleaks.toml` or
+  `.gitleaksignore` had changed. It now also checks the files reached through a relative `path`
+  under `[extend]`, two levels deep as gitleaks loads them, and keeps the stop when one was
+  changed, is missing or cannot be parsed (#4407).
 - **A pull request no longer lists two kinds of met criterion as unmet.** The criterion
   check asked the diff to add a span the change replaces when a place phrase stood before
   it ("instead of in the unsharded `--rest` pass"), and it searched for `i/N` literally.

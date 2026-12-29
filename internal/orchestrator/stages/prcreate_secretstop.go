@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/scan"
 )
@@ -100,8 +102,9 @@ func defaultRemoveGateStop(workdir string, issueNumber int) error {
 //     invocation) and the diff scan over <base>...HEAD. Both clean clears the
 //     record (blocked is nil; the caller creates the PR). Any finding keeps
 //     the stop and rewrites the record at the scanned HEAD;
-//   - before either scan, a scanner config or ignore file that differs from
-//     the merge base, in history or in the working tree, keeps the stop.
+//   - before either scan, a scanner config or ignore file, or a config file
+//     the scanner config extends, that differs from the merge base, in history
+//     or in the working tree, keeps the stop.
 //
 // Every check that cannot run — the ancestry query, the scanner config
 // check, gitleaks missing or failing, the diff scan — fails closed: blocked, record untouched.
@@ -341,7 +344,8 @@ const gitleaksConfigFile = ".gitleaks.toml"
 // untracked or gitignored file is still read. Names match case-insensitively
 // because a case-insensitive filesystem opens .GitLeaks.toml as
 // .gitleaks.toml. Committed changes since the merge base count too, even
-// when the working tree has since reverted them.
+// when the working tree has since reverted them. Files the config extends are
+// held to the same comparison (addExtendedConfigChanges).
 func defaultScannerConfigChanges(ctx context.Context, workdir, base string) ([]string, error) {
 	mb, err := gitOutput(ctx, workdir, "merge-base", base, "HEAD")
 	if err != nil {
@@ -408,6 +412,117 @@ func defaultScannerConfigChanges(ctx context.Context, workdir, base string) ([]s
 			add(baseName)
 		}
 	}
+	if err := addExtendedConfigChanges(ctx, workdir, mb, add); err != nil {
+		return nil, err
+	}
 	sort.Strings(changed)
 	return changed, nil
+}
+
+// gitleaksMaxExtend is how many extended configs gitleaks loads after the root
+// one: maxExtendDepth in config/config.go of gitleaks 8.30.1. Check it again
+// when scripts/install-gitleaks.sh changes the version.
+const gitleaksMaxExtend = 2
+
+// addExtendedConfigChanges calls add for each file the .gitleaks.toml on disk
+// extends, directly or through another extended file, that differs from the
+// merge base mb: such a file can silence a finding as well as the root config
+// can (#4407). A file that is missing on either side, cannot be read, is not a
+// regular file or is not valid TOML counts as changed.
+//
+// Paths resolve the way gitleaks resolves them: against its working directory,
+// the repository root, at every level, not against the config that names them.
+// The loop bound matches gitleaks and ends a cycle. A file that is named by an
+// absolute path or lies outside the repository is not reported, but is still
+// followed.
+func addExtendedConfigChanges(ctx context.Context, workdir, mb string, add func(string)) error {
+	data, err := os.ReadFile(filepath.Join(workdir, gitleaksConfigFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", gitleaksConfigFile, err)
+	}
+	// A root config that does not parse makes gitleaks fail, which keeps the stop.
+	next, parseErr := gitleaksExtendPath(data)
+	for i := 0; i < gitleaksMaxExtend && parseErr == nil && next != ""; i++ {
+		file, rel, inRepo := next, "", false
+		if !filepath.IsAbs(next) {
+			// Relative to workdir after joining, so a path that leaves the
+			// repository and comes back is still compared.
+			file = filepath.Join(workdir, next)
+			if rel, err = filepath.Rel(workdir, file); err != nil {
+				return fmt.Errorf("resolve %s: %w", next, err)
+			}
+			inRepo = filepath.IsLocal(rel)
+			rel = filepath.ToSlash(rel)
+		}
+		data, readErr := readRegularFile(file)
+		if readErr == nil {
+			next, parseErr = gitleaksExtendPath(data)
+		}
+		if inRepo {
+			same := false
+			if readErr == nil && parseErr == nil {
+				if same, err = matchesMergeBase(ctx, workdir, mb, rel, data); err != nil {
+					return err
+				}
+			}
+			if !same {
+				add(rel)
+			}
+		}
+		if readErr != nil {
+			return nil
+		}
+	}
+	return nil
+}
+
+// readRegularFile reads path, refusing a device or FIFO: the path comes from
+// the branch, and reading one could block or never end.
+func readRegularFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.ReadFile(path)
+}
+
+// matchesMergeBase reports whether data equals the blob at rel in mb and no
+// commit since mb changed that file. A blob git cannot read is a mismatch.
+func matchesMergeBase(ctx context.Context, workdir, mb, rel string, data []byte) (bool, error) {
+	// Not gitOutput: it trims.
+	cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", mb+":"+rel)
+	cmd.Dir = workdir
+	blob, err := cmd.Output()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil || !bytes.Equal(blob, data) {
+		return false, nil
+	}
+	committed, err := gitOutput(ctx, workdir, "diff", "--name-only", mb+"...HEAD", "--", ":(top,literal)"+rel)
+	if err != nil {
+		return false, fmt.Errorf("git diff %s...HEAD: %w", mb, err)
+	}
+	return committed == "", nil
+}
+
+// gitleaksExtendPath returns the path under [extend] in a gitleaks config, or
+// "" when it sets none. It uses the TOML parser gitleaks uses, not a regexp,
+// because TOML can spell the key several ways.
+func gitleaksExtendPath(data []byte) (string, error) {
+	var cfg struct {
+		Extend struct {
+			Path string
+		}
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return "", err
+	}
+	return cfg.Extend.Path, nil
 }

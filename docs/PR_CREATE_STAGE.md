@@ -805,7 +805,12 @@ its `scanner`:
   `<base_branch>` and HEAD — committed, uncommitted, untracked or gitignored,
   any letter case (#3431) — `blocked`, record untouched: the scanner reads
   them from the working tree, so they could silence the finding. Land that
-  change separately, then retry;
+  change separately, then retry. The same goes for a file `.gitleaks.toml`
+  names as `path` under `[extend]`, and the file that one extends (#4407). As in
+  gitleaks, paths resolve from the repository root and the chain stops after two
+  files. One that is missing on either side or is not valid TOML counts as
+  changed. A file named by an absolute path or outside the repository is not
+  compared, but the chain continues through it;
 - otherwise gitleaks runs over `<base_branch>..HEAD` (the pre-push hook's
   invocation, with `--no-color --text --no-textconv --no-ext-diff` so diff
   attributes and drivers cannot hide lines and binary files are scanned as

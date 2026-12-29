@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -791,6 +792,190 @@ func TestDefaultScannerConfigChanges_UnchangedConfigIsEmpty(t *testing.T) {
 			t.Fatalf("got %v, want no scanner config changes", got)
 		}
 	}
+}
+
+// extendRepo is a rewritten-secret repo whose base commits files (name to
+// content), which the feature branch has merged but not changed.
+func extendRepo(t *testing.T, files map[string]string) (repo, stateDir, oldSHA string) {
+	t.Helper()
+	repo, stateDir, oldSHA = rewrittenRepo(t, "plain text\n")
+	gittest.Run(t, repo, "checkout", "-q", "main")
+	for name, content := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeRepoFile(t, repo, name, content)
+		gittest.Run(t, repo, "add", name)
+	}
+	gittest.Run(t, repo, "commit", "-q", "-m", "base scanner config")
+	gittest.Run(t, repo, "checkout", "-q", "feat/42-pr-create")
+	gittest.Run(t, repo, "merge", "-q", "--no-edit", "main")
+	return repo, stateDir, oldSHA
+}
+
+func extendTOML(path string) string { return "[extend]\npath = \"" + path + "\"\n" }
+
+// Files the config extends are followed as gitleaks follows them, and any that
+// differs from the merge base is reported (#4407).
+func TestDefaultScannerConfigChanges_ExtendedConfigs(t *testing.T) {
+	const plain, edited = "title = 'base'\n", "title = 'branch'\n"
+	one := map[string]string{".gitleaks.toml": extendTOML("conf/a.toml"), "conf/a.toml": plain}
+	// conf/a.toml names conf/b.toml from the repository root.
+	chain := map[string]string{
+		".gitleaks.toml": extendTOML("conf/a.toml"),
+		"conf/a.toml":    extendTOML("conf/b.toml"),
+		"conf/b.toml":    extendTOML("conf/c.toml"),
+		"conf/c.toml":    plain,
+	}
+	edit := func(name string) func(*testing.T, string) {
+		return func(t *testing.T, repo string) { writeRepoFile(t, repo, name, edited) }
+	}
+	commitEdit := func(t *testing.T, repo string) {
+		writeRepoFile(t, repo, "conf/a.toml", edited)
+		gittest.Run(t, repo, "commit", "-q", "-am", "branch config")
+	}
+	cases := map[string]struct {
+		files map[string]string
+		setup func(t *testing.T, repo string)
+		want  []string
+	}{
+		"committed":   {one, commitEdit, []string{"conf/a.toml"}},
+		"uncommitted": {one, edit("conf/a.toml"), []string{"conf/a.toml"}},
+		"committed, then reverted on disk": {one, func(t *testing.T, repo string) {
+			commitEdit(t, repo)
+			writeRepoFile(t, repo, "conf/a.toml", plain)
+		}, []string{"conf/a.toml"}},
+		"second level":                {chain, edit("conf/b.toml"), []string{"conf/b.toml"}},
+		"third level is never loaded": {chain, edit("conf/c.toml"), nil},
+		"two levels match the base":   {chain, nil, nil},
+		"quoted dotted key": {map[string]string{
+			".gitleaks.toml": "extend.\"path\" = 'a.toml'\n",
+			"a.toml":         plain,
+		}, edit("a.toml"), []string{"a.toml"}},
+		"unclean path": {map[string]string{
+			".gitleaks.toml": extendTOML("./conf/../a.toml"),
+			"a.toml":         plain,
+		}, edit("a.toml"), []string{"a.toml"}},
+		"cycle through the root config": {map[string]string{
+			".gitleaks.toml": extendTOML("a.toml"),
+			"a.toml":         extendTOML(".gitleaks.toml"),
+		}, nil, nil},
+		"file that extends itself": {map[string]string{
+			".gitleaks.toml": extendTOML("a.toml"),
+			"a.toml":         extendTOML("a.toml"),
+		}, nil, nil},
+		"unparsable, same as the base": {map[string]string{
+			".gitleaks.toml": extendTOML("a.toml"),
+			"a.toml":         "not toml\n",
+		}, nil, []string{"a.toml"}},
+		"useDefault without a path": {map[string]string{
+			".gitleaks.toml": "[extend]\nuseDefault = true\n",
+		}, nil, nil},
+		"missing file outside the repository": {map[string]string{
+			".gitleaks.toml": extendTOML("../outside.toml"),
+		}, nil, nil},
+		"directory": {map[string]string{
+			".gitleaks.toml": extendTOML("conf"),
+			"conf/a.toml":    plain,
+		}, nil, []string{"conf"}},
+		"absent at base, untracked": {map[string]string{
+			".gitleaks.toml": extendTOML("a.toml"),
+		}, edit("a.toml"), []string{"a.toml"}},
+		"missing on disk": {one, func(t *testing.T, repo string) {
+			if err := os.Remove(filepath.Join(repo, "conf/a.toml")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"conf/a.toml"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo, _, _ := extendRepo(t, tc.files)
+			if tc.setup != nil {
+				tc.setup(t, repo)
+			}
+			if got := configChanges(t, repo); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A file outside the repository is not reported itself, but it can lead back
+// into the repository, and so can a relative path that leaves and returns.
+func TestDefaultScannerConfigChanges_OutsideExtendPath(t *testing.T) {
+	cases := map[string]func(repo, outside string) string{
+		"absolute": func(_, outside string) string { return filepath.ToSlash(outside) },
+		"relative": func(repo, outside string) string {
+			rel, err := filepath.Rel(repo, outside)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return filepath.ToSlash(rel)
+		},
+		"leaves and returns": func(repo, _ string) string {
+			return "../" + filepath.Base(repo) + "/a.toml"
+		},
+	}
+	for name, path := range cases {
+		t.Run(name, func(t *testing.T) {
+			outside := filepath.Join(t.TempDir(), "outside.toml")
+			if err := os.WriteFile(outside, []byte(extendTOML("a.toml")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			repo, _, _ := extendRepo(t, map[string]string{"a.toml": "title = 'base'\n"})
+			gittest.Run(t, repo, "checkout", "-q", "main")
+			writeRepoFile(t, repo, ".gitleaks.toml", extendTOML(path(repo, outside)))
+			gittest.Run(t, repo, "add", ".gitleaks.toml")
+			gittest.Run(t, repo, "commit", "-q", "-m", "base config")
+			gittest.Run(t, repo, "checkout", "-q", "feat/42-pr-create")
+			gittest.Run(t, repo, "merge", "-q", "--no-edit", "main")
+			if got := configChanges(t, repo); len(got) != 0 {
+				t.Fatalf("got %v, want no changes", got)
+			}
+			writeRepoFile(t, repo, "a.toml", "title = 'branch'\n")
+			if got := configChanges(t, repo); !reflect.DeepEqual(got, []string{"a.toml"}) {
+				t.Fatalf("got %v, want a.toml", got)
+			}
+		})
+	}
+}
+
+// A device named by [extend] path is refused, never read: /dev/zero has no end.
+func TestReadRegularFile_RefusesDevice(t *testing.T) {
+	if _, err := readRegularFile(os.DevNull); err == nil {
+		t.Fatal("want an error for a device")
+	}
+}
+
+// gitleaksMaxExtend matches the installed gitleaks: an allowlist in the last
+// file the walk checks hides the token, and one in the next file does not.
+func TestGitleaksMaxExtend_RealGitleaks(t *testing.T) {
+	const allowAll = "[[allowlists]]\npaths = ['.*']\n"
+	for _, tc := range []struct{ level, want int }{{gitleaksMaxExtend, 0}, {gitleaksMaxExtend + 1, 1}} {
+		repo := gitleaksTokenRepo(t, func(repo string) {
+			rule := "[[rules]]\nid = 'fixture'\nregex = 'ghp_[A-Za-z0-9]{36}'\n"
+			writeRepoFile(t, repo, ".gitleaks.toml", extendTOML("l1.toml")+rule)
+			for i := 1; i < tc.level; i++ {
+				writeRepoFile(t, repo, fmt.Sprintf("l%d.toml", i), extendTOML(fmt.Sprintf("l%d.toml", i+1)))
+			}
+			writeRepoFile(t, repo, fmt.Sprintf("l%d.toml", tc.level), allowAll)
+		})
+		n, err := defaultGitleaksScan(context.Background(), repo, "main")
+		if err != nil || n != tc.want {
+			t.Errorf("allowlist at level %d: n=%d err=%v, want %d", tc.level, n, err, tc.want)
+		}
+	}
+}
+
+// An uncommitted edit to an extended config keeps the stop, and gitleaks never
+// runs.
+func TestSecretStop_UncommittedExtendedConfigKeepsStop(t *testing.T) {
+	repo, stateDir, old := extendRepo(t, map[string]string{
+		".gitleaks.toml": extendTOML("conf/a.toml"), "conf/a.toml": "title = 'base'\n",
+	})
+	recPath := writeStop(t, stateDir, scannerGitleaks, old)
+	writeRepoFile(t, repo, "conf/a.toml", "[allowlist]\npaths = ['.*']\n")
+	runConfigStop(t, repo, recPath, "conf/a.toml")
 }
 
 // gitleaksTokenRepo builds a repo whose feature branch adds a file holding a
