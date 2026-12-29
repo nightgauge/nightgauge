@@ -134,7 +134,9 @@ fi
 
 got="$("$bin" --version </dev/null 2>&1)" || fail "$bin --version failed after installing $spec" "$got"
 # The pin as a whole token, so "v1.2.3" and "codex-cli 1.2.3" match and 11.2.30 does not.
-grep -Eq "(^|[^0-9.])${version//./\\.}([^0-9A-Za-z.-]|$)" <<<"$got" ||
+# A full stop counts only when it ends a sentence (copilot prints "CLI 1.2.3."), so
+# 1.2.3.4 is still refused.
+grep -Eq "(^|[^0-9.])${version//./\\.}([^0-9A-Za-z.-]|\.( |$)|$)" <<<"$got" ||
   fail "$bin --version does not report $version" "$got"
 
 if [ -z "$bin_dir" ]; then command -v "$binary"; else printf '%s\n' "$bin"; fi
