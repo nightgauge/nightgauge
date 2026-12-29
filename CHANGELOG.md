@@ -128,6 +128,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **The adapter canary can install grok and copilot again.** The grok installer pin moves to
+  the reviewed `https://x.ai/cli/install.sh` (sha256 `ccec6470…d304`). The npm CLI installer
+  now accepts a full stop after the version when a space or the line end follows it, as in
+  `GitHub Copilot CLI 1.0.129.`, and still refuses a longer version (#4544).
 - **A pipeline reset no longer commits a secret.** Before its hard reset, the reset commits
   unlanded work, including tracked knowledge files. It now scans the staged changes with
   gitleaks first. On a finding, or when the scan cannot run, it makes no commit and refuses

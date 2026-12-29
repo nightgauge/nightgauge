@@ -82,7 +82,7 @@ the dispatch runs in the worktree as its working directory (#3300).
 
 The installer sha256s above record each installer as it was at capture time.
 The current pin is the compat manifest's `install.installer_sha256` (grok's has
-since moved to `1ae5b99d…`), which
+since moved to `ccec6470…`), which
 `scripts/capture-cli-help.sh` and `scripts/adapter-canary.sh` check the freshly
 downloaded installer against before running it, refusing a mismatch (#1721),
 and which the doctor's install remediation verifies before it runs the

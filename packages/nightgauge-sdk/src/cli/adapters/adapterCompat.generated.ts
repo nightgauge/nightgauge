@@ -74,7 +74,7 @@ export const ADAPTER_COMPAT: Readonly<Record<AdapterCompatKey, AdapterCompatEntr
       maxTested: "1.0.4",
       floorPolicy: "warn",
       installer: "https://x.ai/cli/install.sh",
-      installerSha256: "1ae5b99d9e0dd6e32d8ace4fc44508346974c281ad1a53e946b36bccee268619",
+      installerSha256: "ccec6470ae378051141a8f4860b1a9d59c5b2d97950e94307bee1ab6759cd304",
     },
     "opencode": {
       minVersion: "2.2.7",

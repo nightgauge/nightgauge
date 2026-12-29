@@ -130,6 +130,16 @@ expect "a version other than the pin is red" 1 "does not report 9.9.9" \
   STUB_VERSION=1.0.0 -- "${G[@]}"
 expect "a longer version containing the pin is red" 1 "does not report 9.9.9" \
   STUB_VERSION=19.9.90 -- "${G[@]}"
+# Copilot ends its version line with a full stop.
+S=(--global "$PKG@1.0.12" tool)
+expect "a full stop ending the line after the pin is accepted" 0 "^$TMP/bin/tool$" \
+  STUB_VERSION="GitHub Copilot CLI 1.0.12." -- "${S[@]}"
+expect "a full stop and a space after the pin are accepted" 0 "^$TMP/bin/tool$" \
+  STUB_VERSION="GitHub Copilot CLI 1.0.12. Run it." -- "${S[@]}"
+for other in 1.0.129 1.0.129. 1.0.12.3 1.0.12.3. 1.0.12-beta 1.0.12-beta. 1.0.12rc1 11.0.12 2.1.0.12.; do
+  expect "$other is not 1.0.12" 1 "does not report 1.0.12" \
+    STUB_VERSION="GitHub Copilot CLI $other" -- "${S[@]}"
+done
 expect "an npm failure is named" 1 "npm install of $PKG@9.9.9 failed" STUB_NPM_FAILS=1 -- "${G[@]}"
 expect "an npm failure shows npm's output" 1 "npm ERR! boom" STUB_NPM_FAILS=1 -- "${G[@]}"
 
