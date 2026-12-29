@@ -3692,6 +3692,51 @@ boundary into the parent process.
 advisory first filter. **A parser or glob bypass is therefore not a security
 finding.** The finding is a change to the copy that this check misses.
 
+## Reviewers get a run root of their own (amendment 2026-12-28, #4537)
+
+`nightgauge review quality` and `nightgauge review run` spawn reviewers from
+inside a running stage. They called `BuildCommand` without `PrepareRunRoot`, so an
+OpenCode reviewer had no endpoint, no provider policy and no permission map. It
+ran on OpenCode's own hosted model with a shell, or failed with
+`provider.no-route`.
+
+- **One preparation path.** `execution.PrepareRunRoot` calls the adapter's hook
+  for the manager's stages and for reviewers. A reviewer without a root, or
+  without a `provider/model`, is never started; the reason is in the review's
+  result.
+- **Its own root.** Each reviewer's root is named by a freshly minted id, which is
+  not exported. The inherited `NIGHTGAUGE_RUN_ID` names the root of the stage that
+  is still running, with its plugin handshake, session database and binary copy,
+  so it is never used. The inherited `NIGHTGAUGE_OUTPUT_FILE` is dropped, because
+  the plugin appends session events beside it.
+- **Lifetime.** The root is deleted when the reviewer ends: on success, failure,
+  timeout, SIGINT and SIGTERM. The reviewer's process group is killed first. A
+  SIGKILL of the review command leaves the root to the 7-day sweep. No failure
+  evidence is kept; the reviewer's log is.
+- **Permissions.** The map comes from the reviewer's tools, `Read`, `Glob`, `Grep`
+  and `Write`. A reviewer gets no binary copy, because it has no shell.
+- **Concurrency.** `review quality` runs at most the dispatched endpoint's
+  `max_concurrency` reviewers at once, 1 when unset, as the scheduler counts slots.
+  The bound is per command: it does not read the scheduler's slot ledger, so stages
+  running on the same endpoint at that time add to it.
+- **Log.** The reviewer's log is redacted as a stage's output is (§ 22).
+- **Shipped files.** A command run from the stage's binary copy finds its plugin
+  beside the copy, where the manager links it before it records the directory's
+  identity. No variable names it, because one would redirect a binary the stage
+  builds from its worktree. The link is not trusted: the plugin is still checked
+  against its pinned digest.
+- **`PreDispatch` is not repeated.** The enclosing stage passed it, and
+  `NIGHTGAUGE_EXPERIMENTAL_OPENCODE` is withheld from a stage's tools, so it would
+  refuse every reviewer. Only the model and that model's credentials are checked.
+- **A review model needs a credential the stage holds.** The stage's tools never
+  hold another model provider's key, so a `review.model` on a different provider
+  that needs one is refused, and the reason says so. Passing the key to the stage
+  would give it to every tool the stage runs. An endpoint without `api_key_env`
+  works from any stage.
+- **Inherited operator config.** Under `opencode.inherit_user_config`, a root
+  prepared inside a stage keeps the stage's `OPENCODE_CONFIG_DIR`. The one derived
+  from `XDG_CONFIG_HOME` would be the stage's own.
+
 ## Consequences
 
 - The model layer's one-adapter-one-provider assumption becomes a special

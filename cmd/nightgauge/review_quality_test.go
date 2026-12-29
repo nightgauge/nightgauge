@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nightgauge/nightgauge/internal/execution/adapters"
 	"github.com/nightgauge/nightgauge/internal/gittest"
@@ -375,5 +376,109 @@ func TestQualityReviewReportStaysValidJSONWithBackslashClaims(t *testing.T) {
 	}
 	if !seen["test"] || !seen["security"] {
 		t.Fatalf("units missing from report: %v", seen)
+	}
+}
+
+// rootedReviewer has the PrepareRunRoot and EndpointConcurrency hooks.
+type rootedReviewer struct {
+	fakeReviewer
+	max int
+	err error
+	got *adapters.RunRootRequest
+}
+
+func (r rootedReviewer) PrepareRunRoot(req adapters.RunRootRequest) (*adapters.RunRoot, error) {
+	if r.got != nil {
+		*r.got = req
+	}
+	return &adapters.RunRoot{}, nil
+}
+func (r rootedReviewer) EndpointConcurrency(adapters.RunOptions) (int, error) { return r.max, r.err }
+
+// TestQualityReviewBoundsTheFanOut: at most MaxParallel reviewers run at once,
+// and with no bound all six do. No reviewer ends before the expected number is
+// running, so a fan-out below the bound fails, nor for a settle period after
+// that, so a reviewer started over the bound is always seen.
+func TestQualityReviewBoundsTheFanOut(t *testing.T) {
+	for limit, want := range map[int]int32{1: 1, 2: 2, 0: 6} {
+		q, _ := qualityFixture(t)
+		var running, peak, spawns atomic.Int32
+		full := make(chan struct{})
+		var reached sync.Once
+		q.Runner, q.Stderr, q.MaxParallel = fakeReviewer{agentic: true}, &bytes.Buffer{}, limit
+		q.Spawn = func(ctx context.Context, _ adapters.SkillRunner, o adapters.RunOptions, _ string) error {
+			spawns.Add(1)
+			n := running.Add(1)
+			defer running.Add(-1)
+			for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+			}
+			if n == want {
+				reached.Do(func() { time.AfterFunc(300*time.Millisecond, func() { close(full) }) })
+			}
+			select {
+			case <-full:
+			case <-time.After(20 * time.Second):
+				t.Errorf("limit %d: %d reviewers never ran together", limit, want)
+			}
+			m := findingsPath.FindStringSubmatch(o.Prompt)
+			return os.WriteFile(m[1], []byte(`{"unit":"`+m[2]+`","findings":[]}`), 0o600)
+		}
+		r := runQualityReview(context.Background(), q)
+		if peak.Load() != want || spawns.Load() != 6 || r.Result != qualityreview.ResultPassed {
+			t.Errorf("limit %d: peak %d (want %d), %d spawns, result %s", limit, peak.Load(), want, spawns.Load(), r.Result)
+		}
+	}
+}
+
+// TestQualityReviewNeverStartsAQueuedUnitAfterTheEnd: the units waiting for a
+// slot when the review ends are unfinished, with the reason in the report.
+func TestQualityReviewNeverStartsAQueuedUnitAfterTheEnd(t *testing.T) {
+	q, _ := qualityFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var spawns atomic.Int32
+	q.Runner, q.Stderr, q.MaxParallel = fakeReviewer{agentic: true}, &bytes.Buffer{}, 1
+	q.Spawn = func(ctx context.Context, _ adapters.SkillRunner, _ adapters.RunOptions, _ string) error {
+		spawns.Add(1)
+		cancel()
+		return ctx.Err()
+	}
+	r := runQualityReview(ctx, q)
+	if spawns.Load() != 1 {
+		t.Errorf("%d reviewers started, want only the first", spawns.Load())
+	}
+	queued := 0
+	for _, u := range r.Units {
+		if u.Status != qualityreview.StatusUnfinished {
+			t.Errorf("unit %+v", u)
+		}
+		if strings.Contains(u.Reason, "the reviewer was not started: the review ended first") {
+			queued++
+		}
+	}
+	if queued != 5 || !strings.Contains(r.Reason, "the reviewer was not started") {
+		t.Errorf("%d queued units say so, report reason %q", queued, r.Reason)
+	}
+}
+
+// TestQualityReviewDispatch: only an adapter with the hook gets a model and a
+// bound; every other one is spawned as before.
+func TestQualityReviewDispatch(t *testing.T) {
+	t.Setenv("NIGHTGAUGE_STAGE", "feature-dev")
+	t.Setenv("NIGHTGAUGE_DISPATCH_MODEL", "omlx/m")
+	q := qualityRun{Runner: fakeReviewer{agentic: true}}
+	q.applyDispatch(nil)
+	if q.Model != "" || q.MaxParallel != 0 {
+		t.Errorf("without the hook: model %q, bound %d", q.Model, q.MaxParallel)
+	}
+	q = qualityRun{Runner: rootedReviewer{max: 2}}
+	q.applyDispatch(nil)
+	if q.Model != "omlx/m" || q.MaxParallel != 2 || q.Resolve != nil {
+		t.Errorf("with the hook: %+v", q)
+	}
+	q = qualityRun{Runner: rootedReviewer{err: errors.New("bad endpoint")}}
+	q.applyDispatch(nil)
+	if q.Resolve == nil {
+		t.Error("an unreadable bound did not stop the review")
 	}
 }

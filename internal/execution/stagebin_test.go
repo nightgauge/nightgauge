@@ -2,9 +2,11 @@ package execution
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,8 +83,8 @@ func TestPrepareStageBinaryMakesAnIndependentCopy(t *testing.T) {
 		t.Errorf("Path = %s, want %s", sb.Path(), filepath.Join(dir, "nightgauge"))
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "nightgauge" {
-		t.Fatalf("the directory holds %v (%v), want the copy alone", entries, err)
+	if err != nil || !slices.Equal(entryNames(entries), []string{"nightgauge", "opencode-plugin"}) || entries[1].Type() != fs.ModeSymlink {
+		t.Fatalf("the directory holds %v (%v), want the copy and the link to the shipped plugin", entries, err)
 	}
 	fi, err := os.Lstat(sb.Path())
 	if err != nil {

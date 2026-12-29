@@ -2,14 +2,20 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nightgauge/nightgauge/internal/config"
+	"github.com/nightgauge/nightgauge/internal/execution"
 	"github.com/nightgauge/nightgauge/internal/execution/adapters"
+	"github.com/nightgauge/nightgauge/internal/execution/opencodeplugin"
+	"github.com/nightgauge/nightgauge/internal/execution/procgroup"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/review"
 	"github.com/spf13/cobra"
@@ -53,7 +59,7 @@ func reviewSession(ctx context.Context, workdir string, issue int, tree string) 
 		PipelineRun: os.Getenv(adapters.RunIDEnvVar),
 	}
 	s.MaxRounds = cfg.ResolveReviewMaxRounds()
-	s.Model = config.ResolveReviewModel(cfg, os.Getenv)
+	s.Model = config.ResolveReviewModel(cfg, review.Stage, os.Getenv)
 	if s.Tree == "" {
 		if s.Tree, err = hooks.TreeFingerprint(ctx, &hooks.ExecCmdRunner{}, root); err != nil {
 			return s, cfg, fmt.Errorf("the tree could not be fingerprinted: %w", err)
@@ -111,7 +117,69 @@ func reviewPrepareCmd() *cobra.Command {
 // reviewSpawn runs one reviewer process, its output in logPath.
 type reviewSpawn func(ctx context.Context, runner adapters.SkillRunner, opts adapters.RunOptions, logPath string) error
 
+// notStartedError is a reviewer that was refused before any process started.
+// Its reason goes into the review's result, because there is no log to read.
+type notStartedError struct{ reason error }
+
+func (e *notStartedError) Error() string { return "the reviewer was not started: " + e.reason.Error() }
+func (e *notStartedError) Unwrap() error { return e.reason }
+
+// spawnFailure is the reason a result gives for a failed spawn.
+func spawnFailure(err error, logPath string) string {
+	var ns *notStartedError
+	if errors.As(err, &ns) {
+		return err.Error()
+	}
+	return "spawn failed, see " + logPath + ": " + err.Error()
+}
+
+// prepareReviewer gives a reviewer on an adapter with the PrepareRunRoot hook
+// a run root of its own (ADR-022, #4537) and returns what deletes it.
+//
+// The model and its credentials are checked first, because without -m OpenCode
+// picks a model itself. The rest of PreDispatch is not repeated: the stage the
+// review runs in passed it, and the experimental switch it reads is withheld
+// from a stage's tools.
+//
+// The root is named by a minted id and never by the inherited run identity,
+// which names the running stage's root. No workspace root is passed, as
+// `nightgauge opencode config` passes none: the reviewed worktree must not
+// choose the forge identity.
+func prepareReviewer(ctx context.Context, runner adapters.SkillRunner, opts *adapters.RunOptions) (func(), error) {
+	if v, ok := runner.(interface{ ValidateModel(string) error }); ok {
+		if err := v.ValidateModel(opts.Model); err != nil {
+			return nil, err
+		}
+	}
+	if r, ok := runner.(interface {
+		ReviewerCredentialRefusal(adapters.RunOptions, string, func(string) (string, bool)) error
+	}); ok {
+		if err := r.ReviewerCredentialRefusal(*opts, os.Getenv("NIGHTGAUGE_DISPATCH_MODEL"), os.LookupEnv); err != nil {
+			return nil, err
+		}
+	}
+	opts.RunID, opts.OutputFile = "", ""
+	prepared, err := execution.PrepareRunRoot(ctx, runner, *opts, "")
+	if err != nil {
+		return nil, err
+	}
+	opts.RunRoot = prepared.Root
+	return func() {
+		if err := execution.RemoveRunRoot(prepared.ID); err != nil {
+			fmt.Fprintf(os.Stderr, "[review] could not delete the reviewer's run root: %v\n", err)
+		}
+	}, nil
+}
+
 func spawnReview(ctx context.Context, runner adapters.SkillRunner, opts adapters.RunOptions, logPath string) error {
+	_, rooted := runner.(adapters.RunRootPreparer)
+	if rooted {
+		cleanup, err := prepareReviewer(ctx, runner, &opts)
+		if err != nil {
+			return &notStartedError{err}
+		}
+		defer cleanup()
+	}
 	name, args, env := runner.BuildCommand(opts)
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -126,9 +194,14 @@ func spawnReview(ctx context.Context, runner adapters.SkillRunner, opts adapters
 	withhold := adapters.StageEnvWithhold(runner, opts)
 	cmd.Env = []string{} // never nil: a nil Env inherits everything
 	for _, kv := range os.Environ() {
-		if k, _, _ := strings.Cut(kv, "="); !withhold(k) {
-			cmd.Env = append(cmd.Env, kv)
+		k, _, _ := strings.Cut(kv, "=")
+		// The OpenCode plugin appends session events to a file beside the
+		// stage's output file, so a reviewer that inherited it would write into
+		// the running stage's record.
+		if withhold(k) || (rooted && k == opencodeplugin.RunOutputFileEnvVar) {
+			continue
 		}
+		cmd.Env = append(cmd.Env, kv)
 	}
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -136,7 +209,29 @@ func spawnReview(ctx context.Context, runner adapters.SkillRunner, opts adapters
 	if runner.UsesStdin() {
 		cmd.Stdin = strings.NewReader(opts.Prompt)
 	}
+	if rooted {
+		// OpenCode leaves a server running after its client exits. The group is
+		// killed before the root it writes to is deleted (#3303).
+		procgroup.Prepare(cmd)
+		// The declared endpoint's address and the credentials are redacted
+		// from the log, as they are from a stage's output (ADR-022 § 22).
+		out := execution.NewRedactedLog(log, runner, opts, cmd.Env)
+		cmd.Stdout, cmd.Stderr = out, out
+		err := procgroup.Run(cmd)
+		return errors.Join(err, out.Flush())
+	}
 	return cmd.Run()
+}
+
+// reviewContext bounds a review and ends it on SIGINT and SIGTERM, so a
+// command its caller stops still deletes its reviewers' run roots.
+func reviewContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	return ctx, func() { cancel(); stop() }
 }
 
 // runReview spawns the reviewer and records its result. Every way the review
@@ -161,7 +256,7 @@ func runReview(ctx context.Context, s review.Session, runner adapters.SkillRunne
 	}, p.LogPath)
 	s.Now = time.Now()
 	if err != nil {
-		return review.Unfinished(s, started, "spawn failed, see "+p.LogPath+": "+err.Error())
+		return review.Unfinished(s, started, spawnFailure(err, p.LogPath))
 	}
 	return review.Record(ctx, s, recordTree(ctx, s), p.FindingsPath, started)
 }
@@ -185,7 +280,7 @@ func reviewRunCmd() *cobra.Command {
 		Short:        "Review this tree in one headless process, through the stage's adapter",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), reviewTimeout)
+			ctx, cancel := reviewContext(cmd.Context(), reviewTimeout)
 			defer cancel()
 			s, cfg, err := reviewSession(ctx, workdir, issue, "")
 			if err != nil {

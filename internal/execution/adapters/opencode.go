@@ -219,6 +219,49 @@ func OpenCodeCredentialRefusal(model string, lookup func(string) (string, bool))
 	return openCodePlatformProviderRefusal(model)
 }
 
+// ReviewerCredentialRefusal is OpenCodeCredentialRefusal for a reviewer started
+// inside a stage dispatched to dispatched ("" outside a stage). The stage's
+// tools hold no credential of another model service (StageEnvWithhold), so a
+// review model on one is refused with that reason, not as a key the operator
+// forgot to set (#4537). A provider whose credential is present, or that needs
+// none, passes; an undeclared local endpoint is PrepareRunRoot's refusal.
+func (a *OpenCodeAdapter) ReviewerCredentialRefusal(opts RunOptions, dispatched string, lookup func(string) (string, bool)) error {
+	provider, stage := openCodeDispatchProvider(opts.Model), openCodeDispatchProvider(dispatched)
+	if stage == "" || strings.EqualFold(provider, stage) || openCodePlatformProviderRefusal(opts.Model) != nil {
+		return OpenCodeCredentialRefusal(opts.Model, lookup)
+	}
+	settings, err := a.loadSettings(opts.WorktreeDir)
+	if err != nil {
+		return err
+	}
+	endpoints, err := OpenCodeEndpoints(settings)
+	if err != nil {
+		return err
+	}
+	var names []string
+	if ep, declared := findOpenCodeEndpoint(endpoints, provider); declared {
+		if ep.APIKeyEnv != "" {
+			names = []string{ep.APIKeyEnv}
+		}
+	} else if !openCodeLocalPricedIDs[provider] {
+		names = openCodeCatalogEnv[strings.ToLower(provider)]
+	}
+	for _, name := range names {
+		if v, ok := lookup(name); ok && v != "" {
+			names = nil
+			break
+		}
+	}
+	if len(names) == 0 {
+		return OpenCodeCredentialRefusal(opts.Model, lookup)
+	}
+	return fmt.Errorf(
+		"review model %q is refused: %s is withheld from a stage dispatched to provider %q, whose tools never hold another model provider's credential. "+
+			"Set review.model to a %s/<model>, or leave it empty to use the stage's own model. "+
+			"See docs/decisions/022-opencode-multi-provider-adapter.md, \"Reviewers get a run root of their own\"",
+		strings.TrimSpace(opts.Model), strings.Join(names, ", "), stage, stage)
+}
+
 // openCodePlatformProviderRefusal refuses a dispatch to a platform provider
 // (openCodePlatformProviders), a provider whose credentials belong to a
 // general-purpose account the stage keeps for its tools: the forge's
@@ -450,9 +493,10 @@ func (a *OpenCodeAdapter) variantSuffix(opts RunOptions) string {
 // run's own root and carries the per-run config as OPENCODE_CONFIG_CONTENT
 // (PrepareRunRoot). The command is the binary opencode.binary pins, which
 // PrepareRunRoot hands over for that root, and otherwise the opencode on
-// PATH. The manager always prepares one; a caller that skips it gets no
-// isolation variables, no config and no pin, the way a model the manager's
-// check would refuse gets no -m.
+// PATH. Every spawn prepares one through execution.PrepareRunRoot: the
+// manager's stages, and the reviewers of `nightgauge review` (#4537). A caller
+// that skips it gets no isolation variables, no config and no pin, so OpenCode
+// runs on its own defaults, its hosted model among them.
 func (a *OpenCodeAdapter) BuildCommand(opts RunOptions) (string, []string, map[string]string) {
 	name := openCodeBinaryName
 	if opts.RunRoot != nil {
@@ -887,6 +931,30 @@ func (a *OpenCodeAdapter) StreamIdleBound(opts RunOptions) (endpoint string, bou
 		return "", 0, "", false
 	}
 	return ep.ID, max(ep.HeaderTimeout, ep.ChunkTimeout), OpenCodeSessionDBDir(opts.RunRoot.Dir), true
+}
+
+// EndpointConcurrency is how many dispatches the endpoint opts.Model names
+// serves at once: its max_concurrency, 1 when unset, as the scheduler counts its
+// slots. It is 0, no bound, for a hosted model or a model ValidateModel refuses.
+// `nightgauge review quality` runs at most that many reviewers at once (#4537).
+func (a *OpenCodeAdapter) EndpointConcurrency(opts RunOptions) (int, error) {
+	model, err := OpenCodeModelArg(opts.Model)
+	if err != nil {
+		return 0, nil
+	}
+	settings, err := a.loadSettings(opts.WorktreeDir)
+	if err != nil {
+		return 0, err
+	}
+	endpoints, err := OpenCodeEndpoints(settings)
+	if err != nil {
+		return 0, err
+	}
+	ep, declared := findOpenCodeEndpoint(endpoints, openCodeDispatchProvider(model))
+	if !declared {
+		return 0, nil
+	}
+	return max(ep.MaxConcurrency, 1), nil
 }
 
 // OpenCodeRetryMaxAttempts and OpenCodeRetryMaxElapsed bound a provider retry

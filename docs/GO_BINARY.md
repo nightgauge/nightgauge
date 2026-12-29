@@ -4783,7 +4783,9 @@ where git does not confirm that, and removes the issue's earlier bundles. The
 review's rules are the binary's embedded `internal/review/passes.md`, written into
 the bundle. `run` spawns one headless reviewer through the stage's adapter with
 `Read,Glob,Grep,Write`, and logs to `review-<N>-<unix>.log` in the clone's logs
-directory, where it outlives the bundle. `record`
+directory, where it outlives the bundle. On `opencode` the reviewer gets a per-run
+root of its own, deleted when it ends, and is refused with the reason in the
+`catch` when it has no `provider/model` or its root cannot be prepared (#4537). `record`
 validates the findings and prints `{verdict, summary, counts, fix, discovered}`.
 Each finished round replaces the records of `producer:independent-review` in the
 capture with its own `discovered`, so only the last finished round is filed.

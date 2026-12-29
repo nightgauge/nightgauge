@@ -734,9 +734,10 @@ type OpenCodeIsolation struct {
 //   - with InheritUserConfig, OPENCODE_CONFIG_DIR at the operator's own
 //     OpenCode config directory, which layers its opencode.json,
 //     opencode.jsonc, agents, commands, modes, plugins, tools and skills back
-//     in. Observed on 1.18.30, OpenCode merges that directory above the
-//     per-run config file and below OPENCODE_CONFIG_CONTENT, and the machine's
-//     managed config above both.
+//     in (a root prepared from inside a stage keeps the stage's own
+//     OPENCODE_CONFIG_DIR, which already names it). Observed on 1.18.30,
+//     OpenCode merges that directory above the per-run config file and below
+//     OPENCODE_CONFIG_CONTENT, and the machine's managed config above both.
 //   - without InheritUserConfig, HOME at the root's home/, populated by
 //     linkOperatorHome (EnsureOpenCodeRunRoot) with a symbolic link to every
 //     entry of the operator's real home directory except .opencode, so
@@ -789,10 +790,25 @@ func OpenCodeIsolationEnv(in OpenCodeIsolation) (map[string]string, error) {
 	}
 	if in.InheritUserConfig {
 		env["OPENCODE_CONFIG_DIR"] = filepath.Join(operatorConfigHome, "opencode")
+		// Prepared from inside a stage (a reviewer's root, #4537), the
+		// inherited XDG_CONFIG_HOME is that stage's own config/, whose
+		// opencode/ is the stage's and not the operator's. OpenCode installs
+		// into this directory, so it would write into the running stage's
+		// root. The stage's own OPENCODE_CONFIG_DIR names the operator's.
+		if v, ok := in.Lookup("OPENCODE_CONFIG_DIR"); ok && v != "" && insideOpenCodeRuns(stateHome, operatorConfigHome) {
+			env["OPENCODE_CONFIG_DIR"] = v
+		}
 	} else {
 		env["HOME"] = filepath.Join(in.Root, "home")
 	}
 	return env, nil
+}
+
+// insideOpenCodeRuns reports whether dir is under the per-run roots of the
+// machine-state root state.
+func insideOpenCodeRuns(state, dir string) bool {
+	rel, err := filepath.Rel(OpenCodeRunsDir(state), dir)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // operatorXDGConfigHome is the XDG config base the operator's gh, git and

@@ -123,11 +123,18 @@ type RunOptions struct {
 	ResumeSessionID string
 }
 
-// RunRootRequest is what the manager hands an adapter's PrepareRunRoot hook.
+// RunRootPreparer is the optional hook of an adapter whose CLI needs a per-run
+// root prepared before BuildCommand. execution.PrepareRunRoot calls it for every
+// spawn. Only the opencode adapter has it (ADR-022 § 8).
+type RunRootPreparer interface {
+	PrepareRunRoot(RunRootRequest) (*RunRoot, error)
+}
+
+// RunRootRequest is what execution.PrepareRunRoot hands the hook.
 type RunRootRequest struct {
 	// ID names the root: the run identity when the dispatch has one, or an id
-	// the manager minted for this dispatch alone, which is never exported as
-	// RunIDEnvVar. It always passes runstate.IsIdentity.
+	// execution.PrepareRunRoot minted for this dispatch alone, which is never
+	// exported as RunIDEnvVar. It always passes runstate.IsIdentity.
 	ID string
 	// MachineConfigDir is the directory of the machine-tier Nightgauge config
 	// this process reads (config.MachineConfigDir). An adapter that moves
@@ -141,6 +148,7 @@ type RunRootRequest struct {
 	// WorkspaceRoot is the manager's workspace root, the launch root and
 	// never a stage's worktree. The opencode adapter loads the config there
 	// that names the GitHub identity its forge read of the MCP servers uses.
+	// "" reads no config: a reviewer's root (`nightgauge review`) passes it.
 	WorkspaceRoot string
 	// Context is the stage's own context, when the caller has one (the
 	// manager, through RunStage). An adapter whose PrepareRunRoot hook does

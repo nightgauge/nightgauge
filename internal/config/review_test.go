@@ -59,24 +59,29 @@ func TestResolveReviewModel(t *testing.T) {
 		return func(k string) string { return m[k] }
 	}
 	validate := map[string]string{"NIGHTGAUGE_STAGE": "feature-validate", "NIGHTGAUGE_DISPATCH_MODEL": "sonnet"}
+	dev := map[string]string{"NIGHTGAUGE_STAGE": "feature-dev", "NIGHTGAUGE_DISPATCH_MODEL": "sonnet"}
 	pinned := &Config{Review: &ReviewConfig{Model: "opus"},
 		Pipeline: &PipelineConfig{StageModels: map[string]string{"feature-validate": "haiku"}}}
 	staged := &Config{Pipeline: &PipelineConfig{StageModels: map[string]string{"feature-validate": "haiku"}}}
 	fallback := &Config{UI: &UIConfig{Core: &UICoreConfig{DefaultModel: "opus"}}}
 	for name, tc := range map[string]struct {
-		cfg  *Config
-		env  map[string]string
-		want string
+		cfg   *Config
+		stage string
+		env   map[string]string
+		want  string
 	}{
-		"review.model wins":         {pinned, validate, "opus"},
-		"dispatch model in stage":   {staged, validate, "sonnet"},
-		"dispatch model elsewhere":  {staged, map[string]string{"NIGHTGAUGE_STAGE": "feature-dev", "NIGHTGAUGE_DISPATCH_MODEL": "sonnet"}, "haiku"},
-		"stage model":               {staged, nil, "haiku"},
-		"workspace default":         {fallback, nil, "opus"},
-		"adapter default":           {&Config{}, nil, ""},
-		"nil config, dispatch only": {nil, validate, "sonnet"},
+		"review.model wins":         {pinned, "feature-validate", validate, "opus"},
+		"dispatch model in stage":   {staged, "feature-validate", validate, "sonnet"},
+		"dispatch model elsewhere":  {staged, "feature-validate", dev, "haiku"},
+		"dispatch model in dev":     {staged, "feature-dev", dev, "sonnet"},
+		"validate model not in dev": {staged, "feature-dev", validate, ""},
+		"review.model wins in dev":  {pinned, "feature-dev", dev, "opus"},
+		"stage model":               {staged, "feature-validate", nil, "haiku"},
+		"workspace default":         {fallback, "feature-validate", nil, "opus"},
+		"adapter default":           {&Config{}, "feature-validate", nil, ""},
+		"nil config, dispatch only": {nil, "feature-validate", validate, "sonnet"},
 	} {
-		if got := ResolveReviewModel(tc.cfg, env(tc.env)); got != tc.want {
+		if got := ResolveReviewModel(tc.cfg, tc.stage, env(tc.env)); got != tc.want {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}

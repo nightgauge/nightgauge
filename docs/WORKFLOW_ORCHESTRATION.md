@@ -391,6 +391,12 @@ reviewer units with `nightgauge review quality --issue N` (#2850):
   file whose `unit` field is not that unit's id is rejected. A unit whose
   `paths:` match no changed file is `skipped` and not spawned. The other units
   run concurrently, bounded by a 9-minute timeout.
+- **OpenCode** (#4537): each reviewer gets a per-run root of its own, with the
+  declared endpoint, the single-provider policy and a permission map without a
+  shell (ADR-022). It runs on `review.model`, else the model the stage was
+  dispatched on. At most the endpoint's `max_concurrency` reviewers (1 when unset;
+  no bound for a hosted model) run at once; a unit still waiting at the timeout never starts. A unit that is refused or
+  never starts is `unfinished` with the reason, which a `skipped` report repeats.
 - **Judge**: only `mode: merge` is supported, and it is deterministic. A unit
   fails exactly when it reports a `blocking` finding; a unit that wrote no valid
   findings file is `unfinished`, never `passed`. Path-skipped units are left out

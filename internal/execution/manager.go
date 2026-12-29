@@ -26,7 +26,6 @@ import (
 	"github.com/nightgauge/nightgauge/internal/execution/procgroup"
 	"github.com/nightgauge/nightgauge/internal/intelligence/tokens"
 	"github.com/nightgauge/nightgauge/internal/layout"
-	"github.com/nightgauge/nightgauge/internal/runstate"
 	"github.com/nightgauge/nightgauge/internal/state"
 )
 
@@ -371,35 +370,23 @@ func (m *Manager) RunStage(ctx context.Context, opts StageOptions) (stageResult 
 	// (Scheduler.runPipeline's terminal defer, CleanupOpenCodeRunRoot). A
 	// dispatch with no identity gets an id minted for it alone, never exported
 	// as NIGHTGAUGE_RUN_ID, and its root is deleted when this call returns.
-	if preparer, ok := adapter.(interface {
-		PrepareRunRoot(adapters.RunRootRequest) (*adapters.RunRoot, error)
-	}); ok {
-		id := runOpts.RunID
-		if !runstate.IsIdentity(id) {
-			minted, mintErr := runstate.NewRunID()
-			if mintErr != nil {
-				return nil, fmt.Errorf("per-run root for adapter %q: mint an id: %w", adapter.Name(), mintErr)
-			}
-			id = minted
+	prepared, prepErr := PrepareRunRoot(ctx, adapter, runOpts, m.workspaceRoot)
+	if prepErr != nil {
+		return nil, prepErr
+	}
+	if prepared != nil {
+		runOpts.RunRoot = prepared.Root
+		if prepared.Minted {
 			defer func() {
 				// A failed stage keeps its session database and logs (#2171).
 				if stageErr != nil || stageResult == nil || stageResult.ExitCode != 0 {
-					m.PreserveOpenCodeFailureEvidence(id, fmt.Sprintf("%s#%d %s", opts.Repo, opts.IssueNumber, opts.Stage))
+					m.PreserveOpenCodeFailureEvidence(prepared.ID, fmt.Sprintf("%s#%d %s", opts.Repo, opts.IssueNumber, opts.Stage))
 				}
-				if err := m.CleanupOpenCodeRunRoot(id); err != nil {
+				if err := m.CleanupOpenCodeRunRoot(prepared.ID); err != nil {
 					fmt.Fprintf(os.Stderr, "[opencode] could not delete the per-run root of a dispatch with no run identity: %v\n", err)
 				}
 			}()
 		}
-		machineDir, dirErr := config.MachineConfigDir()
-		if dirErr != nil {
-			return nil, fmt.Errorf("per-run root for adapter %q: resolve the machine-tier config directory: %w", adapter.Name(), dirErr)
-		}
-		root, prepErr := preparer.PrepareRunRoot(adapters.RunRootRequest{ID: id, MachineConfigDir: machineDir, Run: runOpts, WorkspaceRoot: m.workspaceRoot, Context: ctx})
-		if prepErr != nil {
-			return nil, fmt.Errorf("dispatch refused for adapter %q: %w", adapter.Name(), prepErr)
-		}
-		runOpts.RunRoot = root
 	}
 
 	// The stage's own copy of this binary (#3688, ADR-022 amendment
@@ -490,25 +477,11 @@ func (m *Manager) RunStage(ctx context.Context, opts StageOptions) (stageResult 
 	withhold := adapters.StageEnvWithhold(adapter, runOpts)
 	cmd.Env = composeStageEnv(os.Environ(), withhold, env, runOpts.ProviderEnv, opts.SkillPath, runOpts.RunID)
 
-	// Output redaction (ADR-022 § 22): an adapter that hands its child secrets
-	// through the environment names those variables through the optional
-	// RedactedEnv hook; one with a secret that is never an environment
-	// variable (an endpoint's base_url, #1678) names the value itself through
-	// the optional RedactedLiterals hook. Either way, the value is removed
-	// from every line the child prints before it is streamed or kept. Both
-	// hooks' secrets are merged into one replacer so a single pass catches
-	// both kinds together.
-	var secrets []redactSecret
-	if r, ok := adapter.(interface {
-		RedactedEnv(adapters.RunOptions) []string
-	}); ok {
-		secrets = append(secrets, collectEnvSecrets(cmd.Env, r.RedactedEnv(runOpts))...)
-	}
-	if r, ok := adapter.(interface {
-		RedactedLiterals(adapters.RunOptions) []string
-	}); ok {
-		secrets = append(secrets, collectLiteralSecrets(r.RedactedLiterals(runOpts))...)
-	}
+	// Output redaction (ADR-022 § 22): the values the adapter names
+	// (adapterSecrets) are removed from every line the child prints before it
+	// is streamed or kept. All secrets go into one replacer, so a single pass
+	// catches every kind together.
+	secrets := adapterSecrets(adapter, runOpts, cmd.Env)
 	// A granted provider key (#3852) is a credential the manager itself put in
 	// the child's environment, whatever the adapter, so it is redacted here
 	// rather than through an adapter hook.
@@ -2253,11 +2226,7 @@ func (m *Manager) CleanupOpenCodeRunRoot(runID string) error {
 	if runID == "" {
 		return nil
 	}
-	state, err := layout.StateHome()
-	if err != nil {
-		return fmt.Errorf("opencode run root: %w", err)
-	}
-	return adapters.RemoveOpenCodeRunRoot(state, runID)
+	return RemoveRunRoot(runID)
 }
 
 // PreserveOpenCodeRunEvidence keeps a failed run's OpenCode session database
