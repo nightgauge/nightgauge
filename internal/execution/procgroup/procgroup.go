@@ -13,6 +13,10 @@
 // unrelated group that was handed the recycled id. It also fires before the
 // output readers finish, so a survivor holding a stdout or stderr pipe cannot
 // keep cmd.Wait blocked until WaitDelay or a stage timeout.
+//
+// On darwin the kill is repeated until no live member is left, because a
+// child whose fork is in flight joins the group without the signal (#4529).
+// It gives up after killGroupWindow (5s) on a member SIGKILL cannot end.
 package procgroup
 
 import (
@@ -56,13 +60,15 @@ func Start(cmd *exec.Cmd) (*Group, error) {
 	go func(pid int) {
 		defer close(g.killed)
 		if waitLeaderExitNoReap(pid) == nil {
-			_ = syscall.Kill(-pid, syscall.SIGKILL) // ESRCH: the group is already empty
+			killGroup(pid)
 		}
 	}(cmd.Process.Pid)
 	return g, nil
 }
 
 // Wait waits for the group kill, then for cmd, and returns cmd.Wait's error.
+// The group kill is normally immediate; on darwin a member that SIGKILL cannot
+// end delays Wait by up to 5s after the leader's exit.
 func (g *Group) Wait() error {
 	<-g.killed
 	return g.cmd.Wait()

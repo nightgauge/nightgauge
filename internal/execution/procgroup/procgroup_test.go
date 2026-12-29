@@ -125,6 +125,60 @@ func TestRunKillsTheGroupOnEveryExitPath(t *testing.T) {
 	}
 }
 
+// TestRunKillsAGroupThatIsStillForking: a child whose fork is in flight when
+// the group kill lands joins the group unsignalled on darwin, so a single
+// SIGKILL leaves it running (#4529). The leader exits while a subshell in its
+// group is still forking long sleeps; none may outlive Run.
+func TestRunKillsAGroupThatIsStillForking(t *testing.T) {
+	const workers, trials = 4, 10
+	// The loop is bounded so a missed subshell cannot fork without limit.
+	const script = `( i=0; while [ $i -lt 200 ]; do sleep 30 & i=$((i+1)); done ) & sleep 0.02`
+	for w := range workers {
+		t.Run(fmt.Sprintf("worker %d", w), func(t *testing.T) {
+			t.Parallel()
+			for trial := range trials {
+				// No stdio is set, so no child holds a pipe Run waits on.
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+				Prepare(cmd)
+				if err := Run(cmd); err != nil {
+					t.Fatalf("trial %d: Run = %v", trial, err)
+				}
+				if left := groupSurvivors(t, cmd.Process.Pid, 3*time.Second); len(left) > 0 {
+					_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					t.Fatalf("trial %d: pids %v of group %d outlived Run", trial, left, cmd.Process.Pid)
+				}
+			}
+		})
+	}
+}
+
+// groupSurvivors polls until no member of group pgid runs, or within elapses,
+// and returns the pids still running. A zombie runs nothing and is ignored.
+func groupSurvivors(t *testing.T, pgid int, within time.Duration) []string {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		if errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+			return nil
+		}
+		out, err := exec.Command("ps", "-axo", "pgid=,pid=,stat=").Output()
+		if err != nil {
+			t.Fatalf("ps: %v", err)
+		}
+		var left []string
+		for line := range strings.Lines(string(out)) {
+			f := strings.Fields(line)
+			if len(f) == 3 && f[0] == strconv.Itoa(pgid) && !strings.HasPrefix(f[2], "Z") {
+				left = append(left, f[1])
+			}
+		}
+		if len(left) == 0 || !time.Now().Before(deadline) {
+			return left
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // TestStartRefusesACommandOutsideItsOwnGroup: without Setpgid the group kill
 // would reach the caller's own group, so Start refuses and starts nothing.
 func TestStartRefusesACommandOutsideItsOwnGroup(t *testing.T) {

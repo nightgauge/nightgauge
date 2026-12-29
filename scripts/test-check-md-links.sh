@@ -39,6 +39,8 @@ cd "$REPO_ROOT" || exit 1
 
 GATE="scripts/check-md-links.sh"
 MLC_VERSION="3.14.2"
+# Same dependency cut-off date as the gate; see scripts/check-md-links.sh.
+MLC_DEPS_BEFORE="2026-12-28"
 
 PASS=0
 FAIL=0
@@ -77,8 +79,8 @@ TMP="$(mktemp -d)"
 
 # One install, reused by every case via MD_LINK_CHECK_BIN.
 echo "Installing markdown-link-check@${MLC_VERSION} (throwaway prefix)…"
-if ! npm install --no-save --no-audit --no-fund --loglevel=error \
-  --prefix "$TMP/mlc" "markdown-link-check@${MLC_VERSION}" >/dev/null 2>&1; then
+if ! npm install --before="$MLC_DEPS_BEFORE" --no-save --no-audit --no-fund --loglevel=error \
+  --prefix "$TMP/mlc" "markdown-link-check@${MLC_VERSION}" >/dev/null; then
   echo "✗ Failed to install markdown-link-check@${MLC_VERSION}" >&2
   exit 1
 fi

@@ -128,6 +128,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **On macOS, stopping a stage no longer leaves a process it was just starting alive.**
+  A child being forked when the stage's process group was killed missed the signal and kept
+  running, and the stage then waited for it, up to its timeout and beyond. The kill now
+  repeats until the group has no live process. The later grace, timeout and cancel kills
+  also reach the group when its leader has already exited (#4529).
 - **Reviewers on OpenCode use the endpoint and permissions of their stage.**
   `nightgauge review quality` and `nightgauge review run` started OpenCode without the
   per-run config. The first sent the diff to OpenCode's own hosted model and had a shell;

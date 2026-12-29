@@ -4,6 +4,7 @@ package procgroup
 
 import (
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -27,5 +28,27 @@ func waitLeaderExitNoReap(pid int) error {
 			}
 			return nil
 		}
+	}
+}
+
+// killGroupInterval and killGroupWindow pace and bound killGroup. The window
+// is reached only by a member SIGKILL cannot end, such as one in an
+// uninterruptible wait.
+const (
+	killGroupInterval = 2 * time.Millisecond
+	killGroupWindow   = 5 * time.Second
+)
+
+// killGroup SIGKILLs the group led by pid, an exited and unreaped leader,
+// until it has no live member. XNU lets a fork in flight finish after the
+// parent is signalled, and the child joins the group without the signal, so
+// one kill can miss it (#4529). The forking parent is itself a live member
+// until its fork is done, so the loop cannot end before the child has joined.
+// It ends on any error: EPERM means only zombies are left, the leader among
+// them, and ESRCH that the group is empty.
+func killGroup(pid int) {
+	deadline := time.Now().Add(killGroupWindow)
+	for syscall.Kill(-pid, syscall.SIGKILL) == nil && time.Now().Before(deadline) {
+		time.Sleep(killGroupInterval)
 	}
 }
