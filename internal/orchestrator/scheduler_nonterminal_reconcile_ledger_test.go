@@ -36,6 +36,10 @@ func gateEveryGhSubprocess(t *testing.T) {
 		t.Fatalf("seed tracker: %v", err)
 	}
 	t.Setenv("HOME", home)
+	// The first read moves the file into the state root, which XDG_STATE_HOME or
+	// an inherited NIGHTGAUGE_STATE_HOME puts outside home: every later test
+	// that shares that root then waits out this fake reset (#4552).
+	t.Setenv("NIGHTGAUGE_STATE_HOME", filepath.Join(home, "state"))
 	t.Setenv("NIGHTGAUGE_GITHUB_RATELIMIT_FLOOR", "100")
 	t.Setenv("NIGHTGAUGE_GITHUB_RATELIMIT_NO_WAIT", "1")
 }

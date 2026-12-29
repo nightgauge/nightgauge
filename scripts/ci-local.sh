@@ -72,6 +72,10 @@ require_bash4 ci-local.sh
 #   OpenCode's per-run    the prefixes below and two names (#4552). The plugin's
 #   settings              own tests loaded it with the live run's sentinel path,
 #                         rewrote that file, and so failed the running stage.
+#   XDG_STATE_HOME        OpenCode's per-run root (#4552). It outranks HOME for
+#                         the machine state, so a test with a temporary HOME
+#                         still wrote its fake exhausted GitHub quota where the
+#                         other tests read theirs, and they waited it out.
 #
 # CI itself is kept: GitHub sets it, so passing it through is parity. So are
 # NIGHTGAUGE_BIN and NIGHTGAUGE_GATE_RUN_ID, which the gate reads. The scrub
@@ -82,6 +86,7 @@ CI_ABSENT_ENV=(
   NIGHTGAUGE_REPO NIGHTGAUGE_TARGET_REPO NIGHTGAUGE_RUN_ID NIGHTGAUGE_CONTEXT_FILE
   NIGHTGAUGE_OUTPUT_FILE NIGHTGAUGE_KNOWLEDGE_DIR NIGHTGAUGE_CONFIG_HOME NIGHTGAUGE_STATE_HOME
   NIGHTGAUGE_EXPERIMENTAL_OPENCODE OPENCODE_MODELS_PATH OPENCODE_SERVER_PASSWORD
+  XDG_STATE_HOME
 )
 for ci_absent_prefix in NIGHTGAUGE_OPENCODE_ OPENCODE_CONFIG OPENCODE_DISABLE_; do
   while IFS= read -r ci_absent_name; do

@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/nightgauge/nightgauge/internal/hometest"
 	"github.com/nightgauge/nightgauge/internal/preflight"
 )
 
@@ -36,5 +37,11 @@ func TestMain(m *testing.M) {
 	prCreatePriorDeliveries = func(string) PriorDeliveryReader {
 		return func(context.Context, int) ([]PriorDelivery, error) { return nil, nil }
 	}
-	os.Exit(m.Run())
+	// The runner's gh calls wait on the machine-wide quota file. Without a state
+	// root of its own this binary waited on whatever that file said, up to an
+	// hour a test (#4552).
+	cleanup := hometest.Isolate()
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }

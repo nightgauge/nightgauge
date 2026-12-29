@@ -300,7 +300,9 @@ func (s openCodeStage) checkReviewer(t *testing.T, r spawnedReviewer, model stri
 		t.Errorf("plugins = %v, want the one in the reviewer's own root", cfg.Plugins)
 	}
 	first, allowed := map[string]string{}, map[string]bool{}
+	rules := map[string][]string{}
 	for _, p := range cfg.Permissions {
+		rules[p.Action] = append(rules[p.Action], p.Resource+" "+p.Effect)
 		if _, seen := first[p.Action]; !seen {
 			first[p.Action] = p.Resource + " " + p.Effect
 		}
@@ -309,10 +311,15 @@ func (s openCodeStage) checkReviewer(t *testing.T, r spawnedReviewer, model stri
 			allowed[p.Action] = true
 		}
 	}
-	if got := slices.Sorted(maps.Keys(allowed)); !slices.Equal(got, []string{"glob", "grep", "read", "write"}) {
+	if got := slices.Sorted(maps.Keys(allowed)); !slices.Equal(got, []string{"edit", "glob", "grep", "read", "write"}) {
 		t.Errorf("allowed tools = %v", got)
 	}
-	for _, action := range []string{"*", "shell", "edit", "webfetch", "subagent"} {
+	// OpenCode 2.7.0 offers its write tool only when edit is allowed (#4552), so
+	// a reviewer holds edit too, on exactly the terms it holds write.
+	if !slices.Equal(rules["edit"], rules["write"]) {
+		t.Errorf("edit rules = %v, want write's %v", rules["edit"], rules["write"])
+	}
+	for _, action := range []string{"*", "shell", "webfetch", "subagent"} {
 		if first[action] != "* deny" {
 			t.Errorf("permission %s starts with %q, want a deny of everything", action, first[action])
 		}
