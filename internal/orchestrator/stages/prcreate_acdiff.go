@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nightgauge/nightgauge/internal/ci"
 	"github.com/nightgauge/nightgauge/internal/config"
@@ -3124,7 +3126,8 @@ func acTokenScope(c acClause, d *ACDiff) []string {
 // its package's diff changes it. A command-and-flag span found nowhere
 // literally is then looked for with arguments in between, unless the clause is
 // negated (#3901). Only a token the whole diff lacks is unmet, and a span the
-// clause replaces ("instead of `Y`") is not required once it is gone (#4357).
+// clause replaces ("instead of `Y`", "instead of in the old `Y`") is not
+// required once it is gone (#4357, #4539).
 //
 // A clause naming no diffed file never draws met from an arbitrary changed
 // file (#2669): for a clause about the changelog its scope is acTokenScope,
@@ -3378,6 +3381,56 @@ func acWrappedIdent(tok string) string {
 	return ""
 }
 
+const (
+	// acRatio is the placeholder a span writes for any ratio (#4539).
+	acRatio = "i/N"
+	// acRatioMark stands for acRatio in a masked span. No criterion holds a NUL.
+	acRatioMark = "\x00"
+	// acRatioSep is in every text acRatioPattern matches.
+	acRatioSep = "/"
+	// acRatioPattern matches a ratio in digits or in the placeholder's letters.
+	acRatioPattern = `\b(?:i|[0-9]+)/(?:N|[0-9]+)\b`
+)
+
+// acMaskRatio replaces each `i/N` placeholder in tok with acRatioMark. It must
+// stand as its own word, so the path `a/i/N` stays literal, and the span must
+// hold another letter or digit, so a bare `i/N` never matches an unrelated ratio.
+func acMaskRatio(tok string) string {
+	const joins = "/.-$_"
+	joined := func(r rune) bool {
+		return strings.ContainsRune(joins, r) || unicode.IsLetter(r) || unicode.IsDigit(r)
+	}
+	var b strings.Builder
+	rest := tok
+	for {
+		i := strings.Index(rest, acRatio)
+		if i < 0 {
+			break
+		}
+		before, _ := utf8.DecodeLastRuneInString(tok[:len(tok)-len(rest)+i])
+		after, _ := utf8.DecodeRuneInString(rest[i+len(acRatio):])
+		b.WriteString(rest[:i])
+		if joined(before) || joined(after) {
+			b.WriteString(acRatio)
+		} else {
+			b.WriteString(acRatioMark)
+		}
+		rest = rest[i+len(acRatio):]
+	}
+	b.WriteString(rest)
+	masked := b.String()
+	if !strings.ContainsFunc(masked, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return tok
+	}
+	return masked
+}
+
+// acQuoteSpan quotes a piece of a masked span for a regexp, each masked
+// placeholder matching a ratio.
+func acQuoteSpan(s string) string {
+	return strings.ReplaceAll(regexp.QuoteMeta(s), acRatioMark, acRatioPattern)
+}
+
 // acSpanMatcher returns the test a line must pass to contain tok. A key-value
 // span matches the same pair written in any quoting and spacing, as JSON,
 // YAML or a Go literal, with the key compared case-insensitively and the
@@ -3390,8 +3443,11 @@ func acWrappedIdent(tok string) string {
 // (#3154). A `{ident}` placeholder joined to the text before it by `/`, `.`
 // or `-`, as in `/files/{sha}/analyse`, stands for one segment: it matches
 // any run of non-space, non-`/` text, so `$sha`, `${sha}` and the literal
-// `{sha}` all count (#3529). Any other span matches as a literal substring.
+// `{sha}` all count (#3529). An `i/N` standing as its own word in a longer span,
+// as in `shard i/N`, matches any ratio such as `1/5` or `i/4` (#4539). Any other
+// span matches as a literal substring.
 func acSpanMatcher(tok string) func(line string) bool {
+	tok = acMaskRatio(tok)
 	if c := acCallSpanRE.FindStringSubmatch(tok); c != nil {
 		return regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(c[1]) +
 			`\s*(?:<[^>]*>)?\s*\(`).MatchString
@@ -3401,7 +3457,7 @@ func acSpanMatcher(tok string) func(line string) bool {
 		strings.TrimSpace(acEllipsisRE.ReplaceAllString(tok, "")) != "" {
 		parts := acEllipsisRE.Split(tok, -1)
 		for i, p := range parts {
-			parts[i] = regexp.QuoteMeta(p)
+			parts[i] = acQuoteSpan(p)
 		}
 		return regexp.MustCompile(strings.Join(parts, ".+?")).MatchString
 	}
@@ -3414,10 +3470,13 @@ func acSpanMatcher(tok string) func(line string) bool {
 		if re := acBracePlaceholderPattern(tok); re != nil {
 			return re.MatchString
 		}
+		if strings.Contains(tok, acRatioMark) {
+			return regexp.MustCompile(acQuoteSpan(tok)).MatchString
+		}
 		return func(line string) bool { return strings.Contains(line, tok) }
 	}
 	re := regexp.MustCompile(`(?:^|[^A-Za-z0-9_])["']?(?i:` + regexp.QuoteMeta(m[1]) +
-		`)["']?\s*[:=]\s*["']?` + regexp.QuoteMeta(m[2]) + `(?:["']|[^A-Za-z0-9_]|$)`)
+		`)["']?\s*[:=]\s*["']?` + acQuoteSpan(m[2]) + `(?:["']|[^A-Za-z0-9_]|$)`)
 	return re.MatchString
 }
 
@@ -3600,12 +3659,13 @@ func acCommandFlagMatcher(tok string) func(line string) bool {
 	command := regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])` + regexp.QuoteMeta(words[0]) +
 		`([^A-Za-z0-9_./-].*)$`)
 	var flags []*regexp.Regexp
-	for _, w := range words[1:] {
+	masked := strings.Fields(acMaskRatio(tok)) // `--shard=i/N` stands for any ratio (#4539)
+	for i, w := range words[1:] {
 		if !acFlagWordRE.MatchString(w) {
 			return nil
 		}
 		// `=` may follow a flag (`--depth=1`) but not precede it (`--opt=-d`).
-		flags = append(flags, regexp.MustCompile(`[^A-Za-z0-9_./=-]`+regexp.QuoteMeta(w)+
+		flags = append(flags, regexp.MustCompile(`[^A-Za-z0-9_./=-]`+acQuoteSpan(masked[i+1])+
 			`(?:[^A-Za-z0-9_./-]|$)`))
 	}
 	try := func(line string) bool {
@@ -3691,11 +3751,11 @@ func acBracePlaceholderPattern(tok string) *regexp.Regexp {
 	last := 0
 	for _, l := range locs {
 		// l[0] is the separator, kept literal; the placeholder follows it.
-		b.WriteString(regexp.QuoteMeta(tok[last : l[0]+1]))
+		b.WriteString(acQuoteSpan(tok[last : l[0]+1]))
 		b.WriteString(`[^\s/]+`)
 		last = l[1]
 	}
-	b.WriteString(regexp.QuoteMeta(tok[last:]))
+	b.WriteString(acQuoteSpan(tok[last:]))
 	return regexp.MustCompile(b.String())
 }
 
@@ -4411,27 +4471,44 @@ func acSpanStarts(raw string, spans [][4]int, tok string) []int {
 }
 
 var (
-	// acReplacedRE ends the text before a span that another one replaces.
-	acReplacedRE = regexp.MustCompile(`(?i)\b(?:instead of|rather than)\s+$`)
-	acNotSpanRE  = regexp.MustCompile(`(?i)\bnot\s+$`)
+	// acReplacedRE ends the text before a span that another one replaces. A
+	// short place phrase may stand in between: one of the listed prepositions,
+	// alone or with an article and at most two words, as in "instead of in the
+	// unsharded `X`" (#4539). Its group holds the words after the article.
+	acReplacedRE = regexp.MustCompile(`(?i)\b(?:instead of|rather than)\s+` +
+		`(?:(?:in|on|at|from|by|via|through|with|under|inside|within|as)\s+(?:(?:the|an?)\s+((?:[a-z][a-z-]*\s+){0,2}))?)?$`)
+	// acPlaceEndRE is a word that ends a place phrase, so the span after it
+	// belongs to another statement: "instead of in the parser and `X`". It lists
+	// conjunctions, every preposition acReplacedRE reads and others, and modals.
+	// Any word in a verb's or plural's "s" ("sets", "calls") ends it too, unlike
+	// an adjective such as "previous" or "serverless". A wrong end only keeps the
+	// span required.
+	acPlaceEndRE = regexp.MustCompile(`(?i)(?:^|\s)(?:and|or|nor|but|then|than|that|which|when|where|while|if|so|` +
+		`in|on|at|from|by|via|through|with|under|inside|within|as|` +
+		`into|onto|to|for|of|over|after|before|without|using|not|also|now|` +
+		`can|could|may|might|must|shall|should|will|would|are|be|do|have|add|run|use|call|set|` +
+		`[a-z-]*[a-rtv-z]s)\s`)
+	acNotSpanRE = regexp.MustCompile(`(?i)\bnot\s+$`)
 )
 
 // acReplaced reports whether every occurrence of tok in raw names what the
-// clause replaces (#4357): directly after "instead of" or "rather than", or
-// after a "not" that contrasts it with the span before ("runs `X`, not `Y`").
+// clause replaces (#4357): after "instead of" or "rather than", directly or
+// with a short place phrase in between (#4539), or after a "not" that contrasts
+// it with the span before ("runs `X`, not `Y`").
 func acReplaced(raw, tok string) bool {
 	spans := acCodeSpans(raw)
 	at := acSpanStarts(raw, spans, tok)
 	return len(at) > 0 && !slices.ContainsFunc(at, func(i int) bool {
-		if i == 0 {
-			return true
+		from := 0
+		if i > 0 {
+			from = spans[i-1][1]
 		}
-		gap := raw[spans[i-1][1]:spans[i][0]]
-		if acReplacedRE.MatchString(gap) {
+		gap := raw[from:spans[i][0]]
+		if m := acReplacedRE.FindStringSubmatch(gap); m != nil && !acPlaceEndRE.MatchString(m[1]) {
 			return false
 		}
 		not := acNotSpanRE.FindStringIndex(gap)
-		return not == nil || !acBeforeOtherSpanRE.MatchString(gap[:not[0]])
+		return i == 0 || not == nil || !acBeforeOtherSpanRE.MatchString(gap[:not[0]])
 	})
 }
 
@@ -5281,11 +5358,34 @@ func acSpanName(tok string) string {
 	return tok
 }
 
+// acRatioGrepLiteral is acGrepLiteral for a masked span holding an `i/N`.
+func acRatioGrepLiteral(masked string) string {
+	fixed := masked
+	if m := acKeyValueRE.FindStringSubmatch(masked); m != nil {
+		fixed = m[2] // the key may differ in case and quoting
+	}
+	// Every placeholder varies, so each one becomes the mark to split at.
+	fixed = acEllipsisRE.ReplaceAllString(fixed, acRatioMark)
+	fixed = acBracePlaceholderRE.ReplaceAllString(fixed, acRatioMark)
+	longest := acRatioSep
+	for _, part := range strings.Split(fixed, acRatioMark) {
+		if strings.TrimSpace(part) != "" && len(part) > len(longest) {
+			longest = part
+		}
+	}
+	return longest
+}
+
 // acGrepLiteral is text every line acSpanMatcher(tok) accepts must hold, so a
 // fixed-string pre-filter drops none: a key-value span is searched by its
 // value, an ellipsis span by its longest fixed part, and a `{ident}`
-// placeholder span by its longest run outside the placeholders (#3529).
+// placeholder span by its longest run outside the placeholders (#3529). An
+// `i/N` placeholder splits a span too; the `/` every ratio holds is the text
+// when nothing else is fixed (#4539).
 func acGrepLiteral(tok string) string {
+	if masked := acMaskRatio(tok); strings.Contains(masked, acRatioMark) {
+		return acRatioGrepLiteral(masked)
+	}
 	if acCallSpanRE.MatchString(tok) {
 		return acSpanName(tok)
 	}

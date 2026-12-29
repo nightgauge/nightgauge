@@ -128,6 +128,10 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A pull request no longer lists two kinds of met criterion as unmet.** The criterion
+  check asked the diff to add a span the change replaces when a place phrase stood before
+  it ("instead of in the unsharded `--rest` pass"), and it searched for `i/N` literally.
+  The replaced span is no longer required, and `shard i/N` now matches `shard 1/5` (#4539).
 - **On macOS, stopping a stage no longer leaves a process it was just starting alive.**
   A child being forked when the stage's process group was killed missed the signal and kept
   running, and the stage then waited for it, up to its timeout and beyond. The kill now
