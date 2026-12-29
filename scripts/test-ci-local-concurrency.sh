@@ -559,12 +559,20 @@ declared_total="$(sed -n 's/^EXPECTED_ASSERTIONS=\([0-9]*\)$/\1/p' scripts/test-
 [ -n "$plan_total" ] && [ -n "$declared_total" ] && [ "$plan_total" = "$declared_total" ]
 check "ARM_PLAN sums to EXPECTED_ASSERTIONS ($plan_total vs $declared_total)" $?
 
-# ── (17) the gate scrubs the variables CI never has (#2524) ─────────────────
-# A stage leaks NIGHTGAUGE_HOST_CI, NIGHTGAUGE_SKILL_DIR and ELECTRON_RUN_AS_NODE;
-# each turned a step red on clean main. `--env-probe` reports from a child
-# process, so dropping the `unset` makes these lines say `set`. A missing line
-# fails too: an arm that only greps for `=set` would pass on empty output.
-env NIGHTGAUGE_HOST_CI=false NIGHTGAUGE_SKILL_DIR=/x ELECTRON_RUN_AS_NODE=1 CI=true \
+# ── (17) the gate scrubs the variables CI never has (#2524, #4552) ──────────
+# A stage leaks these, and they turned steps red on clean main. `--env-probe`
+# reports from a child process, so dropping the `unset` makes these lines say
+# `set`. A missing line fails too: an arm that only greps for `=set` would pass
+# on empty output. The last three are scrubbed by prefix, not by name.
+ci_absent_names=(
+  NIGHTGAUGE_HOST_CI NIGHTGAUGE_SKILL_DIR ELECTRON_RUN_AS_NODE
+  NIGHTGAUGE_ADAPTER NIGHTGAUGE_STAGE NIGHTGAUGE_DISPATCH_MODEL NIGHTGAUGE_ISSUE_NUMBER
+  NIGHTGAUGE_REPO NIGHTGAUGE_TARGET_REPO NIGHTGAUGE_RUN_ID NIGHTGAUGE_CONTEXT_FILE
+  NIGHTGAUGE_OUTPUT_FILE NIGHTGAUGE_KNOWLEDGE_DIR NIGHTGAUGE_CONFIG_HOME NIGHTGAUGE_STATE_HOME
+  NIGHTGAUGE_EXPERIMENTAL_OPENCODE OPENCODE_MODELS_PATH OPENCODE_SERVER_PASSWORD
+  NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_SHARE
+)
+env "${ci_absent_names[@]/%/=/x}" CI=true \
   bash scripts/ci-local.sh --env-probe > "$TMP/env-probe.log" 2>&1
 env_probe_rc=$?
 if [ "$env_probe_rc" -ne 0 ]; then
@@ -572,7 +580,7 @@ if [ "$env_probe_rc" -ne 0 ]; then
   sed 's/^/    /' "$TMP/env-probe.log"
   FAIL=$((FAIL + 1))
 else
-  for name in NIGHTGAUGE_HOST_CI NIGHTGAUGE_SKILL_DIR ELECTRON_RUN_AS_NODE; do
+  for name in "${ci_absent_names[@]}"; do
     grep -qx "${name}=unset" "$TMP/env-probe.log"
     check "the gate scrubs $name before any step runs" $?
   done

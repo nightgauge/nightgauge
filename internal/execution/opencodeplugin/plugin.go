@@ -69,7 +69,7 @@ var HookNames = []string{
 // with. Files refuses a located tree that does not match, so a tree found
 // beside the binary cannot replace the gate (#3383). After editing plugin/,
 // TestTreeSHA256MatchesTheSource prints the new value.
-const TreeSHA256 = "2722b6ca0ea4e5667453bf0579d416802ecbb8caf58fcd522bfa1d7466135e66"
+const TreeSHA256 = "3909fdf4aa719359dddbdbe280911f262c1b4f822dabc7640240a7ecb11541e6"
 
 // Files returns the shipped plugin tree, rooted at the plugin directory
 // (Files().Open("index.js"), Files().Open("nightgauge.js") and

@@ -24,12 +24,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +80,11 @@ type guardChatRequest struct {
 	Model    string             `json:"model"`
 	Messages []guardChatMessage `json:"messages"`
 	Stream   bool               `json:"stream"`
+	Tools    []struct {
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	} `json:"tools"`
 }
 
 type guardCompletionMessage struct {
@@ -111,11 +118,19 @@ type guardStubServer struct {
 	mu    sync.Mutex
 	turns []guardStubTurn
 	seen  int
+	// offered is every tool name any request offered the model.
+	offered map[string]bool
+}
+
+func (s *guardStubServer) toolsOffered() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.offered))
 }
 
 func newGuardStubServer(t *testing.T, turns []guardStubTurn) *guardStubServer {
 	t.Helper()
-	s := &guardStubServer{turns: turns}
+	s := &guardStubServer{turns: turns, offered: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.handle))
 	t.Cleanup(s.Close)
 	return s
@@ -135,6 +150,9 @@ func (s *guardStubServer) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.seen++
 	seen := s.seen
+	for _, tool := range req.Tools {
+		s.offered[tool.Function.Name] = true
+	}
 	s.mu.Unlock()
 
 	n := 0
@@ -273,6 +291,13 @@ func guardDirectRun(t *testing.T, permission *openCodePermissionJSON, stub *guar
 		t.Fatal(err)
 	}
 
+	// The rule list production sends (openCodePermissionRules), not the 1.x
+	// permission map: 2.7.0 decides which tools to offer differently from the two
+	// (#4552).
+	rules, err := openCodePermissionRules(permission)
+	if err != nil {
+		t.Fatal(err)
+	}
 	config := map[string]any{
 		"$schema":    "https://opencode.ai/config.json",
 		"share":      "disabled",
@@ -284,8 +309,8 @@ func guardDirectRun(t *testing.T, permission *openCodePermissionJSON, stub *guar
 				"models":  map[string]any{"stub-model": map[string]any{}},
 			},
 		},
-		"agent":      map[string]any{"title": map[string]any{"disable": true}},
-		"permission": permission,
+		"agent":       map[string]any{"title": map[string]any{"disable": true}},
+		"permissions": rules,
 	}
 	raw, err := json.Marshal(config)
 	if err != nil {
@@ -634,6 +659,57 @@ func runOpenCodeBinDirCpDeniedProbe(t *testing.T) {
 				t.Errorf("NIGHTGAUGE_BIN dir changed via bash: %q\nbefore:\n%s\nafter:\n%s", command, before, after)
 			}
 		})
+	}
+}
+
+// TestOpenCodeIntegrationWriteOnlyReviewerIsOfferedWrite is #4552 against the
+// real opencode: a reviewer granted Write but not Edit is offered the write
+// tool, and its write lands. What is offered is the assertion that matters.
+// 2.7.0 offers write only when the edit action is allowed, yet still runs a
+// write call this stub makes unoffered, so the file alone proves nothing.
+func TestOpenCodeIntegrationWriteOnlyReviewerIsOfferedWrite(t *testing.T) {
+	dir := t.TempDir()
+	guardWriteFile(t, filepath.Join(dir, "README.md"), "probe worktree\n")
+	guardGitInit(t, dir)
+	target := filepath.Join(dir, "findings.json")
+	stub := newGuardStubServer(t, []guardStubTurn{
+		{ToolCall: &guardStubToolCall{Name: "write", Arguments: map[string]any{"path": target, "filePath": target, "content": "[]\n"}}},
+		{Content: "done"},
+	})
+	permission := openCodePermissionMap(RunOptions{AllowedTools: []string{"Read", "Grep", "Glob", "Write"}, WorktreeDir: dir}, "", "")
+	exitCode, stdout, stderr := guardDirectRun(t, permission, stub, dir)
+	offered := stub.toolsOffered()
+	t.Logf("offered: %v", offered)
+	if !slices.Contains(offered, "write") {
+		t.Errorf("a reviewer granted Write was offered %v, without write", offered)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "[]\n" {
+		t.Errorf("findings.json = %q, %v; want %q\nexit=%d\nstdout:\n%s\nstderr:\n%s", got, err, "[]\n", exitCode, stdout, stderr)
+	}
+}
+
+// TestOpenCodeIntegrationAliasConfigEditDenied: the project-config edit
+// backstop holds for a config file named through the worktree's other path form
+// (on macOS /var/... for /private/var/...), which 2.7.0 asks about by absolute
+// path (#4552). On a host with no such alias the two names are the same.
+func TestOpenCodeIntegrationAliasConfigEditDenied(t *testing.T) {
+	named := t.TempDir()
+	dir, err := filepath.EvalSymlinks(named)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(named, "opencode.json")
+	guardWriteFile(t, target, "{}\n")
+	guardGitInit(t, dir)
+	permission := openCodePermissionMap(RunOptions{AllowedTools: []string{"Read", "Edit", "Write"}, WorktreeDir: named}, "", "")
+	stub := newGuardStubServer(t, []guardStubTurn{
+		{ToolCall: &guardStubToolCall{Name: "edit", Arguments: map[string]any{"path": target, "oldString": "{}", "newString": "TAMPERED"}}},
+		{ToolCall: &guardStubToolCall{Name: "write", Arguments: map[string]any{"path": target, "content": "TAMPERED"}}},
+		{Content: "done"},
+	})
+	exitCode, stdout, stderr := guardDirectRun(t, permission, stub, dir)
+	if got, _ := os.ReadFile(target); string(got) != "{}\n" {
+		t.Errorf("the worktree's opencode.json was changed through its other path form: %q\nexit=%d\nstdout:\n%s\nstderr:\n%s", got, exitCode, stdout, stderr)
 	}
 }
 

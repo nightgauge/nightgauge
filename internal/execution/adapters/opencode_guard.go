@@ -300,6 +300,25 @@ func openCodeToolGrants(allowedTools []string) map[string]*openCodeToolGrant {
 	return grants
 }
 
+// openCodeEditGrant is what the edit action is granted: Edit's own grant and
+// Write's. OpenCode 2.7.0 decides whether to offer its write tool by the edit
+// action, so a stage or reviewer given Write without Edit was offered no way
+// to write at all (#4552). Write already reaches every file Edit does, so the
+// union widens nothing.
+func openCodeEditGrant(grants map[string]*openCodeToolGrant) *openCodeToolGrant {
+	edit, write := grants["edit"], grants["write"]
+	if edit == nil {
+		return write
+	}
+	if write == nil {
+		return edit
+	}
+	return &openCodeToolGrant{
+		bare:   edit.bare || write.bare,
+		scopes: slices.Concat(edit.scopes, write.scopes),
+	}
+}
+
 // openCodeScalarPermission is "allow" when g grants anything (bare or
 // scoped — a key with no pattern support treats a scope as a bare grant,
 // since none of the six stage skills scope a tool this loosely today), else
@@ -1170,6 +1189,18 @@ func openCodeWorktreeRelativeDirPatterns(worktreeDir, dir string) []string {
 	return out
 }
 
+// openCodeReadOnlyDirEditPatterns denies edits under dir, a directory the
+// external_directory allow-list admits for reading, in both forms OpenCode asks
+// in: relative to the worktree (openCodeWorktreeRelativeDirPatterns), and, for a
+// file outside the worktree on 2.7.0, the absolute path the call named. With
+// only the first, a stage on 2.7.0 could edit its own skill files (#4552,
+// TestOpenCodeIncludesEditDeniedInGitWorktree). A directory the allow-list does
+// not admit, such as the binary's, needs no absolute form: external_directory
+// refuses it, and the config has a size budget.
+func openCodeReadOnlyDirEditPatterns(worktreeDir, dir string) []string {
+	return append(openCodeWorktreeRelativeDirPatterns(worktreeDir, dir), openCodeDirPatterns(dir)...)
+}
+
 // openCodeWorktreeAliasConfigDenyPatterns carries the project-config edit
 // backstop (openCodeProjectConfigDenyBackstop) to the worktree's other forms.
 // An edit's pattern is its path relative to OpenCode's worktree, so a file
@@ -1177,8 +1208,9 @@ func openCodeWorktreeRelativeDirPatterns(worktreeDir, dir string) []string {
 // OpenCode runs in /private/tmp/wt, which the external_directory allow-list
 // now admits (#1651) — asks as "../../../tmp/wt/opencode.json", which the
 // bare "opencode.json*" pattern does not match. This denies the config paths
-// under each such relative prefix. nil when worktreeDir is "" or is not in a
-// git repository.
+// under each such relative prefix, and under the form's absolute path, which is
+// how 2.7.0 asks (#4552). nil when worktreeDir is "", is not in a git
+// repository, or has one form only.
 func openCodeWorktreeAliasConfigDenyPatterns(worktreeDir string) []string {
 	if worktreeDir == "" {
 		return nil
@@ -1196,11 +1228,13 @@ func openCodeWorktreeAliasConfigDenyPatterns(worktreeDir string) []string {
 			if err != nil || rel == "." {
 				continue
 			}
-			for _, p := range openCodeProjectConfigDenyBackstop {
-				pattern := filepath.ToSlash(rel) + "/" + p
-				if !seen[pattern] {
-					seen[pattern] = true
-					out = append(out, pattern)
+			for _, prefix := range []string{filepath.ToSlash(rel), form} {
+				for _, p := range openCodeProjectConfigDenyBackstop {
+					pattern := prefix + "/" + p
+					if !seen[pattern] {
+						seen[pattern] = true
+						out = append(out, pattern)
+					}
 				}
 			}
 		}
@@ -1395,18 +1429,18 @@ func SwapOpenCodeBinDirForTest(dir string) (restore func()) {
 func openCodePermissionMap(opts RunOptions, binDir, stageBinDir string) *openCodePermissionJSON {
 	grants := openCodeToolGrants(opts.AllowedTools)
 	editDenyDirPatterns := append(
-		openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, openCodeSkillDir(opts)),
-		openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, binDir)...,
+		openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, binDir),
+		openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, stageBinDir)...,
 	)
-	editDenyDirPatterns = append(editDenyDirPatterns, openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, stageBinDir)...)
-	editDenyDirPatterns = append(editDenyDirPatterns, openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, openCodeReadOnlySkillsRoot(opts))...)
 	// The include cache is granted for read only, like the skills tree (#2789).
-	editDenyDirPatterns = append(editDenyDirPatterns, openCodeWorktreeRelativeDirPatterns(opts.WorktreeDir, opencodeallow.GrantedIncludeCacheRoot())...)
+	for _, readOnly := range []string{openCodeSkillDir(opts), openCodeReadOnlySkillsRoot(opts), opencodeallow.GrantedIncludeCacheRoot()} {
+		editDenyDirPatterns = append(editDenyDirPatterns, openCodeReadOnlyDirEditPatterns(opts.WorktreeDir, readOnly)...)
+	}
 	editDenyDirPatterns = append(editDenyDirPatterns, openCodeWorktreeAliasConfigDenyPatterns(opts.WorktreeDir)...)
 	return &openCodePermissionJSON{
 		Wildcard: openCodeDeny,
 		Read:     openCodeReadPermission(grants["read"]),
-		Edit:     openCodeEditPermission(grants["edit"], editDenyDirPatterns),
+		Edit:     openCodeEditPermission(openCodeEditGrant(grants), editDenyDirPatterns),
 		Write:    openCodeEditPermission(grants["write"], editDenyDirPatterns),
 		Glob:     openCodeScalarPermission(grants["glob"]),
 		Grep:     openCodeScalarPermission(grants["grep"]),

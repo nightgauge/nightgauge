@@ -45,9 +45,21 @@ export function isRootsInvocation(args: readonly string[] | undefined): boolean 
   return !!args && args[0] === "skill" && args[1] === "roots";
 }
 
-/** True for either verb a dispatch spawns, the argv `skillRenderStdout` answers. */
+/** True when this argv is a `nightgauge knowledge tracked` invocation. */
+export function isKnowledgeTrackedInvocation(args: readonly string[] | undefined): boolean {
+  return !!args && args[0] === "knowledge" && args[1] === "tracked";
+}
+
+/**
+ * True for every verb a dispatch spawns, the argv `skillRenderStdout` answers.
+ *
+ * `knowledge tracked` is one of them (#4552). A suite that keeps the real
+ * `execFileSync` otherwise ran whichever `nightgauge` was first on PATH, and a
+ * current one moves the fixture's `.worktrees/` checkout to the v2 layout while
+ * the test is still using it.
+ */
 export function isSkillRenderCall(args: readonly string[] | undefined): boolean {
-  return isRenderInvocation(args) || isRootsInvocation(args);
+  return isRenderInvocation(args) || isRootsInvocation(args) || isKnowledgeTrackedInvocation(args);
 }
 
 function flagValue(args: readonly string[], flag: string): string | undefined {
@@ -93,6 +105,9 @@ export function skillRenderStdout(
   options: SkillRenderStubOptions = {}
 ): string {
   if (isRootsInvocation(args)) return skillRootsStdout(args);
+  if (isKnowledgeTrackedInvocation(args)) {
+    return JSON.stringify({ workdir: flagValue(args, "--workdir") ?? "", tracked: false });
+  }
   const stage = stageFromRenderArgs(args) || "feature-dev";
   const root = options.skillsRoot ?? rootsFromRenderArgs(args)[0] ?? "/test/workspace/skills";
   const skillPath = `${root}/nightgauge-${stage}/SKILL.md`;

@@ -293,6 +293,13 @@ func TestOpenCodePermissionMap(t *testing.T) {
 					t.Errorf("permission.write[%q] = %v, want %q (the skill dir is read-only: Read succeeds, Write is denied)", skillDirPattern, write[skillDirPattern], openCodeDeny)
 				}
 			}
+			// 2.7.0 asks about a file outside the worktree by its absolute path, so
+			// the deny is there in that form too (#4552).
+			for _, skillDirPattern := range openCodeDirPatterns(filepath.Join(skillsRoot, name)) {
+				if edit[skillDirPattern] != openCodeDeny || write[skillDirPattern] != openCodeDeny {
+					t.Errorf("permission.edit[%q] = %v and permission.write = %v, want both %q", skillDirPattern, edit[skillDirPattern], write[skillDirPattern], openCodeDeny)
+				}
+			}
 			for _, p := range openCodeTmpDirAllowPatterns {
 				if extDir[p] != openCodeAllow {
 					t.Errorf("permission.external_directory[%q] = %v, want %q", p, extDir[p], openCodeAllow)
@@ -1101,6 +1108,44 @@ func TestOpenCodePermissionMapDeniesExecuteAndQuestion(t *testing.T) {
 		if decoded["*"] != openCodeAllow {
 			t.Errorf(`permission.%s["*"] = %v, want %q with every tool granted`, key, decoded["*"], openCodeAllow)
 		}
+	}
+}
+
+// TestOpenCodeWriteGrantOpensEdit is #4552: OpenCode 2.7.0 offers its write
+// tool only when the edit action is allowed, so a reviewer granted Write
+// without Edit had no way to save its findings. Every deny edit carries still
+// holds, and a stage granted neither keeps both denied.
+func TestOpenCodeWriteGrantOpensEdit(t *testing.T) {
+	cases := []struct {
+		name             string
+		tools            []string
+		wantEdit, scoped string
+	}{
+		{"write only", []string{"Read", "Write"}, openCodeAllow, ""},
+		{"edit only", []string{"Read", "Edit"}, openCodeAllow, ""},
+		{"scoped write only", []string{"Read", "Write(notes/*)"}, openCodeDeny, "notes/*"},
+		{"neither", []string{"Read", "Bash"}, openCodeDeny, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(openCodePermissionMap(RunOptions{AllowedTools: tc.tools}, "", "").Edit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var edit map[string]any
+			if err := json.Unmarshal(raw, &edit); err != nil {
+				t.Fatal(err)
+			}
+			if edit["*"] != tc.wantEdit {
+				t.Errorf(`permission.edit["*"] = %v, want %q`, edit["*"], tc.wantEdit)
+			}
+			if tc.scoped != "" && edit[tc.scoped] != openCodeAllow {
+				t.Errorf("permission.edit[%q] = %v, want %q", tc.scoped, edit[tc.scoped], openCodeAllow)
+			}
+			permission := map[string]any{"edit": edit}
+			openCodeBackstopEntries(t, permission, "edit", openCodeSecretDenyBackstop)
+			openCodeBackstopEntries(t, permission, "edit", openCodeProjectConfigDenyBackstop)
+		})
 	}
 }
 
