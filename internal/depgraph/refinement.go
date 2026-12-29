@@ -2,6 +2,7 @@ package depgraph
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -306,9 +307,5 @@ func fenceLeftOpen(body string) bool {
 }
 
 func spliceLines(lines []string, at int, insert []string) string {
-	out := make([]string, 0, len(lines)+len(insert))
-	out = append(out, lines[:at]...)
-	out = append(out, insert...)
-	out = append(out, lines[at:]...)
-	return strings.Join(out, "\n")
+	return strings.Join(slices.Concat(lines[:at], insert, lines[at:]), "\n")
 }
