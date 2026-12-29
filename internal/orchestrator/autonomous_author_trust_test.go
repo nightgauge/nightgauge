@@ -72,6 +72,7 @@ func TestRunRefinementCycle_SkipsUntrustedAuthor(t *testing.T) {
 		{Owner: "o", Name: "r", Project: 1},
 	}, nil, cfg, t.TempDir())
 	as.state.Status = "running"
+	stubIssueBody(as)
 
 	dispatched := make(chan int, 2)
 	as.WithRefinementRunner(func(_ context.Context, owner, repo string, issueNumber int) error {

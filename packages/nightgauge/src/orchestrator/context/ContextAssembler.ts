@@ -101,6 +101,10 @@ export interface OpenDependencyRef {
   title?: string;
   state: string;
   repo?: string;
+  /** How it was declared: "blockedBy" (native relation) or "body" (issue text). */
+  source?: string;
+  /** The issue body line a "body" dependency was read from. */
+  sourceLine?: string;
 }
 
 /**
@@ -1621,6 +1625,8 @@ export class ContextAssembler {
           title?: string;
           state?: string;
           repo?: string;
+          source?: string;
+          source_line?: string;
         }>;
       };
       const open = (parsed.open_dependencies ?? []).map((d) => ({
@@ -1628,6 +1634,8 @@ export class ContextAssembler {
         title: d.title,
         state: d.state ?? "OPEN",
         repo: d.repo,
+        source: d.source,
+        sourceLine: d.source_line,
       }));
       if (typeof parsed.has_open_dependencies !== "boolean") {
         throw new Error("check-deps printed no has_open_dependencies verdict");

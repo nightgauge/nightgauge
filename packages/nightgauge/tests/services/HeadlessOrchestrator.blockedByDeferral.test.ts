@@ -234,6 +234,28 @@ describe("HeadlessOrchestrator blockedBy deferral (Issue #305)", () => {
     );
   });
 
+  it("reports each blocker and its body line as the deferral reason (#4525)", async () => {
+    const { orchestrator } = makeOrchestratorWithOpenBlockers();
+    (
+      orchestrator as unknown as {
+        contextAssembler: { generateDeterministicContext: unknown };
+      }
+    ).contextAssembler.generateDeterministicContext = vi.fn().mockResolvedValue({
+      generated: false,
+      blockedBy: [
+        { repo: "acme/app", number: 209, title: "Epic", state: "OPEN" },
+        { repo: "acme/app", number: 12, state: "OPEN", sourceLine: "1. Write Blocked by #12" },
+      ],
+    });
+
+    const result = await orchestrator.runPipeline(304);
+
+    expect(result.deferredReason).toBe(
+      "[blocked-dependency] issue #304 deferred — blocked by open dependencies: " +
+        'acme/app#209 "Epic", acme/app#12 — from issue body line "1. Write Blocked by #12"'
+    );
+  });
+
   it("threads deferred:true into notifyPipelineComplete so the record books as a non-failure", async () => {
     const { orchestrator, mockState } = makeOrchestratorWithOpenBlockers();
 

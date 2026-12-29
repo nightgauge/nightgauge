@@ -111,6 +111,7 @@ func TestRunRefinementCycle_RefusedSemaphoreGatesDispatch(t *testing.T) {
 	}, nil, cfg, t.TempDir())
 	as.trustGateOverride = allWritersGate()
 	as.state.Status = "running"
+	stubIssueBody(as)
 
 	var mu sync.Mutex
 	var dispatched []int

@@ -400,6 +400,35 @@ fails closed exactly where the scan does: an issue whose label list the board
 scan truncated, or whose author is untrusted (#270), is dispatched unrefined
 rather than handed to the model.
 
+**Refinement cannot add a dependency by accident (#4525).** A refined body can
+contain an example, such as `Blocked by #12` in the reproduction steps, that
+reads as a dependency declaration. After every automatic refinement, successful
+or not, the dependencies of the new body are compared with those of the old one:
+
+- A dependency the old body declared still gates. If the refined body no longer
+  declares it, it is added back under `## Related Issues`.
+- A new dependency gates only when the refined `## Related Issues` section,
+  subsections included, declares it.
+- Any other new dependency is discarded: `(⏸️ not a dependency)` is added to its
+  line, which makes the line [non-gating](#which-markers-gate-dispatch), and one
+  line is logged. To make it a real dependency, remove that text or declare the
+  dependency under `## Related Issues`.
+
+```text
+[refinement] acme/app#7: discarded dependency acme/app#12 that refinement added, from line "1. Write Blocked by #12"
+```
+
+An issue whose body cannot be read beforehand is not refined, because there is
+nothing to compare with. That counts as a failed refinement: it starts the
+cooldown and counts toward the three failures after which the issue is no longer
+retried.
+
+Correcting the body afterwards is best-effort, and the refinement counts as done
+either way. If the refined body cannot be read, or the corrected one cannot be
+written, the log says `dependencies not reconciled`, and the refined text gates
+as written. After a failed write the log also names each added dependency that
+still gates and each original one that no longer does.
+
 **Safety:** Refinement failures do NOT increment the dispatch circuit breaker.
 The refinement subsystem has its own independent failure tracking per issue and
 its own rate limiter via `SafetyRails.CheckBeforeRefine()`.
@@ -1082,8 +1111,10 @@ keep as documentation-only.
 Three things on one line can disagree: an author-placed marker, an explicit
 dependency declaration, and a textual token. They resolve strongest-first:
 
-1. **The `⏸️` marker beats everything.** Somebody typed it deliberately, so it
-   wins even on a `Blocked by …` line — writing both means the marker.
+1. **The `⏸️` marker beats everything.** It was put there deliberately, by a
+   person or, as `(⏸️ not a dependency)`, by
+   [automatic refinement](#5-refinement-scan), so it wins even on a
+   `Blocked by …` line — writing both means the marker.
    `- ⏸️ Blocked by acme/store#209 — deferred` is inert, by design.
 2. **An explicit declaration beats a textual token.** `deferred`,
    `not-gating`, and `non-gating` are ordinary words that show up

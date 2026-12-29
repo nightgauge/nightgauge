@@ -7,6 +7,7 @@
  * @see docs/ARCHITECTURE.md for architectural overview
  */
 
+import { deferralDetail } from "../utils/deferralDetail";
 import { getIdleIndicatorSeconds } from "../utils/resolvers/monitoringResolver";
 import {
   isUsableWorkspaceRoot,
@@ -2102,9 +2103,7 @@ export async function initializeServices(
               false,
               false,
               "blocked_dependency",
-              result.fundingHold ??
-                result.error?.message ??
-                `[blocked-dependency] issue #${issueNumber} deferred — blocked by open dependencies`
+              deferralDetail(result, issueNumber)
             )
             .catch(() => {
               // Non-critical — autonomous scheduler may not be running

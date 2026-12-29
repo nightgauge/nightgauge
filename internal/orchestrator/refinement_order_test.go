@@ -349,6 +349,7 @@ func TestRunRefinementCycle_RefinesInDispatchOrder(t *testing.T) {
 		{Owner: "o", Name: "r"},
 	}, nil, cfg, t.TempDir())
 	as.state.Status = "running"
+	stubIssueBody(as)
 	as.graphCache = &depgraph.Graph{Nodes: map[string]*depgraph.Node{
 		"o/r#2": boardNode("o/r", 2, "Backlog", "P1"),
 		"o/r#3": boardNode("o/r", 3, "Ready", "P2"),
