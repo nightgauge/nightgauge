@@ -117,6 +117,53 @@ func TestMergeBaseIntoBranch_OtherConflictAbortsWithoutPush(t *testing.T) {
 	}
 }
 
+// A CHANGELOG.md deleted on one side and edited on the other has no markers to
+// union: the merge stops and nothing is pushed (#4527).
+func TestMergeBaseIntoBranch_ChangelogDeletedOnOneSideStops(t *testing.T) {
+	const edited, deleted = "CHANGELOG.md", "packages/nightgauge/CHANGELOG.md"
+	for _, tc := range []struct {
+		name      string
+		deletedOn string
+		files     []string // conflicted, in git's order; the last is deleted on one side
+	}{
+		{"deleted on branch", "epic/1-x", []string{edited}},
+		{"deleted on base", "main", []string{edited}},
+		{"another changelog edited on both sides", "epic/1-x", []string{edited, deleted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := divergedFixture(t, tc.files...)
+			gone := tc.files[len(tc.files)-1]
+			gittest.Run(t, s.repoPath, "checkout", "-q", tc.deletedOn)
+			gittest.Run(t, s.repoPath, "rm", "-q", gone)
+			gittest.Run(t, s.repoPath, "commit", "-q", "-m", "delete "+gone)
+			gittest.Run(t, s.repoPath, "push", "-q", "origin", tc.deletedOn)
+			before := gittest.Run(t, s.repoPath, "rev-parse", "origin/epic/1-x")
+
+			res, err := s.MergeBaseIntoBranch("epic/1-x", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != BaseMergeConflict || strings.Join(res.ConflictFiles, ",") != strings.Join(tc.files, ",") {
+				t.Errorf("result = %+v; want a conflict in %v", res, tc.files)
+			}
+			gittest.Run(t, s.repoPath, "fetch", "-q", "origin")
+			if after := gittest.Run(t, s.repoPath, "rev-parse", "origin/epic/1-x"); after != before {
+				t.Errorf("origin branch moved: %s -> %s", before, after)
+			}
+			// Only the epic branch is ever pushed, so a deletion on main can be
+			// undone only by the merge commit ruled out above.
+			if tc.deletedOn == "epic/1-x" {
+				if got := gittest.Run(t, s.repoPath, "ls-tree", "--name-only", "origin/epic/1-x", "--", gone); got != "" {
+					t.Errorf("%s restored on the epic branch", got)
+				}
+			}
+			if n := worktreeCount(t, s); n != 1 {
+				t.Errorf("worktrees left behind: %d", n)
+			}
+		})
+	}
+}
+
 func TestMergeBaseIntoBranch_CleanAndUpToDate(t *testing.T) {
 	s := divergedFixture(t)
 	if _, err := s.EpicBranchAhead("epic/1-x", "main"); err != nil {

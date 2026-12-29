@@ -3362,7 +3362,8 @@ func epicCompleteCmd() *cobra.Command {
 		Short: "Complete an epic: check, close, create PR, merge, cleanup",
 		Long: `Run the full epic completion flow:
 1. Check if all sub-issues are closed
-2. Merge main into the epic branch (CHANGELOG-only conflicts resolved by union)
+2. Merge main into the epic branch (CHANGELOG-only conflicts resolved by union when
+   both sides still have the file; any other conflict stops here)
 3. Create or reuse the epic→main PR and merge it (via the merge queue when required)
 4. Cleanup epic branch (local + remote)
 5. Close the epic issue — only once its branch is on main

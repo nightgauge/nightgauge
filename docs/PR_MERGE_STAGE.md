@@ -381,7 +381,9 @@ on core, #2225). The runner therefore:
 
    Both orchestration paths run the same recovery. The VS Code path reaches it
    through `nightgauge pr-stage recover`. A conflict confined to `CHANGELOG.md`
-   files is unioned onto a merge of the base, without an LLM stage. Rewinds to
+   files is unioned onto a merge of the base, without an LLM stage. A
+   `CHANGELOG.md` deleted on one side and edited on the other is not unioned: it
+   goes to conflict recovery like any other file (#4527). Rewinds to
    feature-dev stop at `max_dev_redispatch`, and an unresolved conflict halts as
    `merge_conflict`, naming the files on the card and in the retro (#2841).
    A merge-group code failure (`merge-queue-failed: merge-group code failure: …`)
