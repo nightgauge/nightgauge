@@ -12,7 +12,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 /** Holds one issue's worktree creation until released, to act mid-fill. */
 const worktreeGate = vi.hoisted(() => ({
   issue: null as number | null,
-  reached: false,
+  reached: Promise.resolve(),
+  markReached: () => {},
   release: () => {},
 }));
 
@@ -42,8 +43,10 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
     return {
       create: vi.fn().mockImplementation(async (issueNumber: number, branchName: string) => {
         if (worktreeGate.issue === issueNumber) {
-          worktreeGate.reached = true;
-          await new Promise<void>((resolve) => (worktreeGate.release = resolve));
+          await new Promise<void>((resolve) => {
+            worktreeGate.release = resolve;
+            worktreeGate.markReached();
+          });
         }
         return {
           path: `/test-repo/.worktrees/issue-${issueNumber}`,
@@ -62,6 +65,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
         .mockImplementation((n: number) => `/test-repo/.worktrees/issue-${n}`),
     };
   }),
+}));
+
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
 }));
 
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
@@ -154,6 +164,18 @@ function buildManager(queued: Array<number | ReturnType<typeof queueItem>>, maxC
     { maxConcurrent }
   );
   manager.setCallbacks({ onSlotCompleted: vi.fn(), onSlotFailed: vi.fn() });
+  // A throttle change starts a fill and drops its promise, so record each one.
+  const fills: Array<Promise<number>> = [];
+  const fillSlots = manager.fillSlots.bind(manager);
+  manager.fillSlots = () => {
+    const fill = fillSlots();
+    fills.push(fill);
+    return fill;
+  };
+  /** Let every fill started so far, and any they start, finish (#4530). */
+  const settleFills = async () => {
+    while (fills.length > 0) await Promise.all(fills.splice(0));
+  };
   const running = () =>
     manager
       .getActiveSlots()
@@ -164,7 +186,7 @@ function buildManager(queued: Array<number | ReturnType<typeof queueItem>>, maxC
     finishers.get(issueNumber)?.(SUCCESS);
     await manager.settleForTest(issueNumber);
   };
-  return { manager, running, finish, waiting, queueService };
+  return { manager, running, finish, settleFills, waiting, queueService };
 }
 
 describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
@@ -172,7 +194,7 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
     vi.clearAllMocks();
     fakeCloneLayout("/test-repo");
     worktreeGate.issue = null;
-    worktreeGate.reached = false;
+    worktreeGate.reached = new Promise((resolve) => (worktreeGate.markReached = resolve));
   });
 
   afterEach(() => {
@@ -180,7 +202,7 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
   });
 
   it("opens no slot above min(configured, throttle), and a raise fills up to the new cap", async () => {
-    const { manager, running, finish } = buildManager([1, 2, 3, 4]);
+    const { manager, running, finish, settleFills } = buildManager([1, 2, 3, 4]);
     manager.setWorkspaceThrottle({ maxConcurrent: 1, resumeAt: null });
 
     expect(manager.availableSlotCount).toBe(1);
@@ -192,11 +214,12 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
 
     // Above the configured ceiling, the configured ceiling binds.
     manager.setWorkspaceThrottle({ maxConcurrent: 5, resumeAt: null });
-    await vi.waitFor(() => expect(running()).toEqual([1, 2, 3]));
+    await settleFills();
+    expect(running()).toEqual([1, 2, 3]);
     expect(manager.availableSlotCount).toBe(0);
 
     for (const n of [1, 2, 3]) await finish(n);
-    await vi.waitFor(() => expect(running()).toEqual([4]));
+    expect(running()).toEqual([4]);
     await finish(4);
     manager.dispose();
   });
@@ -216,13 +239,13 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
     expect(running()).toEqual([3]);
     await finish(3);
     // Under the cap at last: the next queued issue starts.
-    await vi.waitFor(() => expect(running()).toEqual([4]));
+    expect(running()).toEqual([4]);
     await finish(4);
     manager.dispose();
   });
 
   it("holds every new slot at a cap of 0, and a clear restores the configured ceiling", async () => {
-    const { manager, running, finish } = buildManager([1, 2, 3, 4]);
+    const { manager, running, finish, settleFills } = buildManager([1, 2, 3, 4]);
     manager.setWorkspaceThrottle({ maxConcurrent: 0, resumeAt: null });
     await manager.fillSlots();
     expect(running()).toEqual([]);
@@ -230,10 +253,11 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
 
     manager.setWorkspaceThrottle(null);
     expect(manager.getWorkspaceThrottle()).toBeNull();
-    await vi.waitFor(() => expect(running()).toEqual([1, 2, 3]));
+    await settleFills();
+    expect(running()).toEqual([1, 2, 3]);
 
     for (const n of [1, 2, 3]) await finish(n);
-    await vi.waitFor(() => expect(running()).toEqual([4]));
+    expect(running()).toEqual([4]);
     await finish(4);
     manager.dispose();
   });
@@ -241,7 +265,7 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
   it("lifts the throttle at its resumeAt and fills from the queue", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(new Date("2026-10-02T12:00:00.000Z"));
-    const { manager, running, finish } = buildManager([1, 2]);
+    const { manager, running, finish, settleFills } = buildManager([1, 2]);
     manager.setWorkspaceThrottle({ maxConcurrent: 0, resumeAt: "2026-10-02T12:10:00.000Z" });
     await manager.fillSlots();
     expect(running()).toEqual([]);
@@ -251,7 +275,8 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
     expect(manager.getWorkspaceThrottle()).not.toBeNull();
 
     await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(() => expect(running()).toEqual([1, 2]));
+    await settleFills();
+    expect(running()).toEqual([1, 2]);
     expect(manager.getWorkspaceThrottle()).toBeNull();
 
     for (const n of [1, 2]) await finish(n);
@@ -296,7 +321,8 @@ describe("ConcurrentPipelineManager — workspace throttle (#2337)", () => {
     ]);
     worktreeGate.issue = 1;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(worktreeGate.reached).toBe(true));
+    // A fill that ends early falls through to the assertions below.
+    await Promise.race([worktreeGate.reached, fill]);
 
     manager.setWorkspaceThrottle({ maxConcurrent: 1, resumeAt: null });
     worktreeGate.release();
