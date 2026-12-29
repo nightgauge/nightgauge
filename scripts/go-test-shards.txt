@@ -33,12 +33,26 @@
 # the test (port 0, t.TempDir()) to pinning it. A `serial` line naming a test
 # that no longer exists fails the plan.
 #
-# Audited on 2026-11-12 (#3209): every package below isolates HOME, the state
-# root, the machine config home and git config per test process in its
-# TestMain, and the gate already ran each one's plain and race binaries at the
-# same time before sharding. No test needed a pin.
+# Audited on 2026-11-12 (#3209): every package below except
+# internal/orchestrator/stages isolates HOME, the state root, the machine
+# config home and git config per test process in its TestMain, and the gate
+# already ran each one's plain and race binaries at the same time before
+# sharding. No test needed a pin.
+#
+# internal/orchestrator/stages was added on 2026-12-28 (#4528). Unsharded, it
+# reached the 20m go test timeout in both rest passes of a gate on a busy
+# machine. Measured wall time on 30 cores: 316s for the whole package, plain;
+# as five processes at once, the slowest took 107s plain and 124s race. The
+# count comes from an estimate, the per-test race times summed by shard: the
+# slowest shard is 169s at three, 180s at four (the hash places the slow tests
+# badly), 117s at five and 101s at six, so more than five saves little.
+# Its TestMain does not isolate HOME, so it was audited separately: no test
+# uses a fixed port, some pass /tmp as a workdir but leave no file there, a run
+# with an empty HOME wrote nothing to it, and five processes at once passed,
+# plain and race. No test needed a pin.
 
 shard github.com/nightgauge/nightgauge/internal/orchestrator 4
+shard github.com/nightgauge/nightgauge/internal/orchestrator/stages 5
 shard github.com/nightgauge/nightgauge/internal/execution 3
 shard github.com/nightgauge/nightgauge/cmd/nightgauge 2
 shard github.com/nightgauge/nightgauge/internal/ipc 2

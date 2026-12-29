@@ -2040,8 +2040,13 @@ run_step "state-backstop.sh regression suite" bash scripts/test-state-backstop.s
 #   2026-09-28, two gates at CI_LOCAL_JOBS=2 plus two focused go test runs,
 #   load ~39: both packages hit the 10m default ("test timed out after 10m0s").
 #
-# 20m is twice that observed worst. A hang still fails the step; it just takes
-# 20 minutes, not 10, to say so.
+#   2026-12-28, 30-core Apple M, load 45-110: internal/orchestrator/stages,
+#   then unsharded, hit 20m in both rest passes while its tests were still
+#   progressing. It was sharded (scripts/go-test-shards.txt) rather than the
+#   timeout raised (#4528).
+#
+# 20m was twice the worst seen when it was set. A hang still fails the step; it
+# just takes 20 minutes, not 10, to say so.
 GO_TEST_TIMEOUT=20m
 #
 # Neither pass sets -count=1 (#3208): an unchanged package replays its last

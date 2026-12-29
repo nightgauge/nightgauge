@@ -23,6 +23,8 @@ SHARD="$REPO_ROOT/scripts/go-test-shard.py"
 # shellcheck source=lib/ci_local_failures.sh
 . "$REPO_ROOT/scripts/lib/ci_local_failures.sh" ||
   { echo "HARNESS ERROR: cannot source ci_local_failures.sh"; exit 1; }
+# The argv checks expect the default; the one test of this knob sets it itself.
+unset CI_LOCAL_NO_TEST_CACHE
 PASS=0
 FAIL=0
 TMP="$(mktemp -d)"
@@ -258,6 +260,19 @@ check "names prints the sorted unique tests and subtests that ran" $?
 # ── the real config ─────────────────────────────────────────────────────────
 python3 "$SHARD" steps >/dev/null
 check "scripts/go-test-shards.txt parses" $?
+
+# internal/orchestrator/stages reached the 20m timeout inside the rest passes
+# (#4528). Shard 2 must exist, since one shard is one process again; the count
+# is otherwise not pinned here.
+stages=github.com/nightgauge/nightgauge/internal/orchestrator/stages
+real_steps="$(python3 "$SHARD" steps)"
+grep -q "^plain $stages 2 " <<<"$real_steps" && grep -q "^race $stages 2 " <<<"$real_steps"
+check "internal/orchestrator/stages is split, plain and race (#4528)" $?
+printf '%s\n' "$stages" example/rest > "$STUB_DIR/packages"
+: > "$STUB_ARGV"
+python3 "$SHARD" rest --timeout 7m --json "$TMP/real-rest.json" >/dev/null 2>&1
+grep -qx -- 'test -json -timeout 7m example/rest' "$STUB_ARGV"
+check "the rest pass does not run internal/orchestrator/stages (#4528)" $?
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
