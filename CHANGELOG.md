@@ -128,6 +128,15 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **Reviewers on OpenCode use the endpoint and permissions of their stage.**
+  `nightgauge review quality` and `nightgauge review run` started OpenCode without the
+  per-run config. The first sent the diff to OpenCode's own hosted model and had a shell;
+  the second could not start on a declared endpoint, so a run on local models never passed
+  feature-validate. Each reviewer now gets its own per-run root and an explicit model, and
+  `review quality` runs at most the endpoint's `max_concurrency` reviewers at once. On
+  OpenCode, `review.model` now also sets the model of the `review quality` reviewers and
+  must be `<provider>/<model>`. A reviewer that cannot get a root or a model is not
+  started, and the result says why (#4537).
 - **The local gate no longer times out in `internal/orchestrator/stages` on a busy
   machine.** `scripts/ci-local.sh` ran that package's tests in one process, which could
   reach the 20-minute `go test` limit. It now runs them as five processes in both the

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,15 +35,21 @@ type qualityRun struct {
 	Base     string
 	Runner   adapters.SkillRunner // nil when the adapter did not resolve
 	Adapter  string
-	Resolve  error // why Runner is nil
+	Resolve  error // why no reviewer can run: no adapter, or an unreadable endpoint bound
 	Skill    []byte
 	SkillErr error
-	Spawn    reviewSpawn
-	Stderr   io.Writer
+	// Model is passed to every reviewer. It is set only for an adapter with
+	// the PrepareRunRoot hook; the others run on their own default.
+	Model string
+	// MaxParallel bounds the reviewers running at once; 0 means no bound.
+	MaxParallel int
+	Spawn       reviewSpawn
+	Stderr      io.Writer
 }
 
-// runQualityReview fans the declared units out concurrently through the
-// stage's adapter and merges their findings. An adapter without a tool loop,
+// runQualityReview fans the declared units out through the stage's adapter, at
+// most MaxParallel at once, and merges their findings. A unit still waiting when
+// the review ends is never started. An adapter without a tool loop,
 // or a skill without a usable orchestration block, spawns nothing and ends
 // skipped with the reason on stderr.
 func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
@@ -76,6 +83,11 @@ func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
 	}
 	stamp := time.Now().Unix()
 	units := make([]qualityreview.UnitResult, len(spec.Units))
+	notStarted := make([]bool, len(spec.Units))
+	var slots chan struct{}
+	if q.MaxParallel > 0 {
+		slots = make(chan struct{}, q.MaxParallel)
+	}
 	var wg sync.WaitGroup
 	for i, u := range spec.Units {
 		if !u.Applies(b.Files) {
@@ -90,6 +102,20 @@ func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
 		wg.Add(1)
 		go func(i int, u qualityreview.Unit) {
 			defer wg.Done()
+			if slots != nil {
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+				case <-ctx.Done():
+				}
+			}
+			if ctx.Err() != nil {
+				units[i] = qualityreview.UnitResult{ID: u.ID, Status: qualityreview.StatusUnfinished,
+					Findings: []qualityreview.Finding{},
+					Reason:   (&notStartedError{fmt.Errorf("the review ended first: %w", ctx.Err())}).Error()}
+				notStarted[i] = true
+				return
+			}
 			logPath := filepath.Join(logs, fmt.Sprintf("quality-review-%d-%s-%d.log", q.Issue, u.ID, stamp))
 			err := q.Spawn(ctx, q.Runner, adapters.RunOptions{
 				WorktreeDir:  q.Root,
@@ -98,15 +124,40 @@ func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
 				AllowedTools: reviewTools,
 				Prompt:       qualityreview.Prompt(q.Root, b, u),
 				MaxTurns:     qualityreview.MaxTurns,
+				Model:        q.Model,
 			}, logPath)
 			units[i] = qualityreview.ReadUnit(b, u.ID)
 			if err != nil && units[i].Status == qualityreview.StatusUnfinished {
-				units[i].Reason = "spawn failed, see " + logPath + ": " + err.Error()
+				units[i].Reason = spawnFailure(err, logPath)
+				notStarted[i] = errors.As(err, new(*notStartedError))
 			}
 		}(i, u)
 	}
 	wg.Wait()
-	return qualityreview.Merge(spec, q.Runner.Name(), units)
+	report := qualityreview.Merge(spec, q.Runner.Name(), units)
+	if i := slices.Index(notStarted, true); i >= 0 && report.Result == qualityreview.ResultSkipped {
+		report.Reason += "; " + units[i].Reason
+	}
+	return report
+}
+
+// applyDispatch sets the reviewers' model and parallel bound on an adapter with
+// the PrepareRunRoot hook. On any other adapter it changes nothing. A bound that
+// cannot be read ends the whole review skipped.
+func (q *qualityRun) applyDispatch(cfg *config.Config) {
+	if _, ok := q.Runner.(adapters.RunRootPreparer); !ok {
+		return
+	}
+	q.Model = config.ResolveReviewModel(cfg, qualityReviewSkill, os.Getenv)
+	if e, ok := q.Runner.(interface {
+		EndpointConcurrency(adapters.RunOptions) (int, error)
+	}); ok {
+		n, err := e.EndpointConcurrency(adapters.RunOptions{WorktreeDir: q.Root, Model: q.Model})
+		if err != nil {
+			q.Resolve = fmt.Errorf("the endpoint's max_concurrency could not be read: %w", err)
+		}
+		q.MaxParallel = n
+	}
 }
 
 // trustedQualitySkill returns the SKILL.md the units are read from: --skill
@@ -148,13 +199,14 @@ func reviewQualityCmd() *cobra.Command {
 		Short: "Fan feature-dev's Phase 5 reviewer units out through the stage's adapter (#2850)",
 		Long: `Reads the units and judge from feature-dev's orchestration frontmatter in a
 trusted copy outside the worktree (--skill, else $NIGHTGAUGE_SKILL_DIR/SKILL.md),
-spawns one read-only reviewer per unit concurrently, merges their findings and
-writes quality-review-{N}.json. A unit whose paths: match no changed file is
-skipped. With no trusted copy, or on an adapter without a tool loop, nothing is
-spawned and the result is skipped. See docs/WORKFLOW_ORCHESTRATION.md.`,
+spawns one read-only reviewer per unit concurrently (at most the endpoint's
+max_concurrency on opencode), merges their findings and writes
+quality-review-{N}.json. A unit whose paths: match no changed file is skipped.
+With no trusted copy, or on an adapter without a tool loop, nothing is spawned
+and the result is skipped. See docs/WORKFLOW_ORCHESTRATION.md.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), qualityReviewTimeout)
+			ctx, cancel := reviewContext(cmd.Context(), qualityReviewTimeout)
 			defer cancel()
 			root, err := gateWorkdir(workdir)
 			if err != nil {
@@ -167,6 +219,7 @@ spawned and the result is skipped. See docs/WORKFLOW_ORCHESTRATION.md.`,
 			q := qualityRun{Root: root, Issue: issue, Base: base, Spawn: spawnReview, Stderr: os.Stderr}
 			q.Adapter = config.ResolveStageAdapter(cfg, qualityReviewSkill, os.Getenv).Adapter
 			q.Runner, q.Resolve = adapters.NewRegistry().Resolve("", q.Adapter)
+			q.applyDispatch(cfg)
 			if path, err := trustedQualitySkill(root, skill); err != nil {
 				q.SkillErr = err
 			} else {

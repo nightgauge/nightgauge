@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nightgauge/nightgauge/internal/shippedfiles"
 )
 
 // The per-stage binary copy (#3688, ADR-022 amendment 2026-11-27).
@@ -24,7 +26,7 @@ import (
 // careful_bindir.go) and the permission map's deny globs are an advisory first
 // filter with known bypasses. The boundary is here, in the parent: each
 // OpenCode stage gets its own full copy of this process's executable in an
-// otherwise empty directory under the run's root. The parent records the
+// directory of its own under the run's root. The parent records the
 // copy's identity before the spawn and re-checks it in-process, without
 // executing it, once the stage is reaped and before any of its output is
 // read. Any difference fails the stage as bin_tamper.
@@ -36,7 +38,8 @@ const (
 	// stageBinTamperKind is the terminal kind the marker classifies to,
 	// orchestrator.TerminalKindBinTamper.
 	stageBinTamperKind = "bin_tamper"
-	// stageBinaryName is the copy's file name, its directory's only entry.
+	// stageBinaryName is the copy's file name. The directory's only other entry
+	// is linkShippedPlugin's.
 	stageBinaryName = "nightgauge"
 	// stageBinSettleTimeout bounds the one exec of the copy made before its
 	// identity is recorded.
@@ -129,11 +132,32 @@ func prepareStageBinary(dir string) (_ *stageBinary, err error) {
 	if err := settleStageBinary(path); err != nil {
 		return nil, err
 	}
+	if err := linkShippedPlugin(dir); err != nil {
+		// Only a review the stage runs needs it, and that review refuses.
+		fmt.Fprintf(os.Stderr, "[stage-bin] a review this stage runs will not find the shipped plugin: %v\n", err)
+	}
 	want, err := snapshotStageBinary(dir, path)
 	if err != nil {
 		return nil, fmt.Errorf("record the copy's identity: %w", err)
 	}
 	return &stageBinary{dir: dir, path: path, want: want}, nil
+}
+
+// linkShippedPlugin links the OpenCode plugin this process ships with into dir,
+// beside the copy, where shippedfiles.Locate looks for a binary's shipped files.
+// Without it `nightgauge review` run from the copy could not install the plugin
+// into a reviewer's root (#4537). An exported variable would instead reach every
+// binary the stage runs, one built from the worktree included. The link is not
+// trusted: the plugin read through it is checked against its pinned digest.
+func linkShippedPlugin(dir string) error {
+	src, err := shippedfiles.Locate(shippedfiles.OpenCodePlugin, shippedfiles.OpenCodePluginSource)
+	if err != nil {
+		return err
+	}
+	if src, err = filepath.Abs(src); err != nil {
+		return err
+	}
+	return os.Symlink(src, filepath.Join(dir, shippedfiles.OpenCodePlugin))
 }
 
 // copyStageBinary writes src's bytes into a file dst it creates exclusively.

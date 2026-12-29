@@ -1045,3 +1045,52 @@ func TestOpenCodeRetryBoundsAndProviderKinds(t *testing.T) {
 		t.Errorf("provider kinds are not distinct: %q", kinds)
 	}
 }
+
+// EndpointConcurrency is the dispatched endpoint's own bound, 1 when it declares
+// none, and no bound for a hosted model (#4537).
+func TestOpenCodeEndpointConcurrency(t *testing.T) {
+	limit := config.OpenCodeLimit{Context: 32768, Output: 4096}
+	settings := config.OpenCodeConfig{Endpoints: []config.OpenCodeEndpointConfig{
+		{ID: "omlx", Provider: "openai-compatible", BaseURL: "http://127.0.0.1:8000/v1", Limit: limit, MaxConcurrency: 2},
+		{ID: "spare", Provider: "openai-compatible", BaseURL: "http://127.0.0.1:8001/v1", Limit: limit},
+	}}
+	a := &OpenCodeAdapter{settings: fixedOpenCodeSettings(settings)}
+	for model, want := range map[string]int{
+		"omlx/org/model": 2, "spare/model": 1, "deepseek/deepseek-chat": 0, "sonnet": 0, "": 0,
+	} {
+		if got, err := a.EndpointConcurrency(RunOptions{Model: model}); err != nil || got != want {
+			t.Errorf("EndpointConcurrency(%q) = %d, %v; want %d", model, got, err, want)
+		}
+	}
+	settings.Endpoints[1].ID = "omlx"
+	a.settings = fixedOpenCodeSettings(settings)
+	if _, err := a.EndpointConcurrency(RunOptions{Model: "omlx/m"}); err == nil {
+		t.Error("a config that does not resolve gave a bound")
+	}
+}
+
+// A reviewer's model may be on another provider than its stage's only when no
+// credential the stage withholds is needed (#4537).
+func TestOpenCodeReviewerCredentialRefusal(t *testing.T) {
+	limit := config.OpenCodeLimit{Context: 32768, Output: 4096}
+	a := &OpenCodeAdapter{settings: fixedOpenCodeSettings(config.OpenCodeConfig{Endpoints: []config.OpenCodeEndpointConfig{
+		{ID: "omlx", Provider: "openai-compatible", BaseURL: "http://127.0.0.1:8000/v1", Limit: limit},
+		{ID: "keyed", Provider: "openai-compatible", BaseURL: "http://127.0.0.1:8001/v1", Limit: limit, APIKeyEnv: "KEYED_API_KEY"},
+	}})}
+	for _, tc := range []struct{ name, model, dispatched, set, want string }{
+		{"another hosted provider", "deepseek/deepseek-chat", "omlx/m", "", "DEEPSEEK_API_KEY"},
+		{"another keyed endpoint", "keyed/m", "omlx/m", "", "KEYED_API_KEY"},
+		{"another keyed endpoint, key allowed in", "keyed/m", "omlx/m", "KEYED_API_KEY", ""},
+		{"another endpoint without a key", "omlx/m", "deepseek/deepseek-chat", "", ""},
+		{"an undeclared local endpoint", "lmstudio/m", "omlx/m", "", ""},
+		{"the stage's provider", "deepseek/other", "deepseek/deepseek-chat", "", ""},
+		{"outside a stage", "anthropic/m", "", "", "ANTHROPIC_API_KEY is not set"},
+		{"a platform provider", "github-copilot/m", "omlx/m", "", "platform account"},
+	} {
+		lookup := func(k string) (string, bool) { return "v", k == tc.set }
+		err := a.ReviewerCredentialRefusal(RunOptions{Model: tc.model}, tc.dispatched, lookup)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

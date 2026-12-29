@@ -111,6 +111,24 @@ func TestOpenCodeIsolationEnv(t *testing.T) {
 				w["GH_CONFIG_DIR"] = "/xdg/gh"
 				delete(w, "HOME")
 			}},
+		// A root prepared from inside a stage (#4537): XDG_CONFIG_HOME is the
+		// stage's own config/, whose opencode/ is the stage's.
+		{name: "inherit_user_config inside a stage keeps the stage's OPENCODE_CONFIG_DIR", goos: "linux", inherit: true,
+			inherited: map[string]string{
+				"NIGHTGAUGE_STATE_HOME": "/state", "XDG_CONFIG_HOME": "/state/opencode/runs/outer/config",
+				"OPENCODE_CONFIG_DIR": home + "/.config/opencode", "GH_CONFIG_DIR": "/gh"},
+			change: func(w map[string]string) {
+				w["OPENCODE_CONFIG_DIR"] = home + "/.config/opencode"
+				w["NIGHTGAUGE_STATE_HOME"] = "/state"
+				w["GH_CONFIG_DIR"] = "/gh"
+				delete(w, "HOME")
+			}},
+		{name: "an OPENCODE_CONFIG_DIR inherited outside a stage is replaced", goos: "linux", inherit: true,
+			inherited: map[string]string{"OPENCODE_CONFIG_DIR": "/elsewhere"},
+			change: func(w map[string]string) {
+				w["OPENCODE_CONFIG_DIR"] = home + "/.config/opencode"
+				delete(w, "HOME")
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := base()

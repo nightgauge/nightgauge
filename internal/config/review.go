@@ -15,7 +15,8 @@ type ReviewConfig struct {
 	// MaxRounds caps the catches one pipeline run may spend on an issue.
 	// Pointer so an explicit value is distinguishable from unset.
 	MaxRounds *int `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
-	// Model is the reviewer's model. Empty follows feature-validate's model.
+	// Model is the reviewer's model. Empty follows the model of the stage the
+	// review runs in.
 	Model string `yaml:"model,omitempty" json:"model,omitempty"`
 }
 
@@ -50,29 +51,30 @@ func (c *Config) ResolveReviewMaxRounds() int {
 	return *c.Review.MaxRounds
 }
 
-// ResolveReviewModel is the reviewer's model, in order:
+// ResolveReviewModel is the model of a reviewer that runs inside stage:
+// feature-validate for `review run`, feature-dev for `review quality`. In order:
 //
 //  1. review.model;
-//  2. NIGHTGAUGE_DISPATCH_MODEL while NIGHTGAUGE_STAGE is feature-validate, the
-//     model the stage the review runs inside was dispatched with;
-//  3. pipeline.stage_models.feature-validate;
+//  2. NIGHTGAUGE_DISPATCH_MODEL while NIGHTGAUGE_STAGE is stage, the
+//     model that stage was dispatched with;
+//  3. pipeline.stage_models.<stage>;
 //  4. ui.core.default_model (ResolveDefaultModel);
 //  5. "", the adapter's default.
 //
 // getenv is injectable for tests.
-func ResolveReviewModel(cfg *Config, getenv func(string) string) string {
+func ResolveReviewModel(cfg *Config, stage string, getenv func(string) string) string {
 	if cfg != nil && cfg.Review != nil {
 		if v := strings.TrimSpace(cfg.Review.Model); v != "" {
 			return v
 		}
 	}
-	if strings.TrimSpace(getenv("NIGHTGAUGE_STAGE")) == "feature-validate" {
+	if strings.TrimSpace(getenv("NIGHTGAUGE_STAGE")) == stage {
 		if v := strings.TrimSpace(getenv("NIGHTGAUGE_DISPATCH_MODEL")); v != "" {
 			return v
 		}
 	}
 	if cfg != nil && cfg.Pipeline != nil {
-		if v := strings.TrimSpace(cfg.Pipeline.StageModels["feature-validate"]); v != "" {
+		if v := strings.TrimSpace(cfg.Pipeline.StageModels[stage]); v != "" {
 			return v
 		}
 	}
