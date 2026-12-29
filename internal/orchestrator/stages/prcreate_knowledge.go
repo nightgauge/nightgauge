@@ -12,7 +12,6 @@
 package stages
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -162,20 +161,17 @@ func (r *DeterministicPRCreateRunner) knowledgeScannerChanges(ctx context.Contex
 	if _, err := gitOutput(ctx, workdir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
 		ref = base
 	}
-	changed, err := r.scannerConfigChanges(ctx, workdir, ref)
-	if err != nil {
-		return nil, err
-	}
-	extended, err := changedExtendedConfigs(ctx, workdir, ref)
-	return append(changed, extended...), err
+	return r.scannerConfigChanges(ctx, workdir, ref)
 }
 
 // extendPath matches a `path = "..."` setting. Rules and allowlists use other
 // values under similar keys; one that names no file is dropped by the caller.
 var extendPath = regexp.MustCompile(`\bpath["']?\s*=\s*["']+([^"'\r\n]+)["']`)
 
-// extendedConfigs lists the files that the repository's gitleaks config
-// reaches through relative [extend] paths, relative to root. A path leading
+// extendedConfigs lists the files to copy for the knowledge scan: those that
+// the repository's gitleaks config reaches through relative [extend] paths,
+// relative to root. It may list more than gitleaks loads; the change check
+// follows the exact chain (addExtendedConfigChanges). A path leading
 // out of the repository is left out, so gitleaks fails to load it.
 func extendedConfigs(root string) ([]string, error) {
 	var found []string
@@ -202,38 +198,6 @@ func extendedConfigs(root string) ([]string, error) {
 		}
 	}
 	return found, nil
-}
-
-// changedExtendedConfigs lists the extended configs whose bytes on disk differ
-// from the merge base of ref and HEAD: scannerConfigChanges knows only the
-// root config, and an extended one can silence a finding just as well.
-func changedExtendedConfigs(ctx context.Context, workdir, ref string) ([]string, error) {
-	root, err := gitOutput(ctx, workdir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return nil, fmt.Errorf("find repository root: %w", err)
-	}
-	configs, err := extendedConfigs(root)
-	if err != nil || len(configs) == 0 {
-		return nil, err
-	}
-	mb, err := gitOutput(ctx, workdir, "merge-base", ref, "HEAD")
-	if err != nil {
-		return nil, fmt.Errorf("git merge-base %s HEAD: %w", ref, err)
-	}
-	var changed []string
-	for _, f := range configs {
-		data, err := os.ReadFile(filepath.Join(root, f))
-		if err != nil {
-			return nil, fmt.Errorf("read gitleaks config: %w", err)
-		}
-		// Not gitOutput: it trims. A failure means the base has no such file.
-		cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", mb+":"+filepath.ToSlash(f))
-		cmd.Dir = root
-		if blob, err := cmd.Output(); err != nil || !bytes.Equal(blob, data) {
-			changed = append(changed, f)
-		}
-	}
-	return changed, nil
 }
 
 // pushKnowledge publishes the knowledge commit to an already open PR, whose
