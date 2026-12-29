@@ -28,9 +28,10 @@ const (
 	// BaseMergeChangelogResolved: only CHANGELOG.md files conflicted; they were
 	// resolved by union and the result was pushed.
 	BaseMergeChangelogResolved = "changelog_resolved"
-	// BaseMergeConflict: a non-CHANGELOG path conflicted; the merge was aborted
-	// and nothing was pushed. stages.RefreshResumedBase also reports it for a
-	// CHANGELOG.md it could not union, such as one deleted on one side (#4374).
+	// BaseMergeConflict: a non-CHANGELOG path conflicted, or a CHANGELOG.md that
+	// only one side still has (#4374, #4527); the merge was aborted and nothing
+	// was pushed. stages.RefreshResumedBase also reports it for a CHANGELOG.md it
+	// could not union for another reason.
 	BaseMergeConflict = "conflict"
 	// BaseMergeResetToBase: the branch sat on a merged PR's head, so it was
 	// reset to the base instead of merged (#4080). Only the resumed-worktree
@@ -75,10 +76,12 @@ func (s *Service) EpicBranchAhead(branch, base string) (int, error) {
 
 // MergeBaseIntoBranch merges origin/<base> into origin/<branch> and pushes the
 // result to refs/heads/<branch>. Conflicts confined to files named
-// CHANGELOG.md are resolved with ResolveChangelogUnion; any other conflict
-// aborts the merge, pushes nothing, and returns BaseMergeConflict with the
-// conflicting paths. Call EpicBranchAhead (or Fetch) first so the
-// remote-tracking refs are current.
+// CHANGELOG.md are resolved with ResolveChangelogUnion, provided both sides
+// still have the file: with one deleted on one side and edited on the other,
+// either choice would lose work (#4527). Any other conflict aborts the merge,
+// pushes nothing, and returns BaseMergeConflict with the conflicting paths.
+// Call EpicBranchAhead (or Fetch) first so the remote-tracking refs are
+// current.
 func (s *Service) MergeBaseIntoBranch(branch, base string) (*BaseMergeResult, error) {
 	for _, ref := range []string{branch, base} {
 		if err := validateRefArg("branch", ref); err != nil {
@@ -110,7 +113,7 @@ func (s *Service) MergeBaseIntoBranch(branch, base string) (*BaseMergeResult, er
 	msg := fmt.Sprintf("Merge %s into %s", base, branch)
 	result := &BaseMergeResult{}
 	if _, mergeErr := w.gitExec("merge", "--no-ff", "--no-edit", "-m", msg, "origin/"+base); mergeErr != nil {
-		conflicts, err := w.unmergedPaths()
+		conflicts, stages, err := w.unmergedPaths()
 		if err != nil || len(conflicts) == 0 {
 			_, _ = w.gitExec("merge", "--abort")
 			if err != nil {
@@ -119,8 +122,10 @@ func (s *Service) MergeBaseIntoBranch(branch, base string) (*BaseMergeResult, er
 			return nil, fmt.Errorf("epic integrate: merge %s: %w", base, mergeErr)
 		}
 		result.ConflictFiles = conflicts
+		// Git leaves the surviving version of a one-side deletion in the worktree
+		// without markers, so its content alone would look resolved.
 		for _, p := range conflicts {
-			if filepath.Base(p) != "CHANGELOG.md" {
+			if filepath.Base(p) != "CHANGELOG.md" || !stages[p].BothSides() {
 				_, _ = w.gitExec("merge", "--abort")
 				result.Outcome = BaseMergeConflict
 				return result, nil
@@ -158,18 +163,20 @@ func (s *Service) MergeBaseIntoBranch(branch, base string) (*BaseMergeResult, er
 	return result, nil
 }
 
-func (s *Service) unmergedPaths() ([]string, error) {
-	out, err := s.gitExec("diff", "--name-only", "--diff-filter=U", "-z")
+// unmergedPaths lists the conflicted paths of the merge in progress and which
+// sides still have each.
+func (s *Service) unmergedPaths() ([]string, map[string]ConflictStages, error) {
+	out, err := s.gitOutput("ls-files", "-u", "-z")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var paths []string
-	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
-			paths = append(paths, p)
+	var entries []string
+	for _, e := range strings.Split(out, "\x00") {
+		if e != "" {
+			entries = append(entries, e)
 		}
 	}
-	return paths, nil
+	return ParseConflictEntries(entries)
 }
 
 func (s *Service) resolveChangelogFile(rel string) error {

@@ -37,6 +37,9 @@ and this project adheres to
   file and the other edited it, the base refresh reported the conflict as resolved and
   restored the file. The run now stops with `merge_conflict` and names the side that deleted
   it (#4374).
+- **Closing an epic no longer brings back a deleted `CHANGELOG.md`.** When one side deleted
+  the file and the other edited it, the merge of `main` into the epic branch restored it. The
+  epic now stays open with a conflict that names the file (#4527).
 - **The "closed without its validation marker" card waits for the post-merge hook.** The
   Action Center shows it only after the dependent issue has been held for 25 minutes, not
   while the hook is still waiting for `main` (#4517).

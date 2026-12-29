@@ -1939,7 +1939,9 @@ backstop sweep — runs one integration step before it closes (#2560):
 2. Merge `origin/main` into the epic branch in a temporary worktree. The branch
    is shared history, so it is merged rather than rebased. Conflicts confined to
    files named `CHANGELOG.md` are resolved by union (`main`'s lines, then the
-   epic's lines `main` lacks); any other conflict aborts and pushes nothing.
+   epic's lines `main` lacks), provided both sides still have the file. Any other
+   conflict, including a `CHANGELOG.md` deleted on one side and edited on the
+   other, aborts and pushes nothing.
 3. Create or reuse the epic→`main` PR and merge it, through the merge queue when
    the base requires one. The queue's merge method then applies.
 

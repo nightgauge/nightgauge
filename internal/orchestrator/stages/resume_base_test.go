@@ -883,21 +883,6 @@ func TestRefreshResumedBase_ChangelogMovedTwoWaysStops(t *testing.T) {
 	assertNoMergeInProgress(t, clone)
 }
 
-func TestParseConflictEntries(t *testing.T) {
-	paths, stages, err := parseConflictEntries([]string{
-		"100644 aa 1\tb c", "100644 bb 3\tb c", "100644 cc 2\ta"})
-	if err != nil || strings.Join(paths, ",") != "b c,a" ||
-		stages["b c"] != (conflictStages{stageAncestor: true, stageBase: true}) ||
-		stages["a"] != (conflictStages{stageBranch: true}) {
-		t.Fatalf("got %q, %v, %v", paths, stages, err)
-	}
-	for _, bad := range []string{"", "a.txt", "100644 aa 2\t", "100644 2\ta", "100644 aa 0\ta", "100644 aa 4\ta"} {
-		if _, _, err := parseConflictEntries([]string{bad}); err == nil || !strings.Contains(err.Error(), "unexpected merge-tree entry") {
-			t.Errorf("%q: err = %v, want it refused", bad, err)
-		}
-	}
-}
-
 // A directory the branch split in two leaves git no single place for the base's
 // new file there: a conflict that names no path, not a merge that failed to run.
 func TestRefreshResumedBase_ConflictWithoutAPathStops(t *testing.T) {
