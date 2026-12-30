@@ -72,6 +72,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
   }),
 }));
 
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
+}));
+
 // Mock nightgaugeConfig
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
   getConcurrentPipelineConfig: vi.fn().mockReturnValue({
@@ -115,6 +122,7 @@ vi.mock("../../src/services/IpcClient", () => ({
 
 import { ConcurrentPipelineManager } from "../../src/services/ConcurrentPipelineManager";
 import { fakeCloneLayout } from "../helpers/cloneLayout";
+import { nextCall } from "../helpers/nextCall";
 import type { QueueItem as QueueItemType } from "../../src/types/queue";
 
 // Per-clone data resolves under the git directory (ADR-024 § 7); map the
@@ -159,12 +167,15 @@ function createControllableFactory() {
   const rejecters = new Map<number, (error: Error) => void>();
   const orchestrators = new Map<number, any>();
   const stateServices = new Map<number, any>();
+  const runStarts = new Map<number, Promise<void>>();
 
   const factory = vi.fn().mockImplementation((_workDir: string, issueNumber: number) => {
     const promise = new Promise((resolve, reject) => {
       resolvers.set(issueNumber, resolve);
       rejecters.set(issueNumber, reject);
     });
+    let markStarted!: () => void;
+    runStarts.set(issueNumber, new Promise<void>((resolve) => (markStarted = resolve)));
 
     const orchestrator = {
       setWorktreeOverride: vi.fn(),
@@ -175,7 +186,10 @@ function createControllableFactory() {
       // orchestrator when the queue item and the workspace manifest cannot
       // name one, BEFORE beginRun installs the identity.
       resolveRunRepoSlug: vi.fn().mockResolvedValue("nightgauge/nightgauge"),
-      runPipeline: vi.fn().mockReturnValue(promise),
+      runPipeline: vi.fn(() => {
+        markStarted();
+        return promise;
+      }),
       stop: vi.fn(),
       dispose: vi.fn(),
     };
@@ -226,6 +240,8 @@ function createControllableFactory() {
           totalDurationMs: 10000,
         }
       ),
+    /** Resolves once the issue's runPipeline is called; its slot must be started. */
+    runStarted: (issueNumber: number) => runStarts.get(issueNumber),
     getOrchestrator: (issueNumber: number) => orchestrators.get(issueNumber),
     getStateService: (issueNumber: number) => stateServices.get(issueNumber),
   };
@@ -336,8 +352,9 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       mockQueue.dequeueIndependent.mockResolvedValue([makeQueueItem(30)]);
 
       controllable.completeIssue(10);
-      // Deterministically await slot 10's cleanup instead of a fixed sleep.
-      await vi.waitFor(() => expect(manager.isRunning(10)).toBe(false));
+      // Await slot 10's whole lifecycle, cleanup and refill included.
+      await manager.settleForTest(10);
+      expect(manager.isRunning(10)).toBe(false);
 
       // Issue 10 completed and was cleaned up
       expect(manager.isRunning(10)).toBe(false);
@@ -365,8 +382,9 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       // Fail issue 10
       controllable.failIssue(10);
 
-      // Deterministically await slot 10's cleanup instead of a fixed sleep.
-      await vi.waitFor(() => expect(manager.isRunning(10)).toBe(false));
+      // Await slot 10's whole lifecycle, cleanup and queue halt included.
+      await manager.settleForTest(10);
+      expect(manager.isRunning(10)).toBe(false);
 
       // Issue 20 should still be running
       expect(manager.isRunning(20)).toBe(true);
@@ -389,11 +407,13 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       mockQueue.dequeueIndependent.mockResolvedValue([]);
       await manager.fillSlots();
 
+      // Not settleForTest(10): with a repository named, the halt that follows the
+      // drain asks the forge with real `gh` calls.
+      const drained = nextCall(mockQueue.drainBlockedSuccessors);
       controllable.failIssue(10);
+      await drained;
       // The failed issue is named by its repository too (#2382).
-      await vi.waitFor(() =>
-        expect(mockQueue.drainBlockedSuccessors).toHaveBeenCalledWith(10, "example-org/platform")
-      );
+      expect(mockQueue.drainBlockedSuccessors).toHaveBeenCalledWith(10, "example-org/platform");
     });
 
     // #2382: example-org/platform#20 and example-org/app#20 are different
@@ -460,7 +480,8 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       expect(mockQueue.clear).not.toHaveBeenCalled();
 
       controllable.failIssue(10);
-      await vi.waitFor(() => expect(mockQueue.clear).toHaveBeenCalledTimes(1));
+      await manager.settleForTest(10);
+      expect(mockQueue.clear).toHaveBeenCalledTimes(1);
     });
 
     it("does not auto-continue the queue after a slot failure", async () => {
@@ -510,10 +531,9 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       const dequeueCallsBeforeCompletion = mockQueue.dequeueIndependent.mock.calls.length;
 
       controllable.completeIssue(10);
-      await vi.waitFor(() =>
-        expect(mockQueue.dequeueIndependent.mock.calls.length).toBeGreaterThan(
-          dequeueCallsBeforeCompletion
-        )
+      await manager.settleForTest(10);
+      expect(mockQueue.dequeueIndependent.mock.calls.length).toBeGreaterThan(
+        dequeueCallsBeforeCompletion
       );
 
       // Success path SHOULD re-fill — dequeueIndependent is called again.
@@ -539,12 +559,14 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       mockQueue.dequeueIndependent.mockResolvedValue([]);
       await manager.fillSlots();
 
+      const orch10 = controllable.getOrchestrator(10);
+      const stopped = nextCall(orch10!.stop);
       const result = manager.abortSlot(10);
       expect(result).toBe(true);
 
       // stop() should have been called on issue 10's orchestrator
-      const orch10 = controllable.getOrchestrator(10);
-      await vi.waitFor(() => expect(orch10!.stop).toHaveBeenCalled());
+      await stopped;
+      expect(orch10!.stop).toHaveBeenCalled();
 
       // aborting non-existent slot returns false
       expect(manager.abortSlot(999)).toBe(false);
@@ -613,10 +635,9 @@ describe("ConcurrentPipelineManager — behavioral tests", () => {
       controllable.completeIssue(42);
 
       // Deterministically await the slot completion handler.
-      await vi.waitFor(() => {
-        expect(manager.isShutdownInProgress).toBe(false);
-        expect(manager.activeSlotCount).toBe(0);
-      });
+      await manager.settleForTest(42);
+      expect(manager.isShutdownInProgress).toBe(false);
+      expect(manager.activeSlotCount).toBe(0);
     });
   });
 
@@ -847,10 +868,9 @@ describe("ConcurrentPipelineManager — remote run request pin (#1656)", () => {
     ]);
 
     await manager.fillSlots();
-    await vi.waitFor(() => {
-      expect(controllable.getOrchestrator(1656)?.runPipeline).toHaveBeenCalledTimes(1);
-      expect(controllable.getOrchestrator(1657)?.runPipeline).toHaveBeenCalledTimes(1);
-    });
+    await Promise.all([controllable.runStarted(1656), controllable.runStarted(1657)]);
+    expect(controllable.getOrchestrator(1656)?.runPipeline).toHaveBeenCalledTimes(1);
+    expect(controllable.getOrchestrator(1657)?.runPipeline).toHaveBeenCalledTimes(1);
 
     const pinned = controllable.getOrchestrator(1656).runPipeline.mock.calls[0];
     expect(pinned[0]).toBe(1656);
@@ -876,10 +896,9 @@ describe("ConcurrentPipelineManager — remote run request pin (#1656)", () => {
     ]);
 
     await manager.fillSlots();
-    await vi.waitFor(() => {
-      expect(controllable.getStateService(1658)?.beginRun).toHaveBeenCalledTimes(1);
-      expect(controllable.getStateService(1659)?.beginRun).toHaveBeenCalledTimes(1);
-    });
+    // fillSlots awaits each slot's start, and beginRun is part of it.
+    expect(controllable.getStateService(1658)?.beginRun).toHaveBeenCalledTimes(1);
+    expect(controllable.getStateService(1659)?.beginRun).toHaveBeenCalledTimes(1);
     expect(controllable.getStateService(1658).beginRun.mock.calls[0][3]).toBe("platform-run-1658");
     expect(controllable.getStateService(1659).beginRun.mock.calls[0][3]).toBeUndefined();
   });

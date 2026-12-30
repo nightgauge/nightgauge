@@ -23,6 +23,14 @@ const gate = vi.hoisted(() => ({
   slugIssue: null as number | null,
   reached: false,
   release: () => {},
+  /**
+   * Resolves when a start arrives at the gate; `resetGate` renews it. Tests
+   * race this, and the deferred waits below, against the operation that should
+   * get there: if that ends early, the next `expect` fails at once instead of
+   * the test hanging until its timeout.
+   */
+  arrived: Promise.resolve(),
+  arrive: () => {},
 }));
 const worktreeCleanup = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 
@@ -47,11 +55,23 @@ vi.mock("vscode", () => ({
   Uri: { parse: vi.fn((s: string) => ({ toString: () => s })) },
 }));
 
+/** Open the gate and forget the last arrival, before each test. */
+function resetGate(): void {
+  gate.worktreeIssue = null;
+  gate.slugIssue = null;
+  gate.reached = false;
+  gate.release = () => {};
+  gate.arrived = new Promise<void>((resolve) => (gate.arrive = resolve));
+}
+
 /** Wait at the gate when `issueNumber` is the one it holds. */
 async function maybeHold(issueNumber: number, held: number | null): Promise<void> {
   if (held !== issueNumber) return;
   gate.reached = true;
-  await new Promise<void>((resolve) => (gate.release = resolve));
+  await new Promise<void>((resolve) => {
+    gate.release = resolve;
+    gate.arrive();
+  });
 }
 
 vi.mock("../../src/utils/WorktreeManager", () => ({
@@ -76,6 +96,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
         .mockImplementation((n: number) => `/test-repo/.worktrees/issue-${n}`),
     };
   }),
+}));
+
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
 }));
 
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
@@ -299,10 +326,7 @@ describe("ConcurrentPipelineManager — a platform cancel before the slot opens 
   beforeEach(() => {
     vi.clearAllMocks();
     fakeCloneLayout("/test-repo");
-    gate.worktreeIssue = null;
-    gate.slugIssue = null;
-    gate.reached = false;
-    gate.release = () => {};
+    resetGate();
   });
 
   it("removes a run still waiting in the queue, and no slot opens for it", async () => {
@@ -325,7 +349,8 @@ describe("ConcurrentPipelineManager — a platform cancel before the slot opens 
     const { manager, queueService, built, finish } = buildManager([item(1), item(501, "run-501")]);
     gate.worktreeIssue = 1;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     // 501 is dequeued, marked taken, and waits for 1's start.
     expect(await manager.holdsRemoteRun("run-501")).toBe(true);
 
@@ -350,7 +375,8 @@ describe("ConcurrentPipelineManager — a platform cancel before the slot opens 
     const { manager, queueService, built, onSlotFailed } = buildManager([item(502, "run-502")]);
     gate.worktreeIssue = 502;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     expect(await manager.holdsRemoteRun("run-502")).toBe(true);
 
     expect(await manager.cancelByRemoteRunId("run-502")).toBe("applied");
@@ -377,7 +403,8 @@ describe("ConcurrentPipelineManager — a platform cancel before the slot opens 
     const { manager, built, onSlotFailed } = buildManager([item(503, "run-503")]);
     gate.slugIssue = 503;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
 
     expect(await manager.cancelByRemoteRunId("run-503")).toBe("applied");
 
@@ -471,7 +498,8 @@ describe("ConcurrentPipelineManager — a platform cancel before the slot opens 
     expect(manager.heldRemoteRunIds()).toEqual(["run-600"]);
     gate.worktreeIssue = 600;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     gate.release();
     await fill;
     // The slot carries the run now: the same set, so nothing more is published.
@@ -528,17 +556,15 @@ describe("ConcurrentPipelineManager — a trigger for an issue already queued he
   beforeEach(() => {
     vi.clearAllMocks();
     fakeCloneLayout("/test-repo");
-    gate.worktreeIssue = null;
-    gate.slugIssue = null;
-    gate.reached = false;
-    gate.release = () => {};
+    resetGate();
   });
 
   it("attaches a trigger accepted while the operator's dispatch creates its worktree", async () => {
     const { manager, built, place, finish } = buildManager([local(700)]);
     gate.worktreeIssue = 700;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
 
     expect(await manager.remoteTriggerConflict(700, REPO, false)).toBeNull();
     const { placed, enqueue } = place(700, "run-700");
@@ -564,7 +590,8 @@ describe("ConcurrentPipelineManager — a trigger for an issue already queued he
     const { manager, built, place, finish } = buildManager([local(1), local(701)]);
     gate.worktreeIssue = 1;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
 
     expect(await place(701, "run-701").placed).toBe("attached");
     expect(await manager.holdsRemoteRun("run-701")).toBe(true);
@@ -582,7 +609,8 @@ describe("ConcurrentPipelineManager — a trigger for an issue already queued he
     const { manager, built, place, onSlotFailed, finish } = buildManager([local(702)]);
     gate.worktreeIssue = 702;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     expect(await place(702, "run-702").placed).toBe("attached");
 
     expect(await manager.cancelByRemoteRunId("run-702")).toBe("applied");
@@ -619,7 +647,8 @@ describe("ConcurrentPipelineManager — a trigger for an issue already queued he
     expect(await place(704, "run-704").placed).toBe("queued");
     gate.worktreeIssue = 1;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
 
     expect(await manager.cancelByRemoteRunId("run-704")).toBe("applied");
 
@@ -641,7 +670,8 @@ describe("ConcurrentPipelineManager — a trigger for an issue already queued he
     const dispatched = buildManager([{ ...local(706), remoteRunId: "run-706a" }]);
     gate.worktreeIssue = 706;
     const fill = dispatched.manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     expect(await dispatched.manager.remoteTriggerConflict(706, REPO, false)).toBe("busy");
     const { placed, enqueue } = dispatched.place(706, "run-706b");
     expect(await placed).toBe("busy");
@@ -664,7 +694,8 @@ describe("ConcurrentPipelineManager — a trigger for an issue already queued he
     const dispatched = buildManager([local(709)]);
     gate.worktreeIssue = 709;
     const fill = dispatched.manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     expect(await dispatched.manager.remoteTriggerConflict(709, REPO, true)).toBe("pinned");
     const { placed, enqueue } = dispatched.place(709, "run-709", REPO, true);
     expect(await placed).toBe("pinned");
@@ -727,25 +758,25 @@ function deferred<T = void>() {
 /**
  * Make the next dequeue wait at a gate, as Go's does while it reads the
  * issues' blockers from GitHub: the fill holds the queue turn meanwhile.
+ * `reached` resolves when that dequeue is called.
  */
 function gateNextDequeue(queueService: ReturnType<typeof buildManager>["queueService"]) {
   const gate = deferred();
+  const reached = deferred();
   const dequeue = queueService.dequeueIndependent.getMockImplementation()!;
   queueService.dequeueIndependent.mockImplementationOnce(async (n: number) => {
+    reached.resolve();
     await gate.promise;
     return dequeue(n);
   });
-  return gate;
+  return { resolve: gate.resolve, reached: reached.promise };
 }
 
 describe("ConcurrentPipelineManager — a cancel while the run is placed or goes back (#2344, #2357)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fakeCloneLayout("/test-repo");
-    gate.worktreeIssue = null;
-    gate.slugIssue = null;
-    gate.reached = false;
-    gate.release = () => {};
+    resetGate();
   });
 
   // A fill's dequeue holds the queue turn the trigger's placement waits for.
@@ -754,7 +785,8 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
     const { manager, queueService, built, place } = buildManager([]);
     const dequeue = gateNextDequeue(queueService);
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(queueService.dequeueIndependent).toHaveBeenCalled());
+    await Promise.race([dequeue.reached, fill]);
+    expect(queueService.dequeueIndependent).toHaveBeenCalled();
 
     const { placed, enqueue } = place(900, "run-900");
     expect(await manager.holdsRemoteRun("run-900")).toBe(true);
@@ -783,7 +815,8 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
     try {
       const dequeue = gateNextDequeue(queueService);
       const fill = manager.fillSlots();
-      await vi.waitFor(() => expect(queueService.dequeueIndependent).toHaveBeenCalled());
+      await Promise.race([dequeue.reached, fill]);
+      expect(queueService.dequeueIndependent).toHaveBeenCalled();
       const { placed } = place(901, "run-901");
 
       const platform = { agentAcknowledgeCommand: vi.fn().mockResolvedValue({ runId: "" }) };
@@ -829,25 +862,31 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
   // be before the cancel reads the queue: the cancel still applied.
   it("applies a cancel whose run a fill was dequeuing, though the fill dropped it before the cancel read the queue", async () => {
     const { manager, queueService, built, waiting, taken } = buildManager([item(902, "run-902")]);
+    const dequeued = deferred();
     const dequeueReply = deferred();
     const dequeue = queueService.dequeueIndependent.getMockImplementation()!;
     queueService.dequeueIndependent.mockImplementationOnce(async (n: number) => {
       const out = await dequeue(n);
+      dequeued.resolve();
       await dequeueReply.promise;
       return out;
     });
+    const removalTried = deferred();
     const removalReply = deferred();
     const remove = queueService.removeRemoteRun.getMockImplementation()!;
     queueService.removeRemoteRun.mockImplementationOnce(async (remoteRunId: string) => {
       const removed = await remove(remoteRunId);
+      removalTried.resolve();
       await removalReply.promise;
       return removed;
     });
 
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(taken.map((t) => t.issueNumber)).toEqual([902]));
+    await Promise.race([dequeued.promise, fill]);
+    expect(taken.map((t) => t.issueNumber)).toEqual([902]);
     const cancel = manager.cancelByRemoteRunId("run-902");
-    await vi.waitFor(() => expect(queueService.removeRemoteRun).toHaveBeenCalled());
+    await Promise.race([removalTried.promise, cancel]);
+    expect(queueService.removeRemoteRun).toHaveBeenCalled();
     dequeueReply.resolve();
     await fill;
     // The dispatch found the run tombstoned and released it.
@@ -865,17 +904,20 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
   it("takes a run cancelled during its enqueue back out of the queue", async () => {
     const { manager, queueService, waiting, built, addLikeGo } = buildManager([]);
     const enqueueGate = deferred();
+    const enqueueStarted = deferred();
     let enqueueReached = false;
     const placing = manager.placeRemoteRun(
       { remoteRunId: "run-902", issueNumber: 902, repo: REPO },
       async () => {
         enqueueReached = true;
+        enqueueStarted.resolve();
         await enqueueGate.promise;
         addLikeGo(REPO, 902, "run-902");
         return true;
       }
     );
-    await vi.waitFor(() => expect(enqueueReached).toBe(true));
+    await Promise.race([enqueueStarted.promise, placing]);
+    expect(enqueueReached).toBe(true);
 
     expect(await manager.cancelByRemoteRunId("run-902")).toBe("applied");
     enqueueGate.resolve();
@@ -896,7 +938,8 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
     ]);
     gate.worktreeIssue = 1;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
 
     expect(await manager.cancelByRemoteRunId("run-903")).toBe("applied");
     manager.setWorkspaceThrottle({ maxConcurrent: 1, resumeAt: null });
@@ -917,20 +960,24 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
     ]);
     gate.worktreeIssue = 1;
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(gate.reached).toBe(true));
+    await Promise.race([gate.arrived, fill]);
+    expect(gate.reached).toBe(true);
     manager.setWorkspaceThrottle({ maxConcurrent: 1, resumeAt: null });
 
     // 904's processing mark is being released when the cancel arrives.
     const completeGate = deferred();
+    const completeStarted = deferred();
     let completeReached = false;
     const complete = queueService.complete.getMockImplementation()!;
     queueService.complete.mockImplementationOnce(async (repo: string, issueNumber: number) => {
       completeReached = true;
+      completeStarted.resolve();
       await completeGate.promise;
       return complete(repo, issueNumber);
     });
     gate.release();
-    await vi.waitFor(() => expect(completeReached).toBe(true));
+    await Promise.race([completeStarted.promise, fill]);
+    expect(completeReached).toBe(true);
     expect(await manager.cancelByRemoteRunId("run-904")).toBe("applied");
     completeGate.resolve();
     await fill;
@@ -946,14 +993,17 @@ describe("ConcurrentPipelineManager — a cancel while the run is placed or goes
     const { WorktreeManager } = await import("../../src/utils/WorktreeManager");
     const instance = vi.mocked(WorktreeManager).mock.results[0].value;
     const createGate = deferred();
+    const createStarted = deferred();
     let createReached = false;
     instance.create.mockImplementationOnce(async () => {
       createReached = true;
+      createStarted.resolve();
       await createGate.promise;
       throw new Error("disk full");
     });
     const fill = manager.fillSlots();
-    await vi.waitFor(() => expect(createReached).toBe(true));
+    await Promise.race([createStarted.promise, fill]);
+    expect(createReached).toBe(true);
 
     expect(await manager.cancelByRemoteRunId("run-905")).toBe("applied");
     createGate.resolve();

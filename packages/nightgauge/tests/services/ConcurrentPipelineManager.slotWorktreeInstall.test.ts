@@ -70,6 +70,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
   }),
 }));
 
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
+}));
+
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
   getConcurrentPipelineConfig: vi.fn().mockReturnValue({ maxConcurrent: 3 }),
 }));
@@ -120,6 +127,8 @@ function buildManager(issueNumber: number) {
     onQueueChanged: () => ({ dispose: () => {} }),
   };
   let resolveRun: (r: unknown) => void = () => {};
+  let markStarted!: () => void;
+  const runStarted = new Promise<void>((resolve) => (markStarted = resolve));
   const factory = vi.fn().mockImplementation((_dir: string, n: number) => ({
     orchestrator: {
       setWorktreeOverride: vi.fn(),
@@ -129,6 +138,7 @@ function buildManager(issueNumber: number) {
       resolveRunRepoSlug: vi.fn(async () => "acme/api"),
       runPipeline: vi.fn(() => {
         order.push(`run:${n}`);
+        markStarted();
         return new Promise((resolve) => (resolveRun = resolve));
       }),
       stop: vi.fn(),
@@ -164,7 +174,7 @@ function buildManager(issueNumber: number) {
     resolveRun(SUCCESS);
     await manager.settleForTest(issueNumber);
   };
-  return { manager, finish };
+  return { manager, finish, runStarted };
 }
 
 describe("ConcurrentPipelineManager — slot worktrees install dependencies (#3804)", () => {
@@ -175,9 +185,10 @@ describe("ConcurrentPipelineManager — slot worktrees install dependencies (#38
   });
 
   it("installs the slot worktree's dependencies before any stage runs", async () => {
-    const { manager, finish } = buildManager(3804);
+    const { manager, finish, runStarted } = buildManager(3804);
     await manager.fillSlots();
-    await vi.waitFor(() => expect(order).toContain("run:3804"));
+    await runStarted;
+    expect(order).toContain("run:3804");
 
     const path = "/test-repo/.worktrees/issue-3804";
     expect(installMock).toHaveBeenCalledWith(path, 3804, {
@@ -191,9 +202,10 @@ describe("ConcurrentPipelineManager — slot worktrees install dependencies (#38
   });
 
   it("keeps the install out of the serialized create() call", async () => {
-    const { manager, finish } = buildManager(3805);
+    const { manager, finish, runStarted } = buildManager(3805);
     await manager.fillSlots();
-    await vi.waitFor(() => expect(order).toContain("run:3805"));
+    await runStarted;
+    expect(order).toContain("run:3805");
     const [issue, branch, opts] = createMock.mock.calls[0];
     expect(issue).toBe(3805);
     expect(branch).toBe("feat/3805-issue");
@@ -203,24 +215,29 @@ describe("ConcurrentPipelineManager — slot worktrees install dependencies (#38
 
   it("still runs the pipeline when the install throws (non-fatal)", async () => {
     installMock.mockRejectedValueOnce(new Error("spawn npm ENOENT"));
-    const { manager, finish } = buildManager(3806);
+    const { manager, finish, runStarted } = buildManager(3806);
     await manager.fillSlots();
-    await vi.waitFor(() => expect(order).toContain("run:3806"));
+    await runStarted;
+    expect(order).toContain("run:3806");
     await finish();
   });
   it("runs no stage when the slot is stopped while the install is pending", async () => {
     // The install ends only when its signal aborts, as a killed npm child does.
+    let markInstalling!: () => void;
+    const installing = new Promise<void>((resolve) => (markInstalling = resolve));
     installMock.mockImplementationOnce(
       (_p: string, _n: number, opts?: unknown) =>
-        new Promise<void>((_resolve, reject) =>
+        new Promise<void>((_resolve, reject) => {
           (opts as { signal: AbortSignal }).signal.addEventListener("abort", () =>
             reject(new Error("AbortError"))
-          )
-        )
+          );
+          markInstalling();
+        })
     );
     const { manager } = buildManager(3807);
     await manager.fillSlots();
-    await vi.waitFor(() => expect(installMock).toHaveBeenCalled());
+    await installing;
+    expect(installMock).toHaveBeenCalled();
     expect(manager.abortSlot(3807)).toBe(true);
     await manager.settleForTest(3807).catch(() => {});
     expect(order).not.toContain("run:3807");

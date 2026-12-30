@@ -67,6 +67,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
   }),
 }));
 
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
+}));
+
 // Mock nightgaugeConfig
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
   getConcurrentPipelineConfig: vi.fn().mockReturnValue({
@@ -110,6 +117,7 @@ vi.mock("../../src/services/IpcClient", () => ({
 
 import { ConcurrentPipelineManager } from "../../src/services/ConcurrentPipelineManager";
 import { fakeCloneLayout } from "../helpers/cloneLayout";
+import { nextCall } from "../helpers/nextCall";
 import type { QueueItem as QueueItemType } from "../../src/types/queue";
 
 // Per-clone data resolves under the git directory (ADR-024 § 7); map the
@@ -252,8 +260,10 @@ describe("ConcurrentPipelineManager — slot identity (#2403)", () => {
     expect(runs[0].orchestrator.stop).not.toHaveBeenCalled();
     expect(runs[1].orchestrator.stop).not.toHaveBeenCalled();
 
+    const stopped = nextCall(runs[1].orchestrator.stop);
     expect(manager.abortSlot(21, APP)).toBe(true);
-    await vi.waitFor(() => expect(runs[1].orchestrator.stop).toHaveBeenCalledTimes(1));
+    await stopped;
+    expect(runs[1].orchestrator.stop).toHaveBeenCalledTimes(1);
     expect(runs[0].orchestrator.stop).not.toHaveBeenCalled();
   });
 
@@ -273,8 +283,11 @@ describe("ConcurrentPipelineManager — slot identity (#2403)", () => {
     expect(preparing.mock.calls.map((c) => c[3])).toEqual([PLATFORM, APP]);
     expect(started.mock.calls.map((c) => c[5])).toEqual([PLATFORM, APP]);
 
+    // Not settleForTest(21): it would also wait for APP's #21, still running.
+    const firstCleaned = nextCall(cleaned);
     runs[0].resolve(DONE);
-    await vi.waitFor(() => expect(cleaned).toHaveBeenCalledWith(expect.any(Number), 21, PLATFORM));
+    await firstCleaned;
+    expect(cleaned).toHaveBeenCalledWith(expect.any(Number), 21, PLATFORM);
     expect(manager.isRunning(21, PLATFORM)).toBe(false);
     expect(manager.isRunning(21, APP)).toBe(true);
     runs[1].resolve(DONE);
@@ -288,7 +301,9 @@ describe("ConcurrentPipelineManager — slot identity (#2403)", () => {
     ]);
     await manager.fillSlots();
     expect(manager.isRunning(42)).toBe(true);
+    const stopped = nextCall(runs[0].orchestrator.stop);
     expect(manager.abortSlot(42)).toBe(true);
-    await vi.waitFor(() => expect(runs[0].orchestrator.stop).toHaveBeenCalledTimes(1));
+    await stopped;
+    expect(runs[0].orchestrator.stop).toHaveBeenCalledTimes(1);
   });
 });
