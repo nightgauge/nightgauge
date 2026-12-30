@@ -33,6 +33,11 @@ describe("LiveClaudeModelRunner isolation", () => {
     const i = calls[0].args.indexOf("--tools");
     expect(i).toBeGreaterThan(-1);
     expect(calls[0].args[i + 1]).toBe("");
+    // --tools covers the built-in tools only.
+    expect(calls[0].args.slice(i + 2, i + 4)).toEqual([
+      "--disallowedTools",
+      expect.stringMatching(/^mcp__\*,/),
+    ]);
   });
 
   it("runs in an empty scratch directory, not the current checkout, and removes it", async () => {
@@ -52,8 +57,9 @@ describe("LiveClaudeModelRunner isolation", () => {
   it("passes no thinking or effort flag for fable, so disabled thinking is unexpressible (#383)", async () => {
     const { calls, spawnFn } = capture();
     await new LiveClaudeModelRunner({ spawnFn }).run(scenario, "fable");
+    const own = ["--print", "--output-format", "text", "--model", "fable"];
     expect(calls[0].args).toEqual(
-      withClaudeOwnTools(["--print", "--output-format", "text", "--model", "fable", "--tools", ""])
+      withClaudeOwnTools([...own, "--tools", "", "--disallowedTools", "mcp__*"])
     );
   });
 });

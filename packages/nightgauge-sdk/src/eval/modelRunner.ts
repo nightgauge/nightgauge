@@ -167,10 +167,11 @@ export class LiveClaudeModelRunner implements EvalModelRunner {
 
   async run(scenario: EvalScenario, model: ModelTier): Promise<ModelOutput> {
     // Scenarios assert on the reply text only, so the model gets no tools
-    // (`--tools ""`) and an empty scratch cwd. With the CLI's default tool
-    // set a live cell acts on whatever checkout it was started in: one pushed
-    // the operator's branch while "measuring" feature-validate, and the
-    // environment-dependent "cannot run here" replies drowned the signal.
+    // (`--tools ""` takes away the built-in ones only) and an empty scratch cwd.
+    // With the CLI's default tool set a live cell acts on whatever checkout it
+    // was started in: one pushed the operator's branch while "measuring"
+    // feature-validate, and the environment-dependent "cannot run here" replies
+    // drowned the signal.
     const args = withClaudeOwnTools([
       "--print",
       "--output-format",
@@ -179,6 +180,8 @@ export class LiveClaudeModelRunner implements EvalModelRunner {
       model,
       "--tools",
       "",
+      "--disallowedTools",
+      "mcp__*",
     ]);
     const scratch = this.cwd ? undefined : await mkdtemp(join(tmpdir(), "ng-skill-eval-"));
     try {

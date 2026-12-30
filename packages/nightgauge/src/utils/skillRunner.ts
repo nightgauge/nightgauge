@@ -3971,7 +3971,7 @@ export function writeStageSkillRender(render: StageSkillRender): string {
   return file;
 }
 
-/** Delete a {@link writeStageSkillRender} file once its stage has ended. */
+/** Delete a file written for one launch once its process has ended. */
 function removeHandoffFile(file: string): void {
   try {
     fs.rmSync(file, { force: true });
@@ -9251,7 +9251,18 @@ export function runStageSkillHeadless(
   void resolveBudgetOutcome(probe.request).then((outcome) => {
     if (cancelled) return;
     if (activeProcesses.get(processKey) === handle) activeProcesses.delete(processKey);
-    const real = runGated({ mode: "run", outcome }, args);
+    let real: SkillProcessHandle;
+    try {
+      real = runGated({ mode: "run", outcome }, args);
+    } catch (err) {
+      // The launch threw. The caller has its handle already, so only its
+      // callbacks can tell it. A later kill finds nothing to end.
+      cancelled = true;
+      const error = err instanceof Error ? err : new Error(String(err));
+      callbacks?.onError?.(error);
+      callbacks?.onComplete?.({ success: false, exitCode: null, error });
+      return;
+    }
     const pendingListeners = placeholder;
     Object.assign(handle, real);
     if (real.process) {

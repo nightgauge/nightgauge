@@ -5531,7 +5531,10 @@ for the rationale and classification rules.
 
 Controls the agent-driven mobile-mcp E2E phase (feature-validate Phase 2.4),
 which builds the debug APK, boots the Android emulator, installs the app, and
-drives the `test/mobile_mcp/specs/*.md` specs via the mobile-mcp MCP server.
+drives the `test/mobile_mcp/specs/*.md` specs via the mobile-mcp MCP server,
+which the repository must declare in `.mcp.json`
+([MCP_INTEGRATION.md](MCP_INTEGRATION.md#how-a-claude-stage-gets-its-servers)).
+Without it every spec counts as erroring.
 The phase is skipped with zero overhead when `test/mobile_mcp/specs/` has no
 runnable specs, or when the `flutter`/`adb`/`emulator` toolchain is unavailable
 (a missing toolchain is an environment gap, never a test failure).

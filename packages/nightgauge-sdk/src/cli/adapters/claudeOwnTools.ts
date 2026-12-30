@@ -163,15 +163,22 @@ function disabledMcpServers(
 
 /** Add the servers one settings file turns off. A missing or empty file turns off none. */
 function addDisabledMcpServers(off: Set<string>, file: string): void {
-  if (!fs.statSync(file, { throwIfNoEntry: false })) return;
-  const raw = file.endsWith(".plist") // a configuration profile
-    ? execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file], {
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 10_000,
-      })
-    : fs.readFileSync(file, "utf-8");
-  const text = raw.trim(); // a byte order mark too
+  let raw: Buffer;
+  try {
+    raw = fs.readFileSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+  if (file.endsWith(".plist")) {
+    // A configuration profile.
+    raw = execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], {
+      input: raw,
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout: 10_000,
+    });
+  }
+  const text = raw.toString("utf-8").trim(); // a byte order mark too
   if (!text) return;
   const settings = JSON.parse(text) as { disabledMcpjsonServers?: unknown } | null;
   if (typeof settings !== "object" || Array.isArray(settings)) throw new Error("not an object");

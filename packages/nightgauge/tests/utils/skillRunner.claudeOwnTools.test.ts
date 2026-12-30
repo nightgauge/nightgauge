@@ -17,7 +17,9 @@ import {
   resumeSessionWithResponse,
   runStageSkillHeadless,
   runStageSkillInteractive,
+  type SkillRunResult,
 } from "../../src/utils/skillRunner";
+import { setStageBudgetResolver } from "../../src/utils/stageBudget";
 
 const repo = vi.hoisted(() => ({ dir: "" }));
 
@@ -64,6 +66,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setStageBudgetResolver(null);
   killAllActiveProcesses();
   restoreManaged();
   vi.unstubAllEnvs();
@@ -126,6 +129,22 @@ describe.each(launches)("a %s claude", (_name, run) => {
     expect(config).not.toBe("");
     expect(fs.existsSync(config)).toBe(false);
   });
+});
+
+it("ends a headless stage whose servers cannot be written, with the reason", async () => {
+  declareServers();
+  setStageBudgetResolver(async () => {
+    throw new Error("no budget");
+  });
+  vi.stubEnv("TMPDIR", path.join(scratch, "missing"));
+
+  const result = await new Promise<SkillRunResult>((resolve) => {
+    runStageSkillHeadless("feature-dev", 42, { onComplete: resolve });
+  });
+
+  expect(result.success).toBe(false);
+  expect(result.error?.message).toMatch(/^the repository's MCP servers could not be written/);
+  expect(spawn).not.toHaveBeenCalled();
 });
 
 it("`mcp-tools: all` allows the servers of both files", () => {

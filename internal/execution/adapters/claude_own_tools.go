@@ -190,17 +190,16 @@ func claudeDisabledMcpServers(worktreeDir string) (off map[string]bool, unreadab
 // addClaudeDisabledMcpServers adds the servers one settings file turns off. A
 // missing or empty file turns off none.
 func addClaudeDisabledMcpServers(off map[string]bool, file string) error {
-	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	var raw []byte
-	var err error
-	if filepath.Ext(file) == ".plist" { // a configuration profile
+	if err == nil && filepath.Ext(file) == ".plist" { // a configuration profile
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		raw, err = exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", file).Output()
-	} else {
-		raw, err = os.ReadFile(file)
+		cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
+		cmd.Stdin = bytes.NewReader(raw)
+		raw, err = cmd.Output()
 	}
 	if err != nil {
 		return err

@@ -38,6 +38,8 @@ and this project adheres to
 
 ### Fixed
 
+- **A stage whose CLI cannot be started ends as failed, with the reason.** It used to stay
+  "running" with no process and no message (#4562).
 - **The deferral card names what blocks the issue.** It lists each blocking issue and, for a
   dependency read from the issue's text, the line it was read from. It used to say only that
   the issue was blocked by open dependencies, even when an unresolved finding had blocked

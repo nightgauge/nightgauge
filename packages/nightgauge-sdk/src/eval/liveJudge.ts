@@ -124,9 +124,10 @@ function buildJudgeArgs(model: string): string[] {
     "--model",
     model,
     "--dangerously-skip-permissions",
-    // Everything the grader needs is embedded in the prompt.
+    // Everything the grader needs is embedded in the prompt. An organization's
+    // managed file can start MCP servers all the same, so their tools are named.
     "--disallowedTools",
-    "Write,Edit,Bash,NotebookEdit,Read,Glob,Grep,WebFetch,WebSearch",
+    "Write,Edit,Bash,NotebookEdit,Read,Glob,Grep,WebFetch,WebSearch,mcp__*",
   ]);
 }
 

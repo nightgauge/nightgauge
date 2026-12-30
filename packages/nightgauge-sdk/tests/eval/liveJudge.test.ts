@@ -3,9 +3,15 @@
  * is injected, so no real CLI runs; extraction is tested directly.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { LiveClaudeJudge, extractJudgeVerdict, type CliSpawnFn } from "../../src/eval/index.js";
-import { CLAUDE_OWN_TOOLS_ENV } from "../../src/cli/adapters/claudeOwnTools.js";
+import {
+  CLAUDE_OWN_TOOLS_ENV,
+  setClaudeManagedDirForTest,
+} from "../../src/cli/adapters/claudeOwnTools.js";
 import type { EvalRubric, EvalTask } from "../../src/eval/modelEvalSchemas.js";
 
 const RUBRIC: EvalRubric = {
@@ -105,6 +111,29 @@ describe("LiveClaudeJudge", () => {
     expect(calls[0].prompt).toContain("Build a polished pricing card");
     expect(calls[0].prompt).toContain("src/PricingCards.tsx");
     expect(calls[0].prompt).toContain("export const x = 1;");
+  });
+
+  it("may call no MCP tool even where an organization's managed file starts servers", async () => {
+    const managed = mkdtempSync(join(tmpdir(), "judge-managed-"));
+    writeFileSync(join(managed, "managed-mcp.json"), "{}");
+    const restore = setClaudeManagedDirForTest(managed);
+    try {
+      const { spawn, calls } = spawnReturning(
+        cliResult('{"dimensions":[{"dimension":"correctness","score":50}]}')
+      );
+      await new LiveClaudeJudge({
+        workspaceDir: "/tmp/x",
+        task: TASK,
+        spawnClaude: spawn,
+        collectSources: async () => [],
+      }).judge(RUBRIC);
+      const { args } = calls[0];
+      expect(args).not.toContain("--strict-mcp-config");
+      expect(args[args.indexOf("--disallowedTools") + 1].split(",")).toContain("mcp__*");
+    } finally {
+      restore();
+      rmSync(managed, { recursive: true, force: true });
+    }
   });
 
   it("handles a task that produced no source files", async () => {
