@@ -249,6 +249,8 @@ will either.
   adapter adds it unless `NIGHTGAUGE_CLAUDE_CLI_ARGS` already names allowed tools (#2358).
   Without it a `--print` run refuses any tool that needs permission unless the user's
   settings allow it.
+- Both [start with the run's own tools](PIPELINE_EXECUTION.md#a-claude-process-starts-with-the-runs-own-tools):
+  the repository's MCP servers and none of the user's
 - Go adapter supports `--max-turns` and `--max-budget-usd`. A token budget is not mapped: Claude Code has no `--max-tokens` option (#1716)
 - TypeScript adapter supports none of these
 - Go adapter has stream-json output (token tracking capable); TypeScript does not

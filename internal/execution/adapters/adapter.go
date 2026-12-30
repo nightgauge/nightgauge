@@ -89,6 +89,17 @@ type RunOptions struct {
 	// it.
 	ClaudePluginDir string
 
+	// ClaudeMcpConfig is the file naming the MCP servers a claude process
+	// starts with, which the manager writes for each dispatch
+	// (WriteClaudeMcpConfig). "" starts none. Only the claude-spawning adapters
+	// read it.
+	ClaudeMcpConfig string
+
+	// OnlyAllowedTools makes AllowedTools everything the process can use rather
+	// than what it may use unasked, and takes away every MCP tool. A reviewer
+	// sets it. Only the claude-spawning adapters read it.
+	OnlyAllowedTools bool
+
 	// RunID is the canonical lowercase UUIDv7 run identity minted at dispatch
 	// (ADR-017). Every adapter exports it to the child process as
 	// RunIDEnvVar so the stage — and everything it spawns — can name the run

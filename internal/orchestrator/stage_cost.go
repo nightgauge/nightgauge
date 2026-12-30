@@ -113,6 +113,20 @@ func (c StageCost) CostLabel() string {
 	}
 }
 
+// reviewCostSummary is the run summary's line for the reviewer processes a run
+// started, or "" when it started none. The summary's TOTAL does not hold them.
+func reviewCostSummary(rows []state.ReviewUsage) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	usd, unknown := state.ReviewCost(rows)
+	line := fmt.Sprintf("$%.4f for %d reviewer process(es), not in TOTAL", usd, len(rows))
+	if unknown > 0 {
+		line += fmt.Sprintf("; %d with no known cost", unknown)
+	}
+	return line
+}
+
 // costDivergenceRatio is how far a CLI-reported cost may sit from the rate-card
 // derivation of the same tokens before it is an anomaly. Across 14 recorded
 // stages the derivation ran −23% to +34% of the CLI's figure, which is rate-card

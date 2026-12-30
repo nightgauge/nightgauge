@@ -10258,6 +10258,11 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			item.Number, row.Label, c.TokenSummary(), c.CostSummary())
 	}
 	log.Printf("#%d:   %-20s TOTAL  $%.4f", item.Number, "─────────────────", snap.TotalCostUSD)
+	// Best effort: the run's record logs a ledger that cannot be read.
+	reviews, _ := state.ReviewUsageForRun(workspaceRoot, snap.RunID)
+	if line := reviewCostSummary(reviews); line != "" {
+		log.Printf("#%d:   %-20s %s", item.Number, "reviews", line)
+	}
 
 	// Pipeline complete — update board. The terminal status is per-arm (#398):
 	// only a run the #3873 reconcile ended against a CLOSED issue is Done, since

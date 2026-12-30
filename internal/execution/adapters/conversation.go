@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"maps"
 	"strings"
 )
 
@@ -153,7 +154,7 @@ func (a *ClaudeAdapter) BuildConversationTurn(opts ConversationTurnOptions) (str
 	if opts.AppendSystemPrompt != "" {
 		args = append(args, "--append-system-prompt", opts.AppendSystemPrompt)
 	}
-	env := map[string]string{}
+	env := maps.Clone(claudeOwnToolsEnv)
 	if opts.ThinkingOff {
 		env["CLAUDE_CODE_DISABLE_THINKING"] = "1"
 	}

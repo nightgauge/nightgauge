@@ -543,7 +543,9 @@ describe("skillRunner - File Discovery and Parsing", () => {
 
       const argv = vi.mocked(spawn).mock.calls.find(([cmd]) => cmd === "claude")![1] as string[];
       const i = argv.indexOf("--add-dir");
-      expect(argv.slice(i, i + 4)).toEqual(expected);
+      expect(argv.slice(i, i + 3)).toEqual(expected.slice(0, 3));
+      // The value also carries the own-tools rules (skillRunner.claudeOwnTools.test.ts).
+      expect(argv[i + 3].split(",")[0]).toBe(expected[3]);
     });
 
     it("logs the resolved skill_path when the stage starts", () => {
@@ -3912,7 +3914,7 @@ describe("skillRunner - mcp-tools frontmatter field (Issue #1725)", () => {
     // Frontmatter reaches the dispatcher through the render envelope now (#79),
     // not through a disk read. `mcp-tools: all` arrives as the single-element
     // list ["all"] — the binary's splitTools does not expand it, so resolution
-    // against .claude/settings.json stays a host concern (#1725).
+    // against the repository's MCP files stays a host concern (#1725).
     const mcpTools = mcpToolsValue
       ? mcpToolsValue === "all"
         ? ["all"]
@@ -3966,38 +3968,9 @@ describe("skillRunner - mcp-tools frontmatter field (Issue #1725)", () => {
     expect(allowedToolsArg).not.toContain("mcp__");
   });
 
-  // Test 4: 'all' with .claude/settings.json present
-  it("should expand 'all' to mcp__{server}__* patterns from settings.json", () => {
-    vi.mocked(fs.existsSync).mockImplementation((p) => {
-      const pathStr = String(p);
-      // skill file found
-      if (pathStr.includes("SKILL.md")) return true;
-      // settings.json found
-      if (pathStr.includes(".claude/settings.json")) return true;
-      return false;
-    });
-    vi.mocked(fs.readFileSync).mockImplementation((p) => {
-      const pathStr = String(p);
-      if (pathStr.includes(".claude/settings.json")) {
-        return JSON.stringify({ mcpServers: { playwright: {} } });
-      }
-      return "";
-    });
-    // `mcp-tools: all` comes off the frontmatter through the render envelope
-    // (#79); expanding it against .claude/settings.json stays host-side.
-    setupSkillWithMcpTools("all");
-    const mockProcess = createMockChildProcess();
-    vi.mocked(spawn).mockReturnValue(mockProcess);
-
-    runStageSkillHeadless("feature-dev", 42, {});
-
-    const spawnCall = vi.mocked(spawn).mock.calls[0];
-    const allowedToolsArg = spawnCall[1][spawnCall[1].indexOf("--allowedTools") + 1];
-    expect(allowedToolsArg).toContain("mcp__playwright__*");
-  });
-
-  // Test 5: 'all' with no .claude/settings.json — graceful empty
-  it("should return no MCP tools when 'all' is set but settings.json is absent", () => {
+  // Test 4: 'all' in a repository that declares no server — graceful empty.
+  // With servers: skillRunner.claudeOwnTools.test.ts.
+  it("should return no MCP tools when 'all' is set but no server is declared", () => {
     vi.mocked(fs.existsSync).mockImplementation((p) => {
       const pathStr = String(p);
       if (pathStr.includes("SKILL.md")) return true;
@@ -4017,7 +3990,7 @@ describe("skillRunner - mcp-tools frontmatter field (Issue #1725)", () => {
     expect(allowedToolsArg).not.toContain("mcp__");
   });
 
-  // Test 6: config override wins over frontmatter
+  // Test 5: config override wins over frontmatter
   it("should use config.yaml mcp_tools override instead of frontmatter", () => {
     // frontmatter says playwright, config says sentry
     setupSkillWithMcpTools("mcp__playwright__*");
@@ -4031,7 +4004,7 @@ describe("skillRunner - mcp-tools frontmatter field (Issue #1725)", () => {
     expect(allowedToolsArg).not.toContain("mcp__playwright__*");
   });
 
-  // Test 7: interactive mode with MCP tools
+  // Test 6: interactive mode with MCP tools
   it("should append MCP tools in interactive mode", () => {
     setupSkillWithMcpTools("mcp__playwright__*");
 

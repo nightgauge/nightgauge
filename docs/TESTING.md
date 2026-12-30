@@ -1769,6 +1769,16 @@ go test -tags claude_integration -run TestClaudeSkillsTreeLive ./internal/execut
 
 It skips only when `claude` is not on `PATH`. An authentication or CLI error fails it.
 
+`TestClaudeOwnToolsLive` has the same build tag. It reads the event a real
+`claude` opens its stream with, and checks that a stage has the repository's MCP
+server and no other, and that a reviewer has no server and only the tools it was
+given. It spends three Haiku turns and also needs `node`. No job runs it. Run it
+by hand after changing `claude_own_tools.go` or upgrading Claude Code:
+
+```bash
+go test -tags claude_integration -run TestClaudeOwnToolsLive ./internal/execution/adapters/
+```
+
 ---
 
 ## Integration Tests

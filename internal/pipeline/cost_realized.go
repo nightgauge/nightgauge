@@ -28,6 +28,12 @@ type RealizedCostResult struct {
 	// UnpricedStages counts stages the registry could not list-price; their
 	// list price is missing, so ListPriceUSD is a floor when it is non-zero.
 	UnpricedStages int `json:"unpriced_stages"`
+	// ReviewUSD is what the runs' reviewer processes cost. RealizedUSD does not
+	// include it, because a record keeps it apart from its stages' cost.
+	// UnpricedReviews counts the ones whose cost is not known; it makes
+	// ReviewUSD a floor.
+	ReviewUSD       float64 `json:"review_usd"`
+	UnpricedReviews int     `json:"unpriced_reviews"`
 	// HandoffReasons counts handoff events by reason.
 	HandoffReasons []ReasonCount `json:"handoff_reasons"`
 }
@@ -50,6 +56,9 @@ func AggregateRealizedCost(records []state.V2RunRecord) RealizedCostResult {
 			res.SuccessfulRuns++
 		}
 		res.RealizedUSD += r.Tokens.EstimatedCostUSD
+		usd, unknown := state.ReviewCost(r.Reviews)
+		res.ReviewUSD += usd
+		res.UnpricedReviews += unknown
 		for _, h := range r.HandoffEvents {
 			res.HandoffColdStartUSD += h.EstimatedColdStartUSD
 			res.HandoffEvents++

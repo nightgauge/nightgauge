@@ -38,6 +38,11 @@ import {
   curateOpenCodeChildEnv,
 } from "./childEnv.js";
 import { AdapterError } from "./errors.js";
+import {
+  CLAUDE_OWN_TOOLS_ENV,
+  withClaudeOwnTools,
+  writeClaudeMcpConfig,
+} from "./claudeOwnTools.js";
 import { withCopilotToolPolicy } from "./copilotTools.js";
 import { openCodeEnvWithholdHas, openCodeProviderEnv } from "./opencodeCatalog.js";
 import { classifyOpenCodeRun, openCodeRedactor, type OpenCodeHelper } from "./opencodeStream.js";
@@ -308,15 +313,29 @@ export function createCliQueryFn(options: {
       }
     }
 
+    let mcpConfigPath: string | undefined;
+    if (options.adapter === "claude-headless") {
+      const mcpConfig = writeClaudeMcpConfig(cwd, env);
+      for (const warning of mcpConfig.warnings) console.warn(`[claude-headless] ${warning}`);
+      mcpConfigPath = mcpConfig.path;
+      finalArgs = withClaudeOwnTools(finalArgs, mcpConfigPath);
+      Object.assign(env, CLAUDE_OWN_TOOLS_ENV);
+    }
+
     const onActivity = options.onActivity;
-    const result = await runCliCommand(
-      options.command,
-      finalArgs,
-      stdinPrompt,
-      cwd,
-      env,
-      onActivity ? (line) => forwardCliTurnActivity(options.adapter, line, onActivity) : undefined
-    );
+    let result: CommandResult;
+    try {
+      result = await runCliCommand(
+        options.command,
+        finalArgs,
+        stdinPrompt,
+        cwd,
+        env,
+        onActivity ? (line) => forwardCliTurnActivity(options.adapter, line, onActivity) : undefined
+      );
+    } finally {
+      if (mcpConfigPath) unlink(mcpConfigPath).catch(() => {});
+    }
     if (promptFilePath) {
       unlink(promptFilePath).catch(() => {});
     }

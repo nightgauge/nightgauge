@@ -2501,8 +2501,8 @@ frontmatter field in SKILL.md files.
 field — if both are set, the config value wins.
 
 **Special value `all`**: When a SKILL.md specifies `mcp-tools: all`, the
-extension reads `.claude/settings.json` in the workspace root to enumerate MCP
-server names and generates wildcard patterns (`mcp__{server}__*`) for each.
+extension generates a wildcard pattern (`mcp__{server}__*`) for each server the
+repository declares in `.mcp.json` or `.claude/settings.json`.
 Config-level `mcp_tools` does not support `all` — list patterns explicitly.
 
 **Example:**

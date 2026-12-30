@@ -6797,6 +6797,10 @@ func costRealizedCmd() *cobra.Command {
 			if res.UnpricedStages > 0 {
 				fmt.Printf("\n%d stage(s) could not be list-priced; the list total is a floor.\n", res.UnpricedStages)
 			}
+			fmt.Printf("\nreviewers: %.4f$, not in the totals above\n", res.ReviewUSD)
+			if res.UnpricedReviews > 0 {
+				fmt.Printf("%d reviewer(s) have no known cost; their total is a floor.\n", res.UnpricedReviews)
+			}
 			return nil
 		},
 	}

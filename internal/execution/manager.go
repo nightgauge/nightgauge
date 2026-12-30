@@ -425,6 +425,19 @@ func (m *Manager) RunStage(ctx context.Context, opts StageOptions) (stageResult 
 		runOpts.ClaudePluginDir = m.resolveClaudePluginDir()
 		bundled := m.resolveClaudePluginStamp() || runOpts.ClaudePluginDir != ""
 		pluginGate = newClaudePluginGate(bundled, runOpts.ClaudePluginDir)
+
+		// And they start with the repository's MCP servers, not the operator's.
+		mcpConfig, warnings, err := adapters.WriteClaudeMcpConfig(worktreeDir)
+		for _, w := range warnings {
+			fmt.Fprintf(os.Stderr, "[%s] %s\n", adapter.Name(), w)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("dispatch refused for adapter %q: %w", adapter.Name(), err)
+		}
+		if mcpConfig != "" {
+			runOpts.ClaudeMcpConfig = mcpConfig
+			defer func() { _ = os.Remove(mcpConfig) }()
+		}
 	}
 
 	cmdName, args, env := adapter.BuildCommand(runOpts)

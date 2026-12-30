@@ -43,6 +43,9 @@ var openCodeIntegrationBuild bool
 // And it decodes the pinned models catalog once for the whole binary: each
 // write otherwise bzip2-decodes 9 MB, about a second under -race, and the
 // package writes it some forty times (#3926).
+//
+// And it hides any managed Claude Code files this machine has, which change the
+// claude argv.
 func TestMain(m *testing.M) {
 	restoreCatalog, err := MemoizeOpenCodeModelsCatalogForTest()
 	if err != nil {
@@ -58,7 +61,9 @@ func TestMain(m *testing.M) {
 	restoreDiscovery := SwapOpenCodeLocalDiscoveryForTest(func(OpenCodeEndpoint, string) (models.LocalDescriptor, error) {
 		return models.LocalDescriptor{}, errors.New("the adapters test binary asks no model server: swap in a discovery")
 	})
+	restoreManaged := SwapClaudeManagedDirForTest(filepath.Join(hometest.Home, "no-managed-claude"))
 	code := m.Run()
+	restoreManaged()
 	restoreDiscovery()
 	restoreForge()
 	restorePath()

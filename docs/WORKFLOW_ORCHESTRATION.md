@@ -391,6 +391,8 @@ reviewer units with `nightgauge review quality --issue N` (#2850):
   file whose `unit` field is not that unit's id is rejected. A unit whose
   `paths:` match no changed file is `skipped` and not spawned. The other units
   run concurrently, bounded by a 9-minute timeout.
+- **Claude**: a reviewer has the `Read`, `Glob`, `Grep` and `Write` tools, and
+  nothing else: no shell and no MCP server.
 - **OpenCode** (#4537): each reviewer gets a per-run root of its own, with the
   declared endpoint, the single-provider policy and a permission map without a
   shell (ADR-022). It runs on `review.model`, else the model the stage was
@@ -402,6 +404,8 @@ reviewer units with `nightgauge review quality --issue N` (#2850):
   findings file is `unfinished`, never `passed`. Path-skipped units are left out
   of the count: fewer finished units than `quorum` (capped at the units that
   applied) makes the whole review `skipped`, as does a diff no unit applies to.
+- **Cost**: each reviewer adds a row to `review-usage.jsonl`, as
+  [`review run`](GO_BINARY.md#review-prepare-review-run-and-review-record) does.
 - **Output**: `quality-review-{N}.json` in the pipeline state directory, also
   printed on stdout. Phase 5 maps the `security` and `code-quality` units
   onto `SECURITY_REVIEW_RESULT` and `CODE_STANDARDS_RESULT`.

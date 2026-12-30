@@ -16,6 +16,11 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Added
 
+- **A run records what its reviewers cost.** Every reviewer that `nightgauge review run` and
+  `nightgauge review quality` start adds a row to the run's history record, under `reviews`,
+  with its model, tokens and cost. The run summary and `nightgauge cost realized`
+  (`review_usd`) show the total on a line of its own. It is not part of the run's own cost,
+  so forecasts do not move. A reviewer with no known cost is counted as unknown (#4563).
 - **Knowledge recall filters by time, namespace and classification.**
   `nightgauge knowledge recall` accepts `--as-of <RFC 3339>` for what was recorded and valid
   at an earlier time, `--namespace <path>` for entries whose `ng.scope` is that path or below
@@ -100,6 +105,14 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Changed
 
+- **A Claude stage starts the repository's MCP servers and no others.** They come from the
+  repository's `.mcp.json` and `.claude/settings.json`. Servers in your own Claude Code
+  settings, plugins and claude.ai account no longer start in a stage, and the built-in tools
+  that act on your account or on other sessions are off. If a stage needs one of your
+  servers, declare it in the repository's `.mcp.json`. An entry with a `url` needs a `type`:
+  without one it does not start, and a warning says so (#4562).
+- **A Claude reviewer has only the tools it is given:** `Read`, `Glob`, `Grep` and `Write`.
+  It no longer has a shell or any MCP server (#4562).
 - **A plain knowledge recall returns fewer entries.** It no longer returns entries whose
   `ng.lifecycle` is `superseded`, `invalidated` or `tombstoned`; entries that another entry
   names in `ng.supersedes`; entries whose `valid_from` is in the future or whose `valid_to`

@@ -162,9 +162,10 @@ func TestClaudeAdapters_SkillsTreeIsReadableAndDenied(t *testing.T) {
 		if got := flagValues(args, "--add-dir"); !slices.Equal(got, want) {
 			t.Errorf("%s: --add-dir = %v, want %v", name, got, want)
 		}
-		deny := "Edit(//bundle/dist/skills/**)"
-		if got := flagValues(args, "--disallowedTools"); !slices.Equal(got, []string{deny}) {
-			t.Errorf("%s: --disallowedTools = %v, want %q", name, got, deny)
+		// One flag, which the own-tools rules join (claude_own_tools.go).
+		deny := "Edit(//bundle/dist/skills/**),"
+		if got := flagValues(args, "--disallowedTools"); len(got) != 1 || !strings.HasPrefix(got[0], deny) {
+			t.Errorf("%s: --disallowedTools = %q, want one value starting %q", name, got, deny)
 		}
 	}
 }

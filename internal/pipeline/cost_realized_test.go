@@ -83,3 +83,21 @@ func TestAggregateRealizedCost_UnpricedStageIsCounted(t *testing.T) {
 		t.Errorf("unpriced = %d, want 1", got.UnpricedStages)
 	}
 }
+
+// TestAggregateRealizedCost_ReviewersAreTheirOwnFigure: the reviewers' cost is
+// reported, and the stages' realized cost does not move.
+func TestAggregateRealizedCost_ReviewersAreTheirOwnFigure(t *testing.T) {
+	rec := state.V2RunRecord{
+		Outcome: "complete",
+		Tokens:  state.V2Tokens{EstimatedCostUSD: 3},
+		Reviews: []state.ReviewUsage{
+			{CostUSD: 1.5, CostSource: state.CostSourceNative},
+			{CostUSD: 0.5, CostSource: state.CostSourceComputed},
+			{CostSource: state.CostSourceUnknown},
+		},
+	}
+	got := AggregateRealizedCost([]state.V2RunRecord{rec, {Outcome: "failed", Reviews: rec.Reviews[:1]}})
+	if !near(got.ReviewUSD, 3.5) || got.UnpricedReviews != 1 || !near(got.RealizedUSD, 3) {
+		t.Errorf("review = %v (%d unpriced), realized = %v", got.ReviewUSD, got.UnpricedReviews, got.RealizedUSD)
+	}
+}

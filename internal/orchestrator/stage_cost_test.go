@@ -348,3 +348,18 @@ func TestStageAttemptRowsLabelsRepeatedStages(t *testing.T) {
 		t.Errorf("attempts out of start order: %+v", rows[2:])
 	}
 }
+
+func TestReviewCostSummary(t *testing.T) {
+	t.Parallel()
+	if got := reviewCostSummary(nil); got != "" {
+		t.Errorf("no reviewers: %q", got)
+	}
+	rows := []state.ReviewUsage{{CostUSD: 1.25, CostSource: state.CostSourceNative}, {CostUSD: 0.5, CostSource: state.CostSourceComputed}}
+	if got, want := reviewCostSummary(rows), "$1.7500 for 2 reviewer process(es), not in TOTAL"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	rows = append(rows, state.ReviewUsage{CostSource: state.CostSourceUnknown})
+	if got, want := reviewCostSummary(rows), "$1.7500 for 3 reviewer process(es), not in TOTAL; 1 with no known cost"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

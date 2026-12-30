@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"fmt"
+	"maps"
 	"os"
 )
 
@@ -58,6 +59,7 @@ func (a *ClaudeSdkAdapter) BuildCommand(opts RunOptions) (string, []string, map[
 	args = append(args, claudeKnowledgeDirArgs(opts)...)
 	args = append(args, claudeSkillsDirArgs(opts)...)
 	args = append(args, claudePluginDirArgs(opts)...)
+	args = withClaudeOwnTools(args, opts)
 
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
@@ -122,5 +124,6 @@ func (a *ClaudeSdkAdapter) BuildCommand(opts RunOptions) (string, []string, map[
 		env["GITHUB_TOKEN"] = token
 	}
 
+	maps.Copy(env, claudeOwnToolsEnv)
 	return cmd, args, env
 }

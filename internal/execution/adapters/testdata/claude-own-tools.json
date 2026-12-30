@@ -1,0 +1,434 @@
+{
+  "_comment": "What a claude process starts with (claude_own_tools.go). Written by hand and read by two suites, claude_own_tools_test.go and the SDK's claudeOwnTools.test.ts, so the Go and TypeScript launches cannot drift apart. In want_args, {config} is the path given in mcp_config. A servers case with an os runs only there. Its files go in the worktree, user_files in the user's Claude Code directory and managed_files in the organization's ({managed}); {user} is the current user's name, and a file given as text is written as it stands.",
+  "env": {
+    "CLAUDE_CODE_DISABLE_ARTIFACT": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+  },
+  "args": [
+    {
+      "name": "no servers: none start and no MCP tool is callable",
+      "args": ["-p", "--verbose"],
+      "want_args": [
+        "-p",
+        "--verbose",
+        "--strict-mcp-config",
+        "--disallowedTools",
+        "ListAgents,PushNotification,RemoteTrigger,SavePlugin,SendMessage,mcp__*"
+      ]
+    },
+    {
+      "name": "the repository's servers start and stay callable",
+      "args": ["-p"],
+      "mcp_config": "/private/servers.json",
+      "want_args": [
+        "-p",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "{config}",
+        "--disallowedTools",
+        "ListAgents,PushNotification,RemoteTrigger,SavePlugin,SendMessage"
+      ]
+    },
+    {
+      "name": "an organization's managed file decides the servers, so no MCP flag is passed",
+      "args": ["-p"],
+      "managed": true,
+      "want_args": [
+        "-p",
+        "--disallowedTools",
+        "ListAgents,PushNotification,RemoteTrigger,SavePlugin,SendMessage"
+      ]
+    },
+    {
+      "name": "the deny rules join the ones already on the argv",
+      "args": [
+        "-p",
+        "--add-dir",
+        "/bundle/skills",
+        "--disallowedTools",
+        "Edit(//bundle/skills/**)",
+        "--plugin-dir",
+        "/bundle/plugin"
+      ],
+      "want_args": [
+        "-p",
+        "--add-dir",
+        "/bundle/skills",
+        "--disallowedTools",
+        "Edit(//bundle/skills/**),ListAgents,PushNotification,RemoteTrigger,SavePlugin,SendMessage,mcp__*",
+        "--plugin-dir",
+        "/bundle/plugin",
+        "--strict-mcp-config"
+      ]
+    }
+  ],
+  "servers": [
+    {
+      "name": "a repository that declares none",
+      "files": {},
+      "want": null
+    },
+    {
+      "name": "both files, .mcp.json winning on a name",
+      "files": {
+        ".claude/settings.json": {
+          "permissions": {
+            "allow": ["Read"]
+          },
+          "mcpServers": {
+            "shared": {
+              "command": "from-settings"
+            },
+            "settings-only": {
+              "command": "npx",
+              "args": ["-y", "server"]
+            }
+          }
+        },
+        ".mcp.json": {
+          "mcpServers": {
+            "shared": {
+              "command": "from-mcp-json"
+            }
+          }
+        }
+      },
+      "want": {
+        "settings-only": {
+          "command": "npx",
+          "args": ["-y", "server"]
+        },
+        "shared": {
+          "command": "from-mcp-json"
+        }
+      }
+    },
+    {
+      "name": "an entry is passed as declared: unknown fields kept, variable references not resolved",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "api": {
+              "type": "http",
+              "url": "https://example.test/mcp?a=1&b=<2>",
+              "headers": {
+                "Authorization": "Bearer ${API_TOKEN:-none}"
+              },
+              "timeout": 90,
+              "alwaysLoad": true
+            }
+          }
+        }
+      },
+      "want": {
+        "api": {
+          "type": "http",
+          "url": "https://example.test/mcp?a=1&b=<2>",
+          "headers": {
+            "Authorization": "Bearer ${API_TOKEN:-none}"
+          },
+          "timeout": 90,
+          "alwaysLoad": true
+        }
+      }
+    },
+    {
+      "name": "an entry the CLI cannot start is left out and named",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            },
+            "list": ["server"],
+            "nothing": null,
+            "number": {
+              "command": 5
+            },
+            "empty": {
+              "type": "stdio"
+            },
+            "untyped": {
+              "url": "https://example.test/mcp"
+            },
+            "in-process": {
+              "type": "sdk",
+              "name": "in-process"
+            }
+          }
+        }
+      },
+      "want": {
+        "good": {
+          "command": "server"
+        }
+      },
+      "want_warnings": [
+        "MCP server \"empty\" is not started: it names neither a command nor a url",
+        "MCP server \"in-process\" is not started: only a host application can register an sdk server",
+        "MCP server \"list\" is not started: its entry is not an object with text fields",
+        "MCP server \"nothing\" is not started: its entry is not an object with text fields",
+        "MCP server \"number\" is not started: its entry is not an object with text fields",
+        "MCP server \"untyped\" is not started: it has a url but no type (add \"type\": \"http\")"
+      ]
+    },
+    {
+      "name": "a server turned off in any settings file does not start",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "kept": {
+              "command": "a"
+            },
+            "off-user": {
+              "command": "b"
+            },
+            "off-project": {
+              "command": "c"
+            },
+            "off-local": {
+              "command": "d"
+            },
+            "off-managed": {
+              "command": "e"
+            },
+            "off-served": {
+              "command": "f"
+            },
+            "off-drop-in": {
+              "command": "g"
+            }
+          }
+        },
+        ".claude/settings.json": {
+          "disabledMcpjsonServers": ["off-project"]
+        },
+        ".claude/settings.local.json": {
+          "disabledMcpjsonServers": "off-local"
+        }
+      },
+      "user_files": {
+        "settings.json": {
+          "disabledMcpjsonServers": ["off-user", 7]
+        },
+        "remote-settings.json": {
+          "disabledMcpjsonServers": ["off-served"]
+        }
+      },
+      "managed_files": {
+        "managed-settings.json": {
+          "disabledMcpjsonServers": ["off-managed"]
+        },
+        "managed-settings.d/10-team.json": {
+          "disabledMcpjsonServers": ["off-drop-in"]
+        }
+      },
+      "want": {
+        "kept": {
+          "command": "a"
+        }
+      }
+    },
+    {
+      "name": "a configuration profile turns a server off, the machine's or the user's",
+      "os": "darwin",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "kept": {
+              "command": "a"
+            },
+            "off-machine": {
+              "command": "b"
+            },
+            "off-user": {
+              "command": "c"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "com.anthropic.claudecode.plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>disabledMcpjsonServers</key><array><string>off-machine</string></array></dict></plist>\n",
+        "{user}/com.anthropic.claudecode.plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>disabledMcpjsonServers</key><array><string>off-user</string></array></dict></plist>\n"
+      },
+      "want": {
+        "kept": {
+          "command": "a"
+        }
+      }
+    },
+    {
+      "name": "a broken settings file of the user or the repository turns off none",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            }
+          }
+        },
+        ".claude/settings.local.json": "{ not json"
+      },
+      "user_files": {
+        "settings.json": "{ not json",
+        "remote-settings.json": "{ half written"
+      },
+      "want": {
+        "good": {
+          "command": "server"
+        }
+      }
+    },
+    {
+      "name": "a drop-in may start with a byte order mark; an empty, hidden or other file says nothing",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            },
+            "off": {
+              "command": "b"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "managed-settings.json": "",
+        "managed-settings.d/.hidden.json": "{ not json",
+        "managed-settings.d/20-bom.json": "\ufeff{\"disabledMcpjsonServers\":[\"off\"]}",
+        "managed-settings.d/notes.txt": "not json"
+      },
+      "want": {
+        "good": {
+          "command": "server"
+        }
+      }
+    },
+    {
+      "name": "a broken drop-in may turn any server off, so none starts",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "managed-settings.d/10-team.json": "{ not json"
+      },
+      "want": null,
+      "want_warnings": [
+        "no MCP server of the repository is started: {managed}/managed-settings.d/10-team.json cannot be read, and it may turn one off"
+      ]
+    },
+    {
+      "name": "so may managed settings that are not an object",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "managed-settings.json": []
+      },
+      "want": null,
+      "want_warnings": [
+        "no MCP server of the repository is started: {managed}/managed-settings.json cannot be read, and it may turn one off"
+      ]
+    },
+    {
+      "name": "so may a drop-in directory that cannot be listed",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "managed-settings.d": "not a directory"
+      },
+      "want": null,
+      "want_warnings": [
+        "no MCP server of the repository is started: {managed}/managed-settings.d cannot be read, and it may turn one off"
+      ]
+    },
+    {
+      "name": "so may a profile that cannot be converted",
+      "os": "darwin",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "com.anthropic.claudecode.plist": "not a profile {"
+      },
+      "want": null,
+      "want_warnings": [
+        "no MCP server of the repository is started: {managed}/com.anthropic.claudecode.plist cannot be read, and it may turn one off"
+      ]
+    },
+    {
+      "name": "with no server to start, broken managed settings are not mentioned",
+      "files": {},
+      "managed_files": {
+        "managed-settings.json": "{ not json"
+      },
+      "want": null
+    },
+    {
+      "name": "every declared server turned off is no server",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "only": {
+              "command": "a"
+            }
+          }
+        },
+        ".claude/settings.json": {
+          "disabledMcpjsonServers": ["only"]
+        }
+      },
+      "want": null
+    },
+    {
+      "name": "a file that is not JSON adds none and is named",
+      "files": {
+        ".mcp.json": "{ not json"
+      },
+      "want": null,
+      "want_warnings": [".mcp.json is not valid JSON, so none of its MCP servers start"]
+    },
+    {
+      "name": "with an organization's managed file the repository's servers are not passed",
+      "files": {
+        ".mcp.json": {
+          "mcpServers": {
+            "good": {
+              "command": "server"
+            }
+          }
+        }
+      },
+      "managed_files": {
+        "managed-mcp.json": {}
+      },
+      "want": null
+    }
+  ]
+}

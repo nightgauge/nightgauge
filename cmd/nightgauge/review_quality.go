@@ -117,7 +117,7 @@ func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
 				return
 			}
 			logPath := filepath.Join(logs, fmt.Sprintf("quality-review-%d-%s-%d.log", q.Issue, u.ID, stamp))
-			err := q.Spawn(ctx, q.Runner, adapters.RunOptions{
+			opts := adapters.RunOptions{
 				WorktreeDir:  q.Root,
 				IssueNumber:  q.Issue,
 				Stage:        qualityreview.Stage,
@@ -125,7 +125,10 @@ func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
 				Prompt:       qualityreview.Prompt(q.Root, b, u),
 				MaxTurns:     qualityreview.MaxTurns,
 				Model:        q.Model,
-			}, logPath)
+			}
+			spawned := time.Now()
+			err := q.Spawn(ctx, q.Runner, opts, logPath)
+			recordReviewUsage(qualityReviewSkill, u.ID, q.Runner, opts, logPath, spawned, err)
 			units[i] = qualityreview.ReadUnit(b, u.ID)
 			if err != nil && units[i].Status == qualityreview.StatusUnfinished {
 				units[i].Reason = spawnFailure(err, logPath)

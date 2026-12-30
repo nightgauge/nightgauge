@@ -18,6 +18,7 @@ import (
 	"github.com/nightgauge/nightgauge/internal/execution/procgroup"
 	"github.com/nightgauge/nightgauge/internal/hooks"
 	"github.com/nightgauge/nightgauge/internal/review"
+	"github.com/nightgauge/nightgauge/internal/state"
 	"github.com/spf13/cobra"
 )
 
@@ -171,7 +172,10 @@ func prepareReviewer(ctx context.Context, runner adapters.SkillRunner, opts *ada
 	}, nil
 }
 
+// spawnReview starts every reviewer, so the limit to its own tools is set here
+// and no caller can leave it out.
 func spawnReview(ctx context.Context, runner adapters.SkillRunner, opts adapters.RunOptions, logPath string) error {
+	opts.OnlyAllowedTools = true
 	_, rooted := runner.(adapters.RunRootPreparer)
 	if rooted {
 		cleanup, err := prepareReviewer(ctx, runner, &opts)
@@ -223,6 +227,42 @@ func spawnReview(ctx context.Context, runner adapters.SkillRunner, opts adapters
 	return cmd.Run()
 }
 
+// independentReviewer names feature-validate's reviewer in the usage ledger. A
+// quality reviewer is named by its unit.
+const independentReviewer = "independent"
+
+// recordReviewUsage books what a reviewer process of stage spent, read from its
+// log, so the run's record can show it: it is in no stage's own figures. A
+// failure here costs the run that figure, never the review.
+func recordReviewUsage(stage, reviewer string, runner adapters.SkillRunner, opts adapters.RunOptions, logPath string, started time.Time, spawnErr error) {
+	if errors.As(spawnErr, new(*notStartedError)) {
+		return
+	}
+	if info, err := os.Stat(logPath); err != nil || info.Size() == 0 {
+		return // it never started: the first thing a process writes is its opening event
+	}
+	usage, readErr := execution.ReadProcessUsage(runner.Name(), opts.Model, logPath)
+	writeErr := state.AppendReviewUsage(opts.WorktreeDir, state.ReviewUsage{
+		RunID:         os.Getenv(adapters.RunIDEnvVar),
+		Issue:         opts.IssueNumber,
+		Stage:         stage,
+		Reviewer:      reviewer,
+		Adapter:       runner.Name(),
+		Model:         usage.Model,
+		Input:         usage.Tokens.Input,
+		Output:        usage.Tokens.Output,
+		CacheRead:     usage.Tokens.CacheRead,
+		CacheCreation: usage.Tokens.CacheCreation5m + usage.Tokens.CacheCreation1h,
+		CostUSD:       usage.CostUSD,
+		CostSource:    usage.CostSource,
+		DurationMs:    time.Since(started).Milliseconds(),
+		Failed:        spawnErr != nil,
+	})
+	if err := errors.Join(readErr, writeErr); err != nil {
+		fmt.Fprintf(os.Stderr, "[review] the %s reviewer's cost is not fully recorded: %v\n", reviewer, err)
+	}
+}
+
 // reviewContext bounds a review and ends it on SIGINT and SIGTERM, so a
 // command its caller stops still deletes its reviewers' run roots.
 func reviewContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -245,7 +285,7 @@ func runReview(ctx context.Context, s review.Session, runner adapters.SkillRunne
 	if !runner.Agentic() {
 		return review.Unfinished(s, started, "adapter "+runner.Name()+" has no tool loop")
 	}
-	err = spawn(ctx, runner, adapters.RunOptions{
+	opts := adapters.RunOptions{
 		WorktreeDir:  s.Root,
 		IssueNumber:  s.Issue,
 		Stage:        review.Stage,
@@ -253,7 +293,10 @@ func runReview(ctx context.Context, s review.Session, runner adapters.SkillRunne
 		Prompt:       string(prompt),
 		MaxTurns:     review.MaxTurns,
 		Model:        s.Model,
-	}, p.LogPath)
+	}
+	spawned := time.Now()
+	err = spawn(ctx, runner, opts, p.LogPath)
+	recordReviewUsage(review.Stage, independentReviewer, runner, opts, p.LogPath, spawned, err)
 	s.Now = time.Now()
 	if err != nil {
 		return review.Unfinished(s, started, spawnFailure(err, p.LogPath))

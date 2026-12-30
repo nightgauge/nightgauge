@@ -623,10 +623,11 @@ func (recordingReviewer) Name() string    { return "claude" }
 func (recordingReviewer) UsesStdin() bool { return true }
 func (recordingReviewer) Agentic() bool   { return true }
 func (r recordingReviewer) BuildCommand(o adapters.RunOptions) (string, []string, map[string]string) {
-	return "/bin/sh", []string{r.script, "--model=" + o.Model, "--stage=" + o.Stage}, map[string]string{"NIGHTGAUGE_STAGE": o.Stage}
+	return "/bin/sh", []string{r.script, "--model=" + o.Model, "--stage=" + o.Stage, fmt.Sprintf("--only-allowed-tools=%t", o.OnlyAllowedTools)}, map[string]string{"NIGHTGAUGE_STAGE": o.Stage}
 }
 
-// TestReviewerWithoutTheHookIsSpawnedAsBefore: the arguments are BuildCommand's
+// TestReviewerWithoutTheHookIsSpawnedAsBefore: the arguments are BuildCommand's,
+// whose reviewer is limited to its allowed tools though the caller did not say so,
 // and the environment is this process's less what StageEnvWithhold names, with
 // the adapter's exports over it. The stage's output file and run id, which a
 // rooted reviewer handles differently, pass through.
@@ -657,7 +658,7 @@ func TestReviewerWithoutTheHookIsSpawnedAsBefore(t *testing.T) {
 		}
 		return string(data)
 	}
-	if got, want := read("argv"), script+"\n--model=\n--stage=s\n"; got != want {
+	if got, want := read("argv"), script+"\n--model=\n--stage=s\n--only-allowed-tools=true\n"; got != want {
 		t.Errorf("argv = %q, want %q", got, want)
 	}
 	if got := read("stdin"); got != "the prompt" {

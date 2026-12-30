@@ -24,6 +24,11 @@ and this project adheres to
 
 ### Changed
 
+- **A stage on Claude starts the repository's MCP servers and no others.** Servers in your
+  own Claude Code settings, plugins and claude.ai account no longer start in a stage.
+  Declare a server that a stage needs in the repository's `.mcp.json` (#4562).
+- `mcp-tools: all` in a skill also covers the servers in the repository's `.mcp.json`. It
+  used to cover only those in `.claude/settings.json` (#4562).
 - **Knowledge search and Related Decisions leave out entries that no longer hold.** They
   no longer return entries
   whose `ng.lifecycle` is `superseded`, `invalidated` or `tombstoned`; entries that another
