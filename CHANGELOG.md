@@ -134,6 +134,19 @@ changelog, and the release workflow refuses a tag that does not.
   no longer names a board that holds only an archived item for the issue, and
   `nightgauge followup materialize` never folds a record into an issue whose board item is
   archived (#4532).
+- **A reviewer on OpenCode 2.7.0 can save its findings.** 2.7.0 offers a model its `write`
+  tool only when the `edit` permission is allowed, and a reviewer is granted Write without
+  Edit, so every reviewer ended with no findings file. A Write grant now opens `edit` too,
+  with the same denied paths (#4552).
+- **A stage on OpenCode 2.7.0 can no longer edit its own skill files.** 2.7.0 checks a file
+  outside the worktree by its absolute path, and the rules that keep the skill files, the
+  include cache, a binary built into the worktree and the worktree's `opencode.json`
+  read-only named only the relative one. They now name both (#4552).
+- **Running this repository's gate inside a pipeline stage no longer fails the stage.** The
+  gate now drops the stage's own identity, home and OpenCode variables, as it already did for
+  three others. With them set, 31 Go tests and 2 extension tests failed on clean `main`, and
+  the OpenCode plugin's tests rewrote the running stage's load marker. The plugin now writes
+  that marker once per run (#4552).
 - **The adapter canary can install grok and copilot again.** The grok installer pin moves to
   the reviewed `https://x.ai/cli/install.sh` (sha256 `ccec6470…d304`). The npm CLI installer
   now accepts a full stop after the version when a space or the line end follows it, as in

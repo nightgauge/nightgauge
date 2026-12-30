@@ -273,11 +273,7 @@ func TestOpenCodeConfigGolden(t *testing.T) {
 	if err := enc.Encode(golden); err != nil {
 		t.Fatal(err)
 	}
-	leaks := []string{"fake-mcp-credential-1648", base, "/tmp/Test", "/private/tmp/Test"}
-	if alias, ok := openCodeGoldenAliasForm(base); ok {
-		leaks = append(leaks, alias)
-	}
-	for _, leak := range leaks {
+	for _, leak := range []string{"fake-mcp-credential-1648", base, "/tmp/Test", "/private/tmp/Test"} {
 		if strings.Contains(buf.String(), leak) {
 			t.Fatalf("the golden would carry %q", leak)
 		}
@@ -308,19 +304,20 @@ func TestOpenCodeConfigGolden(t *testing.T) {
 	}
 }
 
-// openCodeGoldenBase returns a symlink-free base directory that has no
-// system-alias form. The opencode adapter re-roots every path resolved under
-// a system alias's target (/tmp -> /private/tmp on macOS) and emits an extra
-// rule per form (#1651), so a base under /private/tmp — as with TMPDIR=/tmp —
-// would grow the compared permission list (#2792). Such a base is relocated
-// under /var/tmp, whose resolved form has no alias.
+// openCodeGoldenBase returns a symlink-free base directory outside /tmp, which
+// would add rules to the compared permission list in two ways. /tmp is a root
+// stages may write under, so each read-only directory below it is also denied
+// by its absolute path (#4552); a Linux t.TempDir() is there. And the adapter
+// emits a rule per form of a path under a system alias's target (/tmp ->
+// /private/tmp on macOS, #1651), as with TMPDIR=/tmp (#2792). Such a base is
+// relocated under /var/tmp.
 func openCodeGoldenBase(t *testing.T) string {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := openCodeGoldenAliasForm(base); !ok {
+	if !openCodeGoldenUnderTmp(base) {
 		return base
 	}
 	dir, err := os.MkdirTemp("/var/tmp", "nightgauge-opencode-golden-*")
@@ -331,22 +328,19 @@ func openCodeGoldenBase(t *testing.T) string {
 	if base, err = filepath.EvalSymlinks(dir); err != nil {
 		t.Fatal(err)
 	}
-	if alias, ok := openCodeGoldenAliasForm(base); ok {
-		t.Fatalf("relocated golden base %q still has the alias form %q", base, alias)
+	if openCodeGoldenUnderTmp(base) {
+		t.Fatalf("relocated golden base %q is still under /tmp", base)
 	}
 	return base
 }
 
-// openCodeGoldenAliasForm reports the /tmp-rooted form of path when /tmp is a
-// symlink and path lies under its resolved target.
-func openCodeGoldenAliasForm(path string) (string, bool) {
+// openCodeGoldenUnderTmp reports whether the symlink-free path lies under /tmp
+// or, where /tmp is a symlink, under its target.
+func openCodeGoldenUnderTmp(path string) bool {
 	target, err := filepath.EvalSymlinks("/tmp")
-	if err != nil || target == "/tmp" {
-		return "", false
+	if err != nil {
+		return false
 	}
 	rel, err := filepath.Rel(target, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.Join("/tmp", rel), true
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

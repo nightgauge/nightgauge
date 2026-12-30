@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nightgauge/nightgauge/internal/gittest"
+	"github.com/nightgauge/nightgauge/internal/hometest"
 	"github.com/nightgauge/nightgauge/internal/orchestrator/gates"
 	pmstages "github.com/nightgauge/nightgauge/internal/orchestrator/stages"
 	"github.com/nightgauge/nightgauge/internal/state"
@@ -135,7 +136,11 @@ func nightgaugeBinDir(t testing.TB) string {
 }
 
 func TestMain(m *testing.M) {
+	// The recovery actions' gh calls wait on the machine-wide quota file, so
+	// this binary gets a state root of its own (#4552).
+	cleanup := hometest.Isolate()
 	code := m.Run()
+	cleanup()
 	if nightgaugeBin.dir != "" {
 		_ = os.RemoveAll(nightgaugeBin.dir)
 	}
