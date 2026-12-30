@@ -155,6 +155,11 @@ changelog, and the release workflow refuses a tag that does not.
   `.gitleaksignore` had changed. It now also checks the files reached through a relative `path`
   under `[extend]`, two levels deep as gitleaks loads them, and keeps the stop when one was
   changed, is missing or cannot be parsed (#4407).
+- **A branch can no longer clear a secret stop by adding a `.gitleaks.json`.** gitleaks uses
+  that file instead of `.gitleaks.toml` when both exist, but the `pr-create` retry did not
+  check it, so an allowlist there could hide the branch's own token. The retry now keeps the
+  stop when any `.gitleaks.<ext>` config gitleaks looks up has changed, and also checks the files
+  `.gitleaks.json` extends (#4547).
 - **A pull request no longer lists two kinds of met criterion as unmet.** The criterion
   check asked the diff to add a span the change replaces when a place phrase stood before
   it ("instead of in the unsharded `--rest` pass"), and it searched for `i/N` literally.

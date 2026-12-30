@@ -4104,9 +4104,9 @@ func TestPerRepoOverrideResolvesBothForms(t *testing.T) {
 // TestMaxConcurrentForRepoFromMachineYAML loads repository_overrides from a
 // machine-tier YAML file and wires it the way buildAutonomousConfig does, so
 // the scheduler's cap is proven from the file, not a Go literal (#2510).
+//
+// Serial: swaps config's process-wide machine config path.
 func TestMaxConcurrentForRepoFromMachineYAML(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	machine := filepath.Join(dir, "machine.yaml")
 	body := "concurrency:\n  workspace_max: 3\n  per_repo_max: 1\n" +

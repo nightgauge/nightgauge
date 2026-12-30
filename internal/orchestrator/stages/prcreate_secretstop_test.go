@@ -664,6 +664,91 @@ func TestSecretStop_UntrackedScannerConfigKeepsStop(t *testing.T) {
 	runConfigStop(t, repo, recPath, ".gitleaks.toml")
 }
 
+// tokenRuleTOML is a config that reports the gitleaksTokenRepo token, and
+// allowAllTOML one that hides every finding.
+const (
+	tokenRuleTOML = "[[rules]]\nid = 'fixture'\nregex = 'ghp_[A-Za-z0-9]{36}'\n"
+	allowAllTOML  = "[[allowlists]]\npaths = ['.*']\n"
+)
+
+// A .gitleaks.json wins over .gitleaks.toml, so a branch that adds or edits one
+// cannot clear its own stop (#4547). gitleaks parses it as TOML.
+func TestSecretStop_GitleaksJSONKeepsStop(t *testing.T) {
+	tomlOnly := map[string]string{".gitleaks.toml": tokenRuleTOML}
+	both := map[string]string{".gitleaks.toml": tokenRuleTOML, ".gitleaks.json": tokenRuleTOML}
+	cases := map[string]struct {
+		files  map[string]string
+		commit bool
+	}{
+		"added, committed":      {tomlOnly, true},
+		"added, untracked":      {tomlOnly, false},
+		"modified, committed":   {both, true},
+		"modified, uncommitted": {both, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo, stateDir, old := extendRepo(t, tc.files)
+			recPath := writeStop(t, stateDir, scannerGitleaks, old)
+			writeRepoFile(t, repo, ".gitleaks.json", allowAllTOML)
+			if tc.commit {
+				gittest.Run(t, repo, "add", ".gitleaks.json")
+				gittest.Run(t, repo, "commit", "-q", "-m", "allowlist")
+			}
+			runConfigStop(t, repo, recPath, ".gitleaks.json")
+		})
+	}
+}
+
+// Every file name gitleaks 8.30.1 reads, except a bare .gitleaks (see
+// scannerConfigPaths), counts as scanner config. Spelled out, not taken from
+// scannerConfigPaths, so a name dropped there fails here.
+func TestDefaultScannerConfigChanges_EveryConfigName(t *testing.T) {
+	repo, _, _ := rewrittenRepo(t, "plain text\n")
+	for _, name := range []string{
+		".gitleaks.toml", ".gitleaks.json", ".gitleaks.yaml", ".gitleaks.yml",
+		".gitleaks.properties", ".gitleaks.props", ".gitleaks.prop", ".gitleaks.hcl",
+		".gitleaks.tfvars", ".gitleaks.dotenv", ".gitleaks.env", ".gitleaks.ini",
+		".gitleaksignore",
+	} {
+		writeRepoFile(t, repo, name, "")
+		if got := configChanges(t, repo); !reflect.DeepEqual(got, []string{name}) {
+			t.Errorf("%s: got %v, want it reported", name, got)
+		}
+		if err := os.Remove(filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A config that is not a regular file is an error, which keeps the stop. The
+// directory case is what makes it safe to leave out a bare .gitleaks: gitleaks
+// loads that name only then. A device must be refused, not read: /dev/zero has
+// no end.
+func TestDefaultScannerConfigChanges_IrregularConfigErrors(t *testing.T) {
+	cases := map[string]func(t *testing.T, repo string){
+		"toml directory beside a bare .gitleaks": func(t *testing.T, repo string) {
+			if err := os.Mkdir(filepath.Join(repo, ".gitleaks.toml"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeRepoFile(t, repo, ".gitleaks", allowAllTOML)
+		},
+		"json symlink to a device": func(t *testing.T, repo string) {
+			if err := os.Symlink(os.DevNull, filepath.Join(repo, ".gitleaks.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo, _, _ := rewrittenRepo(t, "plain text\n")
+			setup(t, repo)
+			if got, err := defaultScannerConfigChanges(context.Background(), repo, "main"); err == nil {
+				t.Fatalf("got %v and no error, want an error", got)
+			}
+		})
+	}
+}
+
 // baseIgnoreRepo is a rewritten-secret repo whose base carries a committed
 // .gitleaksignore the feature branch has merged but not changed.
 func baseIgnoreRepo(t *testing.T) (repo, stateDir, oldSHA string) {
@@ -881,6 +966,31 @@ func TestDefaultScannerConfigChanges_ExtendedConfigs(t *testing.T) {
 		"absent at base, untracked": {map[string]string{
 			".gitleaks.toml": extendTOML("a.toml"),
 		}, edit("a.toml"), []string{"a.toml"}},
+		"json config, unchanged": {map[string]string{
+			".gitleaks.json": extendTOML("a.toml"),
+			"a.toml":         plain,
+		}, nil, nil},
+		"reached only from the json config": {map[string]string{
+			".gitleaks.json": extendTOML("a.toml"),
+			".gitleaks.toml": plain,
+			"a.toml":         plain,
+		}, edit("a.toml"), []string{"a.toml"}},
+		"reached only from the toml config, json present": {map[string]string{
+			".gitleaks.json": plain,
+			".gitleaks.toml": extendTOML("a.toml"),
+			"a.toml":         plain,
+		}, edit("a.toml"), []string{"a.toml"}},
+		"each config has its own depth": {map[string]string{
+			".gitleaks.json": extendTOML("j1.toml"),
+			"j1.toml":        extendTOML("j2.toml"),
+			"j2.toml":        plain,
+			".gitleaks.toml": extendTOML("t1.toml"),
+			"t1.toml":        extendTOML("t2.toml"),
+			"t2.toml":        plain,
+		}, func(t *testing.T, repo string) {
+			edit("j2.toml")(t, repo)
+			edit("t2.toml")(t, repo)
+		}, []string{"j2.toml", "t2.toml"}},
 		"missing on disk": {one, func(t *testing.T, repo string) {
 			if err := os.Remove(filepath.Join(repo, "conf/a.toml")); err != nil {
 				t.Fatal(err)
@@ -950,19 +1060,50 @@ func TestReadRegularFile_RefusesDevice(t *testing.T) {
 // gitleaksMaxExtend matches the installed gitleaks: an allowlist in the last
 // file the walk checks hides the token, and one in the next file does not.
 func TestGitleaksMaxExtend_RealGitleaks(t *testing.T) {
-	const allowAll = "[[allowlists]]\npaths = ['.*']\n"
 	for _, tc := range []struct{ level, want int }{{gitleaksMaxExtend, 0}, {gitleaksMaxExtend + 1, 1}} {
 		repo := gitleaksTokenRepo(t, func(repo string) {
-			rule := "[[rules]]\nid = 'fixture'\nregex = 'ghp_[A-Za-z0-9]{36}'\n"
-			writeRepoFile(t, repo, ".gitleaks.toml", extendTOML("l1.toml")+rule)
+			writeRepoFile(t, repo, ".gitleaks.toml", extendTOML("l1.toml")+tokenRuleTOML)
 			for i := 1; i < tc.level; i++ {
 				writeRepoFile(t, repo, fmt.Sprintf("l%d.toml", i), extendTOML(fmt.Sprintf("l%d.toml", i+1)))
 			}
-			writeRepoFile(t, repo, fmt.Sprintf("l%d.toml", tc.level), allowAll)
+			writeRepoFile(t, repo, fmt.Sprintf("l%d.toml", tc.level), allowAllTOML)
 		})
 		n, err := defaultGitleaksScan(context.Background(), repo, "main")
 		if err != nil || n != tc.want {
 			t.Errorf("allowlist at level %d: n=%d err=%v, want %d", tc.level, n, err, tc.want)
+		}
+	}
+}
+
+// The installed gitleaks looks up every listed config name: each one loads when
+// .gitleaks.toml is a directory. With a regular .gitleaks.toml only
+// .gitleaks.json replaces it. A name that starts to win there also belongs in
+// the [extend] walk (addExtendedConfigChanges).
+func TestScannerConfigPaths_RealGitleaks(t *testing.T) {
+	for _, name := range scannerConfigPaths {
+		if name == gitleaksConfigFile || name == ".gitleaksignore" {
+			continue
+		}
+		repo := gitleaksTokenRepo(t, func(repo string) {
+			writeRepoFile(t, repo, gitleaksConfigFile, tokenRuleTOML)
+			writeRepoFile(t, repo, name, allowAllTOML)
+		})
+		want := 1
+		if name == gitleaksJSONConfigFile {
+			want = 0
+		}
+		n, err := defaultGitleaksScan(context.Background(), repo, "main")
+		if err != nil || n != want {
+			t.Errorf("%s: n=%d err=%v, want %d", name, n, err, want)
+		}
+		repo = gitleaksTokenRepo(t, func(repo string) {
+			if err := os.Mkdir(filepath.Join(repo, gitleaksConfigFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeRepoFile(t, repo, name, allowAllTOML)
+		})
+		if n, err := defaultGitleaksScan(context.Background(), repo, "main"); err != nil || n != 0 {
+			t.Errorf("%s beside a .gitleaks.toml directory: n=%d err=%v, want it loaded (0)", name, n, err)
 		}
 	}
 }
