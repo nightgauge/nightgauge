@@ -944,6 +944,74 @@ func TestSetupRegistersThroughCtxAndReturnsNothing(t *testing.T) {
 	}
 }
 
+// TestSentinelIsWrittenOncePerNonce is #4552: a stage's own tools inherit the
+// sentinel path and nonce, so a second plugin load rewrote the file and its
+// mtime then read as a load after the first tool call (VerifyNotLate). A later
+// load with the same nonce leaves it alone; another run's file is replaced.
+func TestSentinelIsWrittenOncePerNonce(t *testing.T) {
+	node := requireNode(t)
+	root := t.TempDir()
+	dir, err := Write(filepath.Join(t.TempDir(), "plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := filepath.Join(t.TempDir(), "driver.mjs")
+	if err := os.WriteFile(driver, []byte(setupDriver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(t.TempDir(), "sentinel.json")
+	load := func(nonce string) {
+		t.Helper()
+		cmd := exec.Command(node, driver)
+		cmd.Env = append(removeEnv(os.Environ(), "NIGHTGAUGE_BIN"),
+			"NG_PLUGIN_PATH="+filepath.Join(dir, EntryFile),
+			"NG_CWD="+root,
+			EnvNonce+"="+nonce,
+			EnvSentinel+"="+sentinel,
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("setup driver: %v (%s)", err, out)
+		}
+	}
+	nonceOf := func() string {
+		t.Helper()
+		data, err := os.ReadFile(sentinel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s Sentinel
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.Nonce
+	}
+
+	load("n-first")
+	loaded := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(sentinel, loaded, loaded); err != nil {
+		t.Fatal(err)
+	}
+	load("n-first")
+	info, err := os.Stat(sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(loaded) {
+		t.Errorf("a second load with the same nonce moved the sentinel's mtime from %s to %s", loaded, info.ModTime())
+	}
+	load("n-second")
+	if got := nonceOf(); got != "n-second" {
+		t.Errorf("sentinel nonce = %q after a load for another run, want n-second", got)
+	}
+	if err := os.WriteFile(sentinel, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load("n-second")
+	if got := nonceOf(); got != "n-second" {
+		t.Errorf("sentinel nonce = %q after a truncated file, want n-second", got)
+	}
+}
+
 // carefulParityRow is one row of testdata/careful_parity_corpus.json.
 type carefulParityRow struct {
 	Name    string `json:"name"`

@@ -57,8 +57,8 @@ require_bash4 ci-local.sh
 # ── Variables CI never has (#2524) ───────────────────────────────────────────
 #
 # The gate is CI parity, so it must not hand its steps variables GitHub Actions
-# never sets. An extension-hosted pipeline stage exports three of them, and on a
-# clean origin/main each one turned a step red:
+# never sets. A pipeline stage exports these, and on a clean origin/main they
+# turned steps red:
 #
 #   NIGHTGAUGE_HOST_CI    extension (#2514). CIHost reads it ahead of CI, so a
 #                         leaked value flips the Go CI-auth tests.
@@ -66,11 +66,34 @@ require_bash4 ci-local.sh
 #                         pipelineSelectExecutor.test.ts reads the real skill.
 #   ELECTRON_RUN_AS_NODE  VS Code extension host. Electron starts as plain node
 #                         and the VSCode host smoke tests fail.
+#   the stage's identity  NIGHTGAUGE_ADAPTER and the names after it (#4552). On
+#   and homes             an OpenCode stage, 31 Go tests and 2 extension tests
+#                         read them as the operator's configuration and failed.
+#   OpenCode's per-run    the prefixes below and two names (#4552). The plugin's
+#   settings              own tests loaded it with the live run's sentinel path,
+#                         rewrote that file, and so failed the running stage.
+#   XDG_STATE_HOME        OpenCode's per-run root (#4552). It outranks HOME for
+#                         the machine state, so a test with a temporary HOME
+#                         still wrote its fake exhausted GitHub quota where the
+#                         other tests read theirs, and they waited it out.
 #
-# CI itself is kept: GitHub sets it, so passing it through is parity. The scrub
+# CI itself is kept: GitHub sets it, so passing it through is parity. So are
+# NIGHTGAUGE_BIN and NIGHTGAUGE_GATE_RUN_ID, which the gate reads. The scrub
 # runs before argument parsing so every probe sees the scrubbed environment too.
-CI_ABSENT_ENV=(NIGHTGAUGE_HOST_CI NIGHTGAUGE_SKILL_DIR ELECTRON_RUN_AS_NODE)
-unset "${CI_ABSENT_ENV[@]}"
+CI_ABSENT_ENV=(
+  NIGHTGAUGE_HOST_CI NIGHTGAUGE_SKILL_DIR ELECTRON_RUN_AS_NODE
+  NIGHTGAUGE_ADAPTER NIGHTGAUGE_STAGE NIGHTGAUGE_DISPATCH_MODEL NIGHTGAUGE_ISSUE_NUMBER
+  NIGHTGAUGE_REPO NIGHTGAUGE_TARGET_REPO NIGHTGAUGE_RUN_ID NIGHTGAUGE_CONTEXT_FILE
+  NIGHTGAUGE_OUTPUT_FILE NIGHTGAUGE_KNOWLEDGE_DIR NIGHTGAUGE_CONFIG_HOME NIGHTGAUGE_STATE_HOME
+  NIGHTGAUGE_EXPERIMENTAL_OPENCODE OPENCODE_MODELS_PATH OPENCODE_SERVER_PASSWORD
+  XDG_STATE_HOME
+)
+for ci_absent_prefix in NIGHTGAUGE_OPENCODE_ OPENCODE_CONFIG OPENCODE_DISABLE_; do
+  while IFS= read -r ci_absent_name; do
+    CI_ABSENT_ENV+=("$ci_absent_name")
+  done < <(compgen -e "$ci_absent_prefix")
+done
+unset ci_absent_prefix ci_absent_name "${CI_ABSENT_ENV[@]}"
 
 # ── Fixture commits are never signed (#3127) ─────────────────────────────────
 #

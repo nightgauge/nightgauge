@@ -70,6 +70,11 @@ async function optionalModule(specifier) {
 // plugin's version, at the path the Go side exported as
 // NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL. Outside a Nightgauge run (no sentinel
 // path or nonce exported) this is a no-op.
+//
+// The first load writes it and a later one leaves it alone: VerifyNotLate reads
+// its mtime, and a tool the stage runs (this repository's own test suite, say)
+// inherits both variables and can load the plugin again (#4552). A file with
+// another nonce is not this run's, so it is replaced.
 function writeHandshakeSentinel() {
   const sentinelPath = process.env.NIGHTGAUGE_OPENCODE_PLUGIN_SENTINEL;
   const nonce = process.env.NIGHTGAUGE_OPENCODE_PLUGIN_NONCE;
@@ -79,6 +84,11 @@ function writeHandshakeSentinel() {
     plugin_version: NIGHTGAUGE_PLUGIN_VERSION,
     hooks: NIGHTGAUGE_HOOK_NAMES,
   };
+  try {
+    if (JSON.parse(fs.readFileSync(sentinelPath, "utf8")).nonce === nonce) return;
+  } catch {
+    // Absent or unreadable: write it.
+  }
   fs.writeFileSync(sentinelPath, JSON.stringify(sentinel), { mode: 0o600 });
 }
 

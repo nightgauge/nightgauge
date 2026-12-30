@@ -305,7 +305,8 @@ type StageBudgetBreach struct {
 // openCodeToolForClaudeTool maps the Claude Code tool names a skill's
 // allowed-tools frontmatter uses to the OpenCode 2.x permission action
 // governing the same capability (spike #3197 § 2, § 3). 2.x gives write its
-// own action, so Write maps to write while Edit and MultiEdit map to edit.
+// own action, so Write maps to write while Edit and MultiEdit map to edit. The
+// permission map also opens edit for a Write grant (openCodeEditGrant, #4552).
 // This is the only mapping: the stream parser's rejection markers and the
 // permission map (#1638, #3304) both read it.
 var openCodeToolForClaudeTool = map[string]string{
