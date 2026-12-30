@@ -5344,9 +5344,9 @@ A subsystem candidate qualifies only on one of (#2872):
 Among qualifying candidates the parent is used only when nothing else
 qualifies; then an epic sibling wins, then board Status Ready over Backlog, then
 the stronger signal (file, program, labels), and the lowest number decides only
-among equals. Epics, human-only issues and issues In progress, In review or
-Done are never folded into, and a record more urgent than the pick's board
-Priority is filed on its own. A pick whose author fails the trust gate (a
+among equals. Epics, human-only issues, issues In progress, In review or Done,
+and issues whose board item is archived are never folded into, and a record more
+urgent than the pick's board Priority is filed on its own. A pick whose author fails the trust gate (a
 trusted author, a bot in `autonomous.trusted_bots`, or a writer's approval; a
 failed lookup counts as untrusted) is never folded into: the next qualifying
 candidate is picked, or the record is filed on its own (#2872).

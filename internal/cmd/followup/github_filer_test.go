@@ -439,6 +439,38 @@ func TestGitHubFiler_SubsystemTrustedPickStillMeetsThePriorityGuard(t *testing.T
 	}
 }
 
+// TestGitHubFiler_SubsystemSkipsArchivedCandidate: an issue whose board item is
+// archived is never dispatched, so it is never folded into: the next qualifying
+// candidate is picked, or the record is filed on its own (#4532).
+func TestGitHubFiler_SubsystemSkipsArchivedCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		archived map[int]bool
+		want     int
+	}{
+		{"next candidate picked", map[int]bool{20: true}, 30},
+		{"only archived candidates", map[int]bool{20: true, 30: true}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fileMatchFiler(true)
+			f.untrusted = map[int]bool{}
+			f.fetchPlacement = func(_ context.Context, n int) (gh.BoardPlacement, error) {
+				if tc.archived[n] {
+					return gh.BoardPlacement{Archived: true}, nil
+				}
+				return gh.BoardPlacement{OnBoard: true, Status: "Ready", Priority: "P2"}, nil
+			}
+			n, _, err := f.FindOpenInSubsystem(context.Background(), 7, []string{"internal/x/store.go"}, "low")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n != tc.want {
+				t.Fatalf("picked #%d, want #%d", n, tc.want)
+			}
+		})
+	}
+}
+
 // TestReviewFiling_UsesResolvedClient (#2837): the parent read goes through
 // the client the resolver returns for the capture's repository, not the
 // startup client; an empty repo resolves cfg.Owner/cfg.DefaultRepo first.

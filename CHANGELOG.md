@@ -128,6 +128,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **An archived board item no longer counts as on the board.**
+  `nightgauge autonomous eligibility` and `nightgauge queue add` report an issue whose only
+  board item is archived as `not-on-board`, and say to restore the item. `nightgauge doctor`
+  no longer names a board that holds only an archived item for the issue, and
+  `nightgauge followup materialize` never folds a record into an issue whose board item is
+  archived (#4532).
 - **A reviewer on OpenCode 2.7.0 can save its findings.** 2.7.0 offers a model its `write`
   tool only when the `edit` permission is allowed, and a reviewer is granted Write without
   Edit, so every reviewer ended with no findings file. A Write grant now opens `edit` too,

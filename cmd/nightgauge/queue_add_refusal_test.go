@@ -36,6 +36,7 @@ func TestQueueAddRefusals(t *testing.T) {
 		2: {OnBoard: true, Status: "Backlog"},
 		// 3 is off the queue's board.
 		4: {OnBoard: true, Status: "Ready", Labels: []string{"blocked"}},
+		5: {Archived: true},
 	})
 	cases := []struct {
 		repo   string
@@ -46,6 +47,7 @@ func TestQueueAddRefusals(t *testing.T) {
 		{"app", 2, ""},
 		{"app", 3, "not-on-board"},
 		{"app", 4, "excluded-label"},
+		{"app", 5, "not-on-board"}, // its only board item is archived (#4532)
 		{"other", 1, SkipRepoNotInWorkspace},
 	}
 	for _, tc := range cases {
@@ -59,6 +61,9 @@ func TestQueueAddRefusals(t *testing.T) {
 		for _, r := range got {
 			if r.Remedy == "" || r.Detail == "" {
 				t.Errorf("refusal %+v lacks a detail or remedy", r)
+			}
+			if tc.number == 5 && !strings.Contains(r.Remedy, "restore it") {
+				t.Errorf("archived refusal remedy = %q, want one that restores the item", r.Remedy)
 			}
 		}
 	}

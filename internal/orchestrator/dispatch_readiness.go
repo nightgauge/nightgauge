@@ -32,8 +32,11 @@ const (
 
 // ReadinessInput is what one issue looks like to the dispatch scan.
 type ReadinessInput struct {
-	// OnBoard is true when the issue has an item on the repository's board.
+	// OnBoard is true when the issue has an active item on the repository's board.
 	OnBoard bool
+	// Archived is true when the issue is off the board because its item there
+	// is archived. It changes the reason's text, not its code (#4532).
+	Archived bool
 	// BoardStatus and Priority are the item's single-select values; empty
 	// when OnBoard is false.
 	BoardStatus string
@@ -99,7 +102,13 @@ func DispatchSkipReasons(in ReadinessInput, t ReadinessTarget) []SkipReason {
 	if t.Project > 0 {
 		projectFlag = fmt.Sprintf(" --project %d", t.Project)
 	}
-	if !in.OnBoard {
+	if !in.OnBoard && in.Archived {
+		out = append(out, SkipReason{
+			Code:   SkipNotOnBoard,
+			Detail: "its item on the repository's project board is archived; the scheduler only dispatches active board items",
+			Remedy: fmt.Sprintf("restore it from the project's archived items, then nightgauge project move-status %s ready%s", issueRef, projectFlag),
+		})
+	} else if !in.OnBoard {
 		out = append(out, SkipReason{
 			Code:   SkipNotOnBoard,
 			Detail: "not on the repository's project board; the scheduler only dispatches board items",

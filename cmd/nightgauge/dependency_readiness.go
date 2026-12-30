@@ -44,12 +44,11 @@ func (c *graphDependencyChecker) hold(ctx context.Context, owner, repo string, n
 	key, ok := graphKeyFold(c.graph, ref)
 	if !ok {
 		// The boards were read, and this issue is not an open item of any. The
-		// placement read also counts closed issues and archived items, which
-		// the scan never sees.
+		// placement read also counts closed issues, which the scan never sees.
 		return &orchestrator.SkipReason{
 			Code:   orchestrator.SkipNotOnBoard,
-			Detail: "not among the open items the scheduler reads from the board; the issue is closed, or its board item is archived",
-			Remedy: "reopen the issue, or restore its archived board item",
+			Detail: "not among the open items the scheduler reads from the board; the issue is closed",
+			Remedy: "reopen the issue",
 		}, nil
 	}
 	if unread, failed := c.evaluator.UnreadBody(key); failed {

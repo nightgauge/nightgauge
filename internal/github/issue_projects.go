@@ -17,8 +17,9 @@ import (
 )
 
 // ProjectNumbersForIssue returns the project board numbers the issue is on, in
-// ascending order. An issue on no board returns an empty slice and no error —
-// that is a real, common state, not a failure.
+// ascending order. An archived item does not count: the board scan leaves it
+// out (#4532). An issue on no board returns an empty slice and no error — that
+// is a real, common state, not a failure.
 func ProjectNumbersForIssue(ctx context.Context, client *Client, owner, repo string, issueNumber int) ([]int, error) {
 	if client == nil {
 		return nil, fmt.Errorf("no github client")
@@ -40,7 +41,7 @@ func ProjectNumbersForIssue(ctx context.Context, client *Client, owner, repo str
 	out := []int{}
 	for _, item := range q.Repository.Issue.ProjectItems.Nodes {
 		n := int(item.Project.Number)
-		if n == 0 || seen[n] {
+		if n == 0 || seen[n] || bool(item.IsArchived) {
 			continue
 		}
 		seen[n] = true
@@ -52,7 +53,10 @@ func ProjectNumbersForIssue(ctx context.Context, client *Client, owner, repo str
 
 // BoardPlacement is one issue as the dispatch scan sees it on one board (#3278).
 type BoardPlacement struct {
-	OnBoard  bool
+	OnBoard bool
+	// Archived is true when the issue is off the board only because its item
+	// there is archived (#4532).
+	Archived bool
 	Status   string
 	Priority string
 	Labels   []string
@@ -72,7 +76,8 @@ type issueBoardPlacementQuery struct {
 			} `graphql:"labels(first: 100)"`
 			ProjectItems struct {
 				Nodes []struct {
-					Project struct {
+					IsArchived graphql.Boolean
+					Project    struct {
 						Number graphql.Int
 					}
 					FieldValues struct {
@@ -85,8 +90,9 @@ type issueBoardPlacementQuery struct {
 }
 
 // IssueBoardPlacement reads whether the issue is on board projectNumber and,
-// when it is, the item's Status and Priority. An issue on no board is a normal
-// result (OnBoard false), not an error.
+// when it is, the item's Status and Priority. An archived item is not on the
+// board, as in the board scan; it only sets Archived (#4532). An issue on no
+// board is a normal result (OnBoard false), not an error.
 func IssueBoardPlacement(ctx context.Context, client *Client, owner, repo string, issueNumber, projectNumber int) (BoardPlacement, error) {
 	var out BoardPlacement
 	if client == nil {
@@ -109,8 +115,13 @@ func IssueBoardPlacement(ctx context.Context, client *Client, owner, repo string
 	for _, l := range q.Repository.Issue.Labels.Nodes {
 		out.Labels = append(out.Labels, string(l.Name))
 	}
+	archived := false
 	for _, item := range q.Repository.Issue.ProjectItems.Nodes {
 		if int(item.Project.Number) != projectNumber {
+			continue
+		}
+		if item.IsArchived {
+			archived = true
 			continue
 		}
 		out.OnBoard = true
@@ -126,5 +137,6 @@ func IssueBoardPlacement(ctx context.Context, client *Client, owner, repo string
 			}
 		}
 	}
+	out.Archived = archived && !out.OnBoard
 	return out, nil
 }

@@ -271,8 +271,8 @@ func TestEligibilityReport_UnreadDependenciesFail(t *testing.T) {
 	}
 }
 
-// An issue the placement read finds but the scan does not (closed, or its board
-// item archived) is NOT eligible, and does not fail the other issues' report.
+// An issue the placement read finds but the scan does not (a closed one) is NOT
+// eligible, and does not fail the other issues' report.
 func TestEligibilityReport_IssueTheScanDoesNotSee(t *testing.T) {
 	deps, _ := graphChecker(dependencyGraph(), nil, nil)
 	rep, err := dependencyReport(t, deps, 99, 4)
@@ -281,9 +281,31 @@ func TestEligibilityReport_IssueTheScanDoesNotSee(t *testing.T) {
 	}
 	if r := rep.Issues[0]; r.Eligible || len(r.SkipReasons) != 1 || r.SkipReasons[0].Code != "not-on-board" {
 		t.Errorf("#99 = %+v, want NOT eligible with not-on-board", r)
+	} else if d := r.SkipReasons[0].Detail; !strings.Contains(d, "closed") || strings.Contains(d, "archived") {
+		t.Errorf("#99 detail = %q, want one naming a closed issue only", d)
 	}
 	if !rep.Issues[1].Eligible {
 		t.Errorf("#4 = %+v, want eligible", rep.Issues[1])
+	}
+}
+
+// An issue whose only board item is archived is off the board: NOT eligible,
+// with one reason that names the archived item (#4532).
+func TestEligibilityReport_ArchivedItem(t *testing.T) {
+	f := &eligForge{levels: map[string]trust.Level{"maintainer": trust.LevelAdmin}}
+	f.open = []gh.OpenIssue{{Number: 99, Author: "maintainer"}}
+	board := readyBoard(map[int]gh.BoardPlacement{99: {Archived: true, Labels: []string{gh.LabelRefined}}})
+	deps, _ := graphChecker(dependencyGraph(), nil, nil)
+	rep, err := buildEligibilityReport(context.Background(), trust.NewGate(f, nil), f, board, deps, "acme", "app", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rep.Issues[0]
+	if r.Eligible || r.OnBoard || len(r.SkipReasons) != 1 || r.SkipReasons[0].Code != "not-on-board" {
+		t.Fatalf("#99 = %+v, want NOT eligible, off the board, with one not-on-board reason", r)
+	}
+	if !strings.Contains(r.SkipReasons[0].Detail, "archived") {
+		t.Errorf("detail %q does not name the archived item", r.SkipReasons[0].Detail)
 	}
 }
 
