@@ -128,6 +128,12 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **An archived board item no longer counts as on the board.**
+  `nightgauge autonomous eligibility` and `nightgauge queue add` report an issue whose only
+  board item is archived as `not-on-board`, and say to restore the item. `nightgauge doctor`
+  no longer names a board that holds only an archived item for the issue, and
+  `nightgauge followup materialize` never folds a record into an issue whose board item is
+  archived (#4532).
 - **The adapter canary can install grok and copilot again.** The grok installer pin moves to
   the reviewed `https://x.ai/cli/install.sh` (sha256 `ccec6470…d304`). The npm CLI installer
   now accepts a full stop after the version when a space or the line end follows it, as in

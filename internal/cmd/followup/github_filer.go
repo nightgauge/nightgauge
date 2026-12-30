@@ -463,7 +463,8 @@ func (g *GitHubFiler) parentInputs(ctx context.Context, parent int) (*parentSubs
 // carrying one of the parent's non-broad component:* or program:* labels, or
 // open under the parent's epic), reads the board placement of the qualifying
 // ones (at most maxPlacementReads; a qualifying candidate past that bound is
-// dropped, never folded into blind), and picks with PickSubsystemIssue. A pick
+// dropped, never folded into blind; so is one whose board item is archived,
+// #4532), and picks with PickSubsystemIssue. A pick
 // whose author fails the trust gate (as AuthorTrusted decides; a failed
 // lookup is untrusted) is dropped and the next qualifying candidate picked, so
 // a follow-up is never written into an untrusted issue (#2872). It returns 0
@@ -529,6 +530,12 @@ func (g *GitHubFiler) FindOpenInSubsystem(ctx context.Context, parent int, files
 		placement, err := g.placement(ctx, c.Number)
 		if err != nil {
 			return 0, "", err
+		}
+		if placement.Archived {
+			// Off the board, so never dispatched, and its Status and Priority
+			// are unknown to the guards below (#4532).
+			c.Number = 0
+			continue
 		}
 		c.BoardStatus, c.Priority = placement.Status, placement.Priority
 	}

@@ -68,6 +68,7 @@ func (c readinessChecker) check(ctx context.Context, owner, repo string, number 
 func (c readinessChecker) evaluate(owner, repo string, number int, p gh.BoardPlacement) []orchestrator.SkipReason {
 	return orchestrator.DispatchSkipReasons(orchestrator.ReadinessInput{
 		OnBoard:           p.OnBoard,
+		Archived:          p.Archived,
 		BoardStatus:       p.Status,
 		Priority:          p.Priority,
 		Labels:            p.Labels,

@@ -28,6 +28,7 @@ func TestDispatchSkipReasons(t *testing.T) {
 		{"off board unrefined", ReadinessInput{}, []string{SkipNotOnBoard, SkipBacklogRefinementOff}},
 		{"off board refined", ReadinessInput{Labels: []string{"pipeline:refined"}}, []string{SkipNotOnBoard}},
 		{"off board, backlog sweep on", ReadinessInput{RefinementBacklog: true}, []string{SkipNotOnBoard}},
+		{"archived item refined", ReadinessInput{Archived: true, Labels: []string{"pipeline:refined"}}, []string{SkipNotOnBoard}},
 		{"backlog, pickup off", ReadinessInput{OnBoard: true, BoardStatus: "Backlog", Priority: "P1"}, []string{SkipBoardStatus}},
 		{"backlog, pickup on", ReadinessInput{OnBoard: true, BoardStatus: "Backlog", Priority: "P1", PickupBacklog: true}, nil},
 		{"unprioritized backlog unrefined", ReadinessInput{OnBoard: true, BoardStatus: "Backlog", PickupBacklog: true}, []string{SkipBacklogRefinementOff}},
@@ -67,6 +68,25 @@ func TestDispatchSkipReasons_Remedies(t *testing.T) {
 		if r.Detail == "" {
 			t.Errorf("%s has no detail", r.Code)
 		}
+	}
+}
+
+// An archived item is not-on-board, and the reason says to restore it: adding
+// the issue to the board again is the wrong remedy (#4532).
+func TestDispatchSkipReasons_ArchivedItem(t *testing.T) {
+	t.Parallel()
+
+	rs := DispatchSkipReasons(ReadinessInput{Archived: true, RefinementBacklog: true},
+		ReadinessTarget{Repo: "acme/app", Number: 7, Project: 3})
+	if len(rs) != 1 || rs[0].Code != SkipNotOnBoard {
+		t.Fatalf("reasons = %+v, want one %s", rs, SkipNotOnBoard)
+	}
+	if !strings.Contains(rs[0].Detail, "archived") {
+		t.Errorf("detail %q does not say the item is archived", rs[0].Detail)
+	}
+	want := "restore it from the project's archived items, then nightgauge project move-status 7 --repo acme/app ready --project 3"
+	if rs[0].Remedy != want {
+		t.Errorf("remedy = %q, want %q", rs[0].Remedy, want)
 	}
 }
 

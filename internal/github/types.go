@@ -870,8 +870,11 @@ type issueProjectItemsQuery struct {
 		Issue struct {
 			ProjectItems struct {
 				Nodes []struct {
-					ID      graphql.String
-					Project struct {
+					ID graphql.String
+					// ProjectNumbersForIssue skips archived items (#4532);
+					// ProjectService.findItem does not read this.
+					IsArchived graphql.Boolean
+					Project    struct {
 						Number graphql.Int
 					}
 					// The item's current Status, read in the same query so a
