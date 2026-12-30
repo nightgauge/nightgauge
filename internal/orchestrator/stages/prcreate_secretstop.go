@@ -103,7 +103,8 @@ func defaultRemoveGateStop(workdir string, issueNumber int) error {
 //     the stop and rewrites the record at the scanned HEAD;
 //   - before either scan, a scanner config or ignore file, or a config file
 //     the scanner config extends, that differs from the merge base, in history
-//     or in the working tree, keeps the stop.
+//     or in the working tree, keeps the stop. So does a changed directory or
+//     symbolic link that an extended path goes through.
 //
 // Every check that cannot run — the ancestry query, the scanner config
 // check, gitleaks missing or failing, the diff scan — fails closed: blocked, record untouched.
@@ -339,7 +340,8 @@ const (
 // because a case-insensitive filesystem opens .GitLeaks.toml as
 // .gitleaks.toml. Committed changes since the merge base count too, even
 // when the working tree has since reverted them. Files the config extends are
-// held to the same comparison (addExtendedConfigChanges).
+// held to the same comparison (addExtendedConfigChanges), and the result can
+// name a directory or symbolic link their paths go through.
 func defaultScannerConfigChanges(ctx context.Context, workdir, base string) ([]string, error) {
 	mb, err := gitOutput(ctx, workdir, "merge-base", base, "HEAD")
 	if err != nil {
@@ -439,9 +441,12 @@ func addExtendedConfigChanges(ctx context.Context, workdir, mb string, add func(
 //
 // Paths resolve the way gitleaks resolves them: against its working directory,
 // the repository root, at every level, not against the config that names them.
-// The loop bound matches gitleaks and ends a cycle. A file that is named by an
-// absolute path or lies outside the repository is not reported, but is still
-// followed.
+// gitleaks does not clean the path, so neither does this: when conf is a
+// symbolic link, conf/../a.toml is beside the link's target (#4548). Every
+// directory and link on the way is held to the merge base too
+// (walkExtendPath). The loop bound matches gitleaks and ends a cycle. A file
+// that is named by an absolute path or lies outside the repository is not
+// reported, but is still followed.
 func addExtendChainChanges(ctx context.Context, workdir, mb, root string, add func(string)) error {
 	data, err := readRegularFile(filepath.Join(workdir, root))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -455,14 +460,11 @@ func addExtendChainChanges(ctx context.Context, workdir, mb, root string, add fu
 	for i := 0; i < gitleaksMaxExtend && parseErr == nil && next != ""; i++ {
 		file, rel, inRepo := next, "", false
 		if !filepath.IsAbs(next) {
-			// Relative to workdir after joining, so a path that leaves the
-			// repository and comes back is still compared.
-			file = filepath.Join(workdir, next)
-			if rel, err = filepath.Rel(workdir, file); err != nil {
+			// Not filepath.Join, which cleans the path.
+			file = workdir + string(filepath.Separator) + next
+			if rel, inRepo, err = walkExtendPath(ctx, workdir, mb, next, add); err != nil {
 				return fmt.Errorf("resolve %s: %w", next, err)
 			}
-			inRepo = filepath.IsLocal(rel)
-			rel = filepath.ToSlash(rel)
 		}
 		data, readErr := readRegularFile(file)
 		if readErr == nil {
@@ -484,6 +486,125 @@ func addExtendChainChanges(ctx context.Context, workdir, mb, root string, add fu
 		}
 	}
 	return nil
+}
+
+// Bounds for walkExtendPath, from Linux path resolution: at most 40 symbolic
+// links, which ends a loop, and 4096 bytes. gitleaks cannot open more there.
+const (
+	extendMaxLinks   = 40
+	extendMaxPathLen = 4096
+)
+
+// walkExtendPath resolves next, a relative [extend] path, from workdir one
+// component at a time, as the operating system does. It calls add for each
+// symbolic link in the repository on the way that differs from the merge base
+// mb, and each directory that was not one at mb or is not one at HEAD; what a
+// directory holds is not compared. With none reported, a path that
+// stays in the repository leads where it did at mb. It returns the slash-separated path of the final file relative to the
+// repository root, and whether that is in the repository. The walk stops at a
+// component that cannot be passed, which it returns; opening the path fails
+// there too.
+func walkExtendPath(ctx context.Context, workdir, mb, next string, add func(string)) (string, bool, error) {
+	if len(next) > extendMaxPathLen {
+		return "", false, fmt.Errorf("path is longer than %d bytes", extendMaxPathLen)
+	}
+	root, err := filepath.EvalSymlinks(workdir)
+	if err != nil {
+		return "", false, err
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return "", false, err
+	}
+	locate := func(p string) (string, bool, error) {
+		rel, err := filepath.Rel(root, p)
+		return filepath.ToSlash(rel), err == nil && filepath.IsLocal(rel), err
+	}
+	// cur never contains a symbolic link, so its lexical parent is its real one.
+	cur, links := root, 0
+	checked := map[string]bool{".": true} // directories; the root needs no check
+	pending := strings.Split(filepath.ToSlash(next), "/")
+	for len(pending) > 0 {
+		comp := pending[0]
+		pending = pending[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		p := filepath.Join(cur, comp)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return locate(p)
+		}
+		rel, inRepo, err := locate(p)
+		if err != nil {
+			return "", false, err
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			if links++; links > extendMaxLinks {
+				return "", false, fmt.Errorf("more than %d symbolic links", extendMaxLinks)
+			}
+			target, err := os.Readlink(p)
+			if err != nil {
+				return "", false, err
+			}
+			if inRepo {
+				same, err := hasGitMode(ctx, workdir, mb, rel, gitModeSymlink)
+				if err == nil && same {
+					same, err = matchesMergeBase(ctx, workdir, mb, rel, []byte(target))
+				}
+				if err != nil {
+					return "", false, err
+				}
+				if !same {
+					add(rel)
+				}
+			}
+			if filepath.IsAbs(target) {
+				cur = string(filepath.Separator)
+			}
+			pending = append(strings.Split(filepath.ToSlash(target), "/"), pending...)
+		case info.IsDir():
+			cur = p
+			if !inRepo || checked[rel] {
+				continue
+			}
+			checked[rel] = true
+			// HEAD as well, so a committed swap reverted on disk still counts.
+			for _, rev := range []string{mb, "HEAD"} {
+				same, err := hasGitMode(ctx, workdir, rev, rel, gitModeTree)
+				if err != nil {
+					return "", false, err
+				}
+				if !same {
+					add(rel)
+					break
+				}
+			}
+		default:
+			// A file. With components left, the path cannot be opened.
+			return rel, inRepo, nil
+		}
+	}
+	return locate(cur)
+}
+
+// Modes git ls-tree prints.
+const (
+	gitModeTree    = "040000"
+	gitModeSymlink = "120000"
+)
+
+// hasGitMode reports whether rel exists in rev with the given mode.
+func hasGitMode(ctx context.Context, workdir, rev, rel, mode string) (bool, error) {
+	out, err := gitOutput(ctx, workdir, "ls-tree", "--full-tree", rev, "--", ":(top,literal)"+rel)
+	if err != nil {
+		return false, fmt.Errorf("git ls-tree %s: %w", rev, err)
+	}
+	return strings.HasPrefix(out, mode+" "), nil
 }
 
 // readRegularFile reads path, refusing a device or FIFO: the branch chooses the

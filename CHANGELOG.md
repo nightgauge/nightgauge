@@ -166,6 +166,12 @@ changelog, and the release workflow refuses a tag that does not.
   check it, so an allowlist there could hide the branch's own token. The retry now keeps the
   stop when any `.gitleaks.<ext>` config gitleaks looks up has changed, and also checks the files
   `.gitleaks.json` extends (#4547).
+- **A branch can no longer clear a secret stop by turning a directory into a symbolic link.**
+  For a config that extends `conf/../a.toml`, gitleaks follows a linked `conf` and opens the
+  file beside the link's target, but the `pr-create` retry compared `a.toml`. The retry now
+  resolves the path as gitleaks does, and keeps the stop when a symbolic link on the way
+  changed or a directory there is not one at the merge base or at HEAD. The knowledge commit
+  is held back too when a link makes an extended path open another file (#4548).
 - **A pull request no longer lists two kinds of met criterion as unmet.** The criterion
   check asked the diff to add a span the change replaces when a place phrase stood before
   it ("instead of in the unsharded `--rest` pass"), and it searched for `i/N` literally.
