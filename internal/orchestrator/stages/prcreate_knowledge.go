@@ -173,7 +173,10 @@ var extendPath = regexp.MustCompile(`\bpath["']?\s*=\s*["']+([^"'\r\n]+)["']`)
 // the repository's gitleaks config reaches through relative [extend] paths,
 // relative to root. It may list more than gitleaks loads; the change check
 // follows the exact chain (addExtendedConfigChanges). A path leading
-// out of the repository is left out, so gitleaks fails to load it.
+// out of the repository is left out, so gitleaks fails to load it. The copy has
+// no symbolic links, so a path such as conf/../a.toml that a link leads to
+// another file than its cleaned form is an error: the scan would load a file the
+// change check never compared (#4548).
 func extendedConfigs(root string) ([]string, error) {
 	var found []string
 	seen := map[string]bool{gitleaksConfigFile: true}
@@ -187,10 +190,20 @@ func extendedConfigs(root string) ([]string, error) {
 		}
 		for _, m := range extendPath.FindAllStringSubmatch(string(data), -1) {
 			f := filepath.Clean(m[1])
-			if !filepath.IsLocal(f) || seen[f] {
+			if !filepath.IsLocal(f) {
 				continue
 			}
-			if info, err := os.Stat(filepath.Join(root, f)); err != nil || !info.Mode().IsRegular() {
+			info, err := os.Stat(filepath.Join(root, f))
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			// Not filepath.Join, which cleans the path.
+			opened, err := os.Stat(root + string(filepath.Separator) + m[1])
+			if err != nil || !os.SameFile(info, opened) {
+				return nil, fmt.Errorf("gitleaks config extends %s, which does not open %s", m[1], f)
+			}
+			// After the check above: another spelling may have added f already.
+			if seen[f] {
 				continue
 			}
 			seen[f] = true

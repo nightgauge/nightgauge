@@ -581,6 +581,39 @@ func TestDefaultScanKnowledge_Invocation(t *testing.T) {
 	}
 }
 
+// The copy has no links, so a path that a link leads elsewhere would load the
+// cleaned path's file, which the change check does not compare (#4548).
+func TestDefaultScanKnowledge_ExtendedPathThroughLinkErrors(t *testing.T) {
+	knowledgePath(t, gitleaksClean)
+	repo := knowledgeRepo(t, optedInRules)
+	// The first line names a.toml in its clean spelling too, which must not hide
+	// the other one.
+	put(t, repo, ".gitleaks.toml", "# path = \"a.toml\"\n"+extendTOML("conf/../a.toml"))
+	// extendedConfigs matches comments as well: this one puts a conf directory in
+	// the copy, so that gitleaks could open conf/../a.toml there.
+	put(t, repo, "a.toml", "# path = \"conf/z.toml\"\n"+allowAllTOML)
+	put(t, repo, "conf/z.toml", "")
+	put(t, repo, "elsewhere/a.toml", "")
+	put(t, repo, "elsewhere/deep/z.toml", "")
+	files := []string{knowledgeDir + "44-old-title/tracked.md"}
+	if n, err := defaultScanKnowledge(context.Background(), repo, files); n != 0 || err != nil {
+		t.Fatalf("real directory: n=%d err=%v", n, err)
+	}
+	swapForLink(t, repo, "conf", "elsewhere/deep")
+	wantErr := func(when string) {
+		t.Helper()
+		_, err := defaultScanKnowledge(context.Background(), repo, files)
+		if err == nil || !strings.Contains(err.Error(), "does not open a.toml") {
+			t.Fatalf("%s: err=%v, want conf/../a.toml refused", when, err)
+		}
+	}
+	wantErr("linked conf")
+	if err := os.Remove(filepath.Join(repo, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	wantErr("missing conf")
+}
+
 // The real scanner over uncommitted files: a wrong invocation is a silent pass.
 func TestDefaultScanKnowledge_RealGitleaks(t *testing.T) {
 	if _, err := exec.LookPath("gitleaks"); err != nil {

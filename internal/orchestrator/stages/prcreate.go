@@ -734,7 +734,8 @@ type DeterministicPRCreateRunner struct {
 	isAncestor   func(ctx context.Context, workdir, sha string) (bool, error)
 	gitleaksScan func(ctx context.Context, workdir, base string) (int, error)
 	// scannerConfigChanges lists scanner config files that differ from the
-	// merge base of <base> and HEAD, committed or in the working tree.
+	// merge base of <base> and HEAD, committed or in the working tree, and
+	// changed directories and links on the paths the config extends.
 	scannerConfigChanges func(ctx context.Context, workdir, base string) ([]string, error)
 	// scanKnowledge counts gitleaks findings in uncommitted knowledge files
 	// (#4400). scan.ErrGitleaksUnavailable means the scanner is not installed.

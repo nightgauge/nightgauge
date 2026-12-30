@@ -118,9 +118,14 @@ It makes no commit when:
 - gitleaks reports a finding in any of the files, or fails to run, or the
   branch changes `.gitleaks.toml`, another `.gitleaks.<ext>` config name
   gitleaks looks up (`.gitleaks.json`, `.gitleaks.yaml` and so on), a file that
-  `.gitleaks.toml` or `.gitleaks.json` extends by relative path, or
-  `.gitleaksignore`. One finding holds back all of them. When gitleaks is not installed, the files are
-  committed and the log says they were not scanned.
+  `.gitleaks.toml` or `.gitleaks.json` extends by relative path, a symbolic
+  link on that path, or `.gitleaksignore`, or replaces a directory on that
+  path. One finding holds back all of them. The scan runs in a copy that holds
+  only the extended files and no symbolic links. An extended path that goes
+  through a directory the copy lacks, or that a symbolic link leads to a file
+  other than its cleaned form names, makes the scan fail (#4548). When gitleaks
+  is not installed, the files are committed and the log says they were not
+  scanned.
 
 The work commit leaves these files out, and so do `feature-validate`'s commit and
 `feature-dev`'s checkpoint commit. The extension's budget-stop and guard-kill
@@ -813,10 +818,15 @@ its `scanner`:
   when both exist (#4547). The same goes for a file that `.gitleaks.toml` or
   `.gitleaks.json` names as `path` under `[extend]`, and the file that one
   extends (#4407). Both chains are checked. As in gitleaks, paths resolve from
-  the repository root and the chain stops after two files. One that is missing
-  on either side or is not valid TOML counts as changed. A file named by an
-  absolute path or outside the repository is not compared, but the chain
-  continues through it;
+  the repository root and the chain stops after two files. A path resolves as
+  the operating system resolves it, not as text: when `conf` is a symbolic
+  link, `conf/../a.toml` is beside the link's target. A directory or symbolic
+  link in the repository on the way keeps the stop too, when the link differs
+  from the merge base or the directory is not one at the merge base or at HEAD
+  (#4548). Other files in the directory do not count. A file
+  that is missing on either side or is not valid TOML counts as changed. A file
+  named by an absolute path or outside the repository is not compared, but the
+  chain continues through it;
 - otherwise gitleaks runs over `<base_branch>..HEAD` (the pre-push hook's
   invocation, with `--no-color --text --no-textconv --no-ext-diff` so diff
   attributes and drivers cannot hide lines and binary files are scanned as

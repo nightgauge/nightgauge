@@ -880,7 +880,8 @@ func TestDefaultScannerConfigChanges_UnchangedConfigIsEmpty(t *testing.T) {
 }
 
 // extendRepo is a rewritten-secret repo whose base commits files (name to
-// content), which the feature branch has merged but not changed.
+// content), which the feature branch has merged but not changed. Content
+// "-> target" makes a symbolic link.
 func extendRepo(t *testing.T, files map[string]string) (repo, stateDir, oldSHA string) {
 	t.Helper()
 	repo, stateDir, oldSHA = rewrittenRepo(t, "plain text\n")
@@ -889,13 +890,42 @@ func extendRepo(t *testing.T, files map[string]string) (repo, stateDir, oldSHA s
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		writeRepoFile(t, repo, name, content)
+		if target, ok := strings.CutPrefix(content, "-> "); ok {
+			if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeRepoFile(t, repo, name, content)
+		}
 		gittest.Run(t, repo, "add", name)
 	}
 	gittest.Run(t, repo, "commit", "-q", "-m", "base scanner config")
 	gittest.Run(t, repo, "checkout", "-q", "feat/42-pr-create")
 	gittest.Run(t, repo, "merge", "-q", "--no-edit", "main")
 	return repo, stateDir, oldSHA
+}
+
+// dotdotFiles is a base whose config extends conf/../a.toml through a real
+// directory. With conf a link to elsewhere/deep, that opens elsewhere/a.toml.
+func dotdotFiles() map[string]string {
+	return map[string]string{
+		".gitleaks.toml":      extendTOML("conf/../a.toml"),
+		"a.toml":              "title = 'base'\n",
+		"conf/keep":           "",
+		"elsewhere/a.toml":    allowAllTOML,
+		"elsewhere/deep/keep": "",
+	}
+}
+
+// swapForLink replaces name in the working tree with a symbolic link to target.
+func swapForLink(t *testing.T, repo, name, target string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(repo, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func extendTOML(path string) string { return "[extend]\npath = \"" + path + "\"\n" }
@@ -919,6 +949,30 @@ func TestDefaultScannerConfigChanges_ExtendedConfigs(t *testing.T) {
 		writeRepoFile(t, repo, "conf/a.toml", edited)
 		gittest.Run(t, repo, "commit", "-q", "-am", "branch config")
 	}
+	with := func(files map[string]string, extra ...string) map[string]string {
+		for i := 0; i < len(extra); i += 2 {
+			files[extra[i]] = extra[i+1]
+		}
+		return files
+	}
+	// The base itself has conf as a link.
+	linked := func() map[string]string {
+		files := with(dotdotFiles(), "conf", "-> elsewhere/deep", "elsewhere/a.toml", plain)
+		delete(files, "conf/keep")
+		return files
+	}
+	// The link becomes a directory, so the path opens a.toml.
+	unlink := func(t *testing.T, repo string) {
+		if err := os.Remove(filepath.Join(repo, "conf")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(repo, "conf"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeRepoFile(t, repo, "conf/keep", "")
+	}
+	outside := t.TempDir()
+	swap := func(t *testing.T, repo string) { swapForLink(t, repo, "conf", "elsewhere/deep") }
 	cases := map[string]struct {
 		files map[string]string
 		setup func(t *testing.T, repo string)
@@ -940,7 +994,69 @@ func TestDefaultScannerConfigChanges_ExtendedConfigs(t *testing.T) {
 		"unclean path": {map[string]string{
 			".gitleaks.toml": extendTOML("./conf/../a.toml"),
 			"a.toml":         plain,
+			"conf/keep":      "",
 		}, edit("a.toml"), []string{"a.toml"}},
+		"unclean path, unchanged": {map[string]string{
+			".gitleaks.toml": extendTOML("./conf/../a.toml"),
+			"a.toml":         plain,
+			"conf/keep":      "",
+		}, nil, nil},
+		"directory swapped for a link, second level": {
+			with(dotdotFiles(), ".gitleaks.toml", extendTOML("l1.toml"), "l1.toml", extendTOML("conf/../a.toml")),
+			swap, []string{"conf"}},
+		"directory swap committed, then reverted on disk": {dotdotFiles(), func(t *testing.T, repo string) {
+			swap(t, repo)
+			gittest.Run(t, repo, "add", "-A")
+			gittest.Run(t, repo, "commit", "-q", "-m", "swap")
+			if err := os.Remove(filepath.Join(repo, "conf")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(repo, "conf"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"conf"}},
+		"link in the base, unchanged":           {linked(), nil, nil},
+		"link in the base, target edited":       {linked(), edit("elsewhere/a.toml"), []string{"elsewhere/a.toml"}},
+		"link in the base, lexical file edited": {linked(), edit("a.toml"), nil},
+		"link in the base, retargeted": {with(linked(), "other/deep/keep", "", "other/a.toml", plain),
+			func(t *testing.T, repo string) { swapForLink(t, repo, "conf", "other/deep") }, []string{"conf"}},
+		"link in the base, now a directory": {linked(), unlink, []string{"conf"}},
+		"link in the base, now a committed directory": {linked(), func(t *testing.T, repo string) {
+			unlink(t, repo)
+			gittest.Run(t, repo, "add", "-A")
+			gittest.Run(t, repo, "commit", "-q", "-m", "swap")
+		}, []string{"conf"}},
+		"link in the base, retarget committed, then reverted on disk": {
+			with(linked(), "other/deep/keep", "", "other/a.toml", plain),
+			func(t *testing.T, repo string) {
+				swapForLink(t, repo, "conf", "other/deep")
+				gittest.Run(t, repo, "commit", "-q", "-am", "retarget")
+				swap(t, repo)
+			}, []string{"conf"}},
+		"directory on the path is missing": {map[string]string{
+			".gitleaks.toml": extendTOML("conf/../a.toml"),
+			"a.toml":         plain,
+		}, nil, []string{"conf"}},
+		"absolute link in the base leads outside": {with(linked(), "conf", "-> "+outside), nil, nil},
+		"two links, one below the root, unchanged": {map[string]string{
+			".gitleaks.toml": extendTOML("sub/conf/../a.toml"),
+			"sub/conf":       "-> hop",
+			"sub/hop":        "-> x/deep",
+			"sub/x/a.toml":   plain,
+			"sub/x/deep/k":   "",
+		}, nil, nil},
+		"base file holding the link's text": {with(linked(), "conf", "elsewhere/deep"), swap, []string{"conf"}},
+		"extended file is a link in the base": {map[string]string{
+			".gitleaks.toml": extendTOML("a.toml"),
+			"a.toml":         "-> conf/a.toml",
+			"conf/a.toml":    plain,
+		}, nil, nil},
+		"outside as text, inside through the link": {map[string]string{
+			".gitleaks.toml": extendTOML("conf/../../shared.toml"),
+			"conf/keep":      "",
+			"x/shared.toml":  allowAllTOML,
+			"x/y/z/keep":     "",
+		}, func(t *testing.T, repo string) { swapForLink(t, repo, "conf", "x/y/z") }, []string{"conf"}},
 		"cycle through the root config": {map[string]string{
 			".gitleaks.toml": extendTOML("a.toml"),
 			"a.toml":         extendTOML(".gitleaks.toml"),
@@ -1117,6 +1233,88 @@ func TestSecretStop_UncommittedExtendedConfigKeepsStop(t *testing.T) {
 	recPath := writeStop(t, stateDir, scannerGitleaks, old)
 	writeRepoFile(t, repo, "conf/a.toml", "[allowlist]\npaths = ['.*']\n")
 	runConfigStop(t, repo, recPath, "conf/a.toml")
+}
+
+// A branch that turns a directory on the extended path into a symbolic link
+// makes gitleaks open another file, though both files match the base (#4548).
+func TestSecretStop_ExtendedPathThroughLinkKeepsStop(t *testing.T) {
+	for _, committed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("committed=%v", committed), func(t *testing.T) {
+			repo, stateDir, old := extendRepo(t, dotdotFiles())
+			recPath := writeStop(t, stateDir, scannerGitleaks, old)
+			swapForLink(t, repo, "conf", "elsewhere/deep")
+			if committed {
+				gittest.Run(t, repo, "add", "-A")
+				gittest.Run(t, repo, "commit", "-q", "-m", "swap")
+			}
+			runConfigStop(t, repo, recPath, "(conf)")
+		})
+	}
+}
+
+// An absolute link leads back into a repository that is itself opened through a
+// link: the file it reaches is still compared.
+func TestDefaultScannerConfigChanges_AbsoluteLinkIntoRepo(t *testing.T) {
+	repo, _, _ := extendRepo(t, dotdotFiles())
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapForLink(t, repo, "conf", filepath.Join(real, "elsewhere", "deep"))
+	writeRepoFile(t, repo, "elsewhere/a.toml", "title = 'branch'\n")
+	if got := configChanges(t, alias); !reflect.DeepEqual(got, []string{"conf", "elsewhere/a.toml"}) {
+		t.Fatalf("got %v, want conf and elsewhere/a.toml", got)
+	}
+}
+
+// The branch writes the path, so its length bounds the work.
+func TestDefaultScannerConfigChanges_LongExtendPathErrors(t *testing.T) {
+	repo, _, _ := extendRepo(t, dotdotFiles())
+	const hop = "conf/../"
+	writeRepoFile(t, repo, ".gitleaks.toml", extendTOML(strings.Repeat(hop, extendMaxPathLen/len(hop))+"a.toml"))
+	got, err := defaultScannerConfigChanges(context.Background(), repo, "main")
+	if err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("got %v, err %v, want an error", got, err)
+	}
+}
+
+// A loop of symbolic links is an error, which keeps the stop.
+func TestDefaultScannerConfigChanges_ExtendLinkLoopErrors(t *testing.T) {
+	repo, _, _ := extendRepo(t, dotdotFiles())
+	swapForLink(t, repo, "conf", "conf")
+	got, err := defaultScannerConfigChanges(context.Background(), repo, "main")
+	if err == nil || !strings.Contains(err.Error(), "symbolic links") {
+		t.Fatalf("got %v, err %v, want an error", got, err)
+	}
+}
+
+// The installed gitleaks opens an extended path uncleaned: through a real conf
+// it loads a.toml, through a link the allowlist beside the link's target.
+func TestExtendPathThroughLink_RealGitleaks(t *testing.T) {
+	for _, tc := range []struct {
+		link bool
+		want int
+	}{{false, 1}, {true, 0}} {
+		repo := gitleaksTokenRepo(t, func(repo string) {
+			for name, content := range dotdotFiles() {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeRepoFile(t, repo, name, content)
+			}
+			writeRepoFile(t, repo, ".gitleaks.toml", extendTOML("conf/../a.toml")+tokenRuleTOML)
+			if tc.link {
+				swapForLink(t, repo, "conf", "elsewhere/deep")
+			}
+		})
+		if n, err := defaultGitleaksScan(context.Background(), repo, "main"); err != nil || n != tc.want {
+			t.Errorf("link=%v: n=%d err=%v, want %d", tc.link, n, err, tc.want)
+		}
+	}
 }
 
 // gitleaksTokenRepo builds a repo whose feature branch adds a file holding a
