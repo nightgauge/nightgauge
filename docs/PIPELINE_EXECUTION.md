@@ -689,6 +689,29 @@ with the reading. Each stage records the version it loaded as
 `model_selection.plugin_version` in the run record. Interactive stages pass the flag
 but have no stream to read.
 
+## A Claude Process Starts With the Run's Own Tools
+
+By default `claude` also starts the MCP servers of the user's settings, plugins
+and claude.ai account, and has built-in tools that act on that account.
+`--allowedTools` changes none of it: it approves tools in advance and removes
+none. So every `claude` process the pipeline starts gets:
+
+- `--strict-mcp-config`, with `--mcp-config <file>` when the repository declares
+  servers ([how a stage gets them](MCP_INTEGRATION.md#how-a-claude-stage-gets-its-servers)).
+- `CLAUDE_CODE_DISABLE_ARTIFACT=1` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`, for
+  what no flag turns off.
+- Deny rules for `ListAgents`, `PushNotification`, `RemoteTrigger`, `SavePlugin`
+  and `SendMessage`, and for `mcp__*` in a process that has no server.
+
+A reviewer also gets `--tools`, so the `Read`, `Glob`, `Grep` and `Write` it is
+given are the only built-in tools it has.
+
+The rule is `internal/execution/adapters/claude_own_tools.go` for the Go adapters
+and `packages/nightgauge-sdk/src/cli/adapters/claudeOwnTools.ts` for the SDK and
+the extension. `testdata/claude-own-tools.json` beside the first holds both to
+the same answers. The Agent SDK adapter loads project settings only and needs
+none of this.
+
 ## Per-Stage Executor Dispatch (single-agent vs. fan-out)
 
 Independent of the manual/automated **mode** above, each stage is dispatched to

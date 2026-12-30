@@ -302,6 +302,10 @@ disagreeing with itself. `AllStageAttempts()` returns superseded attempts first,
 then the standing ones, so chronological "last attempt wins" also holds for the
 per-stage detail fields.
 
+The reviewer processes that a stage starts are in none of these figures. The
+history record lists them in `reviews`, one row each, and their cost is not part
+of `tokens`: a forecast compares a run's stages with earlier runs' stages.
+
 `supersededStages` is omitted from the JSON when empty, which is every run that
 never backtracked.
 

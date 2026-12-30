@@ -193,6 +193,10 @@ func flagContractOptions(models, prompts []string) []RunOptions {
 	opts = expandOptions(opts, []string{"", "/work/nightgauge-issue-1617"}, func(o *RunOptions, v string) { o.WorktreeDir = v })
 	opts = expandOptions(opts, []string{"", "ses_1617abc"}, func(o *RunOptions, v string) { o.ResumeSessionID = v })
 	opts = expandOptions(opts, []string{"", "/bundle/dist/claude-plugins/nightgauge"}, func(o *RunOptions, v string) { o.ClaudePluginDir = v })
+	// A stage with no MCP servers, a stage with some, and a reviewer.
+	opts = expandOptions(opts, []RunOptions{{}, {ClaudeMcpConfig: "/private/servers.json"}, {OnlyAllowedTools: true}}, func(o *RunOptions, v RunOptions) {
+		o.ClaudeMcpConfig, o.OnlyAllowedTools = v.ClaudeMcpConfig, v.OnlyAllowedTools
+	})
 	return expandOptions(opts, prompts, func(o *RunOptions, v string) { o.Prompt = v })
 }
 
@@ -213,6 +217,8 @@ func describeOptions(o RunOptions) string {
 	add(o.WorktreeDir != "", "WorktreeDir=%s", o.WorktreeDir)
 	add(o.ResumeSessionID != "", "ResumeSessionID=%s", o.ResumeSessionID)
 	add(o.ClaudePluginDir != "", "ClaudePluginDir=%s", o.ClaudePluginDir)
+	add(o.ClaudeMcpConfig != "", "ClaudeMcpConfig=%s", o.ClaudeMcpConfig)
+	add(o.OnlyAllowedTools, "OnlyAllowedTools=%t", o.OnlyAllowedTools)
 	add(o.Prompt != "", "Prompt=%q", o.Prompt)
 	if len(parts) == 0 {
 		return "zero RunOptions"
@@ -227,6 +233,7 @@ var flagContractVariedFields = map[string]bool{
 	"Model": true, "Effort": true, "MaxTurns": true, "MaxTokens": true,
 	"AllowedTools": true, "CostBudget": true, "WorktreeDir": true,
 	"ResumeSessionID": true, "ClaudePluginDir": true, "Prompt": true,
+	"ClaudeMcpConfig": true, "OnlyAllowedTools": true,
 }
 
 // flagContractFixedFields are the RunOptions fields flagContractOptions sets

@@ -24,6 +24,11 @@ and this project adheres to
 
 ### Changed
 
+- **A stage on Claude starts the repository's MCP servers and no others.** Servers in your
+  own Claude Code settings, plugins and claude.ai account no longer start in a stage.
+  Declare a server that a stage needs in the repository's `.mcp.json` (#4562).
+- `mcp-tools: all` in a skill also covers the servers in the repository's `.mcp.json`. It
+  used to cover only those in `.claude/settings.json` (#4562).
 - **Knowledge search and Related Decisions leave out entries that no longer hold.** They
   no longer return entries
   whose `ng.lifecycle` is `superseded`, `invalidated` or `tombstoned`; entries that another
@@ -33,6 +38,8 @@ and this project adheres to
 
 ### Fixed
 
+- **A stage whose CLI cannot be started ends as failed, with the reason.** It used to stay
+  "running" with no process and no message (#4562).
 - **The deferral card names what blocks the issue.** It lists each blocking issue and, for a
   dependency read from the issue's text, the line it was read from. It used to say only that
   the issue was blocked by open dependencies, even when an unresolved finding had blocked

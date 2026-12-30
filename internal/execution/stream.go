@@ -31,6 +31,10 @@ type StreamEvent struct {
 	// the TOP level of the event — not nested under `result` (#300).
 	Usage *TokenUsage `json:"usage,omitempty"`
 
+	// TotalCostUSD is set on a "result" event: what the CLI says the session
+	// has cost so far. Cumulative, unlike Usage.
+	TotalCostUSD *float64 `json:"total_cost_usd,omitempty"`
+
 	// For "content_block_start" / "content_block_delta" events
 	ContentBlock *ContentBlock `json:"content_block,omitempty"`
 

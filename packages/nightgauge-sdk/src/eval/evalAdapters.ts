@@ -42,6 +42,7 @@ import {
   type ReasoningLevel,
   type TokenUsage,
 } from "./modelEvalSchemas.js";
+import { CLAUDE_OWN_TOOLS_ENV, withClaudeOwnTools } from "../cli/adapters/claudeOwnTools.js";
 import { providerFor } from "./modelRegistry.js";
 import {
   summarizeCodexJsonOutput,
@@ -268,7 +269,8 @@ export const claudeEvalProfile: EvalAdapterProfile = {
             [CLAUDE_DISABLE_THINKING_ENV]: undefined,
             [CLAUDE_MAX_THINKING_TOKENS_ENV]: String(CLAUDE_THINKING_BUDGETS[reasoning]),
           };
-    return { args, env };
+    // A cell is measured with a stage's tools, never with this machine's extras.
+    return { args: withClaudeOwnTools(args), env: { ...env, ...CLAUDE_OWN_TOOLS_ENV } };
   },
 
   parseResult(stdout) {

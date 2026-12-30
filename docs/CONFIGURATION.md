@@ -2501,8 +2501,8 @@ frontmatter field in SKILL.md files.
 field — if both are set, the config value wins.
 
 **Special value `all`**: When a SKILL.md specifies `mcp-tools: all`, the
-extension reads `.claude/settings.json` in the workspace root to enumerate MCP
-server names and generates wildcard patterns (`mcp__{server}__*`) for each.
+extension generates a wildcard pattern (`mcp__{server}__*`) for each server the
+repository declares in `.mcp.json` or `.claude/settings.json`.
 Config-level `mcp_tools` does not support `all` — list patterns explicitly.
 
 **Example:**
@@ -5531,7 +5531,10 @@ for the rationale and classification rules.
 
 Controls the agent-driven mobile-mcp E2E phase (feature-validate Phase 2.4),
 which builds the debug APK, boots the Android emulator, installs the app, and
-drives the `test/mobile_mcp/specs/*.md` specs via the mobile-mcp MCP server.
+drives the `test/mobile_mcp/specs/*.md` specs via the mobile-mcp MCP server,
+which the repository must declare in `.mcp.json`
+([MCP_INTEGRATION.md](MCP_INTEGRATION.md#how-a-claude-stage-gets-its-servers)).
+Without it every spec counts as erroring.
 The phase is skipped with zero overhead when `test/mobile_mcp/specs/` has no
 runnable specs, or when the `flutter`/`adb`/`emulator` toolchain is unavailable
 (a missing toolchain is an environment gap, never a test failure).

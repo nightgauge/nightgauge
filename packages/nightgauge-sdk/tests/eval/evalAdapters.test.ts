@@ -21,6 +21,7 @@ import {
   resolveEvalAdapterProfile,
   resolveEvalAdapterProfileForAdapter,
 } from "../../src/eval/evalAdapters.js";
+import { CLAUDE_OWN_TOOLS_ENV, withClaudeOwnTools } from "../../src/cli/adapters/claudeOwnTools.js";
 import { EFFORT_LEVELS } from "../../src/eval/modelEvalSchemas.js";
 
 const CODEX_ENV = "NIGHTGAUGE_CODEX_CLI_COMMAND";
@@ -106,6 +107,13 @@ describe("claude spawn plan — real effort/thinking knobs (#571)", () => {
       expect(i).toBeGreaterThanOrEqual(0);
       expect(plan.args[i + 1]).toBe(effort);
     }
+  });
+
+  it("measures a cell without this machine's own tools", () => {
+    const plan = claudeEvalProfile.buildSpawnPlan("claude-opus-5", "high", "low");
+    expect(withClaudeOwnTools([])).toHaveLength(3);
+    expect(plan.args.slice(-3)).toEqual(withClaudeOwnTools([]));
+    expect(plan.env).toMatchObject(CLAUDE_OWN_TOOLS_ENV);
   });
 
   it("expresses reasoning 'none' as the thinking-disable env, not a prompt keyword", () => {

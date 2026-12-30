@@ -66,6 +66,31 @@ export const HistoryBacktrackEventSchema = z.object({
   at: z.string(),
 });
 
+/**
+ * What one reviewer process of a run spent. Mirrors Go `state.ReviewUsage`,
+ * field for field (history_schema_parity_test.go).
+ */
+export const HistoryReviewUsageSchema = z.object({
+  ts: z.string(),
+  run_id: z.string().optional(),
+  issue: z.number().int(),
+  stage: z.string(),
+  /** "independent", or the unit id of a feature-dev quality reviewer. */
+  reviewer: z.string(),
+  adapter: z.string(),
+  model: z.string().optional(),
+  input: z.number().int().min(0),
+  output: z.number().int().min(0),
+  cache_read: z.number().int().min(0),
+  cache_creation: z.number().int().min(0),
+  /** A placeholder 0 when `cost_source` is "unknown". */
+  cost_usd: z.number().min(0),
+  cost_source: z.string(),
+  duration_ms: z.number().int().min(0),
+  /** The process did not exit cleanly. What it spent until then is counted. */
+  failed: z.boolean().optional(),
+});
+
 export const HistoryStageTokenUsageSchema = z.object({
   input: z.number().int().min(0),
   output: z.number().int().min(0),
@@ -883,6 +908,8 @@ export const ExecutionHistoryRunRecordV2Schema = z.object({
   /** Backward stage transitions the run took (#3081). */
   backtracks: z.array(HistoryBacktrackEventSchema).optional(),
   tokens: TokensSchema,
+  /** The reviewer processes the run started. Their cost is not in `tokens`. */
+  reviews: z.array(HistoryReviewUsageSchema).optional(),
 
   /** Outcome classification for analytics (Issue #1005, #1047, #3267) */
   outcome_type: z

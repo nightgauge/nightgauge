@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from "vitest";
 import { existsSync, readdirSync } from "fs";
+import { withClaudeOwnTools } from "../../src/cli/adapters/claudeOwnTools.js";
 import { LiveClaudeModelRunner, type SpawnFn } from "../../src/eval/modelRunner.js";
 import type { EvalScenario } from "../../src/eval/schemas.js";
 
@@ -32,6 +33,11 @@ describe("LiveClaudeModelRunner isolation", () => {
     const i = calls[0].args.indexOf("--tools");
     expect(i).toBeGreaterThan(-1);
     expect(calls[0].args[i + 1]).toBe("");
+    // --tools covers the built-in tools only.
+    expect(calls[0].args.slice(i + 2, i + 4)).toEqual([
+      "--disallowedTools",
+      expect.stringMatching(/^mcp__\*,/),
+    ]);
   });
 
   it("runs in an empty scratch directory, not the current checkout, and removes it", async () => {
@@ -51,14 +57,9 @@ describe("LiveClaudeModelRunner isolation", () => {
   it("passes no thinking or effort flag for fable, so disabled thinking is unexpressible (#383)", async () => {
     const { calls, spawnFn } = capture();
     await new LiveClaudeModelRunner({ spawnFn }).run(scenario, "fable");
-    expect(calls[0].args).toEqual([
-      "--print",
-      "--output-format",
-      "text",
-      "--model",
-      "fable",
-      "--tools",
-      "",
-    ]);
+    const own = ["--print", "--output-format", "text", "--model", "fable"];
+    expect(calls[0].args).toEqual(
+      withClaudeOwnTools([...own, "--tools", "", "--disallowedTools", "mcp__*"])
+    );
   });
 });

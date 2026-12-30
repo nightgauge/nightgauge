@@ -21,6 +21,7 @@ import { spawn } from "child_process";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { CLAUDE_OWN_TOOLS_ENV, withClaudeOwnTools } from "../cli/adapters/claudeOwnTools.js";
 import type { ModelTier } from "../analysis/AutoModelSelector.js";
 import type { EvalScenario } from "./schemas.js";
 import type { ModelOutput } from "./assertions.js";
@@ -90,7 +91,11 @@ const DEFAULT_LIVE_TIMEOUT_MS = 600_000; // 10 minutes, matches cliQueryHelper
 /** Default spawn implementation: pipe the prompt to the CLI via stdin. */
 const defaultSpawn: SpawnFn = (command, args, prompt, cwd, timeoutMs) =>
   new Promise<SpawnResult>((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, ...CLAUDE_OWN_TOOLS_ENV },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -162,11 +167,22 @@ export class LiveClaudeModelRunner implements EvalModelRunner {
 
   async run(scenario: EvalScenario, model: ModelTier): Promise<ModelOutput> {
     // Scenarios assert on the reply text only, so the model gets no tools
-    // (`--tools ""`) and an empty scratch cwd. With the CLI's default tool
-    // set a live cell acts on whatever checkout it was started in: one pushed
-    // the operator's branch while "measuring" feature-validate, and the
-    // environment-dependent "cannot run here" replies drowned the signal.
-    const args = ["--print", "--output-format", "text", "--model", model, "--tools", ""];
+    // (`--tools ""` takes away the built-in ones only) and an empty scratch cwd.
+    // With the CLI's default tool set a live cell acts on whatever checkout it
+    // was started in: one pushed the operator's branch while "measuring"
+    // feature-validate, and the environment-dependent "cannot run here" replies
+    // drowned the signal.
+    const args = withClaudeOwnTools([
+      "--print",
+      "--output-format",
+      "text",
+      "--model",
+      model,
+      "--tools",
+      "",
+      "--disallowedTools",
+      "mcp__*",
+    ]);
     const scratch = this.cwd ? undefined : await mkdtemp(join(tmpdir(), "ng-skill-eval-"));
     try {
       const result = await this.spawnFn(

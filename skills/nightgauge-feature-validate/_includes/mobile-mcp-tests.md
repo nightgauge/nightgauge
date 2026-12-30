@@ -34,6 +34,10 @@ any is missing the phase records a `skipped_reason` and — in `strict` mode —
 does **not** block (a missing toolchain is an environment gap, not a test
 failure). A failing/erroring _spec_ is what blocks in `strict` mode.
 
+**Server prerequisite**: the repository declares the mobile-mcp server in its
+`.mcp.json`. A stage may start with no other servers, so an operator's own
+mobile-mcp does not count. Without the declaration every spec ends as `error`.
+
 #### Step 2.4.0: Detect Mobile MCP Specs and Toolchain
 
 ```bash
@@ -197,7 +201,12 @@ fi
 
 When `MOBILE_MCP_ACTIVE=true`, for each spec in `test/mobile_mcp/specs/*.md`
 (excluding `_template.md`), the **skill executor itself** reads the spec and
-drives the app via the mobile-mcp MCP server. For each spec the agent MUST:
+drives the app via the mobile-mcp MCP server.
+
+If you have none of that server's tools, do not drive the app another way. Write
+each spec's `result.json` with `"status": "error"` and
+`"notes": "no mobile-mcp server: declare it in .mcp.json"`, and say so in your
+output. Otherwise, for each spec the agent MUST:
 
 1. Call `mobile_init` to attach to the booted device.
 2. Run the spec's `setup` (handles fresh-install permission dialogs), then each

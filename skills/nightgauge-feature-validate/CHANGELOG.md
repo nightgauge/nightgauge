@@ -10,6 +10,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A missing mobile-mcp server is named (#4562).** A Claude stage starts with the
+  servers its repository declares, so mobile-mcp must be in `.mcp.json`. Without
+  it Phase 2.4 writes each spec's result as `error` with that reason.
 - **Zero failure counts are written as their own item (#4414, #4455).** Command evidence
   uses `exit 0, 33 passed, 0 failed`; `pr-create` reports the parenthesised
   `exit 0 (33 passed, 0 failed)` unmet. A zero exit status beside the count

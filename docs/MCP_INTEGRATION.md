@@ -14,14 +14,14 @@ automation, and more — without modifying Nightgauge itself.
 
 MCP servers expose tools that AI agents can call during a pipeline stage.
 Pipeline stages run as CLI subprocesses of whichever provider the stage is
-configured to use (Claude, Codex, Gemini, Copilot, Grok, OpenCode, …), so any MCP server made available to that
-provider is reachable from the stage agent.
+configured to use (Claude, Codex, Gemini, Copilot, Grok, OpenCode, …). A Claude
+or OpenCode stage starts with the repository's servers and no others. With any
+other provider, the servers in that CLI's own configuration start too.
 
-You declare MCP servers **once**, the Claude-native way (`.mcp.json` at the repo
-root, and/or `mcpServers` in `.claude/settings.json`). The pipeline then makes
-those same servers visible to **non-Claude** providers automatically — for
-Codex, by translating them into `~/.codex/config.toml` `[mcp_servers.*]` before
-each Codex stage (see [Per-Provider MCP Configuration](#per-provider-mcp-configuration-claude--codex)).
+You declare MCP servers **once**, in the repository: `.mcp.json` at its root,
+and/or `mcpServers` in `.claude/settings.json`. The pipeline hands those servers
+to Claude, Codex and OpenCode stages itself (see
+[Per-Provider MCP Configuration](#per-provider-mcp-configuration-claude--codex)).
 You do not maintain a second, provider-specific server list.
 
 The `allowed-tools` frontmatter field in each SKILL.md controls which tools that
@@ -34,10 +34,10 @@ and a non-interactive stage is granted every entry but `AskUserQuestion`.
 ### How It Fits Together
 
 ```
-.claude/settings.json          ← MCP server configuration (credentials, URLs)
+.mcp.json                      ← The repository's MCP servers
        │
        ▼
-Claude CLI subprocess           ← Each pipeline stage agent
+Claude CLI subprocess           ← Each pipeline stage agent, started with them
        │
        ▼
 SKILL.md allowed-tools: [...]   ← Per-stage tool permission list
@@ -55,9 +55,32 @@ the config once (Claude-native), and the pipeline bridges it to each provider.
 
 | Provider              | Reads MCP servers from                                                       | How it gets there                                                               |
 | --------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Claude (CLI/SDK)      | `.mcp.json` (repo root) and `.claude/settings.json`                          | Native — Claude reads these directly.                                           |
+| Claude (`claude`)     | A per-run file                                                               | **Written per run** by the pipeline from the repository's servers.              |
 | Codex (`codex`)       | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) `[mcp_servers.*]` | **Provisioned automatically** by the pipeline before every Codex stage (#4025). |
 | OpenCode (`opencode`) | The per-run config's `mcp` block                                             | **Written per run** by the pipeline from the repository's servers (#1626).      |
+
+### How a Claude stage gets its servers
+
+When a stage starts, the pipeline reads `.mcp.json` and `.claude/settings.json`
+in the stage's checkout (`.mcp.json` wins on a name clash), writes their servers
+to a private file outside it, and removes the file when the stage ends. Claude
+Code starts those servers and no others:
+
+- **Your own servers do not start.** That covers the ones in your user-level
+  Claude Code configuration, in plugins, in your claude.ai account and in an
+  organization's `managedMcpServers`. If a stage needs one, declare it in the
+  repository's `.mcp.json`.
+- **A server that cannot start is named in the stage's log**, with the reason.
+  The usual one is an entry with a `url` and no `type`, which Claude Code
+  rejects: add `"type": "http"`.
+- **`disabledMcpjsonServers` still works**, in the repository's settings files,
+  in yours and in your organization's. If one that your organization installed
+  cannot be read, no server starts and the stage's log names the file. Claude
+  Code itself applies `allowedMcpServers` and `deniedMcpServers`.
+- **An organization's `managed-mcp.json` decides alone.** Where one is
+  installed, Claude Code starts its servers and the pipeline adds none.
+
+A reviewer (`nightgauge review`) starts with no MCP server.
 
 ### How Codex provisioning works
 
@@ -143,8 +166,7 @@ your OpenCode config directory:
 
 - Claude CLI installed and authenticated
 - MCP server(s) installed locally or accessible via network
-- `.claude/settings.json` (or `~/.claude/settings.json`) configured with server
-  definitions
+- Server definitions in the repository's `.mcp.json`
 
 ---
 
@@ -152,9 +174,10 @@ your OpenCode config directory:
 
 ### Step 1: Configure the MCP Server
 
-MCP servers are defined in `.claude/settings.json` at the repository root (or in
-`~/.claude/settings.json` for user-wide availability). Each server entry
-specifies how to launch the server process or connect to it.
+MCP servers are defined in `.mcp.json` at the repository root. Each server entry
+specifies how to launch the server process or connect to it. The pipeline also
+reads `mcpServers` in `.claude/settings.json`, but Claude Code itself does not,
+so a server declared there is missing from your interactive sessions.
 
 **Example: Filesystem server**
 
@@ -239,9 +262,10 @@ allowed-tools: Read Write Edit Glob Grep Bash Task AskUserQuestion
   mcp__postgres__query mcp__postgres__describe_table
 ```
 
-All other stages keep their original `allowed-tools` list unchanged. An MCP
-server configured in `.claude/settings.json` is started automatically by the
-Claude CLI but only invocable by stages that list its tools.
+All other stages keep their original `allowed-tools` list unchanged. The
+repository's servers start with every Claude stage. `allowed-tools` is what lets
+a stage call their tools without asking, and nobody is there to answer when a
+stage asks.
 
 ---
 
@@ -258,7 +282,7 @@ files outside the project root or perform safe, audited writes.
 npm install -g @modelcontextprotocol/server-filesystem
 ```
 
-**Configure in `.claude/settings.json`**
+**Configure in `.mcp.json`**
 
 ```json
 {
@@ -291,7 +315,7 @@ out to `gh`.
 npm install -g @modelcontextprotocol/server-github
 ```
 
-**Configure in `.claude/settings.json`**
+**Configure in `.mcp.json`**
 
 ```json
 {
@@ -347,7 +371,7 @@ understand schema before writing migrations.
 npm install -g @modelcontextprotocol/server-postgres
 ```
 
-**Configure in `.claude/settings.json`**
+**Configure in `.mcp.json`**
 
 ```json
 {
@@ -382,7 +406,7 @@ Post pipeline status updates to Slack channels.
 npm install -g @modelcontextprotocol/server-slack
 ```
 
-**Configure in `.claude/settings.json`**
+**Configure in `.mcp.json`**
 
 ```json
 {
@@ -419,7 +443,7 @@ days or needs to recall decisions from earlier stages.
 npm install -g @modelcontextprotocol/server-memory
 ```
 
-**Configure in `.claude/settings.json`**
+**Configure in `.mcp.json`**
 
 ```json
 {
@@ -467,15 +491,15 @@ claude mcp list
 - **Principle of least privilege**: Only add the specific MCP tools each stage
   needs. Do not add all tools to all stages.
 - **Never commit credentials**: Use environment variable references in
-  `.claude/settings.json` (`"${ENV_VAR}"`), not literal values.
+  `.mcp.json` (`"${ENV_VAR}"`), not literal values.
 - **Scope filesystem access**: When using the filesystem server, restrict the
   allowed path to the minimum necessary directory.
 - **Read-only for planning stages**: Grant only read operations to
   `issue-pickup` and `feature-planning`; reserve write operations for
   `feature-dev` and later stages.
-- **`.claude/settings.json` in `.gitignore`**: If your settings file contains
-  server URLs or other environment-specific values, add it to `.gitignore`. Use
-  `.claude/settings.json.example` as a committed template.
+- **Commit `.mcp.json`**: A stage runs in a checkout of its own, so a file git
+  ignores is not there. Put a value that differs between machines in an
+  environment variable.
 
 ---
 
@@ -503,8 +527,12 @@ Add the tool name to the `allowed-tools` frontmatter in the relevant SKILL.md.
 
 ### Credentials not injected
 
-If `${ENV_VAR}` is not substituted, ensure the variable is exported in your
-shell before launching the Claude CLI:
+A stage is not given every credential in its environment. Name the variable in
+[`NIGHTGAUGE_STAGE_ENV_ALLOW`](PIPELINE_EXECUTION.md#spawn-environment-inheritance-issue-91)
+where Nightgauge starts.
+
+In a session of your own, if `${ENV_VAR}` is not substituted, ensure the variable
+is exported in your shell before launching the Claude CLI:
 
 ```bash
 export GITHUB_TOKEN=<your-github-token>

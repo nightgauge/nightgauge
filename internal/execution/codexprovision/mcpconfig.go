@@ -23,6 +23,7 @@ package codexprovision
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -84,6 +85,31 @@ func readPipelineMcpServers(workspaceRoot string, read readFunc) map[string]Pipe
 		}
 	}
 	return merged
+}
+
+// ReadPipelineMcpServersJSON is ReadPipelineMcpServers for a CLI that reads
+// this shape itself: each server is the JSON its file has, so no field is lost.
+// problems names each source file that is not JSON.
+func ReadPipelineMcpServersJSON(workspaceRoot string) (servers map[string]json.RawMessage, problems []string) {
+	servers = map[string]json.RawMessage{}
+	for _, path := range mcpSourceFiles {
+		raw, ok := readFileGracefully(filepath.Join(workspaceRoot, filepath.FromSlash(path)))
+		if !ok {
+			continue
+		}
+		if !json.Valid([]byte(raw)) {
+			problems = append(problems, path+" is not valid JSON, so none of its MCP servers start")
+			continue
+		}
+		var root struct {
+			McpServers map[string]json.RawMessage `json:"mcpServers"`
+		}
+		if json.Unmarshal([]byte(raw), &root) != nil {
+			continue // valid JSON that declares no servers
+		}
+		maps.Copy(servers, root.McpServers)
+	}
+	return servers, problems
 }
 
 // extractServersFromJSON returns the `mcpServers` map of a JSON document, the

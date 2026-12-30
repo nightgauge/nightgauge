@@ -351,11 +351,15 @@ describe("claude-headless takes the skill's tools as --allowedTools (#2358)", ()
     spawnMock.mockImplementation((() => finishedChild("Planned.")) as unknown as typeof spawn);
   });
 
+  /** The stage's argv, before the limits every claude process gets (claudeOwnTools.test.ts). */
   async function runHeadlessStage(): Promise<string[]> {
     const queryFn = await new ClaudeHeadlessAdapter().createQueryFunction();
     const result = await new PipelineOrchestrator(queryFn).runStage("feature-planning", 7);
     expect(result.error).toBeUndefined();
-    return spawnedArgs();
+    const args = spawnedArgs();
+    const limits = args.indexOf("--strict-mcp-config");
+    expect(limits).toBeGreaterThan(0);
+    return args.slice(0, limits);
   }
 
   it("passes the read-only set comma-joined", async () => {

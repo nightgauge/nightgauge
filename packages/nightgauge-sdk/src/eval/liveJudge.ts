@@ -22,6 +22,7 @@
  */
 
 import { tmpdir } from "node:os";
+import { CLAUDE_OWN_TOOLS_ENV, withClaudeOwnTools } from "../cli/adapters/claudeOwnTools.js";
 import { getModelDescriptor } from "./modelRegistry.js";
 import { defaultCliSpawn, type CliSpawnFn } from "./liveCellExecutor.js";
 import { parseClaudeResult } from "./evalAdapters.js";
@@ -98,7 +99,8 @@ export class LiveClaudeJudge implements EvalJudge {
       buildJudgeArgs(model),
       prompt,
       tmpdir(),
-      this.timeoutMs
+      this.timeoutMs,
+      CLAUDE_OWN_TOOLS_ENV
     );
     if (res.code !== 0) {
       throw new Error(
@@ -115,26 +117,18 @@ export class LiveClaudeJudge implements EvalJudge {
 
 /** Grader args: no file/exec tools — the source is in the prompt. */
 function buildJudgeArgs(model: string): string[] {
-  return [
+  return withClaudeOwnTools([
     "--print",
     "--output-format",
     "json",
     "--model",
     model,
     "--dangerously-skip-permissions",
-    // Keep the flag that consumes a variadic list LAST so it does not swallow
-    // subsequent flags. Everything the grader needs is embedded in the prompt.
-    "--disallowed-tools",
-    "Write",
-    "Edit",
-    "Bash",
-    "NotebookEdit",
-    "Read",
-    "Glob",
-    "Grep",
-    "WebFetch",
-    "WebSearch",
-  ];
+    // Everything the grader needs is embedded in the prompt. An organization's
+    // managed file can start MCP servers all the same, so their tools are named.
+    "--disallowedTools",
+    "Write,Edit,Bash,NotebookEdit,Read,Glob,Grep,WebFetch,WebSearch,mcp__*",
+  ]);
 }
 
 function buildJudgePrompt(task: EvalTask, rubric: EvalRubric, sources: SourceFile[]): string {

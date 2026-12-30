@@ -3,8 +3,15 @@
  * is injected, so no real CLI runs; extraction is tested directly.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { LiveClaudeJudge, extractJudgeVerdict, type CliSpawnFn } from "../../src/eval/index.js";
+import {
+  CLAUDE_OWN_TOOLS_ENV,
+  setClaudeManagedDirForTest,
+} from "../../src/cli/adapters/claudeOwnTools.js";
 import type { EvalRubric, EvalTask } from "../../src/eval/modelEvalSchemas.js";
 
 const RUBRIC: EvalRubric = {
@@ -42,11 +49,11 @@ function cliResult(resultText: string, code = 0): { stdout: string; stderr: stri
 
 function spawnReturning(result: { stdout: string; stderr: string; code: number }): {
   spawn: CliSpawnFn;
-  calls: Array<{ command: string; args: string[]; prompt: string; cwd: string }>;
+  calls: Array<{ args: string[]; prompt: string; env: unknown }>;
 } {
-  const calls: Array<{ command: string; args: string[]; prompt: string; cwd: string }> = [];
-  const spawn: CliSpawnFn = async (command, args, prompt, cwd) => {
-    calls.push({ command, args, prompt, cwd });
+  const calls: Array<{ args: string[]; prompt: string; env: unknown }> = [];
+  const spawn: CliSpawnFn = async (_command, args, prompt, _cwd, _timeoutMs, env) => {
+    calls.push({ args, prompt, env });
     return result;
   };
   return { spawn, calls };
@@ -90,23 +97,43 @@ describe("LiveClaudeJudge", () => {
     const byDim = Object.fromEntries(verdict.dimensions.map((d) => [d.dimension, d.score]));
     expect(byDim).toEqual({ ux_quality: 82, correctness: 91 });
 
-    // Invoked by concrete version with all file/exec tools disallowed.
-    expect(calls[0].args).toEqual(expect.arrayContaining(["--model", "claude-sonnet-5"]));
-    expect(calls[0].args).toEqual(
-      expect.arrayContaining([
-        "--disallowed-tools",
-        "Write",
-        "Edit",
-        "Bash",
-        "Read",
-        "Glob",
-        "Grep",
-      ])
+    // Invoked by concrete version with all file/exec tools disallowed, and with
+    // none of the operator's servers: every permission prompt is off here.
+    const { args, env } = calls[0];
+    expect(args).toEqual(expect.arrayContaining(["--model", "claude-sonnet-5"]));
+    const denied = args[args.indexOf("--disallowedTools") + 1].split(",");
+    expect(denied).toEqual(
+      expect.arrayContaining(["Write", "Edit", "Bash", "Read", "Glob", "Grep", "mcp__*"])
     );
+    expect(args).toContain("--strict-mcp-config");
+    expect(env).toEqual(CLAUDE_OWN_TOOLS_ENV);
     // The prompt frames the task and embeds the engineer's source.
     expect(calls[0].prompt).toContain("Build a polished pricing card");
     expect(calls[0].prompt).toContain("src/PricingCards.tsx");
     expect(calls[0].prompt).toContain("export const x = 1;");
+  });
+
+  it("may call no MCP tool even where an organization's managed file starts servers", async () => {
+    const managed = mkdtempSync(join(tmpdir(), "judge-managed-"));
+    writeFileSync(join(managed, "managed-mcp.json"), "{}");
+    const restore = setClaudeManagedDirForTest(managed);
+    try {
+      const { spawn, calls } = spawnReturning(
+        cliResult('{"dimensions":[{"dimension":"correctness","score":50}]}')
+      );
+      await new LiveClaudeJudge({
+        workspaceDir: "/tmp/x",
+        task: TASK,
+        spawnClaude: spawn,
+        collectSources: async () => [],
+      }).judge(RUBRIC);
+      const { args } = calls[0];
+      expect(args).not.toContain("--strict-mcp-config");
+      expect(args[args.indexOf("--disallowedTools") + 1].split(",")).toContain("mcp__*");
+    } finally {
+      restore();
+      rmSync(managed, { recursive: true, force: true });
+    }
   });
 
   it("handles a task that produced no source files", async () => {

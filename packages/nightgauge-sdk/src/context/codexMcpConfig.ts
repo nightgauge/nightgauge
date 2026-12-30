@@ -109,6 +109,35 @@ export function readPipelineMcpServers(workspaceRoot: string): Record<string, Pi
   return { ...fromSettings, ...fromMcpJson };
 }
 
+/**
+ * {@link readPipelineMcpServers} for a CLI that reads this shape itself: each
+ * server is the JSON its file has, so no field is lost. `problems` names each
+ * source file that is not JSON. Twin of ReadPipelineMcpServersJSON in Go.
+ */
+export function readPipelineMcpServersJson(workspaceRoot: string): {
+  servers: Map<string, unknown>;
+  problems: string[];
+} {
+  const servers = new Map<string, unknown>();
+  const problems: string[] = [];
+  for (const file of [".claude/settings.json", ".mcp.json"]) {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(path.join(workspaceRoot, file), "utf-8");
+    } catch {
+      continue;
+    }
+    try {
+      const declared = (JSON.parse(raw) as { mcpServers?: unknown } | null)?.mcpServers;
+      if (!declared || typeof declared !== "object" || Array.isArray(declared)) continue;
+      for (const [name, server] of Object.entries(declared)) servers.set(name, server);
+    } catch {
+      problems.push(`${file} is not valid JSON, so none of its MCP servers start`);
+    }
+  }
+  return { servers, problems };
+}
+
 // ---------------------------------------------------------------------------
 // Translation: PipelineMcpServer → CodexMcpServer.
 // ---------------------------------------------------------------------------

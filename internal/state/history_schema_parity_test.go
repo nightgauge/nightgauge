@@ -236,6 +236,19 @@ func TestHistorySchemaParity_StageTokens(t *testing.T) {
 	)
 }
 
+// TestHistorySchemaParity_ReviewUsage pins a run record's reviewer rows.
+func TestHistorySchemaParity_ReviewUsage(t *testing.T) {
+	source, err := os.ReadFile(executionHistoryTSSchemaPath)
+	if err != nil {
+		t.Fatalf("cannot read the TS schema authority at %s: %v", executionHistoryTSSchemaPath, err)
+	}
+	assertFieldParity(t,
+		"state.ReviewUsage", goJSONFieldNames(t, reflect.TypeOf(ReviewUsage{})),
+		"HistoryReviewUsageSchema", tsObjectFieldNames(t, source, "HistoryReviewUsageSchema"),
+		nil,
+	)
+}
+
 // TestHistorySchemaParity_StageGateResult is the second pin proving the
 // helper above is not hardcoded to one struct: state.StageGateResult and
 // StageGateResultSchema are independently documented ("Mirrors

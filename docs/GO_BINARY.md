@@ -3689,6 +3689,10 @@ Failed runs count toward the totals but not the per-success denominator. A
 stage the registry cannot price is counted in `unpriced_stages`, which makes
 the list total a floor.
 
+`review_usd` is what the runs' reviewer processes cost. Neither total includes
+it. A reviewer with no known cost is counted in `unpriced_reviews`, which makes
+`review_usd` a floor. Runs recorded before the figure existed add nothing to it.
+
 ```bash
 nightgauge cost realized
 nightgauge cost realized --days 90 --json
@@ -4813,6 +4817,13 @@ schema is unchanged: the link is derived from the claim.
 Findings for a tree that moved, a missing or rejected file and a failed spawn all
 record `catch` with no ledger event, so the next attempt reviews again. Outcomes
 live in `gate-runs.jsonl` as kind `review`, which the local-gate answers ignore.
+
+Every reviewer process of `review run` and `review quality` adds one row to
+`review-usage.jsonl` in the pipeline state directory when it ends, whatever its
+outcome: the run, the stage, the reviewer, its model, tokens and cost. The cost
+is the CLI's own figure (`native`), else the rate card's (`computed`), else a
+placeholder `0` (`unknown`). The run's history record copies its rows to
+`reviews`. A reviewer leaves no row when `nightgauge review` itself is killed.
 
 #### `ci gate-status`, `ci gate-run`, `ci gate-record` and `ci gate-count`
 

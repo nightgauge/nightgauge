@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -157,11 +158,14 @@ type V2RunRecord struct {
 	// fidelity reads it after the planning context has been pruned.
 	PlannedFiles []string `json:"planned_files,omitempty"`
 	// Backtracks are the run's backward stage transitions (#3081).
-	Backtracks  []BacktrackEvent `json:"backtracks,omitempty"`
-	Tokens      V2Tokens         `json:"tokens"`
-	OutcomeType string           `json:"outcome_type,omitempty"`
-	Files       V2Files          `json:"files"`
-	Routing     V2Routing        `json:"routing"`
+	Backtracks []BacktrackEvent `json:"backtracks,omitempty"`
+	Tokens     V2Tokens         `json:"tokens"`
+	// Reviews is one entry per reviewer process the run started. What they
+	// cost is in no other field: Tokens holds the stages' own spend.
+	Reviews     []ReviewUsage `json:"reviews,omitempty"`
+	OutcomeType string        `json:"outcome_type,omitempty"`
+	Files       V2Files       `json:"files"`
+	Routing     V2Routing     `json:"routing"`
 	// BudgetEstimate is the pre-flight projection this run was dispatched
 	// against, persisted so accuracy can be measured from the corpus (#1213).
 	//
@@ -1833,6 +1837,11 @@ func (hw *HistoryWriter) BuildV2Record(snap *RuntimeState, success bool, errMsg 
 		RecordedAt:            now.Format(time.RFC3339),
 		ToolCalls:             input.ToolCalls,
 	}
+	reviews, err := ReviewUsageForRun(hw.root, snap.RunID)
+	if err != nil && hw.dir != "" {
+		log.Printf("history: run %s's record may be missing what its reviewers cost: %v", snap.RunID, err)
+	}
+	rec.Reviews = reviews
 	if snap.ActualLinesChanged != nil {
 		lines := *snap.ActualLinesChanged
 		rec.ActualLinesChanged = &lines

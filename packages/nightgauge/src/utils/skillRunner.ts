@@ -70,6 +70,10 @@ import {
   isTierBand,
   resolveBandEnvelope,
   type Exclusions,
+  CLAUDE_OWN_TOOLS_ENV,
+  readPipelineMcpServers,
+  withClaudeOwnTools,
+  writeClaudeMcpConfig,
   skillAllowedTools,
   skillFrontmatterTools,
   filterHeadlessTools,
@@ -3648,6 +3652,38 @@ export function claudeKnowledgeDirArgs(knowledgeDir: string): string[] {
   return knowledgeDir ? ["--add-dir", knowledgeDir] : [];
 }
 
+/**
+ * Start claude with only the run's own tools: the repository's MCP servers and
+ * none of the operator's (the SDK's claudeOwnTools.ts). Every claude launch here
+ * goes through it. Servers that cannot be written throw, as a failed spawn does.
+ */
+function spawnClaude(
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  onStderr?: (text: string) => void
+): ChildProcess {
+  const { path: mcpConfig, warnings } = writeClaudeMcpConfig(cwd, env);
+  for (const warning of warnings) onStderr?.(`[skillRunner] ${warning}\n`);
+  const cleanUp = (): void => {
+    if (mcpConfig) removeHandoffFile(mcpConfig);
+  };
+  try {
+    const proc = spawn("claude", withClaudeOwnTools(args, mcpConfig), {
+      cwd,
+      shell: false,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...env, ...CLAUDE_OWN_TOOLS_ENV },
+    });
+    proc.on("close", cleanUp);
+    proc.on("error", cleanUp);
+    return proc;
+  } catch (err) {
+    cleanUp();
+    throw err;
+  }
+}
+
 /** `env` with the knowledge-dir variable set to `dir`, or removed when `dir` is empty. */
 function interactiveKnowledgeEnv(env: NodeJS.ProcessEnv, dir: string): NodeJS.ProcessEnv {
   const out = { ...env };
@@ -3842,36 +3878,19 @@ export function renderSkill(
 }
 
 /**
- * Read MCP server names from .claude/settings.json (project-level MCP config)
- * and return wildcard tool name patterns for each server.
- *
- * Returns [] with a warning log if the config file is not found or unreadable.
- *
- * @see Issue #1725
+ * A wildcard tool pattern for each MCP server the repository declares, in
+ * `.mcp.json` or `.claude/settings.json`: what `mcp-tools: all` means (#1725).
  */
 function readAllMcpToolPatterns(workspaceRoot: string): string[] {
-  const settingsPath = path.join(workspaceRoot, ".claude", "settings.json");
-  try {
-    if (!fs.existsSync(settingsPath)) return [];
-    const raw = fs.readFileSync(settingsPath, "utf-8");
-    const settings = JSON.parse(raw) as {
-      mcpServers?: Record<string, unknown>;
-    };
-    const servers = Object.keys(settings.mcpServers ?? {});
-    // Return wildcard patterns: mcp__{serverName}__*
-    return servers.map((name) => `mcp__${name}__*`);
-  } catch {
-    // Non-fatal: if config is unreadable, skip MCP tools
-    return [];
-  }
+  return Object.keys(readPipelineMcpServers(workspaceRoot)).map((name) => `mcp__${name}__*`);
 }
 
 /**
  * Resolve mcp-tools patterns to concrete tool names.
  *
  * - Empty array → returns [] (no-op, preserves current behavior)
- * - ['all'] → reads .claude/settings.json to enumerate server names,
- *   returns ['mcp__{server}__*', ...] patterns for each server
+ * - ['all'] → a ['mcp__{server}__*', ...] pattern for each server the
+ *   repository declares
  * - Any other patterns → passed through as-is (specific names or patterns
  *   the caller passes directly to --allowedTools)
  *
@@ -3952,8 +3971,8 @@ export function writeStageSkillRender(render: StageSkillRender): string {
   return file;
 }
 
-/** Delete a {@link writeStageSkillRender} file once its stage has ended. */
-function removeStageSkillRender(file: string): void {
+/** Delete a file written for one launch once its process has ended. */
+function removeHandoffFile(file: string): void {
   try {
     fs.rmSync(file, { force: true });
   } catch {
@@ -6325,16 +6344,19 @@ function runStageSkillHeadlessImpl(
     }
   }
 
-  const proc = spawn(cmd, args, {
-    cwd: workspaceRoot,
-    shell: false,
-    stdio: ["pipe", "pipe", "pipe"], // Enable stdin pipe
-    env: spawnEnv,
-  });
+  const proc =
+    adapter === "claude"
+      ? spawnClaude(args, workspaceRoot, spawnEnv, callbacks?.onStderr)
+      : spawn(cmd, args, {
+          cwd: workspaceRoot,
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"], // Enable stdin pipe
+          env: spawnEnv,
+        });
   if (stageSkillRenderFile) {
     const renderFile = stageSkillRenderFile;
-    proc.on("close", () => removeStageSkillRender(renderFile));
-    proc.on("error", () => removeStageSkillRender(renderFile));
+    proc.on("close", () => removeHandoffFile(renderFile));
+    proc.on("error", () => removeHandoffFile(renderFile));
   }
 
   // Served-thinking attribution (#606): the ONE thinking signal the extension
@@ -9229,7 +9251,18 @@ export function runStageSkillHeadless(
   void resolveBudgetOutcome(probe.request).then((outcome) => {
     if (cancelled) return;
     if (activeProcesses.get(processKey) === handle) activeProcesses.delete(processKey);
-    const real = runGated({ mode: "run", outcome }, args);
+    let real: SkillProcessHandle;
+    try {
+      real = runGated({ mode: "run", outcome }, args);
+    } catch (err) {
+      // The launch threw. The caller has its handle already, so only its
+      // callbacks can tell it. A later kill finds nothing to end.
+      cancelled = true;
+      const error = err instanceof Error ? err : new Error(String(err));
+      callbacks?.onError?.(error);
+      callbacks?.onComplete?.({ success: false, exitCode: null, error });
+      return;
+    }
     const pendingListeners = placeholder;
     Object.assign(handle, real);
     if (real.process) {
@@ -9344,15 +9377,12 @@ export function resumeSessionWithResponse(
   }
 
   // Spawn Claude CLI with stdin pipe
-  const proc = spawn("claude", args, {
-    cwd: workspaceRoot,
-    shell: false,
-    stdio: ["pipe", "pipe", "pipe"],
-    env: {
-      ...stageInheritedEnv("claude"),
-      ...stageCIEnv(),
-    },
-  });
+  const proc = spawnClaude(
+    args,
+    workspaceRoot,
+    { ...stageInheritedEnv("claude"), ...stageCIEnv() },
+    callbacks?.onStderr
+  );
 
   // Send the response and close stdin
   if (proc.stdin) {
@@ -10125,15 +10155,15 @@ export function runStageSkillInteractive(
   }
 
   // Spawn Claude CLI WITHOUT -p flag for interactive mode
-  const proc = spawn("claude", args, {
-    cwd: workspaceRoot,
-    shell: false,
-    stdio: ["pipe", "pipe", "pipe"],
-    env: {
+  const proc = spawnClaude(
+    args,
+    workspaceRoot,
+    {
       ...interactiveKnowledgeEnv(stageInheritedEnv("claude"), interactiveKnowledgeDir),
       ...autoAcceptEnv,
     },
-  });
+    callbacks?.onStderr
+  );
 
   // ADR-017 §7.2, the same contract the headless spawn honours: surface the
   // stage child's pid synchronously and exactly once, so this attempt's single

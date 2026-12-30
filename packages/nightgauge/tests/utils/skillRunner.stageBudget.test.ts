@@ -403,6 +403,22 @@ describe("runStageSkillHeadless under a stage budget (#1668)", () => {
     expect(handle.process).toBe(proc);
   });
 
+  it("fails a stage whose launch throws, once, though its caller already has the handle", async () => {
+    setStageBudgetResolver(async () => BUDGETS);
+    vi.mocked(spawn).mockImplementation(() => {
+      throw new Error("spawn E2BIG");
+    });
+    const results: SkillRunResult[] = [];
+    const onError = vi.fn();
+    const handle = dispatch({ onError, onComplete: (r) => results.push(r) });
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toMatchObject({ success: false, exitCode: null });
+    expect(results[0].error?.message).toBe("spawn E2BIG");
+    expect(onError).toHaveBeenCalledTimes(1);
+    handle.kill();
+    expect(results).toHaveLength(1);
+  });
+
   it("cancels a dispatch killed while its budget is being fetched, without spawning", async () => {
     setStageBudgetResolver(() => new Promise<StageBudgets>(() => {}));
     const results: SkillRunResult[] = [];

@@ -201,6 +201,13 @@ export {
   type CodexMcpServer,
 } from "./context/codexMcpConfig.js";
 
+export {
+  CLAUDE_OWN_TOOLS_ENV,
+  withClaudeOwnTools,
+  writeClaudeMcpConfig,
+  type ClaudeMcpConfig,
+} from "./cli/adapters/claudeOwnTools.js";
+
 export { systemPromptPresetForAdapter } from "./orchestrator/providerSteering.js";
 export {
   BEHAVIORAL_PREAMBLE,

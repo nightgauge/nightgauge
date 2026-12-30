@@ -19,10 +19,13 @@
     "--disallowedTools",
     "--max-budget-usd",
     "--max-turns",
+    "--mcp-config",
     "--model",
     "--no-session-persistence",
     "--output-format",
     "--plugin-dir",
+    "--strict-mcp-config",
+    "--tools",
     "--verbose",
     "-p"
   ],
