@@ -99,6 +99,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
   }),
 }));
 
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
+}));
+
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
   getConcurrentPipelineConfig: vi.fn().mockReturnValue({ maxConcurrent: 2 }),
 }));
@@ -145,6 +152,7 @@ vi.mock("../../src/services/IpcClient", () => ({
 import { ConcurrentPipelineManager } from "../../src/services/ConcurrentPipelineManager";
 import { ARCHITECTURE_APPROVAL_REQUIRED_MARKER } from "../../src/utils/failureComment";
 import { fakeCloneLayout } from "../helpers/cloneLayout";
+import { nextCall } from "../helpers/nextCall";
 
 // Per-clone data resolves under the git directory (ADR-024 § 7); map the
 // fake roots (and their worktrees) to a clone without running git.
@@ -282,18 +290,18 @@ describe("ConcurrentPipelineManager — approval pause must not halt the queue (
     mockShowWarningMessage.mockResolvedValueOnce("Approve & Re-queue");
     const { manager, controllable, queueService } = makeManager(178);
     await manager.fillSlots();
-    controllable.failIssue(178, "feature-dev", APPROVAL_MESSAGE);
     // The approval actions run in offerArchitectureApproval — fire-and-forget,
-    // after the lifecycle resolves — so poll for its terminal effect (re-enqueue)
-    // rather than guessing a fixed sleep. Label + board move precede it.
-    await vi.waitFor(() =>
-      expect(queueService.enqueue).toHaveBeenCalledWith(
-        178,
-        expect.any(String),
-        undefined,
-        undefined,
-        expect.objectContaining({ repoOverride: expect.anything() })
-      )
+    // after the lifecycle resolves — so await its terminal effect (re-enqueue).
+    // Label + board move precede it.
+    const requeued = nextCall(queueService.enqueue);
+    controllable.failIssue(178, "feature-dev", APPROVAL_MESSAGE);
+    await requeued;
+    expect(queueService.enqueue).toHaveBeenCalledWith(
+      178,
+      expect.any(String),
+      undefined,
+      undefined,
+      expect.objectContaining({ repoOverride: expect.anything() })
     );
 
     // gh applied the approval label (the deterministic gate's evidence).

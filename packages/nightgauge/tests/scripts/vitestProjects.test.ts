@@ -26,6 +26,7 @@ const GIT_FIXTURE_TESTS = [
   "tests/utils/preserveWorkInProgress.test.ts",
   "tests/utils/preservedWip.test.ts",
   "tests/utils/skillRunner.worktreeContainment.test.ts",
+  "tests/utils/worktreeContainment.test.ts",
 ];
 
 // Below the hook limit, so a hung child is killed and the failure names it.

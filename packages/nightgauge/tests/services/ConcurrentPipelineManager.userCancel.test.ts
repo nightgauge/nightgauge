@@ -53,6 +53,13 @@ vi.mock("../../src/utils/WorktreeManager", () => ({
   }),
 }));
 
+// Slot start looks up preserved work with a real `git` process per slot, whose
+// spawn time grows with host load (#4530).
+vi.mock("../../src/utils/preservedWip", () => ({
+  listPreservedWip: async () => [],
+  describePreservedWip: () => "",
+}));
+
 vi.mock("../../src/utils/nightgaugeConfig", () => ({
   getConcurrentPipelineConfig: vi.fn().mockReturnValue({ maxConcurrent: 2 }),
 }));
@@ -98,6 +105,7 @@ vi.mock("../../src/services/IpcClient", () => ({
 
 import { ConcurrentPipelineManager } from "../../src/services/ConcurrentPipelineManager";
 import { fakeCloneLayout } from "../helpers/cloneLayout";
+import { nextCall } from "../helpers/nextCall";
 
 // Per-clone data resolves under the git directory (ADR-024 § 7); map the
 // fake roots (and their worktrees) to a clone without running git.
@@ -214,13 +222,15 @@ describe("ConcurrentPipelineManager — user-initiated cancellation (#3396)", ()
     const { manager, controllable, onSlotFailed } = buildManager([885]);
 
     await manager.fillSlots();
+    const stopMock = controllable.stopMockFor(885);
+    const stopped = nextCall(stopMock!);
     // User clicks Stop on the running slot.
     expect(manager.abortSlot(885)).toBe(true);
     // The orchestrator's stop() got called — after Go was told it is an
     // operator stop, so the stage's context carries the stop before its
     // process dies (#1848).
-    const stopMock = controllable.stopMockFor(885);
-    await vi.waitFor(() => expect(stopMock).toHaveBeenCalledTimes(1));
+    await stopped;
+    expect(stopMock).toHaveBeenCalledTimes(1);
     expect(mockPipelineCancelForOperatorStop).toHaveBeenCalledWith(undefined, 885);
     expect(mockPipelineCancelForOperatorStop.mock.invocationCallOrder[0]).toBeLessThan(
       stopMock!.mock.invocationCallOrder[0]
@@ -296,8 +306,10 @@ describe("ConcurrentPipelineManager — operator stop reaches Go first (#1848)",
     await manager.fillSlots();
     mockPipelineCancelForOperatorStop.mockRejectedValueOnce(new Error("ipc down"));
 
+    const stopped = nextCall(controllable.stopMockFor(11)!);
     expect(manager.abortSlot(11)).toBe(true);
-    await vi.waitFor(() => expect(controllable.stopMockFor(11)).toHaveBeenCalledTimes(1));
+    await stopped;
+    expect(controllable.stopMockFor(11)).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
       "Operator stop was not delivered to the Go scheduler",
       expect.objectContaining({ issueNumber: 11, error: "ipc down" })
@@ -311,8 +323,10 @@ describe("ConcurrentPipelineManager — operator stop reaches Go first (#1848)",
       throw new Error("not connected");
     });
 
+    const stopped = nextCall(controllable.stopMockFor(12)!);
     expect(manager.abortSlot(12)).toBe(true);
-    await vi.waitFor(() => expect(controllable.stopMockFor(12)).toHaveBeenCalledTimes(1));
+    await stopped;
+    expect(controllable.stopMockFor(12)).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
       "Operator stop was not delivered to the Go scheduler",
       expect.objectContaining({ issueNumber: 12, error: "not connected" })
@@ -339,11 +353,11 @@ describe("ConcurrentPipelineManager — operator stop reaches Go first (#1848)",
     const { manager, controllable } = buildManager([21, 22]);
     await manager.fillSlots();
 
+    const stopped = Promise.all([21, 22].map((n) => nextCall(controllable.stopMockFor(n)!)));
     const aborting = manager.abortAll();
-    await vi.waitFor(() => {
-      expect(controllable.stopMockFor(21)).toHaveBeenCalledTimes(1);
-      expect(controllable.stopMockFor(22)).toHaveBeenCalledTimes(1);
-    });
+    await stopped;
+    expect(controllable.stopMockFor(21)).toHaveBeenCalledTimes(1);
+    expect(controllable.stopMockFor(22)).toHaveBeenCalledTimes(1);
 
     expect(mockPipelineCancelForOperatorStop).toHaveBeenCalledWith(undefined, undefined);
     const notified = mockPipelineCancelForOperatorStop.mock.invocationCallOrder[0];
