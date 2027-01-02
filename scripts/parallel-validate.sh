@@ -136,35 +136,35 @@ echo ""
 echo -e "${BLUE}Hook Validations${NC}"
 echo "─────────────────────────────────"
 
-# Workflow gate: allow safe commands
-compare "workflow-gate: allow npm build" "hooks" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm run build\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm run build\"}}' | '$GO_BINARY' hook workflow-gate"
+# PreToolUse gate: allow safe commands
+compare "pre-tool-use: allow npm build" "hooks" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm run build\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm run build\"}}' | '$GO_BINARY' hook pre-tool-use"
 
-compare "workflow-gate: allow git status" "hooks" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}' | '$GO_BINARY' hook workflow-gate"
+compare "pre-tool-use: allow git status" "hooks" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}' | '$GO_BINARY' hook pre-tool-use"
 
-# Workflow gate: block dangerous commands
-compare "workflow-gate: block force push to main" "hooks" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push --force origin main\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push --force origin main\"}}' | '$GO_BINARY' hook workflow-gate"
+# PreToolUse gate: block dangerous commands
+compare "pre-tool-use: block force push to main" "hooks" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push --force origin main\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push --force origin main\"}}' | '$GO_BINARY' hook pre-tool-use"
 
-compare "workflow-gate: block push main" "hooks" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push origin main\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push origin main\"}}' | '$GO_BINARY' hook workflow-gate"
+compare "pre-tool-use: block push main" "hooks" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push origin main\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push origin main\"}}' | '$GO_BINARY' hook pre-tool-use"
 
-compare "workflow-gate: block .env read" "hooks" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat .env\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat .env\"}}' | '$GO_BINARY' hook workflow-gate"
+compare "pre-tool-use: block .env read" "hooks" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat .env\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat .env\"}}' | '$GO_BINARY' hook pre-tool-use"
 
-compare "workflow-gate: allow Edit" "hooks" \
-  "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/main.ts\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/main.ts\"}}' | '$GO_BINARY' hook workflow-gate"
+compare "pre-tool-use: allow Edit" "hooks" \
+  "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/main.ts\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/main.ts\"}}' | '$GO_BINARY' hook pre-tool-use"
 
-compare "workflow-gate: block Write .env" "hooks" \
-  "echo '{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\".env.local\"}}' | bash '$HOOKS_DIR/workflow-gate.sh'" \
-  "echo '{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\".env.local\"}}' | '$GO_BINARY' hook workflow-gate"
+compare "pre-tool-use: block Write .env" "hooks" \
+  "echo '{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\".env.local\"}}' | bash '$HOOKS_DIR/pre-tool-use.sh'" \
+  "echo '{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\".env.local\"}}' | '$GO_BINARY' hook pre-tool-use"
 
 # Stop verification
 compare "stop-verify: no plan" "hooks" \

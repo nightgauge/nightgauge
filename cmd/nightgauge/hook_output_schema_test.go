@@ -148,7 +148,7 @@ func TestPreToolUseGates_OutputValidatesAgainstSchema(t *testing.T) {
 		{"workflow-gate", hookWorkflowGateCmd},
 		{"careful-gate", hookCarefulGateCmd},
 		{"stage-gate", hookStageGateCmd},
-		{"gate-background", hookGateBackgroundCmd},
+		{"pre-tool-use", hookPreToolUseCmd},
 		{"skill-usage", hookSkillUsageCmd},
 		{"sanitize-prompt", hookSanitizePromptCmd},
 		{"external-directory-gate", hookExternalDirectoryGateCmd},
@@ -233,10 +233,10 @@ func TestWorkflowGate_DeniesDirectPushToMain(t *testing.T) {
 // auto-approve everything the user would otherwise be prompted for.
 func TestPreToolUseGates_AllowPathStaysSilent(t *testing.T) {
 	gates := map[string]func() *cobra.Command{
-		"workflow-gate":   hookWorkflowGateCmd,
-		"careful-gate":    hookCarefulGateCmd,
-		"stage-gate":      hookStageGateCmd,
-		"gate-background": hookGateBackgroundCmd,
+		"workflow-gate": hookWorkflowGateCmd,
+		"careful-gate":  hookCarefulGateCmd,
+		"stage-gate":    hookStageGateCmd,
+		"pre-tool-use":  hookPreToolUseCmd,
 	}
 
 	for name, newCmd := range gates {

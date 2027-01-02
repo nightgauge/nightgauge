@@ -38,6 +38,11 @@ and this project adheres to
 
 ### Fixed
 
+- **A safety check that fails or times out now blocks the command.** On an overloaded
+  machine the checks before a Claude stage's commands ran past their time limits, and Claude
+  Code then ran the command unchecked. The checks now cost about a sixth of the CPU, and one
+  that cannot finish in 60 seconds blocks the call. Needs Claude Code 2.1.295 or later
+  (#4567).
 - **A stage whose CLI cannot be started ends as failed, with the reason.** It used to stay
   "running" with no process and no message (#4562).
 - **The deferral card names what blocks the issue.** It lists each blocking issue and, for a

@@ -22,8 +22,8 @@
 #   5. ~/go/bin/nightgauge — `go install` default path, common dev setup.
 #
 # Steps 2-3 gate (#2758): this plugin is user-scoped, so any repository can
-# supply a bin/nightgauge, and the `forge auth token` call below would run it
-# at source time with credentials in reach. Both steps therefore require
+# supply a bin/nightgauge, and every hook would run it with credentials in
+# reach. Both steps therefore require
 # NIGHTGAUGE_DEV_REPO_BIN=1, set outside the repository and tested before any
 # git command, AND a verified core checkout (_ng_repo_bin_trusted).
 #
@@ -53,7 +53,8 @@
 #     PreToolUse deny decision on stdout and exit 0 (`[hook-denied]` in the
 #     side-channel log). Claude Code only blocks a PreToolUse call on a deny
 #     decision or exit 2, never on exit 1. Elsewhere it behaves like `skip`.
-#     Used by workflow-gate and prompt-sanitize.
+#     Used by pre-tool-use and prompt-sanitize, the hooks that hooks.json
+#     marks "onFailure": "block".
 #
 # Silent-by-default rationale (#3262): the Claude CLI surfaces hook stderr
 # to the parent agent as a `stop-hook-error` notification regardless of exit
@@ -97,8 +98,8 @@ _log_to_side_channel() {
 # prepends contains no spaces, so stripping the first field leaves the message).
 #
 # The `[stale-binary]` condition is STANDING: a refused shim stays refused
-# until the extension relinks it, and hooks.json fires 2-3
-# guard.sh-sourcing wrappers per tool call — so an undeduped signal writes the
+# until the extension relinks it, and hooks.json fires guard.sh-sourcing
+# wrappers on every tool call — so an undeduped signal writes the
 # same ~250-byte line thousands of times into an unrotated log, which is
 # exactly the "noise, not signal" the healthy path is silent to avoid. One
 # `tail` pays for that, and only on the already-diverging path; the healthy
@@ -154,6 +155,33 @@ _ng_repo_opted_in() {
   [ -n "$common" ] || return 1
   common="$(cd "$common/.." 2>/dev/null && pwd)" || return 1
   [ -f "$common/.nightgauge/config.yaml" ] || [ -f "$common/.nightgauge/config.json" ]
+}
+
+# What a gate does when it cannot run, for a missing binary (below) and for one
+# too old to know the verb (pre-tool-use.sh, binary-check.sh). $1 says why and
+# $2 how to fix it; both are fixed strings, so neither needs JSON escaping.
+# stdout only (#3262), and both exit.
+_ng_update_hint="Update it with 'go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest', rebuild it, or update the Nightgauge extension. 'nightgauge doctor' names the binary the hooks use."
+
+# _ng_announce prints the one visible warning per session.
+_ng_announce() {
+  printf '{"systemMessage":"Nightgauge: %s, so the Nightgauge hooks are NOT enforcing their gates in this session. %s"}\n' "$1" "$2"
+  _log_to_side_channel "[hook-skipped] $1 — announced to the session"
+  exit 0
+}
+
+# _ng_gate_cannot_run denies the tool call in an opted-in repository and skips
+# elsewhere.
+_ng_gate_cannot_run() {
+  if _ng_repo_opted_in; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Nightgauge: this repository opted in (.nightgauge/config.yaml), but %s, so its safety gate cannot run. %s"}}\n' "$1" "$2"
+    _log_to_side_channel "[hook-denied] $1 — gate denied the tool call in an opted-in repository"
+  elif [ "$NIGHTGAUGE_HOOK_SILENT" = "false" ]; then
+    echo "[hook-skipped] $1 — skipping the gate outside an opted-in repository" >&2
+  else
+    _log_to_side_channel "[hook-skipped] $1 — skipping the gate outside an opted-in repository"
+  fi
+  exit 0
 }
 
 # 2-3. Same-repo build, then the canonical repo when invoked from a worktree
@@ -251,20 +279,8 @@ unset _ng_shim _ng_shim_target _ng_shim_rejected _ng_shim_requirement
 if [ -z "$NIGHTGAUGE_BINARY" ] || [ ! -x "$NIGHTGAUGE_BINARY" ]; then
   _ng_install_hint="Install it with 'go install github.com/nightgauge/nightgauge/cmd/nightgauge@latest', put it on PATH, or open a workspace with the Nightgauge extension, which links ~/.nightgauge/bin/nightgauge."
   case "$NIGHTGAUGE_HOOK_ON_MISSING_BINARY" in
-    announce)
-      # The one visible warning per session. A fixed string, so no JSON
-      # escaping is needed; stdout only (#3262).
-      printf '{"systemMessage":"Nightgauge: the nightgauge binary was not found, so the Nightgauge hooks are NOT enforcing their gates in this session. %s"}\n' "$_ng_install_hint"
-      _log_to_side_channel "[hook-skipped] nightgauge binary not found — announced to the session"
-      exit 0
-      ;;
-    gate)
-      if _ng_repo_opted_in; then
-        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Nightgauge: this repository opted in (.nightgauge/config.yaml), but the nightgauge binary was not found, so its safety gate cannot run. %s"}}\n' "$_ng_install_hint"
-        _log_to_side_channel "[hook-denied] nightgauge binary not found — gate denied the tool call in an opted-in repository"
-        exit 0
-      fi
-      ;;
+    announce) _ng_announce "the nightgauge binary was not found" "$_ng_install_hint" ;;
+    gate) _ng_gate_cannot_run "the nightgauge binary was not found" "$_ng_install_hint" ;;
   esac
   unset _ng_install_hint
 
@@ -283,41 +299,7 @@ fi
 
 export NIGHTGAUGE_BINARY
 
-# Per-repo GitHub token resolution.
-#
-# Export GH_TOKEN/GITHUB_TOKEN for the *current repo* so every `gh` call made by
-# this hook's shell authenticates as that repo's configured user instead of the
-# machine-global `gh auth` active account. `nightgauge forge auth token`
-# resolves per-repo (config github_auth.token → github_user-scoped `gh auth token
-# --user <github_user>`, which is authoritative over ambient env), so two
-# workspaces owned by different GitHub users each get their own token without any
-# PAT stored on disk. GH_TOKEN has the highest precedence in the gh CLI
-# (GH_TOKEN > GITHUB_TOKEN > keyring/active account).
-#
-# Authority rule (#4068): for a repo that declares a per-repo identity
-# (github_user), that identity is AUTHORITATIVE over the ambient env. An ambient
-# (wrong-user) GH_TOKEN — injected by a runner whose active account is the wrong
-# user — would otherwise silently shadow the configured identity (the
-# Acme-Community → octocat bug). So for a CONFIGURED-IDENTITY repo we
-# resolve EVEN WHEN GH_TOKEN is already set, with the ambient GH_TOKEN/GITHUB_TOKEN
-# STRIPPED from the resolver's env so the binary reads the keyring entry for the
-# configured user, not the shadowing ambient token; when the resolved token
-# DIFFERS from the ambient one we override GH_TOKEN/GITHUB_TOKEN.
-#
-# `forge auth token --identity-only` emits a token ONLY when the repo configures
-# a github_user, and prints NOTHING otherwise. That keeps the inverse promise:
-# for a repo with NO configured identity (the common single-identity / CI case)
-# the resolver returns empty and we leave a correctly-injected ambient token
-# untouched — never clobbering it with the machine's default gh account.
-#
-# Fail-safe by construction:
-#   - No configured identity → empty output → ambient value preserved unchanged.
-#   - Never fails the hook: resolution errors are swallowed, the ambient token
-#     (if any) is preserved, and the hook continues.
-# @see forge auth token --identity-only / forge auth assert; docs/CONFIGURATION.md
-_ib_repo_token="$(env -u GH_TOKEN -u GITHUB_TOKEN "$NIGHTGAUGE_BINARY" forge auth token --identity-only 2>/dev/null || true)"
-if [ -n "$_ib_repo_token" ] && [ "$_ib_repo_token" != "${GH_TOKEN:-}" ]; then
-  export GH_TOKEN="$_ib_repo_token"
-  export GITHUB_TOKEN="$_ib_repo_token"
-fi
-unset _ib_repo_token
+# No GitHub token is resolved here. No hook shell calls `gh`, and the binary
+# resolves its own identity when a subcommand calls GitHub. Resolving one on
+# every hook started a second process of the binary and could mint a token over
+# the network, inside the time limit of a gate that needs neither.

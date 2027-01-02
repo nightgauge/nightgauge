@@ -59,7 +59,7 @@ milliseconds) at least as long as the command's own limit, then waited on
 through its completion notification. Never put `&` inside a foreground call: the
 process is orphaned, nothing waits for it, and its result is never read. For the
 gate the limit is `hooks.pre_push.timeout_seconds` × 1000 (1,800,000 by default),
-and the `gate-background` hook denies any other way of starting it (#2953).
+and the plugin's PreToolUse gate denies any other way of starting it (#2953).
 
 ### The other answer: do not wait at all
 

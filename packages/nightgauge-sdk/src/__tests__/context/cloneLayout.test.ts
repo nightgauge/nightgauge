@@ -41,7 +41,15 @@ function git(cwd: string, ...args: string[]): void {
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]) delete env[k];
   actualChild.execFileSync(
     "git",
-    ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+    [
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ],
     { cwd, env, stdio: "ignore" }
   );
 }

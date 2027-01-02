@@ -26,6 +26,40 @@ its own gate. Forks use `NIGHTGAUGE_BIN=$PWD/bin/nightgauge`.
 If the binary is missing, the pipeline exits immediately with an actionable
 error message and build instructions.
 
+## The PreToolUse gate
+
+One hook, `pre-tool-use.sh`, runs before every Bash, Edit and Write call. It
+starts one process of the binary, `nightgauge hook pre-tool-use`, which makes
+every check in order: the workflow gate, then for Bash the careful gate, the
+stage gate and the check on how the full local gate is started. The first denial
+wins.
+
+It runs before every tool call, so it stays cheap. It resolves no GitHub token,
+because no check calls GitHub, and it reads configuration only for a command that
+a configurable rule covers. Four separate hooks with a token lookup each cost six
+times the CPU, and on an overloaded machine they ran past their time limits.
+
+**A gate that cannot run blocks the call.** Claude Code runs the tool call after
+any hook failure other than exit 2, so each case is handled explicitly:
+
+| What happened                       | Result                                                      |
+| ----------------------------------- | ----------------------------------------------------------- |
+| The hook reached its limit (60 s)   | Blocked by `"onFailure": "block"` in `hooks.json`           |
+| The script is missing or crashed    | Blocked by `"onFailure": "block"` in `hooks.json`           |
+| The binary failed                   | Blocked: the wrapper exits 2                                |
+| The binary is older than the plugin | Denied in an opted-in repository, skipped elsewhere         |
+| No binary resolves                  | Denied in an opted-in repository, skipped elsewhere (#2765) |
+| The payload does not parse          | Allowed: there is no command to check                       |
+
+A blocked call names the reason, and Claude can try it again. `onFailure` needs
+Claude Code 2.1.295; an older version ignores it, so a timeout there still lets
+the call through. `prompt-sanitize.sh` is a gate too and blocks in the same way.
+Every other hook is an observer and never blocks.
+
+The binary and the plugin update separately. After a plugin update, update or
+rebuild the binary too: a binary without `hook pre-tool-use` cannot make the
+checks, and the session start shows a warning.
+
 ## Build the binary
 
 ```bash

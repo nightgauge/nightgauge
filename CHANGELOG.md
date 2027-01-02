@@ -141,6 +141,20 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A safety check that fails or times out now blocks the command.** The Claude Code
+  plugin's checks before a Bash, Edit or Write call had limits of 5 and 10 seconds. On an
+  overloaded machine they ran past them, and Claude Code then ran the command unchecked. A
+  check that cannot finish in 60 seconds now blocks the call and says why, and Claude can
+  try it again. Prompt screening for subagents does the same. Needs Claude Code 2.1.295 or
+  later; older versions still run the call after a timeout (#4567).
+- **The checks before a Bash call cost about a sixth of the CPU.** Four hooks, each of which
+  also looked up a GitHub token that no check uses, are now one hook that runs one process
+  (#4567).
+- **A plugin newer than the binary says so.** An older `nightgauge` binary does not know the
+  new check, so in a repository with `.nightgauge/config.yaml` the plugin denies the call and
+  asks you to update the binary, and every session starts with a warning (#4567).
+- **`ws` is updated to 8.23.4**, clearing four high-severity denial-of-service advisories in
+  a dependency of the Google adapter (#4567).
 - **An archived board item no longer counts as on the board.**
   `nightgauge autonomous eligibility` and `nightgauge queue add` report an issue whose only
   board item is archived as `not-on-board`, and say to restore the item. `nightgauge doctor`

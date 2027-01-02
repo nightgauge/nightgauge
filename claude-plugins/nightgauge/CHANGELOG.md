@@ -11,6 +11,10 @@ and this project adheres to
 
 ### Changed
 
+- Plugin version 1.30.0: one `pre-tool-use.sh` hook replaces `workflow-gate.sh`,
+  `careful-gate.sh`, `stage-gate.sh` and `gate-background.sh`. It and
+  `prompt-sanitize.sh` block the call when they fail or time out. Needs a `nightgauge`
+  binary with `hook pre-tool-use` (#4567).
 - The plugin manifest now names its icon through the `icon` field (`./.claude-plugin/icon.png`), so tools that read the manifest find it without relying on auto-detection (#2863).
 - Plugin version 1.29.2: the `pr-create` skill and shared stale-branch merge guidance changed since v0.8.6, so installed plugins pick the update up (#3393).
 

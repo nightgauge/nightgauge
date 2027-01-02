@@ -345,7 +345,7 @@ func TestGuardShellMissingBinaryPolicy(t *testing.T) {
 		}
 	})
 
-	for _, wrapper := range []string{"workflow-gate.sh", "prompt-sanitize.sh"} {
+	for _, wrapper := range []string{"pre-tool-use.sh", "prompt-sanitize.sh"} {
 		t.Run(wrapper+" denies in an opted-in repository", func(t *testing.T) {
 			stdout, stderr, code, log := runHookWrapper(t, repoRoot, wrapper, optedIn, nil)
 			if code != 0 || strings.TrimSpace(stderr) != "" {
@@ -387,7 +387,7 @@ func TestGuardShellMissingBinaryPolicy(t *testing.T) {
 		wt := filepath.Join(t.TempDir(), "wt")
 		gittest.Run(t, repo, "worktree", "add", "-q", wt, "HEAD")
 		optIn(t, repo) // uncommitted: present only in the canonical checkout
-		stdout, _, code, _ := runHookWrapper(t, repoRoot, "workflow-gate.sh", wt, nil)
+		stdout, _, code, _ := runHookWrapper(t, repoRoot, "pre-tool-use.sh", wt, nil)
 		if code != 0 || !strings.Contains(stdout, `"permissionDecision":"deny"`) {
 			t.Fatalf("worktree of an opted-in checkout must be gated, got code=%d stdout=%q", code, stdout)
 		}
@@ -735,14 +735,14 @@ func runWrapper(t *testing.T, repoRoot, wrapper, home, stdin string, extraEnv ma
 	return wrapperRun{stdout: out.String(), stderr: errBuf.String(), exitCode: code, log: logContent}
 }
 
-// binaryStub writes an executable stand-in for the binary at path. It exits 0
-// for the `forge auth token` call guard.sh makes and otherwise prints payload.
+// binaryStub writes an executable stand-in for the binary at path that prints
+// payload and exits 0.
 func binaryStub(t *testing.T, path, payload string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := "#!/bin/sh\nif [ \"$1\" = \"forge\" ]; then exit 0; fi\n"
+	body := "#!/bin/sh\n"
 	if payload != "" {
 		body += "printf '%s\\n' '" + payload + "'\n"
 	}
@@ -774,7 +774,7 @@ func TestGuardShellStaleBinaryStdoutContract(t *testing.T) {
 	}{
 		{
 			name:    "PreToolUse hookSpecificOutput",
-			wrapper: "workflow-gate.sh",
+			wrapper: "pre-tool-use.sh",
 			stdin:   `{"tool_name":"Write","tool_input":{"file_path":"x.go"}}`,
 			payload: preToolUsePayload,
 		},

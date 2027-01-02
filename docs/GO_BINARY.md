@@ -5413,9 +5413,10 @@ exit `1` on an error. `spike materialize` uses the same gate and exit `3`.
 Used by Claude Code hook entry points (thin shell wrappers):
 
 ```bash
-nightgauge hook workflow-gate       # PreToolUse gate (stdin JSON)
-nightgauge hook careful-gate        # PreToolUse:Bash — block prod-destructive cmds while /careful is on; in OpenCode, writes into NIGHTGAUGE_BIN's dir (#3622)
-nightgauge hook stage-gate          # PreToolUse:Bash — fence analysis stages from git/forge mutations (#4145)
+nightgauge hook pre-tool-use        # PreToolUse:Bash|Edit|Write — every check below in one process, plus how the full local gate is started (stdin JSON)
+nightgauge hook workflow-gate       # destructive git, push gate, secrets, sanitization; the OpenCode plugin runs these three separately
+nightgauge hook careful-gate        # block prod-destructive cmds while /careful is on; in OpenCode, writes into NIGHTGAUGE_BIN's dir (#3622)
+nightgauge hook stage-gate          # fence analysis stages from git/forge mutations (#4145)
 nightgauge hook skill-usage         # PreToolUse:Skill — catalog telemetry (stdin JSON)
 nightgauge hook sanitize-prompt     # PreToolUse:Task — prompt-injection screen (stdin JSON)
 nightgauge hook stop-verify         # Stop hook (PLAN.md check)
@@ -5653,7 +5654,8 @@ opt-in.
 
 #### `hook stage-gate` — analysis-stage git/forge fence (#4145)
 
-A `PreToolUse:Bash` hook that stops pipeline **analysis** stages from advancing
+A `PreToolUse:Bash` check, run by `hook pre-tool-use`, that stops pipeline
+**analysis** stages from advancing
 git/forge state outside their mandate. Keyed on the active stage
 (`NIGHTGAUGE_STAGE`, set by the adapters); outside a pipeline stage (env
 unset) it is a no-op, and it fails **open** on any parse error.
@@ -10447,12 +10449,18 @@ indicates the current connectivity mode (`online`, `degraded`, or `offline`).
 
 ## Hook Integration
 
-Claude Code hooks remain as 3-line shell wrappers that `exec` the Go binary:
+Claude Code hooks remain as thin shell wrappers that run the Go binary:
 
 ```bash
 #!/bin/bash
-exec nightgauge hook workflow-gate "$@"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib/guard.sh" # resolves the binary
+exec "$NIGHTGAUGE_BINARY" hook format "$@"
 ```
+
+`pre-tool-use.sh` reads the binary's answer instead of `exec`ing it, so that a
+gate that could not run blocks the call. See
+[HOOK_CONTRACT.md](HOOK_CONTRACT.md#the-pretooluse-gate).
 
 This is required because Claude Code's hook system expects shell scripts. All
 business logic lives in the compiled Go binary.

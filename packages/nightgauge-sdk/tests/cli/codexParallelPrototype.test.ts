@@ -142,6 +142,9 @@ describe("Codex Parallel Execution Prototype", () => {
         stdio: "pipe",
       });
       execSync('git config user.name "Test"', { cwd: dir, stdio: "pipe" });
+      // The operator's global config may sign commits with a key that needs a
+      // passphrase, which no test can supply.
+      execSync("git config commit.gpgsign false", { cwd: dir, stdio: "pipe" });
     }
 
     // Write a small file in each directory so codex has something to reference

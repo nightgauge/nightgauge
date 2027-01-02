@@ -75,78 +75,50 @@ const MODERATE_ONLY_AUDIT = JSON.stringify({
 });
 
 /**
- * Create a temp directory with:
- * - A mock `npm` executable that outputs the given audit JSON
- * - An optional .npmauditrc.json
- *
- * Returns { tmpDir, env } for subprocess invocation.
+ * Run the script against a mock `npm` that prints the given audit JSON and an
+ * allow-list holding allowlistText. Both live in a temp directory: the
+ * repository's own .npmauditrc.json is never written, because the audit and
+ * format checks may be reading it at the same moment.
  */
-function setupTestEnv(
+function runWithAllowlistText(
   auditJson: string,
-  allowlistContent?: object,
+  allowlistText: string,
   runtimeAuditJson: string = auditJson
-): { tmpDir: string; env: NodeJS.ProcessEnv } {
+): SpawnSyncReturns<Buffer> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "npm-audit-test-"));
-
-  // Write mock npm binary. The script audits twice: `npm audit --omit=dev
-  // --json` (runtime dependencies) and `npm audit --json` (the whole tree).
-  const mockNpm = path.join(tmpDir, "npm");
-  const esc = (json: string) => json.replace(/'/g, "'\\''");
-  fs.writeFileSync(
-    mockNpm,
-    `#!/bin/sh\ncase " $* " in\n  *" --omit=dev "*) echo '${esc(runtimeAuditJson)}' ;;\n  *) echo '${esc(auditJson)}' ;;\nesac\n`
-  );
-  fs.chmodSync(mockNpm, 0o755);
-
-  // Write allowlist if provided
-  if (allowlistContent !== undefined) {
+  try {
+    // The script audits twice: `npm audit --omit=dev --json` (runtime
+    // dependencies) and `npm audit --json` (the whole tree).
+    const mockNpm = path.join(tmpDir, "npm");
+    const esc = (json: string) => json.replace(/'/g, "'\\''");
     fs.writeFileSync(
-      path.join(tmpDir, ".npmauditrc.json"),
-      JSON.stringify(allowlistContent, null, 2)
+      mockNpm,
+      `#!/bin/sh\ncase " $* " in\n  *" --omit=dev "*) echo '${esc(runtimeAuditJson)}' ;;\n  *) echo '${esc(auditJson)}' ;;\nesac\n`
     );
+    fs.chmodSync(mockNpm, 0o755);
+    const allowlistPath = path.join(tmpDir, ".npmauditrc.json");
+    fs.writeFileSync(allowlistPath, allowlistText);
+
+    return spawnSync("node", [SCRIPT], {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        PATH: `${tmpDir}:${process.env.PATH}`,
+        NPM_AUDIT_CHECK_ALLOWLIST: allowlistPath,
+      },
+      timeout: 15000,
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-
-  const env = {
-    ...process.env,
-    PATH: `${tmpDir}:${process.env.PATH}`,
-  };
-
-  return { tmpDir, env };
 }
 
-function runScript(env: NodeJS.ProcessEnv, allowlistPath?: string): SpawnSyncReturns<Buffer> {
-  // Build args to override the allowlist path via an env var if needed
-  // The script resolves ALLOWLIST_FILE relative to __dirname, so we patch it
-  // by symlinking .npmauditrc.json into the tmpDir and overriding cwd, or by
-  // using a wrapper. Instead, we just copy the allowlist into the cwd used.
-  return spawnSync("node", [SCRIPT], {
-    cwd: REPO_ROOT,
-    env,
-    timeout: 15000,
-  });
-}
-
-/**
- * Run the script with a specific allowlist file content by temporarily
- * replacing the root .npmauditrc.json. Restores original after run.
- */
 function runWithAllowlist(
   auditJson: string,
   allowlist: object,
   runtimeAuditJson: string = auditJson
 ): SpawnSyncReturns<Buffer> {
-  const allowlistPath = path.join(REPO_ROOT, ".npmauditrc.json");
-  const originalContent = fs.readFileSync(allowlistPath, "utf8");
-
-  try {
-    fs.writeFileSync(allowlistPath, JSON.stringify({ allowlist }, null, 2));
-    const { tmpDir, env } = setupTestEnv(auditJson, undefined, runtimeAuditJson);
-    const result = runScript(env);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    return result;
-  } finally {
-    fs.writeFileSync(allowlistPath, originalContent);
-  }
+  return runWithAllowlistText(auditJson, JSON.stringify({ allowlist }, null, 2), runtimeAuditJson);
 }
 
 describe("npm-audit-check.js", () => {
@@ -228,19 +200,9 @@ describe("npm-audit-check.js", () => {
 
   describe("exit 2 — config error cases", () => {
     it("exits 2 when .npmauditrc.json contains invalid JSON", () => {
-      const allowlistPath = path.join(REPO_ROOT, ".npmauditrc.json");
-      const originalContent = fs.readFileSync(allowlistPath, "utf8");
-
-      try {
-        fs.writeFileSync(allowlistPath, "{ invalid json !!!");
-        const { tmpDir, env } = setupTestEnv(CLEAN_AUDIT);
-        const result = runScript(env);
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-        expect(result.status).toBe(2);
-        expect(result.stderr.toString()).toContain("Failed to parse");
-      } finally {
-        fs.writeFileSync(allowlistPath, originalContent);
-      }
+      const result = runWithAllowlistText(CLEAN_AUDIT, "{ invalid json !!!");
+      expect(result.status).toBe(2);
+      expect(result.stderr.toString()).toContain("Failed to parse");
     });
   });
 });

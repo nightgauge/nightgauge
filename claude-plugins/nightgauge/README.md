@@ -233,7 +233,15 @@ writes to stderr or exits non-zero in that case.
 | All other hooks, including `Stop`  | Skip silently and log `[hook-skipped]` to `~/.nightgauge/hook-warnings.log`       |
 
 The `Stop` hook skips because blocking a stop without the binary would trap the
-session.
+session. A binary older than the plugin counts as missing for the gates, so update
+both together.
+
+### When a Gate Fails or Times Out
+
+If the workflow gate or prompt sanitization fails, or does not answer within 60
+seconds, the tool call is blocked and the message says why. Claude can try it
+again. Blocking on a timeout needs Claude Code 2.1.295 or later; an older version
+runs the call unchecked.
 
 ### Workflow Gates (PreToolUse)
 
@@ -285,7 +293,7 @@ hooks/
 ├── notify.sh               # Desktop notifications
 ├── format-on-save.sh       # Auto-formatting
 ├── version-check.sh        # Version consistency
-├── workflow-gate.sh        # PreToolUse gates
+├── pre-tool-use.sh         # PreToolUse gate (Bash, Edit, Write)
 ├── inject-context.sh       # Context persistence
 └── tests/
     ├── run-all-tests.sh          # Run complete test suite

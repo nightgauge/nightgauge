@@ -148,7 +148,7 @@ milliseconds (`hooks.pre_push.timeout_seconds` × 1000; 1,800,000 by default),
 then wait for its completion notification. Why: a foreground call is killed at
 twice its timeout (1200 s by default), and the gate takes longer, so a
 foreground gate is discarded after twenty minutes. A `&` inside a foreground
-call orphans it instead. The `gate-background` hook denies both forms (#2953).
+call orphans it instead. The plugin's PreToolUse gate denies both forms (#2953).
 `gate_command` is never run directly: run `nightgauge ci gate-run`. Its log is
 declared at spawn so the wait reads as work
 (`_shared/LONG_RUNNING_PROCESSES.md`, #2694).
@@ -543,8 +543,8 @@ foreground call survives, so start this step with the Bash tool's
 (`hooks.pre_push.timeout_seconds` × 1000; 1,800,000 by default), and wait for its
 completion notification before continuing. Why: a foreground call is killed at
 twice its timeout (1200 s by default), so a foreground gate is discarded after
-twenty minutes; a `&` inside a foreground call orphans it. The `gate-background`
-hook denies both forms (#2953). `gate_command` is never run directly.
+twenty minutes; a `&` inside a foreground call orphans it. The plugin's
+PreToolUse gate denies both forms (#2953). `gate_command` is never run directly.
 
 Exit 3 means a limit expired, not that an assertion failed. If the reason names
 the gate's limit, do not edit code: raise the limit it names. If it names Go's
