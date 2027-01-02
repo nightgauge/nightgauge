@@ -18,7 +18,7 @@
 | Bare `nightgauge` calls inside skill bodies               | Fixed          | This PR — preflight prepends `dirname($BINARY)` to `PATH` after resolution   |
 | User `~/.claude/settings.json` Stop hooks                 | Not registered | No change required (user-owned scope)                                        |
 | Project `.claude/settings.json` Stop hooks                | Not registered | No change required                                                           |
-| Other plugin hooks (`careful-gate.sh`, etc.)              | Not Stop-event | Not in scope (don't fire at the Stop event)                                  |
+| Other plugin hooks (`pre-tool-use.sh`, etc.)              | Not Stop-event | Not in scope (don't fire at the Stop event)                                  |
 
 ## 1. Plugin Stop Hook (`stop-verification.sh` → `lib/guard.sh`)
 
@@ -54,13 +54,15 @@ nothing set whose exit 1 Claude Code does not treat as blocking, with a
 per-wrapper policy. Each wrapper sets `NIGHTGAUGE_HOOK_ON_MISSING_BINARY`
 before it sources `guard.sh`:
 
-| Policy           | Wrappers                                 | Without the binary                                                                                    |
-| ---------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `skip` (default) | all others, including stop-verification  | `[hook-skipped]` side-channel line, exit 0                                                            |
-| `announce`       | `binary-check.sh` (SessionStart)         | one `{"systemMessage": ...}` line on stdout, exit 0                                                   |
-| `gate`           | `workflow-gate.sh`, `prompt-sanitize.sh` | in an opted-in repository, a PreToolUse deny on stdout plus `[hook-denied]`, exit 0; elsewhere `skip` |
+| Policy           | Wrappers                                | Without the binary                                                                                    |
+| ---------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `skip` (default) | all others, including stop-verification | `[hook-skipped]` side-channel line, exit 0                                                            |
+| `announce`       | `binary-check.sh` (SessionStart)        | one `{"systemMessage": ...}` line on stdout, exit 0                                                   |
+| `gate`           | `pre-tool-use.sh`, `prompt-sanitize.sh` | in an opted-in repository, a PreToolUse deny on stdout plus `[hook-denied]`, exit 0; elsewhere `skip` |
 
-None of them writes to stderr, so none raises a `stop-hook-error`.
+None of them writes to stderr, so none raises a `stop-hook-error`. A `gate` hook
+also blocks when it fails or times out:
+[HOOK_CONTRACT.md](HOOK_CONTRACT.md#the-pretooluse-gate).
 
 ## 2. Skill Phase 0 Preflight (`skills/_shared/PREFLIGHT.md` + Inline Copies)
 
@@ -157,7 +159,7 @@ For completeness:
 | `format-on-save.sh`    | PostToolUse  | No             |
 | `version-check.sh`     | PostToolUse  | No             |
 | `test-quality.sh`      | PostToolUse  | No             |
-| `workflow-gate.sh`     | PreToolUse   | No             |
+| `pre-tool-use.sh`      | PreToolUse   | No             |
 | `prompt-sanitize.sh`   | PreToolUse   | No             |
 | `stop-verification.sh` | Stop         | **Yes**        |
 | `inject-context.sh`    | SessionStart | No             |
@@ -223,7 +225,7 @@ before a simple command's own later `2>/dev/null` takes effect, so the outer
 group is required to keep an unwritable log path silent too.
 
 **An UNHEALTHY machine is bounded too.** `[stale-binary]` reports a _standing_
-condition — a refused shim stays refused until the extension relinks it — while `hooks.json` fires 2-3 guard.sh-sourcing wrappers per tool
+condition — a refused shim stays refused until the extension relinks it — while `hooks.json` fires guard.sh-sourcing wrappers on every tool
 call. So the append is skipped when the identical message is already the log's
 last line: one line per condition per uninterrupted run of it, not one per tool
 call. A different condition, or the same one after something else was logged,

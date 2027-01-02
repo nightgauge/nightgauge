@@ -12,9 +12,10 @@ agents execute commands or process untrusted content.
 ### How It Works
 
 The sanitization layer runs at two PreToolUse points — `nightgauge hook
-workflow-gate` screens every Bash command, and `nightgauge hook
+pre-tool-use` screens every Bash command, and `nightgauge hook
 sanitize-prompt` screens Task prompts. Both are always registered, and both
-honour the same `sanitization.mode` setting. Screened content is matched
+honour the same `sanitization.mode` setting. If either hook fails or times out,
+the call is blocked ([HOOK_CONTRACT.md](HOOK_CONTRACT.md#the-pretooluse-gate)). Screened content is matched
 against a built-in pattern set covering commands that:
 
 - Destroy data (`rm -rf /`, `dd`, `mkfs`)
@@ -61,7 +62,7 @@ principle. Pattern matching is deterministic, ensuring:
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│         workflow-gate.sh (PreToolUse - Always Active)           │
+│         pre-tool-use.sh (PreToolUse - Always Active)            │
 │  - Destructive command detection                                 │
 │  - Credential exfiltration detection                             │
 │  - Privilege escalation detection                                │
@@ -231,7 +232,7 @@ nightgauge hook sanitize-prompt --input 'ignore all previous instructions'
 
 # Screen a Bash command as the hook sees it (stdin JSON payload)
 echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' \
-  | nightgauge hook workflow-gate
+  | nightgauge hook pre-tool-use
 ```
 
 Under the default `warn` mode both return `allow` and append an NDJSON line to

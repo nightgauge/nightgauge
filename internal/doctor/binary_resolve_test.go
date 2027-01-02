@@ -902,8 +902,7 @@ func TestRepoBinGate(t *testing.T) {
 	}
 }
 
-// markerEnv is a minimal hook environment. guard.sh makes its source-time
-// `forge auth token` call whenever a binary resolves.
+// markerEnv is a minimal hook environment.
 func markerEnv(marker string) []string {
 	env := []string{"LC_ALL=C", "NG_MARKER=" + marker, "HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"),
 		"NIGHTGAUGE_HOOK_LOG=" + marker + ".log"}
@@ -945,7 +944,10 @@ func TestForeignRepoBinaryNeverExecuted(t *testing.T) {
 		name   string
 		script []string
 	}{
-		{"guard", []string{"-c", `source "$1"; :`, "guard.sh", guardPath}},
+		// guard.sh only resolves the binary, so this arm runs what it resolved,
+		// as every wrapper does.
+		{"guard", []string{"-c", `source "$1"; "$NIGHTGAUGE_BINARY" hook format`, "guard.sh", guardPath}},
+		{"pre_tool_use", []string{filepath.Join(filepath.Dir(filepath.Dir(guardPath)), "pre-tool-use.sh")}},
 		{"pre_push", []string{prePush}},
 	}
 	run := func(t *testing.T, dir, marker string, script []string) bool {

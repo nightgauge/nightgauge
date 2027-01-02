@@ -79,8 +79,50 @@ type GatePolicy struct {
 	AllowBranchForceDelete bool
 }
 
+// GateSettings reads the workflow gate's configuration on demand. The gate runs
+// before every tool call and reading the configuration starts git processes, so
+// each value is read only once a command matches a rule that depends on it:
+// most commands match none. A nil field means the shipped default.
+type GateSettings struct {
+	// SanitizationMode is asked only after a sanitization pattern matched.
+	SanitizationMode func() config.SanitizationMode
+	// PushGate is asked only when the command runs `git push`.
+	PushGate func() *config.PushGateConfig
+	// AllowBranchForceDelete is asked only when a destructive git operation
+	// was found.
+	AllowBranchForceDelete func() bool
+}
+
+func (s GateSettings) sanitizationMode() config.SanitizationMode {
+	if s.SanitizationMode == nil {
+		return config.DefaultSanitizationMode
+	}
+	return s.SanitizationMode()
+}
+
+func (s GateSettings) pushGate() *config.PushGateConfig {
+	if s.PushGate == nil {
+		return nil
+	}
+	return s.PushGate()
+}
+
+func (s GateSettings) allowBranchForceDelete() bool {
+	return s.AllowBranchForceDelete != nil && s.AllowBranchForceDelete()
+}
+
 // EvaluateGateWithPolicy is EvaluateGate with the operator's configuration.
 func EvaluateGateWithPolicy(inputJSON []byte, mode config.SanitizationMode, policy GatePolicy) GateDecision {
+	return EvaluateGateWithSettings(inputJSON, GateSettings{
+		SanitizationMode:       func() config.SanitizationMode { return mode },
+		PushGate:               func() *config.PushGateConfig { return policy.PushGate },
+		AllowBranchForceDelete: func() bool { return policy.AllowBranchForceDelete },
+	})
+}
+
+// EvaluateGateWithSettings is EvaluateGateWithPolicy for a caller that has not
+// read the configuration yet.
+func EvaluateGateWithSettings(inputJSON []byte, settings GateSettings) GateDecision {
 	var input GateInput
 	if err := json.Unmarshal(inputJSON, &input); err != nil {
 		// If we can't parse input, allow through (fail open)
@@ -89,7 +131,7 @@ func EvaluateGateWithPolicy(inputJSON []byte, mode config.SanitizationMode, poli
 
 	switch input.ToolName {
 	case "Bash":
-		return evaluateBashGate(input, mode, policy)
+		return evaluateBashGate(input, settings)
 	case "Edit", "Write":
 		return evaluateFileGate(input.ToolInput)
 	default:
@@ -111,7 +153,7 @@ const skipWorkflowGateEnv = "NIGHTGAUGE_SKIP_WORKFLOW_GATE"
 // gates parse the command's real argv (per pipeline segment) rather than
 // substring-matching the raw command string, so words inside echoes, commit
 // messages, `--body` payloads, and heredocs no longer trigger false positives.
-func evaluateBashGate(input GateInput, mode config.SanitizationMode, policy GatePolicy) GateDecision {
+func evaluateBashGate(input GateInput, settings GateSettings) GateDecision {
 	var toolInput BashToolInput
 	if err := json.Unmarshal(input.ToolInput, &toolInput); err != nil || toolInput.Command == "" {
 		return Allow()
@@ -127,14 +169,20 @@ func evaluateBashGate(input GateInput, mode config.SanitizationMode, policy Gate
 		// Gate 1: configurable push gate (hooks.push_gate, #2124). Off by
 		// default: push policy belongs to server-side rulesets, and this gate
 		// is an opt-in local fallback for repositories without one.
-		if reason := pushGateReason(segments, gateCwd(input.Cwd), policy.PushGate); reason != "" && !isModelUpdatePush(cmd) {
-			return Block(reason)
+		if isGitPush(segments) {
+			if reason := pushGateReason(segments, gateCwd(input.Cwd), settings.pushGate()); reason != "" && !isModelUpdatePush(cmd) {
+				return Block(reason)
+			}
 		}
 
 		// Gate 3: Block destructive git operations. A forced branch deletion
 		// passes when the machine tier sets hooks.allow_branch_force_delete
 		// (#4284); nothing else here is configurable.
-		if reason := destructiveGitReason(segments, policy.AllowBranchForceDelete); reason != "" {
+		reason := destructiveGitReason(segments, false)
+		if reason != "" && settings.allowBranchForceDelete() {
+			reason = destructiveGitReason(segments, true)
+		}
+		if reason != "" {
 			return Block("Destructive git operation blocked (" + reason + "). This could result in data loss.")
 		}
 	}
@@ -153,9 +201,11 @@ func evaluateBashGate(input GateInput, mode config.SanitizationMode, policy Gate
 	// Scans the quoted-stripped command (heredoc bodies + quoted spans removed) so
 	// destructive regexes match real operations, never echoed/heredoc/commit-message prose.
 	// Respects sanitization mode: disabled skips, warn allows + logs, block blocks.
-	if !skipOpGates && mode != config.SanitizationModeDisabled {
+	if !skipOpGates {
 		if match := sanitizeMatch(segments); match != nil {
-			switch mode {
+			switch settings.sanitizationMode() {
+			case config.SanitizationModeDisabled:
+				// Not screened: fall through to the gates below.
 			case config.SanitizationModeWarn:
 				logWarnEvent(match, cmd, input.Cwd)
 				return Allow()

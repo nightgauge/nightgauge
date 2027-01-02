@@ -1232,7 +1232,7 @@ active-account fallback path left open:
 | Pipeline subprocesses       | `skillRunner` injects `GH_TOKEN`/`GITHUB_TOKEN` into the spawned stage env                                                                                                                                                          |
 | VSCode integrated terminal  | The extension injects `GH_TOKEN`/`GITHUB_TOKEN` into the terminal `EnvironmentVariableCollection`, per workspace                                                                                                                    |
 | VSCode extension host       | The extension also sets its own `process.env` `GH_TOKEN`/`GITHUB_TOKEN`, so direct `gh`/`gh api` calls from extension code (board writes, dashboard, commands) inherit it                                                           |
-| Skill & hook shells         | `skills/_shared/PREFLIGHT.md` and `hooks/lib/guard.sh` export `GH_TOKEN` via `forge auth token` (ambient env stripped) and **override** a shadowing ambient token when the resolved per-repo identity differs                       |
+| Skill shells                | `skills/_shared/PREFLIGHT.md` exports `GH_TOKEN` via `forge auth token` (ambient env stripped) and **overrides** a shadowing ambient token when the resolved per-repo identity differs                                              |
 
 **Authority rule (#4068): a configured per-repo identity is authoritative over
 the ambient env.** When a repo declares a `github_user` (or `github_auth.users`
@@ -5695,7 +5695,7 @@ environments.
 
 **Used by:**
 
-- `nightgauge hook workflow-gate` (PreToolUse:Bash) and
+- `nightgauge hook pre-tool-use` (PreToolUse:Bash) and
   `nightgauge hook sanitize-prompt` (PreToolUse:Task)
 
 ---
@@ -5722,7 +5722,7 @@ hooks:
 Wrapper forms (`bash -c`, `env`, `sudo`, `xargs`, `git -C dir`, `cd dir &&`)
 are resolved before matching. `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1` bypasses it.
 
-**Used by:** `nightgauge hook workflow-gate` (PreToolUse:Bash)
+**Used by:** `nightgauge hook pre-tool-use` (PreToolUse:Bash)
 
 ---
 
@@ -5753,7 +5753,7 @@ hooks:
   `sudo`, `git -C dir`, `cd dir &&`) are resolved first, as for every gate.
 - **Fails closed.** A missing or unparseable machine file, or a value that does
   not decode as a boolean (a quoted `"true"`, a number), leaves the block on.
-- The hook reads the file on every call, so a change applies to the next
+- The hook reads the file each time it finds a forced deletion, so a change applies to the next
   command without a restart.
 
 Prefer it to `NIGHTGAUGE_SKIP_WORKFLOW_GATE=1`, which switches off every
@@ -5761,8 +5761,8 @@ operation gate and the sanitization scan. Deciding which branches are safe to
 delete is still `scripts/branch-merged-check.sh`'s job
 ([GIT_WORKFLOW.md § After Merge](GIT_WORKFLOW.md#after-merge)).
 
-**Used by:** `nightgauge hook workflow-gate` (PreToolUse:Bash, and the OpenCode
-plugin's shell gate, which runs the same verb)
+**Used by:** `nightgauge hook pre-tool-use` (PreToolUse:Bash), and the OpenCode
+plugin's shell gate through `nightgauge hook workflow-gate`
 
 ---
 

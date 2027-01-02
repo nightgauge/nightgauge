@@ -211,7 +211,6 @@ func identityRemediation(user string) string {
 //	export GITHUB_TOKEN=$(nightgauge forge auth token)
 func authTokenCmd() *cobra.Command {
 	var ownerOverride string
-	var identityOnly bool
 	cmd := &cobra.Command{
 		Use:          "token",
 		Short:        "Print the resolved GitHub token (config → GITHUB_TOKEN → gh auth token --user)",
@@ -228,9 +227,8 @@ func authTokenCmd() *cobra.Command {
 				// Printing a token here means exporting an identity. A config
 				// that exists and was refused — a plaintext token in a
 				// repository tier (#2023) among others — must not quietly
-				// become the machine's default gh account. --identity-only
-				// stays silent below, as its caller requires.
-				if loadErr != nil && !identityOnly {
+				// become the machine's default gh account.
+				if loadErr != nil {
 					return fmt.Errorf("load config: %w", loadErr)
 				}
 				cfg = &config.Config{}
@@ -238,22 +236,6 @@ func authTokenCmd() *cobra.Command {
 			owner := ownerOverride
 			if owner == "" {
 				owner = cfg.Owner
-			}
-			// --identity-only: emit a token ONLY when the owner declares a
-			// per-repo identity (github_user). For a repo with no configured
-			// identity, print nothing and exit 0 so the caller (guard.sh) keeps
-			// whatever ambient GH_TOKEN it already has — never overriding a
-			// correctly-injected ambient token with the machine's default gh
-			// account (#4068). Resolution failures are likewise silent so the
-			// caller falls back to the ambient value.
-			if identityOnly {
-				if cfg.ResolveGitHubUserForOwner(owner) == "" {
-					return nil
-				}
-				if token, terr := gh.ResolveTokenChain(cfg, owner); terr == nil && token != "" {
-					fmt.Fprintln(cmd.OutOrStdout(), token)
-				}
-				return nil
 			}
 			token, err := gh.ResolveTokenChain(cfg, owner)
 			if err != nil {
@@ -267,7 +249,6 @@ func authTokenCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&ownerOverride, "owner", "", "Resolve a per-owner token (defaults to the config owner)")
-	cmd.Flags().BoolVar(&identityOnly, "identity-only", false, "Emit a token only when the repo configures a per-repo github_user; print nothing otherwise (guard.sh uses this to override only configured-identity repos)")
 	return cmd
 }
 

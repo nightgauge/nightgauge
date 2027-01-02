@@ -32,7 +32,31 @@ func EvaluateGateBackground(inputJSON []byte) GateDecision {
 	if workDir == "" {
 		workDir, _ = os.Getwd()
 	}
-	return evaluateGateBackground(input, gateLimitSeconds(workDir), declaredGateSteps(workDir))
+	declared := declaredGateSteps(workDir)
+	// The limit needs the whole configuration, so it is read only for a command
+	// that starts a gate.
+	if startedGate(input, declared) == "" {
+		return Allow()
+	}
+	return evaluateGateBackground(input, gateLimitSeconds(workDir), declared)
+}
+
+// startedGate names the full local gate a Bash call starts, or "" when it
+// starts none.
+func startedGate(input GateInput, declared []string) string {
+	if input.ToolName != "Bash" {
+		return ""
+	}
+	var ti BashToolInput
+	if err := json.Unmarshal(input.ToolInput, &ti); err != nil {
+		return ""
+	}
+	for _, seg := range ExpandWrappers(SplitSegments(ti.Command)) {
+		if name := gateStartName(seg.CommandArgv(), declared); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // gateLimitSeconds resolves the gate's limit, falling back to the default.
@@ -56,21 +80,12 @@ func declaredGateSteps(workDir string) []string {
 }
 
 func evaluateGateBackground(input GateInput, limitSeconds int, declared []string) GateDecision {
-	if input.ToolName != "Bash" {
+	gate := startedGate(input, declared)
+	if gate == "" {
 		return Allow()
 	}
 	var ti BashToolInput
-	if err := json.Unmarshal(input.ToolInput, &ti); err != nil || ti.Command == "" {
-		return Allow()
-	}
-	gate := ""
-	for _, seg := range ExpandWrappers(SplitSegments(ti.Command)) {
-		if name := gateStartName(seg.CommandArgv(), declared); name != "" {
-			gate = name
-			break
-		}
-	}
-	if gate == "" {
+	if err := json.Unmarshal(input.ToolInput, &ti); err != nil {
 		return Allow()
 	}
 

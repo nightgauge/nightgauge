@@ -6892,6 +6892,7 @@ func hookCmd() *cobra.Command {
 		Short: "Claude Code hook implementations",
 	}
 	cmd.AddCommand(
+		hookPreToolUseCmd(),
 		hookWorkflowGateCmd(),
 		hookStopVerifyCmd(),
 		hookFormatCmd(),
@@ -6905,7 +6906,6 @@ func hookCmd() *cobra.Command {
 		hookSkillUsageCmd(),
 		hookCarefulGateCmd(),
 		hookStageGateCmd(),
-		hookGateBackgroundCmd(),
 		hookClaudeStatusLineCmd(),
 		hookExternalDirectoryGateCmd(),
 	)
@@ -6966,13 +6966,41 @@ failing delegate all log to stderr and still exit 0.
 	return cmd
 }
 
+// gatePreRun replaces the root PersistentPreRunE for the PreToolUse gates
+// (cobra runs only the nearest one). The root's exports a GitHub token, prunes
+// logs and back-fills --owner/--repo flags. No gate calls GitHub or takes those
+// flags, and resolving a token can mint one over the network, which a check
+// that runs before every tool call must not wait for. The layout migration
+// stays, because the gates read and write per-clone files.
+func gatePreRun(cmd *cobra.Command, _ []string) error {
+	autoMigrateLayoutAtCLIStart(cmd)
+	return nil
+}
+
+func hookPreToolUseCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "pre-tool-use",
+		Short: "Run every PreToolUse:Bash|Edit|Write check in one process (reads JSON from stdin)",
+		Long: `Run every check Claude Code makes before a Bash, Edit or Write call: the
+workflow gate and, for Bash, the careful gate, the stage gate and the check on
+how the full local gate is started. The first denial wins; no output means no
+decision.`,
+		SilenceUsage:      true,
+		PersistentPreRunE: gatePreRun,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return printPreToolUse(hooks.EvaluatePreToolUse(readHookInput(cmd), gateSettings()))
+		},
+	}
+}
+
 func hookWorkflowGateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:          "workflow-gate",
-		Short:        "Evaluate PreToolUse workflow gate (reads JSON from stdin)",
-		SilenceUsage: true,
+		Use:               "workflow-gate",
+		Short:             "Evaluate PreToolUse workflow gate (reads JSON from stdin)",
+		SilenceUsage:      true,
+		PersistentPreRunE: gatePreRun,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return printPreToolUse(hooks.EvaluateGateWithPolicy(readHookInput(cmd), resolveSanitizationMode(), resolveGatePolicy()))
+			return printPreToolUse(hooks.EvaluateGateWithSettings(readHookInput(cmd), gateSettings()))
 		},
 	}
 }
@@ -6990,9 +7018,10 @@ func hookSkillUsageCmd() *cobra.Command {
 
 func hookCarefulGateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:          "careful-gate",
-		Short:        "Block prod-destructive Bash commands while careful mode is on (PreToolUse:Bash, reads JSON from stdin)",
-		SilenceUsage: true,
+		Use:               "careful-gate",
+		Short:             "Block prod-destructive Bash commands while careful mode is on (PreToolUse:Bash, reads JSON from stdin)",
+		SilenceUsage:      true,
+		PersistentPreRunE: gatePreRun,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return printPreToolUse(hooks.EvaluateCarefulGate(readHookInput(cmd)))
 		},
@@ -7001,31 +7030,22 @@ func hookCarefulGateCmd() *cobra.Command {
 
 func hookStageGateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:          "stage-gate",
-		Short:        "Fence analysis pipeline stages from mutating git/forge state (PreToolUse:Bash, reads JSON from stdin)",
-		SilenceUsage: true,
+		Use:               "stage-gate",
+		Short:             "Fence analysis pipeline stages from mutating git/forge state (PreToolUse:Bash, reads JSON from stdin)",
+		SilenceUsage:      true,
+		PersistentPreRunE: gatePreRun,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return printPreToolUse(hooks.EvaluateStageGate(readHookInput(cmd)))
 		},
 	}
 }
 
-func hookGateBackgroundCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:          "gate-background",
-		Short:        "Deny a full local gate started in the foreground or with a short timeout (PreToolUse:Bash, reads JSON from stdin)",
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return printPreToolUse(hooks.EvaluateGateBackground(readHookInput(cmd)))
-		},
-	}
-}
-
 func hookExternalDirectoryGateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:          "external-directory-gate",
-		Short:        "Resolve symlinks and refuse a Read outside the OpenCode external_directory allow-list (reads JSON from stdin)",
-		SilenceUsage: true,
+		Use:               "external-directory-gate",
+		Short:             "Resolve symlinks and refuse a Read outside the OpenCode external_directory allow-list (reads JSON from stdin)",
+		SilenceUsage:      true,
+		PersistentPreRunE: gatePreRun,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return printPreToolUse(hooks.EvaluateExternalDirectoryGate(readHookInput(cmd)))
 		},
@@ -7364,7 +7384,8 @@ func hookSanitizePromptCmd() *cobra.Command {
 As a PreToolUse hook for Task the payload arrives on stdin with no argv, so
 --input is optional: it is an operator override for screening raw text, and
 stdin is the path the hook itself uses.`,
-		SilenceUsage: true,
+		SilenceUsage:      true,
+		PersistentPreRunE: gatePreRun,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mode := resolveSanitizationMode()
 			if input != "" {

@@ -45,8 +45,8 @@ while IFS= read -r cmd; do
   fi
 done <<<"$COMMANDS"
 
-[ "$COUNT" -eq 13 ] || {
-  echo "FAIL: expected the 13 hook commands, found $COUNT"
+[ "$COUNT" -eq 10 ] || {
+  echo "FAIL: expected the 10 hook commands, found $COUNT"
   FAIL=$((FAIL + 1))
 }
 echo "=== $COUNT commands, $FAIL failed ==="
