@@ -119,6 +119,26 @@ describe("Nx stall-multiple escalation — activity gate (#161)", () => {
   it("respects the operator's Keep Waiting choice", () => {
     expect(decide({ stallKillDisabled: true })).toBe("no-op");
   });
+
+  it("defers when live background work is active even with both clocks cold (#4332)", () => {
+    expect(
+      decide({
+        msSinceLastProductiveProgress: 844_000,
+        msSinceLastActivity: 196_000,
+        backgroundWorkLive: true,
+      })
+    ).toBe("background-gated");
+  });
+
+  it("kills when background work is no longer live and both clocks are cold (#4332)", () => {
+    expect(
+      decide({
+        msSinceLastProductiveProgress: 844_000,
+        msSinceLastActivity: 196_000,
+        backgroundWorkLive: false,
+      })
+    ).toBe("kill");
+  });
 });
 
 describe("Nx stall-multiple ceiling arithmetic (#161)", () => {
