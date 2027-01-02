@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 
+	"github.com/nightgauge/nightgauge/internal/config"
 	"github.com/nightgauge/nightgauge/internal/orchestrator"
 	"github.com/nightgauge/nightgauge/internal/sessionlog"
 	"github.com/nightgauge/nightgauge/internal/state"
@@ -17,6 +18,7 @@ type runProgressSource interface {
 	OnStageComplete(fn func(repo string, issue int, stage string, err error, cost orchestrator.StageCost, model string))
 	OnPhaseDetected(fn func(repo string, issue int, stage, name string, index, total int))
 	OnPhaseSettled(fn func(repo string, issue int, stage, name string, index, total int, status string))
+	OnStageOutput(fn func(repo string, issue int, stage, stream, line string))
 	OnPipelineComplete(fn func(repo string, issue int, runtime *state.RuntimeState, success bool))
 	OnStateChanged(fn func(repo string, issue int, runtime *state.RuntimeState))
 	RepoRoot(repo string) (string, error)
@@ -73,6 +75,21 @@ func wireRunProgress(src runProgressSource, root string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "[#%d]   %s\n", issue, line)
 		p.log.Append(issue, sessionlog.LevelInfo, pStage, "phase "+line)
 	})
+	// The stages' own output (#4570) goes to the log alone: it is the run's
+	// only record of the commands a stage ran, since the stage is started
+	// without a session of its own. `pipeline.logs` governs it as it does the
+	// extension's.
+	var pipeline *config.PipelineConfig
+	if cfg, err := config.Load(root); err == nil && cfg != nil {
+		pipeline = cfg.Pipeline
+	}
+	if pipeline.RetainStageOutput() {
+		p.log.SetOutputLimit(pipeline.ResolveLogMaxEntryChars())
+		src.OnStageOutput(func(repo string, issue int, stage, stream, line string) {
+			p.Track(repo, issue)
+			p.log.Output(issue, stage, stream, line)
+		})
+	}
 	// The run's opening record carries the run id the scheduler assigned,
 	// read from the runtime itself, never from the run's output. The first
 	// state change of a run comes before its first stage starts.

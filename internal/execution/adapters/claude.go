@@ -5,8 +5,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/nightgauge/nightgauge/internal/models"
 	"github.com/nightgauge/nightgauge/internal/opencodeallow"
 )
 
@@ -60,6 +62,7 @@ func (a *ClaudeAdapter) BuildCommand(opts RunOptions) (string, []string, map[str
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
 	}
+	args = append(args, claudeEffortArgs(opts)...)
 
 	// opts.MaxTokens is not mapped: Claude Code has no --max-tokens option and
 	// exits 1 on one (#1716). The run's bounds are --max-turns and
@@ -142,6 +145,45 @@ func claudeKnowledgeDirArgs(opts RunOptions) []string {
 // loads the Nightgauge plugin (#2723).
 func IsClaudeCLI(adapterName string) bool {
 	return adapterName == "claude" || adapterName == "claude-sdk"
+}
+
+// claudeEffortArgs passes the dispatch envelope's effort to the CLI (#4569).
+// Without the flag the CLI runs at the user's own Claude Code setting, so a
+// configured stage effort would have no effect.
+func claudeEffortArgs(opts RunOptions) []string {
+	if opts.Effort == "" {
+		return nil
+	}
+	return []string{"--effort", opts.Effort}
+}
+
+// validateClaudeEffort refuses an effort the model does not declare (#75),
+// before the spawn: the CLI itself ignores one silently. A model the registry
+// does not know cannot be checked, and passes.
+func validateClaudeEffort(model, effort string) error {
+	if effort == "" {
+		return nil
+	}
+	desc, ok := models.Resolve(models.ProviderForAdapter("claude"), strings.TrimSpace(model))
+	if !ok || slices.Contains(desc.SupportedEfforts, effort) {
+		return nil
+	}
+	supported := strings.Join(desc.SupportedEfforts, ", ")
+	if supported == "" {
+		supported = "no effort levels"
+	}
+	return fmt.Errorf("effort %q is not supported by model %q (supports: %s); "+
+		"set model_routing.stage_efforts or model_routing.default_effort to a supported level", effort, desc.ID, supported)
+}
+
+// ValidateEffort implements the execution manager's effort preflight.
+func (a *ClaudeAdapter) ValidateEffort(model, effort string) error {
+	return validateClaudeEffort(model, effort)
+}
+
+// ValidateEffort implements the execution manager's effort preflight.
+func (a *ClaudeSdkAdapter) ValidateEffort(model, effort string) error {
+	return validateClaudeEffort(model, effort)
 }
 
 // claudePluginDirArgs names the plugin the stage loads (#2723). The CLI replaces

@@ -94,8 +94,9 @@ type StageRunParams struct {
 	// where the scheduler is the only resolver (#340) and the extension
 	// executes the wire effort verbatim. On the Go-direct adapter path
 	// Thinking stays env/adapter-owned (dispatch_envelope.go) and Effort is
-	// resolved only for xai adapters (#606) — RunOptions threads it to the
-	// grok CLI, with NIGHTGAUGE_GROK_EFFORT demoted to operator override.
+	// resolved for the xai adapters (#606), with NIGHTGAUGE_GROK_EFFORT
+	// demoted to operator override, and for the claude CLI (#4569).
+	// RunOptions threads it to the CLI's --effort.
 	Effort   string
 	Thinking string
 	// AdapterPin is the ONE thing Go may say about the adapter, and it is a
@@ -150,7 +151,11 @@ type StageRunParams struct {
 	PhaseEventFn func(stage, name string, index, total int)
 	// PhasePassedFn reports a phase the run advanced beyond without ever
 	// reporting it (#1924).
-	PhasePassedFn     func(stage, name string, index, total int)
+	PhasePassedFn func(stage, name string, index, total int)
+	// Streamer receives the output of a stage this process starts itself
+	// (#4570). nil when nobody listens; the extension-hosted runner never
+	// reads it.
+	Streamer          adapters.OutputStreamer
 	SkillContent      string // Resolved skill body from platform; empty = use local file
 	SkillFallbackUsed bool   // True when platform resolution failed and community skill is used
 	RetroFindings     string // Prior failure findings injected on escalated retry; empty = first attempt
@@ -880,6 +885,7 @@ func stageOptionsFromParams(params StageRunParams) execution.StageOptions {
 		TargetRepo:      params.TargetRepo,
 		PhaseEventFn:    params.PhaseEventFn,
 		PhasePassedFn:   params.PhasePassedFn,
+		Streamer:        params.Streamer,
 		ResumeSessionID: params.ResumeSessionID,
 		ProviderEnv:     params.ProviderEnv,
 	}
@@ -1327,6 +1333,7 @@ type Scheduler struct {
 	onStateChanged   func(repo string, issue int, runtime *state.RuntimeState)
 	onModelFallback  func(repo string, issue int, stage, fromModel, toModel, reason string)
 	onPhaseDetected  func(repo string, issue int, stage, name string, index, total int)
+	onStageOutput    func(repo string, issue int, stage, stream, line string)
 	// onPhaseSettled is onPhaseDetected's terminal arm (#1247). A skill-driven
 	// stage only ever needed the start half here, because the extension owned
 	// the completion side; a deterministic stage has no extension in the loop,
@@ -5038,6 +5045,37 @@ func (s *Scheduler) OnPhaseDetected(fn func(repo string, issue int, stage, name 
 	s.onPhaseDetected = fn
 }
 
+// OnStageOutput sets a callback invoked for each line a stage's own process
+// prints, already redacted of the run's secrets (#4570). stream is "stdout" or
+// "stderr"; both may call at once. Only stages this process starts itself
+// report here: the extension records the ones it hosts.
+func (s *Scheduler) OnStageOutput(fn func(repo string, issue int, stage, stream, line string)) {
+	s.onStageOutput = fn
+}
+
+// stageOutputStreamer hands a stage's output to the OnStageOutput callback.
+type stageOutputStreamer struct {
+	fn    func(repo string, issue int, stage, stream, line string)
+	repo  string
+	issue int
+	stage string
+}
+
+func (o *stageOutputStreamer) OnOutput(stream string, data []byte) {
+	o.fn(o.repo, o.issue, o.stage, stream, strings.TrimRight(string(data), "\r\n"))
+}
+
+func (o *stageOutputStreamer) OnComplete(adapters.RunResult) {}
+
+// stageStreamer is the streamer of one stage's dispatch, nil when nobody
+// listens.
+func (s *Scheduler) stageStreamer(repo string, issue int, stage state.PipelineStage) adapters.OutputStreamer {
+	if s.onStageOutput == nil {
+		return nil
+	}
+	return &stageOutputStreamer{fn: s.onStageOutput, repo: repo, issue: issue, stage: string(stage)}
+}
+
 // OnPhaseSettled sets a callback invoked when a phase reaches a terminal
 // status ("complete", "failed", "skipped"). Wired by the IPC server to the
 // phase.complete / phase.fail / phase.skip events the extension already
@@ -7790,9 +7828,10 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 		// verbatim, the same epistemic status as the Model field. On the
 		// Go-direct adapter path the thinking axis stays env/adapter-owned
 		// (the #580 observation functions answer, honestly absent when Go has
-		// no direct evidence) — but the EFFORT axis now reaches the grok
-		// adapters through RunOptions (#606): xai is where the effort rung IS
-		// the downgrade ladder (#532), so the envelope must actually dispatch.
+		// no direct evidence) — but the EFFORT axis reaches the grok and
+		// claude adapters through RunOptions (#606, #4569): for xai the effort
+		// rung IS the downgrade ladder (#532), and the claude CLI otherwise
+		// runs at whatever the user's own settings say.
 		wireEffort, wireThinking := "", ""
 		grokEnvEffortSet := false
 		if adapterName == "" {
@@ -7808,6 +7847,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			if !grokEnvEffortSet {
 				wireEffort = resolveWireEffort(workspaceRoot, stage, routingDecision.ComplexityScore)
 			}
+		} else if adapters.IsClaudeCLI(adapterName) {
+			// The claude CLI takes `--effort` per invocation (#4569).
+			wireEffort = resolveClaudeEffort(workspaceRoot, stage, routingDecision.ComplexityScore, model)
 		}
 		// Excluded efforts (#2063) descend to the next lower allowed rung of
 		// the dispatched model — the same descent the candidate ladder applies.
@@ -8063,8 +8105,9 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			Repo:        item.Repo,
 			Model:       model,
 			// The effort/thinking halves of the dispatch envelope (#581).
-			// Non-empty only on the IPC path, where the extension executes
-			// the wire effort verbatim; see the wire-envelope block above.
+			// On the IPC path the extension executes them verbatim; on the
+			// Go-direct path only Effort is set, for the grok and claude
+			// adapters. See the wire-envelope block above.
 			Effort:   wireEffort,
 			Thinking: wireThinking,
 			// Empty on every ordinary dispatch; set only after a usage cap
@@ -8098,6 +8141,7 @@ func (s *Scheduler) runPipelineSeeded(ctx context.Context, item types.BoardItem,
 			Prompt:            prompt,
 			PhaseEventFn:      phaseEventFn,
 			PhasePassedFn:     phasePassedFn,
+			Streamer:          s.stageStreamer(item.Repo, item.Number, stage),
 			SkillContent:      resolvedSkillContent, // Platform-resolved; empty = TypeScript uses local file
 			SkillFallbackUsed: skillFallbackUsed,    // True when platform failed for paid tier
 			RetroFindings:     retroFindings,

@@ -1552,6 +1552,37 @@ type PipelineLogsConfig struct {
 	// packages/nightgauge/src/config/schema.ts — one config key, one
 	// resolved value, both runtimes.
 	HistoryRetentionDays int `yaml:"history_retention_days,omitempty" json:"historyRetentionDays,omitempty"`
+	// Retain is false to keep the stages' own output out of the session log
+	// (#4570). nil → kept. Mirrors PipelineLogsConfigSchema.retain.
+	Retain *bool `yaml:"retain,omitempty" json:"retain,omitempty"`
+	// MaxEntryChars caps one entry of a stage's output in the session log
+	// (#4570). 0/absent → DefaultLogMaxEntryChars. Mirrors
+	// PipelineLogsConfigSchema.max_entry_chars.
+	MaxEntryChars int `yaml:"max_entry_chars,omitempty" json:"maxEntryChars,omitempty"`
+}
+
+// Bounds of pipeline.logs.max_entry_chars. The default and the minimum are
+// the extension's (DEFAULT_DISK_LOG_MAX_ENTRY_CHARS, schema.ts). The maximum
+// keeps a whole record under the 1 MiB line the log's Go readers scan.
+const (
+	DefaultLogMaxEntryChars = 64 << 10
+	minLogMaxEntryChars     = 1 << 10
+	maxLogMaxEntryChars     = 1<<20 - 1<<10
+)
+
+// RetainStageOutput reports whether the session log keeps the stages' own
+// output. Safe on a nil receiver.
+func (p *PipelineConfig) RetainStageOutput() bool {
+	return p == nil || p.Logs == nil || p.Logs.Retain == nil || *p.Logs.Retain
+}
+
+// ResolveLogMaxEntryChars returns the cap on one entry of a stage's output in
+// the session log, within its bounds. Safe on a nil receiver.
+func (p *PipelineConfig) ResolveLogMaxEntryChars() int {
+	if p == nil || p.Logs == nil || p.Logs.MaxEntryChars <= 0 {
+		return DefaultLogMaxEntryChars
+	}
+	return min(max(p.Logs.MaxEntryChars, minLogMaxEntryChars), maxLogMaxEntryChars)
 }
 
 // DefaultHistoryRetentionDays is the default execution-history retention

@@ -57,11 +57,12 @@ type RunOptions struct {
 	// Effort is the effort half of the dispatch envelope (#581/#606), an
 	// EFFORT_LEVELS rung or "" (no explicit effort — the model's declared
 	// default rules). Threaded from the scheduler's wire resolution so a
-	// descended rung can reach the spawned CLI. Consumed today only by the
-	// grok adapter (the #532/#606 effort-descent contract), where the
-	// provider-global NIGHTGAUGE_GROK_EFFORT env var is demoted to operator
-	// override: it wins when set, this value dispatches otherwise. Every
-	// other adapter ignores the field — their effort stays env/TS-owned.
+	// descended rung can reach the spawned CLI. Consumed by the claude
+	// adapters (#4569) and by the grok adapter (the #532/#606 effort-descent
+	// contract), where the provider-global NIGHTGAUGE_GROK_EFFORT env var is
+	// demoted to operator override: it wins when set, this value dispatches
+	// otherwise. Every other adapter ignores the field — their effort stays
+	// env/TS-owned.
 	Effort string
 	// MaxTokens is an optional output-token cap. Only opencode maps it (it
 	// lowers the endpoint's output limit). The claude-spawning adapters do not:

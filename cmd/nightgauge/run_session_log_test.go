@@ -25,6 +25,7 @@ type fakeProgressSource struct {
 	stageComplete func(string, int, string, error, orchestrator.StageCost, string)
 	phase         func(string, int, string, string, int, int)
 	settled       func(string, int, string, string, int, int, string)
+	output        func(string, int, string, string, string)
 	done          func(string, int, *state.RuntimeState, bool)
 	changed       func(string, int, *state.RuntimeState)
 }
@@ -38,6 +39,9 @@ func (f *fakeProgressSource) OnPhaseDetected(fn func(string, int, string, string
 }
 func (f *fakeProgressSource) OnPhaseSettled(fn func(string, int, string, string, int, int, string)) {
 	f.settled = fn
+}
+func (f *fakeProgressSource) OnStageOutput(fn func(string, int, string, string, string)) {
+	f.output = fn
 }
 func (f *fakeProgressSource) OnPipelineComplete(fn func(string, int, *state.RuntimeState, bool)) {
 	f.done = fn
@@ -126,5 +130,58 @@ func TestCLIRunWritesASessionLogThatLogsReadsBack(t *testing.T) {
 	}
 	if res.LogFilesScanned != 1 || res.FilesWithSignals != 1 {
 		t.Fatalf("logs scan-failures did not read the CLI run's log: %+v", res)
+	}
+}
+
+// #4570: a stage's own output reaches the run's log, tagged with its stage,
+// and never the terminal. `pipeline.logs` governs it as it does the
+// extension's: retain: false keeps it out, max_entry_chars bounds a line.
+func TestCLIRunRecordsTheStagesOwnOutput(t *testing.T) {
+	const line = `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"make test"}}]}}`
+	for _, tc := range []struct {
+		name, config string
+		want, cut    bool
+	}{
+		{name: "by default", want: true},
+		{name: "retain: false", config: "pipeline:\n  logs:\n    retain: false\n"},
+		{name: "max_entry_chars", config: "pipeline:\n  logs:\n    max_entry_chars: 1024\n", want: true, cut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := layouttest.Repo(t)
+			t.Setenv("HOME", t.TempDir())
+			if tc.config != "" {
+				if err := os.MkdirAll(filepath.Join(root, ".nightgauge"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, ".nightgauge", "config.yaml"), []byte("owner: o\nproject:\n  number: 1\n"+tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			src := &fakeProgressSource{root: root}
+			var stdout, stderr bytes.Buffer
+			_, restore := wireRunProgress(src, root, &stdout, &stderr)
+			defer restore()
+			src.stageStart("", 4570, "feature-dev", "t")
+			if (src.output != nil) != tc.want {
+				t.Fatalf("output is recorded: %v, want %v", src.output != nil, tc.want)
+			}
+			if tc.want {
+				src.output("", 4570, "feature-dev", "stdout", line)
+				src.output("", 4570, "feature-dev", "stdout", strings.Repeat("x", 4096))
+			}
+			data, err := os.ReadFile(filepath.Join(layouttest.LogsDir(t, root), sessionlog.FileName(4570, time.Now())))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(data), "[INFO] [feature-dev] [#4570] "+line); got != tc.want {
+				t.Errorf("the log holds the stage's line: %v, want %v\n%s", got, tc.want, data)
+			}
+			if got := strings.Contains(string(data), "more bytes not written]"); got != tc.cut {
+				t.Errorf("the long line is cut: %v, want %v", got, tc.cut)
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "make test") {
+				t.Error("a stage's output reached the terminal")
+			}
+		})
 	}
 }

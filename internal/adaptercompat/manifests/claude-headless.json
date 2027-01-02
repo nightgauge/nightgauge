@@ -17,6 +17,7 @@
     "--add-dir",
     "--allowedTools",
     "--disallowedTools",
+    "--effort",
     "--max-budget-usd",
     "--max-turns",
     "--mcp-config",

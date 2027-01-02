@@ -76,3 +76,30 @@ owner: nightgauge
 		t.Errorf("ResolveHistoryRetentionDays() = %d, want default %d", got, DefaultHistoryRetentionDays)
 	}
 }
+
+// The session-log settings the extension reads as well (#4570).
+func TestPipelineLogsStageOutputSettings(t *testing.T) {
+	yes, no := true, false
+	logs := func(l PipelineLogsConfig) *PipelineConfig { return &PipelineConfig{Logs: &l} }
+	for _, tc := range []struct {
+		name   string
+		cfg    *PipelineConfig
+		retain bool
+		limit  int
+	}{
+		{"no pipeline block", nil, true, DefaultLogMaxEntryChars},
+		{"no logs block", &PipelineConfig{}, true, DefaultLogMaxEntryChars},
+		{"empty", logs(PipelineLogsConfig{}), true, DefaultLogMaxEntryChars},
+		{"kept", logs(PipelineLogsConfig{Retain: &yes, MaxEntryChars: 4096}), true, 4096},
+		{"not kept", logs(PipelineLogsConfig{Retain: &no}), false, DefaultLogMaxEntryChars},
+		{"below the minimum", logs(PipelineLogsConfig{MaxEntryChars: 10}), true, minLogMaxEntryChars},
+		{"above the readers' line limit", logs(PipelineLogsConfig{MaxEntryChars: 5 << 20}), true, maxLogMaxEntryChars},
+	} {
+		if got := tc.cfg.RetainStageOutput(); got != tc.retain {
+			t.Errorf("%s: RetainStageOutput = %v, want %v", tc.name, got, tc.retain)
+		}
+		if got := tc.cfg.ResolveLogMaxEntryChars(); got != tc.limit {
+			t.Errorf("%s: ResolveLogMaxEntryChars = %d, want %d", tc.name, got, tc.limit)
+		}
+	}
+}
