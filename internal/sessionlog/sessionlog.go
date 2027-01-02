@@ -31,7 +31,11 @@
 //     ("| "), in that entry's log, and can never start a new one.
 //   - The file is chosen only from issues this process is running (Track):
 //     a "#N:" naming any other issue cannot create or reach N's log.
-//   - A line over maxRecordBytes is cut with an explicit marker, and records
+//   - A stage's own output (Output) always opens its message with "[#N] ",
+//     the extension's form, which none of the run's own records do, so it can
+//     not pass for one.
+//   - A line over maxRecordBytes, or over SetOutputLimit's bound for a stage's
+//     own output, is cut with an explicit marker, and records
 //     that could not be written are counted and reported by a "session"
 //     record once writing works again (and on stderr when it first fails).
 //   - The file is opened O_APPEND|O_CREATE with O_NOFOLLOW, refused unless it
@@ -43,13 +47,16 @@
 // passed through one credshape.Stream, so a credential or key block split
 // across writes is still found, and every formatted buffer passes
 // credshape.RedactEgress again immediately before the write. Close flushes
-// the held tail through the stream.
+// the held tail through the stream. A stage's own plain output has a stream of
+// its own for each of stdout and stderr (Output).
 package sessionlog
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,6 +65,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/nightgauge/nightgauge/internal/credshape"
@@ -82,6 +90,10 @@ const (
 	// maxRecordBytes bounds one record's message; past it the message is cut
 	// and says how much was cut. Readers scan lines of up to 1 MiB.
 	maxRecordBytes = 16 << 10
+	// defaultOutputBytes bounds one line of a stage's own output, the
+	// extension's DEFAULT_DISK_LOG_MAX_ENTRY_CHARS: the line carries what the
+	// stage ran and read, so it needs more room than the run's narration.
+	defaultOutputBytes = 64 << 10
 	// maxHeldLine bounds the logger output held while waiting for a newline.
 	// The standard logger ends every entry with one, so only another writer
 	// reaches it; past it the held text is passed on, still through the
@@ -129,6 +141,9 @@ type Writer struct {
 	active      map[int]bool
 	runs        map[int]string
 	lost        map[int]lostRecords
+	outputLimit int
+	// plain redacts the plain-text output of each running stage's streams.
+	plain map[outputKey]*credshape.Stream
 
 	// held is logger output not yet ended by a newline. stream redacts the
 	// logger output across writes, and released is its output not yet ended
@@ -156,6 +171,8 @@ func New(defaultRoot string) *Writer {
 		active:      map[int]bool{},
 		runs:        map[int]string{},
 		lost:        map[int]lostRecords{},
+		outputLimit: defaultOutputBytes,
+		plain:       map[outputKey]*credshape.Stream{},
 		stream:      credshape.NewStream(),
 		atStart:     true,
 	}
@@ -189,6 +206,7 @@ func (w *Writer) Tracked(issue int) bool {
 func (w *Writer) StageStarted(issue int, stage string) {
 	w.mu.Lock()
 	w.stages[issue] = normalize(stage)
+	w.dropPlainLocked(issue)
 	w.active[issue] = true
 	w.mu.Unlock()
 	w.Append(issue, LevelInfo, stage, "stage "+stage+" started")
@@ -225,6 +243,7 @@ func (w *Writer) RunFinished(issue int, runID string, success bool) {
 	delete(w.active, issue)
 	delete(w.stages, issue)
 	delete(w.runs, issue)
+	w.dropPlainLocked(issue)
 }
 
 // Append writes message as one entry of issue's log, tagged stage, or the
@@ -240,6 +259,141 @@ func (w *Writer) Append(issue int, level, stage, message string) {
 		tag = w.tagLocked(issue)
 	}
 	w.messageLocked(issue, level, tag, message)
+}
+
+// SetOutputLimit bounds one line of a stage's own output to limit bytes.
+func (w *Writer) SetOutputLimit(limit int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if limit > 0 {
+		w.outputLimit = limit
+	}
+}
+
+// outputKey names one output stream of an issue's running stage.
+type outputKey struct {
+	issue  int
+	stream string
+}
+
+// Output writes one line that stage's own process printed on stream (#4570),
+// in the extension's form: "[#N] " and the line.
+//
+// A JSON event stays one a reader can parse: each of its strings is judged as
+// a reader would decode it, and only one that holds a credential is rewritten.
+// Any other line continues the plain text of its stream and goes through that
+// stream's own redactor, so a key block printed over several lines is dropped
+// from its header to its footer. Events printed in between are still recorded.
+func (w *Writer) Output(issue int, stage, stream, line string) {
+	if issue <= 0 || strings.TrimSpace(line) == "" {
+		return
+	}
+	text := stripControls(line)
+	event := strings.HasPrefix(strings.TrimSpace(text), "{") && json.Valid([]byte(text))
+	if event {
+		text = redactEvent(text)
+	} else if flat := flatten(text); credshape.ContainsEgress(flat) {
+		text = flat
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !event {
+		key := outputKey{issue, stream}
+		if w.plain[key] == nil {
+			w.plain[key] = credshape.NewStream()
+		}
+		text = w.plain[key].Write(decodeEscapes(text) + "\n")
+	}
+	tag := normalize(stage)
+	if tag == "" || tag == SessionTag {
+		tag = w.tagLocked(issue)
+	}
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, fmt.Sprintf("[#%d] %s", issue, l))
+		}
+	}
+	w.recordUpToLocked(issue, LevelInfo, tag, lines, w.outputLimit)
+}
+
+// jsonStringRE matches each string literal of a valid JSON text, with the
+// colon after it when it is an object key.
+var jsonStringRE = regexp.MustCompile(`"(?:[^"\\]|\\.)*"(?:\s*:)?`)
+
+// redactEvent returns the valid JSON text event with every credential in its
+// strings replaced; a string without one is left as it was written. A key
+// block can be split over several strings, as in a tool's list of lines: after
+// a header without its footer every string value is replaced until the footer
+// or the end of the event. Object keys stay, so the event keeps its structure.
+func redactEvent(event string) string {
+	values := credshape.NewStream()
+	inKey := false
+	return jsonStringRE.ReplaceAllStringFunc(event, func(match string) string {
+		lit := strings.TrimRight(match, ": \t\r\n")
+		colon := match[len(lit):]
+		var s string
+		if err := json.Unmarshal([]byte(lit), &s); err != nil {
+			return match
+		}
+		flat := flatten(s)
+		if colon != "" {
+			if !credshape.ContainsEgress(flat) {
+				return match
+			}
+			return quote(credshape.RedactEgress(flat)) + colon
+		}
+		// The stream keeps the newline of a value it has finished. Without
+		// it, the value is inside a key block.
+		wasInKey := inKey
+		out, done := strings.CutSuffix(values.Write(flat+"\n"), "\n")
+		inKey = !done
+		if !wasInKey && !inKey && !credshape.ContainsEgress(flat) {
+			return match
+		}
+		if wasInKey {
+			out = credshape.Marker + out
+		}
+		return quote(out)
+	})
+}
+
+// quote is s as a JSON string. Marshalling a string cannot fail.
+func quote(s string) string {
+	out, _ := json.Marshal(s)
+	return string(out)
+}
+
+// unicodeEscapeRE matches any JSON \u escape.
+var unicodeEscapeRE = regexp.MustCompile(`\\u[0-9a-fA-F]{4}`)
+
+// flatten is s as the reader of a string nested in it would see it: \u escapes
+// decoded, and terminal escapes and control characters removed. Colour codes
+// or an escape inside a credential hide its shape but not its value. Output
+// that quotes another program's JSON nests escapes, so it repeats.
+func flatten(s string) string {
+	s = stripControls(s)
+	for range 3 {
+		next := stripControls(unicodeEscapeRE.ReplaceAllStringFunc(s, func(esc string) string {
+			n, err := strconv.ParseUint(esc[2:], 16, 16)
+			if err != nil || utf16.IsSurrogate(rune(n)) {
+				return esc
+			}
+			return string(rune(n))
+		}))
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
+}
+
+// dropPlainLocked forgets the redactors of issue's ended stage. Each line was
+// written with its newline, so all one can still hold is the rest of a key
+// block that never ended.
+func (w *Writer) dropPlainLocked(issue int) {
+	maps.DeleteFunc(w.plain, func(k outputKey, _ *credshape.Stream) bool { return k.issue == issue })
 }
 
 // messageLocked normalises and redacts message whole, so a key block spanning
@@ -272,6 +426,11 @@ func (w *Writer) tagLocked(issue int) string {
 // of records lost to an earlier failure goes first; the formatted bytes are
 // redacted once more on the way out.
 func (w *Writer) recordLocked(issue int, level, tag string, lines []string) {
+	w.recordUpToLocked(issue, level, tag, lines, maxRecordBytes)
+}
+
+// recordUpToLocked is recordLocked with its own bound on one line.
+func (w *Writer) recordUpToLocked(issue int, level, tag string, lines []string, limit int) {
 	if len(lines) == 0 {
 		return
 	}
@@ -281,11 +440,11 @@ func (w *Writer) recordLocked(issue int, level, tag string, lines []string) {
 	if lost.records > 0 {
 		buf.WriteString(FormatLine(now, LevelWarn, SessionTag, cutRecord(normalize(fmt.Sprintf(
 			"%d record(s) of this log could not be written and are missing above this line: %v",
-			lost.records, lost.err)))))
+			lost.records, lost.err)), maxRecordBytes)))
 		buf.WriteByte('\n')
 	}
 	for _, line := range lines {
-		buf.WriteString(FormatLine(now, level, tag, cutRecord(strings.TrimRight(line, " \t"))))
+		buf.WriteString(FormatLine(now, level, tag, cutRecord(strings.TrimRight(line, " \t"), limit)))
 		buf.WriteByte('\n')
 	}
 	root := w.roots[issue]
@@ -304,13 +463,13 @@ func (w *Writer) recordLocked(issue int, level, tag string, lines []string) {
 	delete(w.lost, issue)
 }
 
-// cutRecord bounds a record's message to maxRecordBytes, on a rune boundary,
-// and says how much it cut.
-func cutRecord(msg string) string {
-	if len(msg) <= maxRecordBytes {
+// cutRecord bounds a record's message to limit bytes, on a rune boundary, and
+// says how much it cut.
+func cutRecord(msg string, limit int) string {
+	if len(msg) <= limit {
 		return msg
 	}
-	cut := maxRecordBytes
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(msg[cut]) {
 		cut--
 	}
@@ -494,8 +653,13 @@ var jsonEscapeRE = regexp.MustCompile(`\\u00[0-7][0-9a-fA-F]`)
 // return and NUL included), and a JSON \u escape of a character a credential
 // is made of, which is decoded.
 func normalize(s string) string {
-	s = escapeSeqRE.ReplaceAllString(s, "")
-	s = jsonEscapeRE.ReplaceAllStringFunc(s, func(esc string) string {
+	return stripControls(decodeEscapes(escapeSeqRE.ReplaceAllString(s, "")))
+}
+
+// decodeEscapes decodes a JSON \u escape of a character a credential is made
+// of.
+func decodeEscapes(s string) string {
+	return jsonEscapeRE.ReplaceAllStringFunc(s, func(esc string) string {
 		n, err := strconv.ParseUint(esc[2:], 16, 8)
 		if err != nil {
 			return esc
@@ -506,10 +670,15 @@ func normalize(s string) string {
 		}
 		return esc
 	})
+}
+
+// stripControls removes terminal escape sequences and every control character
+// but tab and newline.
+func stripControls(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
 			return r
 		}
 		return -1
-	}, s)
+	}, escapeSeqRE.ReplaceAllString(s, ""))
 }

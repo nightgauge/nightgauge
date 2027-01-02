@@ -8,6 +8,7 @@ package execution
 // that waited for the stream to end would let the fake print everything.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -191,6 +192,32 @@ func TestStageBudgetTurnsSurviveAnOversizedStdoutLine(t *testing.T) {
 	b := out.result.StageBudgetExceeded
 	if b == nil || b.Dimension != StageBudgetTurns || b.Observed != 5 || b.Limit != 5 {
 		t.Fatalf("StageBudgetExceeded = %+v, want turns observed 5 limit 5: counting stopped at the oversized line\nstderr:\n%s", b, out.result.Stderr)
+	}
+}
+
+// TestDroppedLineIsReportedToTheStreamer: a line over the limit is not
+// delivered, so whoever records the output is told one is missing (#4570).
+func TestDroppedLineIsReportedToTheStreamer(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "big")
+	if err := os.WriteFile(big, []byte(strings.Repeat("x", streamLineLimit+4096)+"\nlast\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".nightgauge", "worktrees", "nightgauge-issue-4570"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	m := NewManager(root, &budgetFakeAdapter{name: "claude-budget-fake", script: fmt.Sprintf("cat %q", big)})
+	captureStderr(t, func() {
+		if _, err := m.RunStage(context.Background(), StageOptions{
+			Repo: "nightgauge/nightgauge", IssueNumber: 4570, Stage: "feature-dev", Model: "sonnet",
+			Timeout: 30 * time.Second, Streamer: &adapters.WriterStreamer{Writer: &out},
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+	if want := fmt.Sprintf("[a line longer than %d bytes was dropped]\nlast\n", streamLineLimit); out.String() != want {
+		t.Errorf("streamed %.200q, want %q", out.String(), want)
 	}
 }
 

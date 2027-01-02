@@ -115,6 +115,10 @@ func reviewPrepareCmd() *cobra.Command {
 	return cmd
 }
 
+// claudePluginDirFor is the plugin a reviewer loads. A variable so a test can
+// stand in a bundle.
+var claudePluginDirFor = execution.ClaudePluginDirFor
+
 // reviewSpawn runs one reviewer process, its output in logPath.
 type reviewSpawn func(ctx context.Context, runner adapters.SkillRunner, opts adapters.RunOptions, logPath string) error
 
@@ -293,6 +297,8 @@ func runReview(ctx context.Context, s review.Session, runner adapters.SkillRunne
 		Prompt:       string(prompt),
 		MaxTurns:     review.MaxTurns,
 		Model:        s.Model,
+		// The plugin of the running build, as its stages load (#4571).
+		ClaudePluginDir: claudePluginDirFor(runner.Name()),
 	}
 	spawned := time.Now()
 	err = spawn(ctx, runner, opts, p.LogPath)

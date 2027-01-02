@@ -141,6 +141,19 @@ changelog, and the release workflow refuses a tag that does not.
 
 ### Fixed
 
+- **A run started with `nightgauge run` passes the configured effort to Claude.** Each Claude
+  stage now gets the `--effort` that VS Code would give it, from `model_routing.stage_efforts`,
+  `model_routing.default_effort`, the performance mode or the built-in defaults. Before, every
+  stage ran at the effort in the user's own Claude Code settings, and the run record left it
+  empty (#4569).
+- **A run started with `nightgauge run` keeps what its stages did.** Its session log now holds
+  each stage's own output, as a run from VS Code does: tool calls, answers and cost, redacted
+  and tagged with the stage. `pipeline.logs.retain: false` keeps it out, and
+  `pipeline.logs.max_entry_chars` bounds one entry (#4570).
+- **Reviewers load the plugin of the running build.** `nightgauge review quality` and
+  `nightgauge review run` started Claude reviewers with the plugin the user had installed. When
+  it was newer than the `nightgauge` it calls, it blocked the one file a reviewer writes, and
+  the review ended as `skipped` after its full cost (#4571).
 - **A safety check that fails or times out now blocks the command.** The Claude Code
   plugin's checks before a Bash, Edit or Write call had limits of 5 and 10 seconds. On an
   overloaded machine they ran past them, and Claude Code then ran the command unchecked. A

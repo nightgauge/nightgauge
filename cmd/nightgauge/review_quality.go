@@ -125,6 +125,8 @@ func runQualityReview(ctx context.Context, q qualityRun) qualityreview.Report {
 				Prompt:       qualityreview.Prompt(q.Root, b, u),
 				MaxTurns:     qualityreview.MaxTurns,
 				Model:        q.Model,
+				// The plugin of the running build, as its stages load (#4571).
+				ClaudePluginDir: claudePluginDirFor(q.Runner.Name()),
 			}
 			spawned := time.Now()
 			err := q.Spawn(ctx, q.Runner, opts, logPath)

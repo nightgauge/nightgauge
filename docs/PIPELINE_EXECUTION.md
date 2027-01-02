@@ -251,6 +251,11 @@ Both resolvers apply the issue-label rule from one implementation per language
 shared fixture. The precedence is in
 [CONFIGURATION.md § Issue-label model overrides](CONFIGURATION.md#issue-label-model-overrides).
 
+The effort follows the model. On both scheduler paths `resolveWireEffort` resolves
+it. The extension passes the wire value on, and for a stage Go starts on Claude
+itself `resolveClaudeEffort` adds the extension's own rules: no `--effort` for a
+model without effort levels, and at least `high` on Fable (#4569).
+
 On the IPC path the extension **executes** the wire model verbatim: it passes
 `RunStageParams.model` to `runStageSkillHeadless` as the authoritative
 `modelOverride`, which skips the local chain entirely. A `pipeline.runStage`
@@ -688,6 +693,11 @@ adapters) and on the extension's headless and resume paths. See
 with the reading. Each stage records the version it loaded as
 `model_selection.plugin_version` in the run record. Interactive stages pass the flag
 but have no stream to read.
+
+The reviewers that `nightgauge review run` and `nightgauge review quality` start get
+the same `--plugin-dir` as the stages of that build (#4571). With the user's own
+install instead, a plugin newer than the `nightgauge` it calls blocks a reviewer's
+one write, and its findings are lost.
 
 ## A Claude Process Starts With the Run's Own Tools
 

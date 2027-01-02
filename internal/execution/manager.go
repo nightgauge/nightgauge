@@ -943,7 +943,11 @@ func (m *Manager) RunStage(ctx context.Context, opts StageOptions) (stageResult 
 			if opts.Streamer != nil {
 				opts.Streamer.OnOutput("stdout", append(line, '\n'))
 			}
-		}, nil)
+		}, func(_, _ []byte) {
+			if opts.Streamer != nil {
+				opts.Streamer.OnOutput("stdout", fmt.Appendf(nil, "[a line longer than %d bytes was dropped]\n", streamLineLimit))
+			}
+		})
 	}()
 	go func() {
 		defer wg.Done()

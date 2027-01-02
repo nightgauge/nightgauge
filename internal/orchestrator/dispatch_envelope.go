@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/nightgauge/nightgauge/internal/config"
@@ -230,24 +231,31 @@ func validEffortLevel(effort string) string {
 //  5. defaultStageEfforts (every mode)            built-in table
 //  6. "" (haiku stages — the model's declared default applies)
 func stageEffortConfig(workspaceRoot string, stage state.PipelineStage, complexityScore int) string {
-	envKey := "NIGHTGAUGE_PIPELINE_STAGE_EFFORT_" +
-		strings.ToUpper(strings.ReplaceAll(string(stage), "-", "_"))
-	if v := validEffortLevel(strings.TrimSpace(os.Getenv(envKey))); v != "" {
-		return v
-	}
 	cfg, err := config.Load(workspaceRoot)
 	if err != nil {
 		cfg = nil
 	}
-	if cfg != nil && cfg.ModelRouting != nil {
-		if v := validEffortLevel(strings.TrimSpace(cfg.ModelRouting.StageEfforts[string(stage)])); v != "" {
-			return v
-		}
+	if v := explicitStageEffort(cfg, stage); v != "" {
+		return v
 	}
 	if v, _ := config.ResolveDefaultEffort(cfg, os.Getenv); v != "" {
 		return v
 	}
 	return stageDefaultEffort(cfg, stage, complexityScore)
+}
+
+// explicitStageEffort is the effort the operator set for this one stage,
+// steps 1 and 2 of stageEffortConfig's chain, or "".
+func explicitStageEffort(cfg *config.Config, stage state.PipelineStage) string {
+	envKey := "NIGHTGAUGE_PIPELINE_STAGE_EFFORT_" +
+		strings.ToUpper(strings.ReplaceAll(string(stage), "-", "_"))
+	if v := validEffortLevel(strings.TrimSpace(os.Getenv(envKey))); v != "" {
+		return v
+	}
+	if cfg != nil && cfg.ModelRouting != nil {
+		return validEffortLevel(strings.TrimSpace(cfg.ModelRouting.StageEfforts[string(stage)]))
+	}
+	return ""
 }
 
 // resolveWireEffort resolves the effort half of the wire envelope (#581 —
@@ -275,6 +283,40 @@ func resolveWireEffort(workspaceRoot string, stage state.PipelineStage, complexi
 		}
 	}
 	return routing.ClampEffortToEnvelope(stageEffortConfig(workspaceRoot, stage, complexityScore), routing.Envelope(mode))
+}
+
+// resolveClaudeEffort resolves the `--effort` of a stage Go starts on the
+// claude CLI itself (#4569): the chain the extension is sent on the wire, then
+// the rules the extension applies before it spawns the same CLI
+// (utils/skillRunner.ts), so one issue runs at one effort however it was
+// started. Without a value the CLI takes the user's own Claude Code setting.
+//
+//   - A model that declares no effort levels, or that the registry does not
+//     know, gets "": the flag is omitted.
+//   - The built-in defaults are calibrated for Sonnet and Opus, so Fable takes
+//     its declared default, high, unless the operator set a higher effort for
+//     this stage (conformEffortForFable, utils/resolvers/stageResolver.ts).
+func resolveClaudeEffort(workspaceRoot string, stage state.PipelineStage, complexityScore int, model string) string {
+	provider := models.ProviderForAdapter("claude")
+	band := routing.TierBand(model)
+	desc, ok := models.Resolve(provider, model)
+	if !ok {
+		desc, ok = models.Resolve(provider, band)
+	}
+	if !ok || len(desc.SupportedEfforts) == 0 {
+		return ""
+	}
+	if band != "fable" {
+		return resolveWireEffort(workspaceRoot, stage, complexityScore)
+	}
+	cfg, err := config.Load(workspaceRoot)
+	if err != nil {
+		cfg = nil
+	}
+	if v := explicitStageEffort(cfg, stage); slices.Index(models.EffortOrder, v) > slices.Index(models.EffortOrder, "high") {
+		return v
+	}
+	return "high"
 }
 
 // resolveWireThinking resolves the thinking half of the wire envelope (#581)

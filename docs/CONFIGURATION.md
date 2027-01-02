@@ -4381,8 +4381,15 @@ directory setting.
 | `max_size_mb`            | integer | `200`   | Machine-tier size cap per log directory                  |
 | `max_age_days`           | integer | `30`    | Machine tier: age cap. Project tier: see below           |
 | `max_count`              | integer | `10`    | Extension only: archived output tabs restored on restart |
-| `retain`                 | boolean | `true`  | Extension only: `false` disables the disk session log    |
+| `retain`                 | boolean | `true`  | `false` turns off the session log: see below             |
+| `max_entry_chars`        | integer | `65536` | Longest entry of stage output in the session log         |
 | `history_retention_days` | integer | `90`    | Days to retain execution history JSONL files             |
+
+The session log holds what each stage printed: its tool calls, their answers and
+its cost. The extension writes it, and `nightgauge run` writes the same file for a
+run started from a terminal. With `retain: false` the extension writes no session
+log, and `nightgauge run` writes only the run's own lines (its stages, phases and
+messages). A longer entry than `max_entry_chars` (at least 1024) is cut, and says so.
 
 In the machine config file, `max_size_mb` and `max_age_days` are the Go
 retention caps: `nightgauge serve` and CLI start apply them automatically, as
@@ -4693,8 +4700,10 @@ When using the Claude adapter, effort is resolved with this precedence:
 > raises feature-dev from the run's routing complexity score, since no issue
 > metadata exists there) and puts the result
 > on the wire next to the model; the extension executes the wire effort
-> verbatim. On the extension-orchestrated path TypeScript resolves it locally
-> as before. One config, one thinking budget, both paths — see
+> verbatim. A stage that `nightgauge run` starts on Claude itself gets
+> `--effort` from the same resolver (`resolveClaudeEffort`, #4569). On the
+> extension-orchestrated path TypeScript resolves it locally
+> as before. One config, one thinking budget, every path — see
 > [PIPELINE_EXECUTION.md § Who Resolves the Model](PIPELINE_EXECUTION.md#who-resolves-the-model-issue-340).
 
 > **Model capability guard (Issue #1235, #336):** `--effort` is passed to

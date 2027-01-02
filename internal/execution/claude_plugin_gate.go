@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/nightgauge/nightgauge/internal/adaptercompat"
+	"github.com/nightgauge/nightgauge/internal/execution/adapters"
 	"github.com/nightgauge/nightgauge/internal/skillrender"
 )
 
@@ -239,6 +240,17 @@ func (m *Manager) resolveClaudePluginStamp() bool {
 func (m *Manager) resolveClaudePluginDir() string {
 	if m.claudePluginDir != nil {
 		return m.claudePluginDir()
+	}
+	return bundledClaudePluginDir()
+}
+
+// ClaudePluginDirFor returns the plugin directory a process of adapterName
+// that a stage starts beside itself, such as a reviewer, must load: the one
+// this build's stages load (#4571). "" for an adapter that spawns no claude
+// CLI, and for a build without a bundle, which leaves the user's own plugin.
+func ClaudePluginDirFor(adapterName string) string {
+	if !adapters.IsClaudeCLI(adapterName) {
+		return ""
 	}
 	return bundledClaudePluginDir()
 }

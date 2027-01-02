@@ -64,6 +64,7 @@ func (a *ClaudeSdkAdapter) BuildCommand(opts RunOptions) (string, []string, map[
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
 	}
+	args = append(args, claudeEffortArgs(opts)...)
 
 	// opts.MaxTokens is not mapped: Claude Code has no --max-tokens option and
 	// exits 1 on one (#1716). The run's bounds are --max-turns and
